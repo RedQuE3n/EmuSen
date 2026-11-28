@@ -10,7 +10,7 @@ ThemeScreen {
     objectName: "splashScreen"
     role: ThemeScreen.Splash
     entersHome: true
-    length: 3800
+    length: 11000
     still: Tokens.reducedMotion
     sound.source: "../sounds/splash.flac"
     NormalizedCanvas {
@@ -475,12 +475,6 @@ ThemeScreen {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
-                TapHandler {
-                    onTapped: Actions.skipSplash()
-                }
-            }
-            TapHandler {
-                onTapped: Actions.skipSplash()
             }
         }
     }

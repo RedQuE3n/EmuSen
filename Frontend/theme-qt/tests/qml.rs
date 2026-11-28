@@ -108,7 +108,7 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
     assert_eq!(scene.property("scene", "secondPlace"), "Scraper", "the row changed in place");
     {
         let library = host::library(within(window)).unwrap();
-        for (list, roles) in [("consoles", 19), ("places", 7), ("shelves", 4), ("recent", 24), ("shelf", 24), ("favourites", 24), ("collections", 4), ("sections", 2)] {
+        for (list, roles) in [("consoles", 20), ("places", 7), ("shelves", 4), ("recent", 24), ("shelf", 24), ("favourites", 24), ("collections", 4), ("sections", 2)] {
             assert_eq!(library.list(list).map(|l| l.roles().len()), Some(roles), "{list}'s roles");
         }
         assert_eq!(library.list("sections").map(|l| l.rows().to_vec()), Some(emusen_theme_qt::view::sections()), "the sections from their owner");

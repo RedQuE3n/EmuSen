@@ -240,6 +240,8 @@ pub struct LibraryRow {
     pub world: String,
     /// The screen the console drove, in words ("CRT, television"); empty where the catalogue names none.
     pub screen: String,
+    /// Whether the console boots with no game inserted (disk/BIOS/cartridge-less boot).
+    pub starts_empty: bool,
     /// The row's first games as GameModel reads them, the covers Choose a console fans; empty until a refresh.
     pub fan: String,
 }
@@ -575,6 +577,7 @@ pub fn console_rows(systems: &[SystemRow], catalog: &Catalog, engines: &[(String
             libretro: engine.libretro,
             world: world_line_of(s),
             screen: catalog.screens.iter().find(|(c, _)| c == &s.console).map(|(_, kind)| words::screen(kind).to_owned()).unwrap_or_default(),
+            starts_empty: s.starts_empty,
             fan: String::new(),
         });
     }
@@ -779,12 +782,12 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
         Some(e) => names_from_edits(e, &games),
         None => source.names(&games)?,
     };
+    let esde_settings = crate::esde_shelves::settings_of(&settings);
+    let collections_settings = crate::gamelists::Settings::from_json(settings.get("BigPictureCollections").unwrap_or(&serde_json::Value::Null));
     let mut collections = source.collections()?;
-    if let Some(pinned_list) = settings.get("BigPictureCollections").and_then(|b| b.get("PinnedCollections")).and_then(serde_json::Value::as_array) {
-        for c in &mut collections {
-            if pinned_list.iter().any(|v| v.as_i64() == Some(c.id) || v.as_str() == Some(c.name.as_str())) {
-                c.pinned = true;
-            }
+    for c in &mut collections {
+        if !collections_settings.hidden_custom.contains(&c.id) && !c.members.is_empty() {
+            c.pinned = true;
         }
     }
     let last = recent.first().and_then(|p| games.iter().find(|g| &g.path == p));
@@ -803,7 +806,6 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
     let cored = consoles.iter().filter(|r| if shelves.is_empty() { !r.engine_name.is_empty() } else { shelves.contains(&r.key) }).cloned().collect();
     let mut rows = with_consoles(place_rows(&catalog), consoles);
     let lists = lists_of(&mut rows, &systems, &catalog, words::now());
-    let esde_settings = crate::esde_shelves::settings_of(&catalog.settings);
     let (esde, esde_state) = if esde_settings.themed {
         let on_shelves: Vec<SystemRow> = shelved.iter().filter(|s| shelves.is_empty() || shelves.contains(&s.id)).cloned().collect();
         let base = crate::esde_shelves::read(source, &on_shelves, &catalog, &catalog.settings)?;

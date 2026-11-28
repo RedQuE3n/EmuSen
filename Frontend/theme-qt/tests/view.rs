@@ -40,7 +40,8 @@ fn qt_3_2_each_list_has_the_api_s_roles_and_no_other() {
             "groupStart",
             "played",
             "glow",
-            "screen"
+            "screen",
+            "startsEmpty"
         ]
     );
     assert_eq!(view::PLACE_ROLES, ["key", "name", "kind", "line", "attention", "count", "available"]);

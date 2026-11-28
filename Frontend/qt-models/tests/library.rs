@@ -24,6 +24,7 @@ struct Fake {
     settings: serde_json::Value,
     /// When each played game was last played, by path.
     played: Vec<(String, i64)>,
+    collections: Vec<emusen_qt_models::gamelists::Collection>,
     fail: Mutex<Option<String>>,
 }
 
@@ -58,6 +59,9 @@ impl LibrarySource for Fake {
     fn media(&self, _: &[SystemRow], games: &[GameFile], types: &[&str]) -> Result<Vec<(String, String)>, String> {
         let first = |g: &GameFile| types.iter().find_map(|t| self.media.iter().find(|(p, k, _)| p == &g.path && k == t).map(|(_, _, f)| f.clone()));
         Ok(games.iter().filter_map(|g| first(g).map(|f| (g.path.clone(), f))).collect())
+    }
+    fn collections(&self) -> Result<Vec<emusen_qt_models::gamelists::Collection>, String> {
+        Ok(self.collections.clone())
     }
 }
 
@@ -502,4 +506,24 @@ fn the_games_boards_time_played_and_players_are_its_words() {
     assert_eq!(players("2"), "2 players");
     assert_eq!(players("Up to 8"), "Up to 8");
     assert_eq!(players(""), "");
+}
+
+#[test]
+fn console_starts_empty_and_hidden_custom_collections_govern_pinned_state() {
+    use emusen_qt_models::gamelists::Collection;
+    let mut source = fake();
+    source.systems[0].starts_empty = false;
+    source.systems[2].starts_empty = true;
+    source.collections = vec![
+        Collection { id: 1, name: "Visible".into(), members: vec!["/roms/nes/0".into()], pinned: false },
+        Collection { id: 2, name: "Hidden".into(), members: vec!["/roms/nes/1".into()], pinned: false },
+    ];
+    source.settings = serde_json::json!({ "BigPictureCollections": { "HiddenCustomCollections": [2] } });
+    let read = refresh(&source).unwrap();
+    let nes = read.cored.iter().find(|r| r.key == "nes").expect("nes");
+    let gb = read.cored.iter().find(|r| r.key == "gb").expect("gb");
+    assert!(!nes.starts_empty);
+    assert!(gb.starts_empty);
+    assert!(read.catalog.collections[0].pinned);
+    assert!(!read.catalog.collections[1].pinned);
 }

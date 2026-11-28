@@ -497,25 +497,73 @@ ThemeScreen {
                                 lineHeight: 25
                                 elide: Text.ElideRight
                             }
-                            Rectangle {
-                                id: heroStatesPill
-                                objectName: "gameHeroStates"
-                                visible: Page.note.length === 0 && cards.count > 0
-                                width: heroStatesWords.implicitWidth + 20 * root.px
-                                height: 28 * root.px
-                                radius: height / 2
-                                color: ink.glass
-                                border.width: 1 * root.px
-                                border.color: ink.plateEdge
-                                Line {
-                                    id: heroStatesWords
-                                    unit: root.px
-                                    x: 10 * root.px
-                                    y: (parent.height - height) / 2
-                                    text: Words.line([Words.count(cards.count), Words.desktopStripStates])
-                                    color: Tokens.text
-                                    size: 14
-                                    weight: Font.DemiBold
+                            Flow {
+                                id: heroBadgeRow
+                                width: parent.width
+                                spacing: 8 * root.px
+                                visible: Page.note.length === 0 && (Page.stateCount > 0 || Page.discCount > 1 || Page.patched)
+                                Rectangle {
+                                    id: heroStatesPill
+                                    objectName: "gameHeroStates"
+                                    visible: Page.note.length === 0 && Page.stateCount > 0
+                                    width: heroStatesWords.implicitWidth + 20 * root.px
+                                    height: 28 * root.px
+                                    radius: height / 2
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                    Line {
+                                        id: heroStatesWords
+                                        unit: root.px
+                                        x: 10 * root.px
+                                        y: (parent.height - height) / 2
+                                        text: Words.line([Words.count(Page.stateCount), Words.desktopStripStates])
+                                        color: Tokens.text
+                                        size: 14
+                                        weight: Font.DemiBold
+                                    }
+                                }
+                                Rectangle {
+                                    id: heroDiscsPill
+                                    objectName: "gameHeroDiscs"
+                                    visible: Page.note.length === 0 && Page.discCount > 1
+                                    width: heroDiscsWords.implicitWidth + 20 * root.px
+                                    height: 28 * root.px
+                                    radius: height / 2
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                    Line {
+                                        id: heroDiscsWords
+                                        unit: root.px
+                                        x: 10 * root.px
+                                        y: (parent.height - height) / 2
+                                        text: Words.line([Words.count(Page.discCount), Words.bigPictureDiscLabel])
+                                        color: Tokens.text
+                                        size: 14
+                                        weight: Font.DemiBold
+                                    }
+                                }
+                                Rectangle {
+                                    id: heroPatchedPill
+                                    objectName: "gameHeroPatched"
+                                    visible: Page.note.length === 0 && Page.patched
+                                    width: heroPatchedWords.implicitWidth + 20 * root.px
+                                    height: 28 * root.px
+                                    radius: height / 2
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                    Line {
+                                        id: heroPatchedWords
+                                        unit: root.px
+                                        x: 10 * root.px
+                                        y: (parent.height - height) / 2
+                                        text: Words.bigPicturePatchedLabel
+                                        color: Tokens.text
+                                        size: 14
+                                        weight: Font.DemiBold
+                                    }
                                 }
                             }
                         }

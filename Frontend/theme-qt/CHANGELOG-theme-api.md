@@ -7,9 +7,10 @@ never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 
 - **`Actions`**: `skipSplash()`, `playFresh(game)`, `startConsole(console)`, `stepGenre(by)`, `setGenre(genre)`, and `workspaceDebug()`.
 - **`Browse`**: `genreFilter` string property and `genres` constant list (`GENRE_ROLES = ["key", "name", "count"]`).
-- **`Splash`**: `moonrise` boolean property bound to platform settings.
-- **`Words`**: `desktopStripDebug` constant label.
-- **`GAME_ROLES` & `COLLECTION_ROLES`** (tail appends): `GAME_ROLES` appends `statesCount`, `discCount`, `box3d`, `miximage`, and `patched`; `COLLECTION_ROLES` appends `pinned` (`Library.collections` populated from `Catalog.collections`).
+- **`Splash`**: `moonrise` boolean property bound via `ThemeHost.splashMoonrise`.
+- **`Page`**: `stateCount`, `discCount`, and `patched` properties (occupied save-state count excluding the empty slot, disc count, and soft-patch flag).
+- **`Words`**: `desktopStripDebug`, `bigPictureArtModes`, and `bigPicturePlayFresh` constant labels.
+- **`CONSOLE_ROLES`, `GAME_ROLES` & `COLLECTION_ROLES`** (tail appends): `CONSOLE_ROLES` appends `startsEmpty`; `GAME_ROLES` appends `statesCount`, `discCount`, `box3d`, `miximage`, and `patched`; `COLLECTION_ROLES` appends `pinned` (`Library.collections` driven by collection metadata and `BigPictureCollections.HiddenCustomCollections`).
 - The module is 1.25 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.25.*`.
 
 ## 1.24, an addition: Desktop Mode Library/Shaders doors, `Workspace.themesDoorKey`, and `SortColumn.SaveStates` (2026-11-28)

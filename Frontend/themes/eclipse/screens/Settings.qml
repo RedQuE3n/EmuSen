@@ -168,9 +168,13 @@ ThemeScreen {
                                     height: 34 * design.unit
                                     width: pillLabel.implicitWidth + 32 * design.unit
                                     radius: 17 * design.unit
-                                    color: pill.active ? Tokens.accent : "transparent"
+                                    color: pill.active ? Tokens.accent : (pillHover.hovered ? ink.glass : "transparent")
                                     border.width: pill.active ? 0 : 2 * design.unit
-                                    border.color: own.ringMuted
+                                    border.color: pillHover.hovered ? Tokens.accent : own.ringMuted
+                                    HoverHandler {
+                                        id: pillHover
+                                        cursorShape: Qt.PointingHandCursor
+                                    }
                                     Line {
                                         id: pillLabel
                                         objectName: "inlinePillWords." + pill.index

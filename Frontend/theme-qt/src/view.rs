@@ -22,7 +22,7 @@ pub enum Cell {
 pub type Row = Vec<Cell>;
 
 /// `Library.consoles`: each console with games, in the shelves' order.
-pub const CONSOLE_ROLES: [&str; 19] = [
+pub const CONSOLE_ROLES: [&str; 20] = [
     "key",
     "name",
     "displayName",
@@ -42,6 +42,7 @@ pub const CONSOLE_ROLES: [&str; 19] = [
     "played",
     "glow",
     "screen",
+    "startsEmpty",
 ];
 /// `Library.places`: Home's destinations in Home's order.
 pub const PLACE_ROLES: [&str; 7] = ["key", "name", "kind", "line", "attention", "count", "available"];
@@ -220,6 +221,7 @@ fn console_cells(shown: &[&LibraryRow]) -> Vec<Row> {
                 Cell::Whole(r.played as i32),
                 Cell::Text(glow_of(r.hue)),
                 text(&r.screen),
+                Cell::Flag(r.starts_empty),
             ]
         })
         .collect()

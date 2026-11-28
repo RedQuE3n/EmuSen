@@ -73,6 +73,8 @@ pub mod qobject {
         /// The saved state the next game named starts from, by its file, as a game's page asks (EmuSen_Qt.md §7.8);
         /// taken by that start, and given to the open game when it is the one named. Empty starts as Resume says.
         #[qproperty(QString, start_state, cxx_name = "startState")]
+        /// Whether the next launch bypasses auto-resume and starts fresh (1.25).
+        #[qproperty(bool, force_fresh, cxx_name = "forceFresh")]
         #[qproperty(bool, running, READ, NOTIFY)]
         #[qproperty(bool, paused, READ, NOTIFY)]
         /// Whether the open game's sound reaches a player.
@@ -365,6 +367,7 @@ pub struct SessionModelRust {
     game: QString,
     console: QString,
     start_state: QString,
+    force_fresh: bool,
     running: bool,
     paused: bool,
     sounding: bool,
@@ -453,6 +456,7 @@ impl Default for SessionModelRust {
             game: QString::default(),
             console: QString::default(),
             start_state: QString::default(),
+            force_fresh: false,
             running: false,
             paused: false,
             sounding: false,
@@ -788,11 +792,17 @@ impl qobject::SessionModel {
         };
         let engine = (!self.engine.is_empty()).then(|| self.engine.to_string());
         let device = std::ptr::NonNull::new(device.as_ptr().cast_mut());
-        // A state chosen is the start's answer: the Resume question is not asked (Mistress's `PlayFromPageAsync`).
-        let from_state = Some(std::mem::take(&mut self.as_mut().rust_mut().start_state).to_string()).filter(|s| !s.is_empty());
+        // A fresh launch bypasses auto-resume and Resume prompts; a state chosen does likewise.
+        let force_fresh = std::mem::take(&mut self.as_mut().rust_mut().force_fresh);
+        let from_state = if force_fresh {
+            self.as_mut().rust_mut().start_state = QString::default();
+            None
+        } else {
+            Some(std::mem::take(&mut self.as_mut().rust_mut().start_state).to_string()).filter(|s| !s.is_empty())
+        };
         // A console started empty has no game to resume, so nothing is asked (Mistress's `StartConsole`).
         let from_state = from_state.filter(|_| matches!(opening, Opening::Game(_)));
-        let setting = if matches!(opening, Opening::Game(_)) { self.as_mut().resume_setting() } else { resume::Setting::Never };
+        let setting = if matches!(opening, Opening::Game(_)) && !force_fresh { self.as_mut().resume_setting() } else { resume::Setting::Never };
         let holding = holding_for(matches!(opening, Opening::Game(_)), from_state.is_some(), setting);
         self.as_mut().rust_mut().holding = holding;
         let held = holding.is_some() || from_state.is_some();
@@ -1931,6 +1941,14 @@ mod tests {
         session.as_mut().reported(Report::Closed);
         assert_eq!(scene.property("scene", "playedGame"), "/rom/Aurora.sfc");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn force_fresh_bypasses_auto_and_ask_resume() {
+        assert_eq!(holding_for(true, false, resume::Setting::Never), None);
+        assert_eq!(holding_for(true, false, resume::Setting::Always), Some(resume::Setting::Always));
+        assert_eq!(holding_for(true, false, resume::Setting::Ask), Some(resume::Setting::Ask));
+        assert_eq!(left_off_step(None, None, || true), LeftOff::BeginOnly);
     }
 
     #[test]

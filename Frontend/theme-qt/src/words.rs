@@ -140,6 +140,10 @@ pub mod qobject {
         #[qproperty(QString, desktop_library_manager_label, cxx_name = "desktopLibraryManagerLabel", READ, CONSTANT)]
         #[qproperty(QString, desktop_resume_auto_label, cxx_name = "desktopResumeAutoLabel", READ, CONSTANT)]
         #[qproperty(QString, desktop_speed_max_label, cxx_name = "desktopSpeedMaxLabel", READ, CONSTANT)]
+        #[qproperty(QStringList, big_picture_art_modes, cxx_name = "bigPictureArtModes", READ, CONSTANT)]
+        #[qproperty(QString, big_picture_play_fresh, cxx_name = "bigPicturePlayFresh", READ, CONSTANT)]
+        #[qproperty(QString, big_picture_patched_label, cxx_name = "bigPicturePatchedLabel", READ, CONSTANT)]
+        #[qproperty(QString, big_picture_disc_label, cxx_name = "bigPictureDiscLabel", READ, CONSTANT)]
         type ThemeWords = super::ThemeWordsRust;
     }
 
@@ -335,6 +339,10 @@ pub struct ThemeWordsRust {
     desktop_library_manager_label: QString,
     desktop_resume_auto_label: QString,
     desktop_speed_max_label: QString,
+    big_picture_art_modes: cxx_qt_lib::QStringList,
+    big_picture_play_fresh: QString,
+    big_picture_patched_label: QString,
+    big_picture_disc_label: QString,
 }
 
 impl Default for ThemeWordsRust {
@@ -458,6 +466,10 @@ impl Default for ThemeWordsRust {
             desktop_library_manager_label: QString::from(words::DESKTOP_LIBRARY_MANAGER_LABEL),
             desktop_resume_auto_label: QString::from(words::DESKTOP_RESUME_AUTO_LABEL),
             desktop_speed_max_label: QString::from(words::DESKTOP_SPEED_MAX_LABEL),
+            big_picture_art_modes: string_list(&words::BIG_PICTURE_ART_MODES),
+            big_picture_play_fresh: QString::from(words::BIG_PICTURE_PLAY_FRESH),
+            big_picture_patched_label: QString::from(words::BIG_PICTURE_PATCHED_LABEL),
+            big_picture_disc_label: QString::from(words::BIG_PICTURE_DISC_LABEL),
         }
     }
 }

@@ -76,6 +76,7 @@ ThemeScreen {
             property int filterAt: 0
             property int viewMode: 0
             property string lastLetter: ""
+            property Item activeConsoleStart: null
             // The help's words this board draws: A's and X's on the buttons, B's on the path, the triggers' at the right.
             property string startWords
             property string pageWords
@@ -265,7 +266,7 @@ ThemeScreen {
                             if (target && target.visible)
                                 target.forceActiveFocus()
                             else
-                                cells.forceActiveFocus()
+                                (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
                             event.accepted = true
                         }
                         Line {
@@ -312,7 +313,7 @@ ThemeScreen {
                         pixelScale: canvas.unit
                         x: root.width - root.margin - width
                         y: 80 * root.px - height / 2
-                        below: sortPill.visible ? sortPill : (viewModePill.visible ? viewModePill : (cells.count > 0 ? cells : startPill))
+                        below: sortPill.visible ? sortPill : (viewModePill.visible ? viewModePill : (cells.count > 0 ? cells : (root.activeConsoleStart ?? startPill)))
                     }
 
                     // The focused game's column: its console and year, its name, its genre and players, its description, its plays and states, and A and X as buttons (EclipseLibrary:37-53); a fact the game has none of is left out.
@@ -517,8 +518,8 @@ ThemeScreen {
                             visible: root.focusedCell !== null && root.focusedCell.statesCount > 0
                             controller: frame.controller
                             unit: root.px
-                            button: PadGlyph.Search
-                            label: Words.desktopPlayLabel
+                            button: PadGlyph.Random
+                            label: Words.bigPicturePlayFresh
                             outline: ink.pillLine
                             tall: 56
                             glyphSide: 36
@@ -532,34 +533,6 @@ ThemeScreen {
                             onActivated: Actions.playFresh(root.focusedCell?.key ?? "")
                             KeyNavigation.up: startPill
                             Keys.onRightPressed: cells.forceActiveFocus()
-                        }
-                        Repeater {
-                            model: Library.consoles
-                            delegate: Pill {
-                                id: consoleBoot
-                                required property string key
-                                required property string name
-                                required property string engineName
-                                required property int count
-                                objectName: "gamesStartConsole." + consoleBoot.key
-                                visible: !root.noLibrary && consoleBoot.key === Browse.section && consoleBoot.engineName.length > 0 && consoleBoot.count === 0
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Menu
-                                label: Words.line([Words.desktopPlayLabel, consoleBoot.name])
-                                outline: ink.pillLine
-                                tall: 56
-                                glyphSide: 36
-                                letterSize: 16
-                                labelSize: 20
-                                lead: 12
-                                trail: 24
-                                gap: 10
-                                place: 3
-                                pixelScale: canvas.unit
-                                onActivated: Actions.startConsole(consoleBoot.key)
-                                KeyNavigation.up: startPill
-                            }
                         }
                     }
 
@@ -615,7 +588,7 @@ ThemeScreen {
                                 }
                                 KeyNavigation.up: root.topLevel ? status.search : crumb
                                 Keys.onDownPressed: (event) => {
-                                    cells.forceActiveFocus()
+                                    (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
                                     event.accepted = true
                                 }
                                 Rectangle {
@@ -648,29 +621,32 @@ ThemeScreen {
                     Walkable {
                         id: genrePill
                         objectName: "gamesGenre"
-                        visible: !root.noLibrary && Browse.genres.count > 1
+                        readonly property real rightEdge: (viewModePill.visible ? viewModePill.x : (sortPill.visible ? sortPill.x : root.width - root.margin + 14 * root.px)) - 14 * root.px
+                        readonly property real availWidth: Math.max(0, rightEdge - x)
+                        visible: !root.noLibrary && Browse.genres.count > 1 && availWidth >= 96 * root.px
                         controller: frame.controller
                         Accessible.name: genreWords.text
                         x: filtersRow.x + filtersRow.width + 14 * root.px
                         y: 150 * root.px
-                        width: genreWords.width + 2 * 22 * root.px
+                        width: Math.min(genreWords.implicitWidth + 2 * 22 * root.px, availWidth)
                         height: 48 * root.px
                         onActivated: Actions.stepGenre(1)
                         Keys.onLeftPressed: (event) => {
-                            for (let i = filterChips.count - 1; i >= 0; --i) {
-                                if (filterChips.itemAt(i).visible) {
-                                    filterChips.itemAt(i).forceActiveFocus()
-                                    break
-                                }
+                            let target = null
+                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
+                                if (filterChips.itemAt(i).visible)
+                                    target = filterChips.itemAt(i)
                             }
-                            event.accepted = true
+                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
+                            event.accepted = target !== null
+                            target?.forceActiveFocus()
                         }
                         Keys.onRightPressed: (event) => {
                             (viewModePill.visible ? viewModePill : sortPill).forceActiveFocus()
                             event.accepted = true
                         }
                         KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: cells.forceActiveFocus()
+                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
                         Rectangle {
                             anchors.fill: parent
                             radius: height / 2
@@ -684,6 +660,8 @@ ThemeScreen {
                             unit: root.px
                             x: 22 * root.px
                             y: (parent.height - height) / 2
+                            width: Math.max(0, genrePill.width - 2 * 22 * root.px)
+                            elide: Text.ElideRight
                             text: Words.line([Words.desktopFactGenre, Browse.genreFilter.length > 0 ? Browse.genreFilter : Words.consoleShows[0]])
                             color: Browse.genreFilter.length > 0 ? Tokens.overAccent : ink.tileFacts
                             size: 20
@@ -698,30 +676,27 @@ ThemeScreen {
                     Walkable {
                         id: viewModePill
                         objectName: "gamesViewMode"
-                        visible: !root.noLibrary && Words.desktopViewModes.length > 0
+                        visible: !root.noLibrary && Words.bigPictureArtModes.length > 0
                         controller: frame.controller
                         Accessible.name: viewModeWords.text
-                        x: sortPill.x - 14 * root.px - width
+                        x: (sortPill.visible ? sortPill.x - 14 * root.px : root.width - root.margin) - width
                         y: 150 * root.px
-                        width: viewModeWords.width + 2 * 18 * root.px
+                        width: viewModeWords.implicitWidth + 2 * 18 * root.px
                         height: 48 * root.px
-                        onActivated: root.viewMode = (root.viewMode + 1) % Words.desktopViewModes.length
+                        onActivated: root.viewMode = (root.viewMode + 1) % Words.bigPictureArtModes.length
                         Keys.onLeftPressed: (event) => {
-                            if (genrePill.visible) {
-                                genrePill.forceActiveFocus()
-                            } else {
-                                for (let i = filterChips.count - 1; i >= 0; --i) {
-                                    if (filterChips.itemAt(i).visible) {
-                                        filterChips.itemAt(i).forceActiveFocus()
-                                        break
-                                    }
-                                }
+                            let target = genrePill.visible ? genrePill : null
+                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
+                                if (filterChips.itemAt(i).visible)
+                                    target = filterChips.itemAt(i)
                             }
-                            event.accepted = true
+                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
+                            event.accepted = target !== null
+                            target?.forceActiveFocus()
                         }
                         KeyNavigation.right: sortPill.visible ? sortPill : null
                         KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: cells.forceActiveFocus()
+                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
                         Rectangle {
                             anchors.fill: parent
                             radius: height / 2
@@ -735,7 +710,7 @@ ThemeScreen {
                             unit: root.px
                             x: 18 * root.px
                             y: (parent.height - height) / 2
-                            text: Words.desktopViewModes.length > 0 ? Words.desktopViewModes[root.viewMode % Words.desktopViewModes.length] : ""
+                            text: Words.bigPictureArtModes.length > 0 ? Words.bigPictureArtModes[root.viewMode % Words.bigPictureArtModes.length] : ""
                             color: ink.tileFacts
                             size: 20
                         }
@@ -759,22 +734,17 @@ ThemeScreen {
                         onActivated: frame.controller.offer(PadGlyph.Options)
                         KeyNavigation.left: viewModePill.visible ? viewModePill : (genrePill.visible ? genrePill : null)
                         Keys.onLeftPressed: (event) => {
-                            if (viewModePill.visible) {
-                                viewModePill.forceActiveFocus()
-                            } else if (genrePill.visible) {
-                                genrePill.forceActiveFocus()
-                            } else {
-                                for (let i = filterChips.count - 1; i >= 0; --i) {
-                                    if (filterChips.itemAt(i).visible) {
-                                        filterChips.itemAt(i).forceActiveFocus()
-                                        break
-                                    }
-                                }
+                            let target = viewModePill.visible ? viewModePill : (genrePill.visible ? genrePill : null)
+                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
+                                if (filterChips.itemAt(i).visible)
+                                    target = filterChips.itemAt(i)
                             }
-                            event.accepted = true
+                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
+                            event.accepted = target !== null
+                            target?.forceActiveFocus()
                         }
                         KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: cells.forceActiveFocus()
+                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
                         Rectangle {
                             objectName: "gamesSortFill"
                             anchors.fill: parent
@@ -799,6 +769,8 @@ ThemeScreen {
                             unit: root.px
                             x: sortGlyph.x + sortGlyph.width + 12 * root.px
                             y: (parent.height - height) / 2
+                            width: Math.min(sortWords.implicitWidth, 240 * root.px)
+                            elide: Text.ElideRight
                             text: Browse.sortLine
                             color: ink.help
                             size: 21
@@ -913,11 +885,11 @@ ThemeScreen {
                                 id: picture
                                 objectName: "gamesTileCover." + cell.index
                                 readonly property bool drawn: picture.status === Image.Ready
-                                readonly property string chosenArt: root.viewMode === 1 && cell.box3d.length > 0 ? cell.box3d : (root.viewMode === 2 && cell.miximage.length > 0 ? cell.miximage : cell.cover)
+                                readonly property string chosenArt: root.viewMode % 3 === 1 && cell.box3d.length > 0 ? cell.box3d : (root.viewMode % 3 === 2 && cell.miximage.length > 0 ? cell.miximage : cell.cover)
                                 anchors.fill: parent
                                 visible: picture.chosenArt.length > 0
                                 source: picture.chosenArt
-                                crop: root.viewMode !== 1
+                                crop: root.viewMode % 3 !== 1
                                 radius: 16 * root.px
                                 pixelScale: canvas.unit
                             }
@@ -1142,6 +1114,46 @@ ThemeScreen {
                             weight: Font.Light
                             lineHeightMode: Text.FixedHeight
                             lineHeight: 25 * 1.45
+                        }
+                        Repeater {
+                            model: Library.consoles
+                            delegate: Pill {
+                                id: consoleBoot
+                                required property string key
+                                required property string name
+                                required property string engineName
+                                required property int count
+                                required property bool startsEmpty
+                                objectName: "gamesStartConsole." + consoleBoot.key
+                                visible: !root.noLibrary && cells.count === 0 && consoleBoot.key === Browse.section && consoleBoot.startsEmpty && consoleBoot.engineName.length > 0 && consoleBoot.count === 0
+                                focus: visible && cells.count === 0
+                                controller: frame.controller
+                                unit: root.px
+                                button: PadGlyph.Menu
+                                label: Words.line([Words.desktopPlayLabel, consoleBoot.name])
+                                outline: ink.pillLine
+                                tall: 64
+                                glyphSide: 40
+                                letterSize: 18
+                                labelSize: 23
+                                lead: 12
+                                trail: 26
+                                gap: 12
+                                place: 3
+                                pixelScale: canvas.unit
+                                onActivated: Actions.startConsole(consoleBoot.key)
+                                Binding {
+                                    when: consoleBoot.visible
+                                    target: root
+                                    property: "activeConsoleStart"
+                                    value: consoleBoot
+                                }
+                                Keys.onUpPressed: (event) => {
+                                    const target = root.topLevel ? status.search : (filterChips.count > 0 && filterChips.itemAt(0).visible ? filterChips.itemAt(0) : crumb)
+                                    event.accepted = target !== null
+                                    target?.forceActiveFocus()
+                                }
+                            }
                         }
                     }
                 }

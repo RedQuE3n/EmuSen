@@ -30,6 +30,9 @@ ThemeScreen {
             property Item firstTile: null
             // The first button, read again whenever its Repeater's count moves.
             readonly property Item firstButton: buttons.count > 0 ? buttons.itemAt(0) : null
+            property Item firstQuickConsole: null
+            property Item firstQuickCollection: null
+            readonly property Item firstQuickItem: firstQuickConsole && firstQuickConsole.visible ? firstQuickConsole : (firstQuickCollection && firstQuickCollection.visible ? firstQuickCollection : null)
             readonly property Item currentTile: tiles.count > 0 ? tiles.itemAt(Math.min(root.current, tiles.count - 1)) : null
             readonly property bool resuming: Session.hasGame && root.currentTile !== null && root.currentTile.key === Session.key
             readonly property int helpKind: root.resuming ? Help.Continue : Help.Game
@@ -188,7 +191,7 @@ ThemeScreen {
                             batteryPicture: true
                             x: parent.width - 96 * design.unit - width
                             y: 80 * design.unit - height / 2
-                            below: root.firstButton ?? root.currentTile
+                            below: root.firstButton ?? root.currentTile ?? (allGamesChip.visible ? allGamesChip : root.firstQuickItem)
                         }
                         // The art behind the disc named on the glass under the status, while the shown game's art gives its colours (Main:75).
                         Rectangle {
@@ -235,7 +238,7 @@ ThemeScreen {
                             unit: design.unit
                             x: 96 * design.unit
                             y: 250 * design.unit
-                            width: 980 * design.unit
+                            width: Math.max(180 * design.unit, (heroMedia.visible ? heroMedia.x - 24 * design.unit : root.width - 96 * design.unit) - eyebrow.x - (heroStateBadge.visible ? heroStateBadge.width + 16 * design.unit : 0))
                             // "Continue · Super Nintendo" in capitals, as the board draws it (Main:54).
                             text: root.resuming ? Words.continueLine(Session.console) : (root.currentTile ? root.currentTile.consoleName : "")
                             capitalization: Font.AllUppercase
@@ -248,7 +251,7 @@ ThemeScreen {
                         Rectangle {
                             id: heroStateBadge
                             objectName: "heroStateBadge"
-                            x: eyebrow.x + eyebrow.implicitWidth + 16 * design.unit
+                            x: eyebrow.x + Math.min(eyebrow.implicitWidth, eyebrow.width) + 16 * design.unit
                             y: eyebrow.y - 4 * design.unit
                             visible: root.currentTile !== null && root.heroStatesCount > 0
                             width: heroStateWords.implicitWidth + 24 * design.unit
@@ -399,12 +402,13 @@ ThemeScreen {
                                 size: 22
                             }
                         }
-                        Row {
+                        Flow {
                             id: actionButtons
                             objectName: "buttons"
                             x: 96 * design.unit
                             // The board's column gap and the buttons' own margin above them (Main:53, 61), under the resume point when it is drawn.
                             y: (resume.visible ? resume.y + resume.height : (heroBlurb.visible ? heroBlurb.y + heroBlurb.height : facts.y + facts.height)) + (26 + 18) * design.unit
+                            width: heroMedia.visible ? Math.max(360 * design.unit, heroMedia.x - 120 * design.unit) : 980 * design.unit
                             spacing: 18 * design.unit
                             visible: root.currentTile !== null
                             Repeater {
@@ -448,8 +452,8 @@ ThemeScreen {
                                 controller: frame.controller
                                 pixelScale: canvas.unit
                                 visible: root.currentTile !== null && (root.resuming || root.heroStatesCount > 0)
-                                button: PadGlyph.Search
-                                label: Words.desktopPlayLabel
+                                button: PadGlyph.Random
+                                label: Words.bigPicturePlayFresh
                                 fill: Tokens.surfaceRaised
                                 borderWidth: Tokens.hoverBorder
                                 outline: ink.pillLine
@@ -521,9 +525,6 @@ ThemeScreen {
                                         GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.72) }
                                     }
                                 }
-                                TapHandler {
-                                    onTapped: Actions.openPage(root.currentTile?.key ?? "")
-                                }
                             }
                         }
                     }
@@ -544,18 +545,26 @@ ThemeScreen {
                             size: 28
                             weight: Font.DemiBold
                         }
-                        Rectangle {
+                        Walkable {
                             id: allGamesChip
                             objectName: "allGamesChip"
+                            controller: frame.controller
                             x: recentHeading.x + recentHeading.width + 18 * design.unit
                             y: recentHeading.y + (recentHeading.height - height) / 2
                             visible: Library.gameCount > 0 && encore.handed > 0.1
                             width: allGamesLabel.implicitWidth + 28 * design.unit
                             height: 36 * design.unit
-                            radius: height / 2
-                            color: ink.glass
-                            border.width: 1 * design.unit
-                            border.color: root.glassStroke
+                            Accessible.name: Words.games(Library.gameCount)
+                            onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
+                            KeyNavigation.up: root.currentTile ?? status.search
+                            KeyNavigation.down: root.firstQuickItem ?? root.currentTile ?? status.search
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: height / 2
+                                color: ink.glass
+                                border.width: allGamesChip.activeFocus ? 0 : 1 * design.unit
+                                border.color: root.glassStroke
+                            }
                             Line {
                                 id: allGamesLabel
                                 objectName: "allGamesLabel"
@@ -567,8 +576,17 @@ ThemeScreen {
                                 size: 15
                                 weight: Font.DemiBold
                             }
-                            TapHandler {
-                                onTapped: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
+                            FocusRing {
+                                anchors.fill: parent
+                                radius: allGamesChip.height / 2
+                                gap: 3 * design.unit
+                                thickness: 2 * design.unit
+                                glowColor: ink.ringGlow
+                                glowBlur: 24 * design.unit
+                                glowSpread: 6 * design.unit
+                                bandRadius: allGamesChip.height / 2 + 5 * design.unit
+                                pixelScale: canvas.unit
+                                visible: allGamesChip.visible && allGamesChip.activeFocus
                             }
                         }
                         Item {
@@ -621,6 +639,7 @@ ThemeScreen {
                                     KeyNavigation.left: tile.index > 0 ? tiles.itemAt(tile.index - 1) : null
                                     KeyNavigation.right: tiles.count > tile.index + 1 ? tiles.itemAt(tile.index + 1) : null
                                     KeyNavigation.up: root.firstButton ?? status.search
+                                    KeyNavigation.down: allGamesChip.visible ? allGamesChip : root.firstQuickItem
                                     // A resting tile's shadow (Main:83): 0 10 px 30 px rgba(0, 0, 0, 0.45); the focused one has its ring instead.
                                     Glow {
                                         objectName: "tileShadow." + tile.index
@@ -693,30 +712,53 @@ ThemeScreen {
                                 }
                             }
                         }
-                        Row {
+                        Flow {
                             id: homeQuickAccess
                             objectName: "homeQuickAccess"
                             x: 96 * design.unit
                             y: row.y + row.height + 14 * design.unit
+                            width: parent.width - 192 * design.unit
                             spacing: 12 * design.unit
                             visible: Library.consoles.count > 0 && encore.handed > 0.1
                             opacity: encore.footerOpacity
                             Repeater {
+                                id: quickConsoles
                                 model: Library.consoles
-                                Rectangle {
+                                onItemAdded: (index, item) => root.firstQuickConsole = index === 0 ? item : root.firstQuickConsole
+                                Walkable {
                                     id: quickConsole
                                     required property int index
                                     required property string key
                                     required property string name
                                     required property int count
                                     required property real hue
+                                    controller: frame.controller
+                                    objectName: "quickConsole." + quickConsole.index
                                     visible: quickConsole.index < 4
                                     width: visible ? (quickConWords.x + quickConWords.implicitWidth + 14 * design.unit) : 0
                                     height: 36 * design.unit
-                                    radius: 10 * design.unit
-                                    color: ink.glass
-                                    border.width: 1 * design.unit
-                                    border.color: root.glassStroke
+                                    Accessible.name: quickConsole.name
+                                    onActivated: Actions.openConsole(quickConsole.key)
+                                    KeyNavigation.up: allGamesChip.visible ? allGamesChip : (root.currentTile ?? status.search)
+                                    KeyNavigation.left: quickConsole.index > 0 ? quickConsoles.itemAt(quickConsole.index - 1) : null
+                                    Keys.onRightPressed: (event) => {
+                                        const nxt = quickConsole.index + 1 < Math.min(4, quickConsoles.count) ? quickConsoles.itemAt(quickConsole.index + 1) : null
+                                        let target = nxt
+                                        for (let i = 0; !target && i < Math.min(6, quickCollections.count); i++) {
+                                            const c = quickCollections.itemAt(i)
+                                            if (c && c.visible)
+                                                target = c
+                                        }
+                                        event.accepted = target !== null
+                                        target?.forceActiveFocus()
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 10 * design.unit
+                                        color: ink.glass
+                                        border.width: quickConsole.activeFocus ? 0 : 1 * design.unit
+                                        border.color: root.glassStroke
+                                    }
                                     PlanetSphere {
                                         id: quickSphere
                                         unit: design.unit
@@ -736,27 +778,70 @@ ThemeScreen {
                                         size: 14
                                         weight: Font.Medium
                                     }
-                                    TapHandler {
-                                        onTapped: Actions.openConsole(quickConsole.key)
+                                    FocusRing {
+                                        anchors.fill: parent
+                                        radius: 10 * design.unit
+                                        gap: 3 * design.unit
+                                        thickness: 2 * design.unit
+                                        glowColor: ink.ringGlow
+                                        glowBlur: 24 * design.unit
+                                        glowSpread: 6 * design.unit
+                                        bandRadius: 15 * design.unit
+                                        pixelScale: canvas.unit
+                                        visible: quickConsole.visible && quickConsole.activeFocus
                                     }
                                 }
                             }
                             Repeater {
+                                id: quickCollections
                                 model: Library.collections
-                                Rectangle {
+                                onItemAdded: (index, item) => root.firstQuickCollection = (item.visible && (!root.firstQuickCollection || !root.firstQuickCollection.visible || index === 0)) ? item : root.firstQuickCollection
+                                Walkable {
                                     id: quickCollection
                                     required property int index
                                     required property string key
                                     required property string name
                                     required property int count
                                     required property bool pinned
+                                    controller: frame.controller
+                                    objectName: "quickCollection." + quickCollection.index
                                     visible: quickCollection.pinned && quickCollection.index < 6
                                     width: visible ? (quickColWords.implicitWidth + 24 * design.unit) : 0
                                     height: 36 * design.unit
-                                    radius: 10 * design.unit
-                                    color: ink.glass
-                                    border.width: 1 * design.unit
-                                    border.color: root.glassStroke
+                                    Accessible.name: quickCollection.name
+                                    onActivated: Actions.openPlace(quickCollection.key)
+                                    KeyNavigation.up: allGamesChip.visible ? allGamesChip : (root.currentTile ?? status.search)
+                                    Keys.onLeftPressed: (event) => {
+                                        let target = null
+                                        for (let i = quickCollection.index - 1; i >= 0 && !target; i--) {
+                                            const c = quickCollections.itemAt(i)
+                                            if (c && c.visible)
+                                                target = c
+                                        }
+                                        if (!target) {
+                                            const lastCon = Math.min(4, quickConsoles.count) - 1
+                                            target = lastCon >= 0 ? quickConsoles.itemAt(lastCon) : null
+                                        }
+                                        event.accepted = target !== null
+                                        target?.forceActiveFocus()
+                                    }
+                                    Keys.onRightPressed: (event) => {
+                                        let target = null
+                                        for (let i = quickCollection.index + 1; i < Math.min(6, quickCollections.count) && !target; i++) {
+                                            const c = quickCollections.itemAt(i)
+                                            if (c && c.visible)
+                                                target = c
+                                        }
+                                        event.accepted = target !== null
+                                        target?.forceActiveFocus()
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 10 * design.unit
+                                        color: ink.glass
+                                        border.width: quickCollection.activeFocus ? 0 : 1 * design.unit
+                                        border.color: root.glassStroke
+                                    }
                                     Line {
                                         id: quickColWords
                                         unit: design.unit
@@ -767,8 +852,17 @@ ThemeScreen {
                                         size: 14
                                         weight: Font.Medium
                                     }
-                                    TapHandler {
-                                        onTapped: Actions.openPlace(quickCollection.key)
+                                    FocusRing {
+                                        anchors.fill: parent
+                                        radius: 10 * design.unit
+                                        gap: 3 * design.unit
+                                        thickness: 2 * design.unit
+                                        glowColor: ink.ringGlow
+                                        glowBlur: 24 * design.unit
+                                        glowSpread: 6 * design.unit
+                                        bandRadius: 15 * design.unit
+                                        pixelScale: canvas.unit
+                                        visible: quickCollection.visible && quickCollection.activeFocus
                                     }
                                 }
                             }

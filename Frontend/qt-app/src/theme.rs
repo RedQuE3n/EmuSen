@@ -1388,7 +1388,13 @@ impl qobject::ThemeFeed {
         let words = |l: &QStringList| QList::<QString>::from(l).iter().map(|w| w.to_string()).collect::<Vec<_>>();
         let (row_sentence, row_place) = page.board_aside();
         let (crop_picture, crop_ratios, crop_edge) = page.crop_preview();
-        let mut cards = card_rows(&page.cards());
+        let page_cards = page.cards();
+        let state_count = page_cards.iter().filter(|c| c.key != emusen_qt_models::game_page::EMPTY_CARD).count() as i32;
+        let (disc_count, patched) = self
+            .library()
+            .and_then(|l| l.view().game(page.game_key()))
+            .map_or((1, false), |g| (g.disc_count.max(1) as i32, g.patched));
+        let mut cards = card_rows(&page_cards);
         // ThemeRows `cards` places `picture` at column 3 (page::PAGE_CARD_ROLES).
         for row in &mut cards {
             if let Some(view::Cell::Text(u)) = row.get_mut(3) {
@@ -1470,6 +1476,9 @@ impl qobject::ThemeFeed {
             crop_top: crop_ratios[2],
             crop_bottom: crop_ratios[3],
             crop_edge,
+            state_count,
+            disc_count,
+            patched,
         };
         if let Some(view) = self.engine().and_then(host::page) {
             view.show(&facts);
@@ -1559,11 +1568,7 @@ impl qobject::ThemeFeed {
         };
         // Safety: as above.
         if let Some(splash) = unsafe { splash.as_mut() } {
-            let moonrise = self.splash_moonrise
-                || self.library().is_some_and(|l| {
-                    l.view().catalog.settings.get("EmuSenSplash").and_then(serde_json::Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("moonrise"))
-                });
-            unsafe { Pin::new_unchecked(splash) }.show(self.splash_shown, self.splash_time, self.splash_ease, moonrise);
+            unsafe { Pin::new_unchecked(splash) }.show(self.splash_shown, self.splash_time, self.splash_ease, self.splash_moonrise);
         }
     }
 

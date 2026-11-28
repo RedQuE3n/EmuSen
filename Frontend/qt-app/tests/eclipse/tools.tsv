@@ -10,19 +10,22 @@ clock	36	"9:41 PM"	CardLine	CardLine	-	mid:80	right:96	-	-	Tokens.text	22	built	
 battery	36	"82%"	CardLine	CardLine	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
 toolsHeading	40	"Tools"	CardLine	CardLine	96	170	-	-	-	Tokens.text	56	built	600 -0.01 none
 toolsSubtitle	41	subtitle line	CardLine	CardLine	96	below:toolsHeading:8	-	-	-	Tokens.muted	22	built	300 0 none
-toolCard.0	46	card 0 Cores	Item	Item	96	330	-	312	-	-	-	built	-
-toolCardBg.0	46	card 0 surface	Rectangle	Rectangle	in:toolCard.0:0	top:toolCard.0:0	-	312	26	Tokens.inputSurface	-	built	line 1 #615E647B
-toolIconDisc.0	48	card 0 icon circle	Item	Item	in:toolCard.0:32	top:toolCard.0:32	84	84	-	-	-	built	-
-toolIconCircle.0	48	card 0 circle fill	Rectangle	Rectangle	in:toolIconDisc.0:0	top:toolIconDisc.0:0	84	84	42	Tokens.surface	-	built	-
-toolBadge.0	52	"2 updates" badge	CardLine	CardLine	-	-	-	-	-	Tokens.overAccent	17	built	700 0 none
-toolCardTitle.0	56	"Cores"	CardLine	CardLine	in:toolCard.0:32	-	-	-	-	Tokens.text	34	built	600 0 none
-toolCardLine.0	57	summary line	CardLine	CardLine	in:toolCard.0:32	below:toolCardTitle.0:10	-	-	-	#FFD7D8DE	20	built	400 0 none
-toolCard.1	46	card 1 Scraper	Item	Item	after:toolCard.0:28	330	-	312	-	-	-	built	-
-toolCard.2	46	card 2 Packages	Item	Item	after:toolCard.1:28	330	right:96	312	-	-	-	built	-
-toolCard.3	46	card 3 Library Manager	Item	Item	96	below:toolCard.0:28	-	312	-	-	-	built	-
-toolBadge.3	52	"4 to check" badge	CardLine	CardLine	-	-	-	-	-	Tokens.overAccent	17	built	700 0 none
-toolCard.4	46	card 4 Themes	Item	Item	after:toolCard.3:28	below:toolCard.1:28	-	312	-	-	-	built	-
-toolCard.5	46	card 5 Memory cards	Item	Item	after:toolCard.4:28	below:toolCard.2:28	right:96	312	-	-	-	built	-
+toolCard.0	46	card 0 Cores	Item	Item	96	292	-	248	-	-	-	built	-
+toolCardBg.0	46	card 0 surface	Rectangle	Rectangle	in:toolCard.0:0	top:toolCard.0:0	-	248	26	Tokens.inputSurface	-	built	line 1 #615E647B
+toolIconDisc.0	48	card 0 icon circle	Item	Item	in:toolCard.0:26	top:toolCard.0:26	72	72	-	-	-	built	-
+toolIconCircle.0	48	card 0 circle fill	Rectangle	Rectangle	in:toolIconDisc.0:0	top:toolIconDisc.0:0	72	72	36	Tokens.surface	-	built	-
+toolBadge.0	52	"2 updates" badge	CardLine	CardLine	-	-	-	-	-	Tokens.overAccent	16	built	700 0 none
+toolCardTitle.0	56	"Cores"	CardLine	CardLine	in:toolCard.0:26	-	-	-	-	Tokens.text	30	built	600 0 none
+toolCardLine.0	57	summary line	CardLine	CardLine	in:toolCard.0:26	below:toolCardTitle.0:8	-	-	-	#FFD7D8DE	18	built	400 0 none
+toolCard.1	46	card 1 Scraper	Item	Item	after:toolCard.0:28	292	-	248	-	-	-	built	-
+toolCard.2	46	card 2 Packages	Item	Item	after:toolCard.1:28	292	right:96	248	-	-	-	built	-
+toolCard.3	46	card 3 Library Manager	Item	Item	96	below:toolCard.0:22	-	248	-	-	-	built	-
+toolBadge.3	52	"4 to check" badge	CardLine	CardLine	-	-	-	-	-	Tokens.overAccent	16	built	700 0 none
+toolCard.4	46	card 4 Themes	Item	Item	after:toolCard.3:28	below:toolCard.1:22	-	248	-	-	-	built	-
+toolCard.5	46	card 5 Memory cards	Item	Item	after:toolCard.4:28	below:toolCard.2:22	right:96	248	-	-	-	built	-
+toolCard.6	46	card 6 Compressed Discs	Item	Item	96	below:toolCard.3:22	-	248	-	-	-	built	-
+toolCard.7	46	card 7 Cheats	Item	Item	after:toolCard.6:28	below:toolCard.4:22	-	248	-	-	-	built	-
+toolCard.8	46	card 8 Shaders	Item	Item	after:toolCard.7:28	below:toolCard.5:22	right:96	248	-	-	-	built	-
 toolsFooter	63	footer row	Item	Item	96	1122	right:96	38	-	-	-	built	-
 toolsHelp	63	footer A B LB RB	HelpBar	HelpBar	in:toolsFooter:0	mid:toolsFooter	-	-	-	#FFD7D8DE	21	built	400 0 none
 ownGlyph-Open	64	A filled 34 px	CardGlyph	-	in:toolsHelp:0	mid:toolsFooter	34	34	-	-	-	built	glyph 17 700

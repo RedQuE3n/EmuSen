@@ -884,12 +884,12 @@ Window {
                 inputs: !program.splashShown
             }
         }
-        // Eclipse Screen filter (#20), program-drawn over themed Settings.
+        // Eclipse Shaders (#20), program-drawn over themed Settings or from Tools -> Shaders.
         Loader {
             id: settingsEclipseShaders
             objectName: "settingsEclipseShaders"
             anchors.fill: parent
-            active: !program.splashShown && settingsModel.shadersShown && screens.eclipse && (program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
+            active: !program.splashShown && settingsModel.shadersShown && screens.eclipse && (program.bigScreen ? (((program.themeHost?.settings ?? false) || screens.settingsShadersTool) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
             focus: active && !settingsModel.typing
             onFocusChanged: if (settingsEclipseShaders.focus) settingsEclipseShaders.forceActiveFocus()
             onLoaded: if (settingsEclipseShaders.focus) settingsEclipseShaders.forceActiveFocus()
@@ -1021,6 +1021,7 @@ Window {
             target: settingsModel
             enabled: screens.shown === Screens.Settings && screens.settingsTool.length > 0 && settingsModel.ready
             function onTrailChanged() { screens.checkToolsSettingsTrail() }
+            function onShadersChanged() { screens.checkToolsSettingsTrail() }
         }
         Loader {
             id: themesLoader

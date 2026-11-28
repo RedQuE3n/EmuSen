@@ -533,6 +533,7 @@ impl Source for Cheats {
         let platform = self.source.platform.clone();
         let (eff, db_toggle) = self.eclipse_state.eclipse_act(&platform, action, key, self.download.is_some());
         self.eclipse_state.ensure_current_cht(&self.source);
+        self.eclipse_state.ensure_browse_preview(&self.source);
         if db_toggle {
             if self.download.is_some() {
                 self.stop();
@@ -563,6 +564,18 @@ impl Source for Cheats {
             11 => "stopTyping",
             12 => "focusField0",
             13 => "focusField1",
+            14 => "browseSystem",
+            15 => "browseMatchedOnly",
+            16 => "browseSearch",
+            17 => "browseSelectFile",
+            18 => "browseToggleCheck",
+            19 => "browseImportSelected",
+            20 => "browseImportAll",
+            21 => "browseTargetGame",
+            22 => "browseSelectAll",
+            23 => "browseModeMatched",
+            24 => "browseModeAll",
+            25 => "browseNextTarget",
             _ => return super::Effect::Done,
         };
         self.eclipse_act(action, key)
@@ -586,6 +599,7 @@ impl Source for Cheats {
             _ => super::Effect::Done,
         };
         self.eclipse_state.ensure_current_cht(&self.source);
+        self.eclipse_state.ensure_browse_preview(&self.source);
         eff
     }
 

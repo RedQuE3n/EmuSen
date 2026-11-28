@@ -1406,49 +1406,149 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
-            color: Qt.alpha(root.groundColor, 0.86)
+            color: Qt.alpha(root.groundColor, 0.88)
             MouseArea { anchors.fill: parent }
         }
 
         Rectangle {
             anchors.centerIn: parent
-            width: 1040 * root.unit
-            height: 760 * root.unit
+            width: 1560 * root.unit
+            height: 920 * root.unit
             radius: 24 * root.unit
             color: root.cardColor
             border.width: 1 * root.unit
             border.color: root.outlineColor
 
             Column {
-                x: 32 * root.unit
-                y: 28 * root.unit
-                width: parent.width - 64 * root.unit
-                height: parent.height - 56 * root.unit
+                x: 28 * root.unit
+                y: 24 * root.unit
+                width: parent.width - 56 * root.unit
+                height: parent.height - 48 * root.unit
                 spacing: 16 * root.unit
 
+                // Browse top header: title, Library Matches / Full Database toggle, search field, and close button.
                 Item {
                     width: parent.width
                     height: 52 * root.unit
                     Column {
                         anchors.left: parent.left
-                        spacing: 4 * root.unit
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 3 * root.unit
                         CardLine {
                             unit: root.unit
                             boardLine: true
                             text: root.view?.browseTitle ?? ""
-                            size: 26
+                            size: 24
                             weight: Font.DemiBold
                             color: root.inkColor
                         }
                         CardLine {
                             unit: root.unit
                             boardLine: true
-                            text: root.view?.browseSubtitle ?? ""
-                            size: 16
+                            text: root.view?.browseHeaderSub ?? ""
+                            size: 14
                             color: root.mutedColor
                         }
                     }
+
+                    Row {
+                        anchors.right: browseCloseWrap.left
+                        anchors.rightMargin: 14 * root.unit
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 12 * root.unit
+
+                        Rectangle {
+                            width: 320 * root.unit
+                            height: 40 * root.unit
+                            radius: 20 * root.unit
+                            color: root.groundColor
+                            border.width: 1 * root.unit
+                            border.color: root.outlineColor
+                            Row {
+                                anchors.fill: parent
+                                anchors.margins: 4 * root.unit
+                                spacing: 4 * root.unit
+                                Rectangle {
+                                    objectName: "browseModeMatched"
+                                    width: (parent.width - 4 * root.unit) / 2
+                                    height: parent.height
+                                    radius: 16 * root.unit
+                                    color: (root.view?.browseMatchedOnly === true) ? Kit.Tokens.accent : "transparent"
+                                    CardLine {
+                                        anchors.centerIn: parent
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: root.view?.browseModeMatchedLabel ?? ""
+                                        size: 14
+                                        weight: (root.view?.browseMatchedOnly === true) ? Font.DemiBold : Font.Normal
+                                        color: (root.view?.browseMatchedOnly === true) ? Kit.Tokens.overAccent : root.inkColor
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.tool.eclipseActCode(23, "")
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "browseModeAll"
+                                    width: (parent.width - 4 * root.unit) / 2
+                                    height: parent.height
+                                    radius: 16 * root.unit
+                                    color: !(root.view?.browseMatchedOnly === true) ? Kit.Tokens.accent : "transparent"
+                                    CardLine {
+                                        anchors.centerIn: parent
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: root.view?.browseModeAllLabel ?? ""
+                                        size: 14
+                                        weight: !(root.view?.browseMatchedOnly === true) ? Font.DemiBold : Font.Normal
+                                        color: !(root.view?.browseMatchedOnly === true) ? Kit.Tokens.overAccent : root.inkColor
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.tool.eclipseActCode(24, "")
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 310 * root.unit
+                            height: 40 * root.unit
+                            radius: 20 * root.unit
+                            color: root.groundColor
+                            border.width: 1 * root.unit
+                            border.color: browseSearchInput.activeFocus ? root.coronaColor : root.outlineColor
+                            TextInput {
+                                id: browseSearchInput
+                                objectName: "browseSearchInput"
+                                anchors.fill: parent
+                                anchors.leftMargin: 16 * root.unit
+                                anchors.rightMargin: 16 * root.unit
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: root.inkColor
+                                font.family: Kit.Tokens.faceText
+                                font.pixelSize: 15 * root.unit
+                                clip: true
+                                onTextEdited: root.tool.eclipseActCode(16, browseSearchInput.text)
+                            }
+                            CardLine {
+                                visible: browseSearchInput.text.length === 0
+                                anchors.left: parent.left
+                                anchors.leftMargin: 16 * root.unit
+                                anchors.verticalCenter: parent.verticalCenter
+                                unit: root.unit
+                                boardLine: true
+                                text: root.view?.browseSearchPlaceholder ?? ""
+                                size: 15
+                                color: root.mutedColor
+                            }
+                        }
+                    }
+
                     Rectangle {
+                        id: browseCloseWrap
                         objectName: "browseCloseButton"
                         anchors.right: parent.right
                         y: (parent.height - height) / 2
@@ -1470,116 +1570,452 @@ FocusScope {
                         }
                         MouseArea {
                             anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: root.tool.eclipseActCode(10, "")
                         }
                     }
                 }
 
-                ListView {
-                    id: browseListView
+                // 3-column workbench: Systems sidebar (w 300), Archives list (w 440), .cht preview + import (remaining).
+                Row {
                     width: parent.width
                     height: parent.height - 68 * root.unit
-                    spacing: 9 * root.unit
-                    bottomMargin: 12 * root.unit
-                    reuseItems: true
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    readonly property int targetFocusIndex: root.browseCursor >= 0 && root.browseCursor < browseModel.count ? root.browseCursor : -1
-                    model: browseModel
-                    Binding {
-                        target: browseListView
-                        property: "currentIndex"
-                        value: browseListView.targetFocusIndex
-                    }
-                    onCountChanged: {
-                        if (browseListView.currentIndex !== browseListView.targetFocusIndex) browseListView.currentIndex = browseListView.targetFocusIndex
-                        if (browseListView.targetFocusIndex >= 0) browseListView.positionViewAtIndex(browseListView.targetFocusIndex, ListView.Contain)
-                    }
-                    onCurrentIndexChanged: {
-                        if (browseListView.currentIndex !== browseListView.targetFocusIndex) browseListView.currentIndex = browseListView.targetFocusIndex
-                        if (browseListView.currentIndex >= 0) browseListView.positionViewAtIndex(browseListView.currentIndex, ListView.Contain)
-                    }
-                    delegate: Item {
-                        id: chtRow
-                        required property int index
-                        required property var model
-                        readonly property var modelData: chtRow.model.item
-                        readonly property bool rowFocused: chtRow.index === root.browseCursor
-                        width: browseListView.width
-                        height: 64 * root.unit
+                    spacing: 16 * root.unit
 
-                        Kit.FocusRing {
+                    Rectangle {
+                        width: 300 * root.unit
+                        height: parent.height
+                        radius: 16 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.hairlineColor
+                        ListView {
+                            id: browseSysList
+                            objectName: "browseSystemsList"
                             anchors.fill: parent
-                            visible: chtRow.rowFocused
-                            radius: 14 * root.unit
-                            gap: 2 * root.unit
-                            thickness: 2 * root.unit
-                            glowColor: Kit.Tokens.glowColor
-                            glowBlur: 24 * root.unit
-                            glowSpread: 4 * root.unit
-                            pixelScale: root.pixelScale
-                        }
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 14 * root.unit
-                            color: chtRow.rowFocused ? root.raisedColor : root.groundColor
-                            border.width: 1 * root.unit
-                            border.color: chtRow.rowFocused ? root.coronaColor : root.hairlineColor
-                        }
-
-                        CardLine {
-                            x: 20 * root.unit
-                            y: (parent.height - height) / 2
-                            width: 480 * root.unit
-                            unit: root.unit
-                            boardLine: true
-                            text: chtRow.modelData.name ?? ""
-                            size: 18
-                            weight: Font.DemiBold
-                            color: root.inkColor
-                            elide: Text.ElideRight
-                        }
-
-                        CardLine {
-                            x: 520 * root.unit
-                            y: (parent.height - height) / 2
-                            width: 200 * root.unit
-                            unit: root.unit
-                            boardLine: true
-                            text: chtRow.modelData.code ?? ""
-                            family: Kit.Tokens.faceCode
-                            size: 16
-                            weight: Font.Bold
-                            color: root.coronaColor
-                            elide: Text.ElideRight
-                        }
-
-                        Rectangle {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 20 * root.unit
-                            y: (parent.height - height) / 2
-                            width: statusBadgeLine.implicitWidth + 24 * root.unit
-                            height: 32 * root.unit
-                            radius: 16 * root.unit
-                            color: chtRow.modelData.added ? Qt.alpha(root.coronaColor, 0.16) : root.raisedColor
-                            border.width: 1 * root.unit
-                            border.color: chtRow.modelData.added ? root.coronaColor : root.outlineColor
-                            CardLine {
-                                id: statusBadgeLine
-                                anchors.centerIn: parent
-                                unit: root.unit
-                                boardLine: true
-                                text: chtRow.modelData.statusWords ?? ""
-                                size: 14
-                                weight: Font.DemiBold
-                                color: chtRow.modelData.added ? root.coronaColor : root.inkColor
+                            anchors.margins: 10 * root.unit
+                            spacing: 4 * root.unit
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: root.view?.browseSystems ?? []
+                            delegate: Rectangle {
+                                id: sysPill
+                                required property var modelData
+                                width: browseSysList.width
+                                height: 40 * root.unit
+                                radius: 10 * root.unit
+                                color: (sysPill.modelData.active === true) ? Kit.Tokens.accent : "transparent"
+                                CardLine {
+                                    x: 12 * root.unit
+                                    y: (parent.height - height) / 2
+                                    width: parent.width - sysCnt.width - 30 * root.unit
+                                    unit: root.unit
+                                    boardLine: true
+                                    text: sysPill.modelData.label ?? ""
+                                    size: 14
+                                    weight: (sysPill.modelData.active === true) ? Font.DemiBold : Font.Normal
+                                    color: (sysPill.modelData.active === true) ? Kit.Tokens.overAccent : root.inkColor
+                                    elide: Text.ElideRight
+                                }
+                                CardLine {
+                                    id: sysCnt
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 10 * root.unit
+                                    y: (parent.height - height) / 2
+                                    unit: root.unit
+                                    boardLine: true
+                                    text: sysPill.modelData.countText ?? ""
+                                    family: Kit.Tokens.faceCode
+                                    size: 12
+                                    color: (sysPill.modelData.active === true) ? Kit.Tokens.overAccent : root.mutedColor
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.tool.eclipseActCode(14, sysPill.modelData.folder ?? "")
+                                }
                             }
                         }
+                    }
 
-                        MouseArea {
+                    Rectangle {
+                        width: 440 * root.unit
+                        height: parent.height
+                        radius: 16 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.hairlineColor
+                        ListView {
+                            id: browseFilesList
+                            objectName: "browseFilesList"
                             anchors.fill: parent
-                            onClicked: root.tool.eclipseActCode(0, chtRow.modelData.indexKey ?? "")
+                            anchors.margins: 10 * root.unit
+                            spacing: 6 * root.unit
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: root.view?.browseFiles ?? []
+                            delegate: Rectangle {
+                                id: fileRow
+                                required property var modelData
+                                readonly property bool isSel: fileRow.modelData.selected === true
+                                width: browseFilesList.width
+                                height: 62 * root.unit
+                                radius: 12 * root.unit
+                                color: fileRow.isSel ? root.raisedColor : root.cardColor
+                                border.width: 1 * root.unit
+                                border.color: fileRow.isSel ? root.coronaColor : root.hairlineColor
+                                Column {
+                                    x: 14 * root.unit
+                                    y: (parent.height - height) / 2
+                                    width: parent.width - fileBadge.width - 36 * root.unit
+                                    spacing: 3 * root.unit
+                                    CardLine {
+                                        width: parent.width
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: fileRow.modelData.title ?? ""
+                                        size: 15
+                                        weight: Font.DemiBold
+                                        color: root.inkColor
+                                        elide: Text.ElideRight
+                                    }
+                                    CardLine {
+                                        width: parent.width
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: fileRow.modelData.systemFolder ?? ""
+                                        size: 12
+                                        color: root.mutedColor
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                Rectangle {
+                                    id: fileBadge
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 12 * root.unit
+                                    y: (parent.height - height) / 2
+                                    width: fileBadgeTxt.width + 18 * root.unit
+                                    height: 26 * root.unit
+                                    radius: 13 * root.unit
+                                    color: (fileRow.modelData.matched === true) ? Qt.alpha(Kit.Tokens.success, 0.16) : root.groundColor
+                                    border.width: 1 * root.unit
+                                    border.color: root.outlineColor
+                                    CardLine {
+                                        id: fileBadgeTxt
+                                        anchors.centerIn: parent
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: fileRow.modelData.badgeWords ?? ""
+                                        size: 12
+                                        weight: Font.DemiBold
+                                        color: (fileRow.modelData.matched === true) ? Kit.Tokens.success : root.mutedColor
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.tool.eclipseActCode(17, fileRow.modelData.indexKey ?? "")
+                                }
+                            }
+                        }
+                    }
+
+                    Item {
+                        width: parent.width - 772 * root.unit
+                        height: parent.height
+                        Column {
+                            anchors.fill: parent
+                            spacing: 12 * root.unit
+
+                            Rectangle {
+                                width: parent.width
+                                height: 52 * root.unit
+                                radius: 14 * root.unit
+                                color: root.groundColor
+                                border.width: 1 * root.unit
+                                border.color: root.hairlineColor
+                                Row {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 14 * root.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 10 * root.unit
+                                    CardLine {
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: root.view?.browseTargetLabel ?? ""
+                                        size: 14
+                                        color: root.mutedColor
+                                    }
+                                    CardLine {
+                                        objectName: "browseTargetTitle"
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: root.view?.browseTargetSummary ?? ""
+                                        size: 15
+                                        weight: Font.DemiBold
+                                        color: root.inkColor
+                                    }
+                                }
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 12 * root.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 8 * root.unit
+                                    Rectangle {
+                                        visible: root.view?.browseTargetMulti === true
+                                        width: switchTargetTxt.width + 20 * root.unit
+                                        height: 32 * root.unit
+                                        radius: 16 * root.unit
+                                        color: root.raisedColor
+                                        border.width: 1 * root.unit
+                                        border.color: root.outlineColor
+                                        CardLine {
+                                            id: switchTargetTxt
+                                            anchors.centerIn: parent
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: root.view?.browseNextGameLabel ?? ""
+                                            size: 13
+                                            color: root.inkColor
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.tool.eclipseActCode(25, "")
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: selectAllTxt.width + 20 * root.unit
+                                        height: 32 * root.unit
+                                        radius: 16 * root.unit
+                                        color: root.raisedColor
+                                        border.width: 1 * root.unit
+                                        border.color: root.outlineColor
+                                        CardLine {
+                                            id: selectAllTxt
+                                            anchors.centerIn: parent
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: root.view?.browseToggleAllLabel ?? ""
+                                            size: 13
+                                            color: root.inkColor
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.tool.eclipseActCode(22, "")
+                                        }
+                                    }
+                                }
+                            }
+
+                            ListView {
+                                id: browseListView
+                                width: parent.width
+                                height: parent.height - 128 * root.unit
+                                spacing: 8 * root.unit
+                                bottomMargin: 8 * root.unit
+                                reuseItems: true
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                readonly property int targetFocusIndex: root.browseCursor >= 0 && root.browseCursor < browseModel.count ? root.browseCursor : -1
+                                model: browseModel
+                                Binding {
+                                    target: browseListView
+                                    property: "currentIndex"
+                                    value: browseListView.targetFocusIndex
+                                }
+                                onCountChanged: {
+                                    if (browseListView.currentIndex !== browseListView.targetFocusIndex) browseListView.currentIndex = browseListView.targetFocusIndex
+                                    if (browseListView.targetFocusIndex >= 0) browseListView.positionViewAtIndex(browseListView.targetFocusIndex, ListView.Contain)
+                                }
+                                onCurrentIndexChanged: {
+                                    if (browseListView.currentIndex !== browseListView.targetFocusIndex) browseListView.currentIndex = browseListView.targetFocusIndex
+                                    if (browseListView.currentIndex >= 0) browseListView.positionViewAtIndex(browseListView.currentIndex, ListView.Contain)
+                                }
+                                delegate: Item {
+                                    id: chtRow
+                                    required property int index
+                                    required property var model
+                                    readonly property var modelData: chtRow.model.item
+                                    readonly property bool rowFocused: chtRow.index === root.browseCursor
+                                    width: browseListView.width
+                                    height: 60 * root.unit
+
+                                    Kit.FocusRing {
+                                        anchors.fill: parent
+                                        visible: chtRow.rowFocused
+                                        radius: 12 * root.unit
+                                        gap: 2 * root.unit
+                                        thickness: 2 * root.unit
+                                        glowColor: Kit.Tokens.glowColor
+                                        glowBlur: 20 * root.unit
+                                        glowSpread: 4 * root.unit
+                                        pixelScale: root.pixelScale
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 12 * root.unit
+                                        color: chtRow.rowFocused ? root.raisedColor : root.groundColor
+                                        border.width: 1 * root.unit
+                                        border.color: chtRow.rowFocused ? root.coronaColor : root.hairlineColor
+                                    }
+
+                                    Rectangle {
+                                        id: checkBox
+                                        x: 14 * root.unit
+                                        y: (parent.height - height) / 2
+                                        width: 24 * root.unit
+                                        height: 24 * root.unit
+                                        radius: 6 * root.unit
+                                        color: (chtRow.modelData.checked === true) ? Kit.Tokens.accent : "transparent"
+                                        border.width: 1.5 * root.unit
+                                        border.color: (chtRow.modelData.checked === true) ? Kit.Tokens.accent : root.outlineColor
+                                        CardLine {
+                                            visible: chtRow.modelData.checked === true
+                                            anchors.centerIn: parent
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: root.view?.browseCheckGlyph ?? ""
+                                            size: 14
+                                            weight: Font.Bold
+                                            color: Kit.Tokens.overAccent
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.tool.eclipseActCode(18, chtRow.modelData.indexKey ?? "")
+                                        }
+                                    }
+
+                                    CardLine {
+                                        x: 50 * root.unit
+                                        y: (parent.height - height) / 2
+                                        width: 340 * root.unit
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: chtRow.modelData.name ?? ""
+                                        size: 16
+                                        weight: Font.DemiBold
+                                        color: root.inkColor
+                                        elide: Text.ElideRight
+                                    }
+
+                                    CardLine {
+                                        x: 400 * root.unit
+                                        y: (parent.height - height) / 2
+                                        width: 180 * root.unit
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: chtRow.modelData.code ?? ""
+                                        family: Kit.Tokens.faceCode
+                                        size: 14
+                                        weight: Font.Bold
+                                        color: root.coronaColor
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 14 * root.unit
+                                        y: (parent.height - height) / 2
+                                        width: statusBadgeLine.implicitWidth + 20 * root.unit
+                                        height: 30 * root.unit
+                                        radius: 15 * root.unit
+                                        color: chtRow.modelData.added ? Qt.alpha(root.coronaColor, 0.16) : root.raisedColor
+                                        border.width: 1 * root.unit
+                                        border.color: chtRow.modelData.added ? root.coronaColor : root.outlineColor
+                                        CardLine {
+                                            id: statusBadgeLine
+                                            anchors.centerIn: parent
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: chtRow.modelData.statusWords ?? ""
+                                            size: 13
+                                            weight: Font.DemiBold
+                                            color: chtRow.modelData.added ? root.coronaColor : root.inkColor
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        x: 48 * root.unit
+                                        y: 0
+                                        width: parent.width - 48 * root.unit
+                                        height: parent.height
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.tool.eclipseActCode(0, chtRow.modelData.indexKey ?? "")
+                                    }
+                                }
+                            }
+
+                            Item {
+                                width: parent.width
+                                height: 52 * root.unit
+                                CardLine {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - importBtnRow.width - 16 * root.unit
+                                    unit: root.unit
+                                    boardLine: true
+                                    text: root.view?.browseImportNote ?? ""
+                                    size: 14
+                                    color: Kit.Tokens.success
+                                    elide: Text.ElideRight
+                                }
+                                Row {
+                                    id: importBtnRow
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 10 * root.unit
+                                    Rectangle {
+                                        objectName: "browseImportSelectedBtn"
+                                        width: importSelTxt.width + 28 * root.unit
+                                        height: 44 * root.unit
+                                        radius: 22 * root.unit
+                                        color: root.raisedColor
+                                        border.width: 1.5 * root.unit
+                                        border.color: root.outlineColor
+                                        CardLine {
+                                            id: importSelTxt
+                                            anchors.centerIn: parent
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: root.view?.browseImportSelectedLabel ?? ""
+                                            size: 15
+                                            weight: Font.DemiBold
+                                            color: root.inkColor
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.tool.eclipseActCode(19, "")
+                                        }
+                                    }
+                                    Rectangle {
+                                        objectName: "browseImportAllBtn"
+                                        width: importAllTxt.width + 28 * root.unit
+                                        height: 44 * root.unit
+                                        radius: 22 * root.unit
+                                        color: Kit.Tokens.accent
+                                        CardLine {
+                                            id: importAllTxt
+                                            anchors.centerIn: parent
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: root.view?.browseImportAllLabel ?? ""
+                                            size: 15
+                                            weight: Font.DemiBold
+                                            color: Kit.Tokens.overAccent
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.tool.eclipseActCode(20, "")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -52,27 +52,31 @@ rowMore.1	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.1:14	mid:
 row.2	27	row 2, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.1:10	820	84	20	-	-	built	-
 rowFill.2	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.2:0	top:row.2:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.2	29	its name; its line box and baseline in settings_display_lines.tsv	the row's label	Text	in:row.2:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.2	30	its short line, cut at the value; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.2:24	-	before:rowValue.2:24	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.2	30	its short line; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.2:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.2	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.2	inright:row.2:24	-	-	-	-	built	-
-rowDoor.2	44	›, 22 px, muted, 14 px after the empty value	Chevron	Chevron	-	mid:row.2	inright:rowValue.2:0	22	-	Tokens.muted	-	built	-
+rowLess.2	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.2:0	mid:row.2	22	22	-	Tokens.accent	-	built	-
+rowWords.2	36	the value, 14 px after it; its line box and baseline in settings_display_lines.tsv	the row's value	Text	after:rowLess.2:14	-	-	-	-	Tokens.text	22	built	400 0 none
+rowMore.2	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.2:14	mid:row.2	22	22	-	Tokens.accent	-	built	-
 row.3	27	row 3, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.2:10	820	84	20	-	-	built	-
 rowFill.3	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.3:0	top:row.3:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.3	29	its name; its line box and baseline in settings_display_lines.tsv	the row's label	Text	in:row.3:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.3	30	its short line; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.3:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.3	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.3	inright:row.3:24	-	-	-	-	built	-
-rowDoor.3	44	›, 22 px, muted, 14 px after the empty value	Chevron	Chevron	-	mid:row.3	inright:rowValue.3:0	22	-	Tokens.muted	-	built	-
+rowLess.3	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.3:0	mid:row.3	22	22	-	Tokens.accent	-	built	-
+rowWords.3	36	the value, 14 px after it; its line box and baseline in settings_display_lines.tsv	the row's value	Text	after:rowLess.3:14	-	-	-	-	Tokens.text	22	built	400 0 none
+rowMore.3	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.3:14	mid:row.3	22	22	-	Tokens.accent	-	built	-
 row.4	27	row 4, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.3:10	820	84	20	-	-	built	-
 rowFill.4	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.4:0	top:row.4:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.4	29	its name; its line box and baseline in settings_display_lines.tsv	the row's label	Text	in:row.4:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.4	30	its short line; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.4:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.4	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.4	inright:row.4:24	-	-	-	-	built	-
-rowLess.4	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.4:0	mid:row.4	22	22	-	Tokens.accent	-	built	-
-rowWords.4	36	the value, 14 px after it; its line box and baseline in settings_display_lines.tsv	the row's value	Text	after:rowLess.4:14	-	-	-	-	Tokens.text	22	built	400 0 none
-rowMore.4	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.4:14	mid:row.4	22	22	-	Tokens.accent	-	built	-
+rowWords.4	36	"On"; its line box and baseline in settings_display_lines.tsv	the row's value	Text	in:rowValue.4:0	-	-	-	-	Tokens.text	22	built	400 0 none
+rowSwitch.4	41	the switch, 68 by 38 inside its 2 px line, on	Settings.rows' switchOn	Rectangle	after:rowWords.4:14	mid:row.4	68	38	19	Tokens.accent	-	built	line 2 #FFF6E7D8
+rowKnob.4	41	its knob, 26, at the right end 4 px in	switchOn	Rectangle	in:rowSwitch.4:36	mid:row.4	26	26	13	Tokens.overAccent	-	built	-
 row.5	27	row 5, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.4:10	820	84	20	-	-	built	-
 rowFill.5	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.5:0	top:row.5:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.5	29	its name; its line box and baseline in settings_display_lines.tsv	the row's label	Text	in:row.5:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.5	30	its short line; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.5:24	-	-	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.5	30	its short line, cut at the value; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.5:24	-	before:rowValue.5:24	-	-	Tokens.muted	17	built	400 0 none
 rowValue.5	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.5	inright:row.5:24	-	-	-	-	built	-
 rowLess.5	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.5:0	mid:row.5	22	22	-	Tokens.accent	-	built	-
 rowWords.5	36	the value, 14 px after it; its line box and baseline in settings_display_lines.tsv	the row's value	Text	after:rowLess.5:14	-	-	-	-	Tokens.text	22	built	400 0 none
@@ -88,7 +92,7 @@ rowKnob.6	41	its knob, 26, at the right end 4 px in	switchOn	Rectangle	in:rowSwi
 row.7	27	row 7, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.6:10	820	84	20	-	-	built	-
 rowFill.7	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.7:0	top:row.7:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.7	29	its name; its line box and baseline in settings_display_lines.tsv	the row's label	Text	in:row.7:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.7	30	its short line, cut at the value; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.7:24	-	before:rowValue.7:24	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.7	30	its short line; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.7:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.7	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.7	inright:row.7:24	-	-	-	-	built	-
 rowLess.7	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.7:0	mid:row.7	22	22	-	Tokens.accent	-	built	-
 rowWords.7	36	the value, 14 px after it; its line box and baseline in settings_display_lines.tsv	the row's value	Text	after:rowLess.7:14	-	-	-	-	Tokens.text	22	built	400 0 none
@@ -96,7 +100,7 @@ rowMore.7	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.7:14	mid:
 row.8	27	row 8, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.7:10	820	84	20	-	-	built	-
 rowFill.8	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.8:0	top:row.8:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.8	29	its name; its line box and baseline in settings_display_lines.tsv	the row's label	Text	in:row.8:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.8	30	its short line; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.8:24	-	-	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.8	30	its short line, cut at the value; its line box and baseline in settings_display_lines.tsv	the row's about (qt-models/data/settings_screen.json)	Text	in:row.8:24	-	before:rowValue.8:24	-	-	Tokens.muted	17	built	400 0 none
 rowValue.8	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.8	inright:row.8:24	-	-	-	-	built	-
 rowWords.8	36	"On"; its line box and baseline in settings_display_lines.tsv	the row's value	Text	in:rowValue.8:0	-	-	-	-	Tokens.text	22	built	400 0 none
 rowSwitch.8	41	the switch, 68 by 38 inside its 2 px line, on	Settings.rows' switchOn	Rectangle	after:rowWords.8:14	mid:row.8	68	38	19	Tokens.accent	-	built	line 2 #FFF6E7D8

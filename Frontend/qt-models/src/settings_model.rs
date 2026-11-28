@@ -522,6 +522,26 @@ pub mod qobject {
         fn shaders_hold_compare(self: Pin<&mut SettingsModel>, down: bool);
 
         #[qinvokable]
+        #[cxx_name = "shadersChooseConsole"]
+        fn shaders_choose_console(self: Pin<&mut SettingsModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "shadersSearchParams"]
+        fn shaders_search_params(self: Pin<&mut SettingsModel>);
+
+        #[qinvokable]
+        #[cxx_name = "shadersSetParamSearch"]
+        fn shaders_set_param_search(self: Pin<&mut SettingsModel>, query: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "shadersResetParams"]
+        fn shaders_reset_params(self: Pin<&mut SettingsModel>);
+
+        #[qinvokable]
+        #[cxx_name = "shadersOpenFolder"]
+        fn shaders_open_folder(self: Pin<&mut SettingsModel>);
+
+        #[qinvokable]
         #[cxx_name = "shadersBack"]
         fn shaders_back(self: Pin<&mut SettingsModel>);
     }
@@ -671,6 +691,7 @@ pub struct SettingsModelRust {
     shader_preview_feed: u64,
     shader_preview_source: QString,
     shader_preview_pending: bool,
+    shaders_search_is_params: bool,
     shaders_state: Option<crate::settings_shaders::ShadersBoard>,
     shader_preview: crate::shader_preview::ShaderPreview,
     clients: ConsolesClients,
@@ -810,6 +831,7 @@ impl Default for SettingsModelRust {
             shader_preview_feed: 0,
             shader_preview_source: QString::default(),
             shader_preview_pending: false,
+            shaders_search_is_params: false,
             shaders_state: None,
             shader_preview: crate::shader_preview::ShaderPreview::default(),
             clients: ConsolesClients::default(),
@@ -1731,14 +1753,20 @@ impl qobject::SettingsModel {
     pub fn typed(mut self: Pin<&mut Self>, words: &QString) {
         let Some(typed) = self.as_mut().rust_mut().typed_for.take() else { return };
         if self.shaders_shown && matches!(typed, crate::settings_controllers::Typed::SearchParameters) {
+            let is_params = self.shaders_search_is_params;
             {
                 let mut r = self.as_mut().rust_mut();
                 r.type_asked = r.type_asked.wrapping_add(1);
                 r.typing = false;
                 r.typing_secret = false;
+                r.shaders_search_is_params = false;
             }
             self.as_mut().asked();
-            self.shaders_apply_search(words.to_string());
+            if is_params {
+                self.shaders_set_param_search(words);
+            } else {
+                self.shaders_apply_search(words.to_string());
+            }
             return;
         }
         let outcome = self.as_mut().rust_mut().view.typed(&typed, &words.to_string());
@@ -2600,7 +2628,17 @@ impl qobject::SettingsModel {
                 self.as_mut().carry(out);
             }
             ShadersOutcome::Search { title, prompt, start } => {
+                self.as_mut().rust_mut().shaders_search_is_params = false;
                 self.as_mut().carry(Outcome::Type { title, prompt, start, typed: crate::settings_controllers::Typed::SearchParameters });
+                return;
+            }
+            ShadersOutcome::SearchParams { title, prompt, start } => {
+                self.as_mut().rust_mut().shaders_search_is_params = true;
+                self.as_mut().carry(Outcome::Type { title, prompt, start, typed: crate::settings_controllers::Typed::SearchParameters });
+                return;
+            }
+            ShadersOutcome::OpenFolder => {
+                self.shaders_open_folder();
                 return;
             }
             ShadersOutcome::OpenSettingsPage { console, stored, return_row } => {
@@ -2850,6 +2888,7 @@ impl qobject::SettingsModel {
     pub fn shaders_ask_remove(self: Pin<&mut Self>) {
         self.mutate_shaders(false, |board, view, library| {
             board.focus_zone = 2;
+            board.pack_btn = 1;
             board.accept(view, library)
         });
     }
@@ -2978,6 +3017,67 @@ impl qobject::SettingsModel {
                 true
             }
         });
+    }
+
+    pub fn shaders_choose_console(self: Pin<&mut Self>, index: i32) {
+        self.mutate_shaders(true, |board, view, _| {
+            board.focus_zone = 1;
+            if board.set_console_in_memory(view, index.max(0) as usize) {
+                crate::settings_shaders::ShadersOutcome::Changed
+            } else {
+                crate::settings_shaders::ShadersOutcome::None
+            }
+        });
+    }
+
+    pub fn shaders_search_params(self: Pin<&mut Self>) {
+        self.mutate_shaders(false, |board, _, _| {
+            board.focus_zone = 5;
+            board.param_btn = 0;
+            crate::settings_shaders::ShadersOutcome::SearchParams {
+                title: "Search parameters".to_owned(),
+                prompt: "Words in a parameter's name.".to_owned(),
+                start: board.param_search.clone(),
+            }
+        });
+    }
+
+    pub fn shaders_set_param_search(self: Pin<&mut Self>, query: &QString) {
+        let q = query.to_string();
+        self.mutate_shaders(false, |board, _, _| {
+            board.param_search = q;
+            board.focused_slider = 0;
+            crate::settings_shaders::ShadersOutcome::Changed
+        });
+    }
+
+    pub fn shaders_reset_params(self: Pin<&mut Self>) {
+        self.mutate_shaders(true, |board, view, _| {
+            board.focus_zone = 5;
+            board.param_btn = 1;
+            let out = board.reset_params_in_memory(view);
+            if out == Outcome::Nothing {
+                crate::settings_shaders::ShadersOutcome::Changed
+            } else {
+                crate::settings_shaders::ShadersOutcome::Saved(out)
+            }
+        });
+    }
+
+    pub fn shaders_open_folder(mut self: Pin<&mut Self>) {
+        let library = self.platform_library.to_string();
+        let dir = if !library.is_empty() {
+            self.clients
+                .platform(&library)
+                .ok()
+                .and_then(|p| p.directory(emusen_platform_client::galaxia::consts::DIR_SHADERS).ok().flatten())
+        } else {
+            None
+        }
+        .or_else(|| self.shaders_state.as_ref().and_then(|b| b.pack_dir.as_ref().and_then(|p| p.parent().map(std::path::Path::to_path_buf))));
+        let Some(path) = dir else { return };
+        let _ = std::fs::create_dir_all(&path);
+        self.as_mut().open_folder(QString::from(path.to_string_lossy().as_ref()));
     }
 
     pub fn shaders_back(self: Pin<&mut Self>) {

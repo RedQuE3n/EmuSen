@@ -69,12 +69,13 @@ fn view(graphics: Value) -> SettingsView {
     view
 }
 
-fn open_display_door(view: &mut SettingsView, id: &str) {
-    let display = view.sections().iter().position(|s| s == "Display").unwrap();
-    view.choose_section(display);
-    let at = index(view, id);
-    assert_eq!(view.rows()[at].kind, RowKind::Opens);
-    assert_eq!(view.choose(at), Outcome::Opened, "{id} opens a page of Settings");
+fn open_console_levers(view: &mut SettingsView, console: &str) {
+    let consoles = view.sections().iter().position(|s| s == "Consoles").unwrap();
+    view.choose_section(consoles);
+    let at = index(view, &format!("console:{console}"));
+    assert_eq!(view.choose(at), Outcome::Opened);
+    let levers = index(view, "consolelevers");
+    assert_eq!(view.choose(levers), Outcome::Opened);
 }
 
 fn index(view: &SettingsView, id: &str) -> usize {
@@ -87,56 +88,57 @@ fn shown(view: &SettingsView) -> Vec<(String, String, RowKind, bool)> {
 
 #[test]
 fn qt_7_7_shaders_lists_a_console_s_recent_built_in_and_pack_shaders_and_stores_the_one_chosen() {
-    let mut view = view(json!({"Consoles": {"NES": {"ScreenFilter": "CRT"}}, "RecentShaders": {"NES": ["slang:gone.slangp", "CRT"]}}));
-    open_display_door(&mut view, "shaders");
-    assert_eq!(view.trail(), ["Display", "Shaders"]);
-    // Serenity's screens' consoles, each by its name and the shader it draws with.
-    assert_eq!(shown(&view), [("NES name".into(), "CRT".into(), RowKind::Opens, false), ("GB name".into(), "None".into(), RowKind::Opens, false)]);
-    assert_eq!(view.pane(0).sentence, "NES name · CRT");
-    assert_eq!(view.choose(0), Outcome::Opened);
-    assert_eq!(view.trail(), ["Display", "Shaders", "NES name"]);
-    assert_eq!(view.help(), emusen_qt_models::help::Screen::SettingsChoices);
-    let rows = shown(&view);
-    let labels: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    // A recent shader no longer offered is left out; the GB's LCD is not offered to the NES.
-    assert_eq!(labels, ["Recently used", "CRT", "Built into EmuSen", "CRT", "None", "The shader pack", "tint", "crt", "crt glow", "handheld", "lcd grid"]);
-    assert_eq!(rows[1], ("CRT".into(), "Default".into(), RowKind::Choice, true), "the one chosen is marked");
-    assert!(rows[0].2 == RowKind::Action && view.rows()[0].held, "a heading takes no press");
+    use emusen_qt_models::settings_shaders::ShadersBoard;
+    let mut v = view(json!({"Consoles": {"NES": {"ScreenFilter": "CRT"}}, "RecentShaders": {"NES": ["slang:gone.slangp", "CRT"]}}));
+    let mut board = ShadersBoard::open_immediate(&v, 0);
+    assert!(board.set_console_in_memory(&v, 0));
+    board.set_source_in_memory(&v, 0);
+    let builtin_all = board.source_items(&v, 0);
+    let builtin_names: Vec<&str> = builtin_all.iter().map(|p| p.name.as_str()).collect();
+    assert!(!builtin_names.contains(&"Game Boy LCD"), "the GB's LCD is not offered to the NES");
+    assert!(builtin_names.contains(&"CRT") && builtin_names.contains(&"None"));
+    let none_cat = builtin_all.iter().find(|p| p.stored == "None").unwrap().category;
 
-    assert_eq!(view.pane(index(&view, "shader:slang:crt/crt_glow.slangp")).sentence, "crt/crt_glow.slangp", "a preset's pane names its path in the pack");
-    assert_eq!(view.pane(index(&view, "shader:CRT")).sentence, "a credit", "a built-in's its credit");
-    // A pack preset chosen: stored by its path in the pack, first of the recent ones, and the settings read again for its levers.
-    let glow = index(&view, "shader:slang:crt/crt_glow.slangp");
-    let Outcome::All(outcomes) = view.choose(glow) else { panic!("a choice saves and reads again") };
-    assert_eq!(outcomes, [Outcome::Saved(Model::Graphics, view.read.graphics.clone()), Outcome::Reread]);
-    assert_eq!(view.read.graphics["Consoles"]["NES"]["ScreenFilter"], "slang:crt/crt_glow.slangp");
-    assert_eq!(view.read.graphics["RecentShaders"]["NES"], json!(["slang:crt/crt_glow.slangp", "slang:gone.slangp", "CRT"]));
-    let marked: Vec<String> = view.rows().into_iter().filter(|r| r.marked).map(|r| r.id).collect();
-    assert_eq!(marked, ["recent:slang:crt/crt_glow.slangp", "shader:slang:crt/crt_glow.slangp"], "the mark moves to it");
+    board.set_source_in_memory(&v, 1);
+    board.set_category_in_memory(&v, 1);
+    let pack_items = board.visible_items(&v);
+    let glow = pack_items.iter().position(|p| p.stored == "slang:crt/crt_glow.slangp").unwrap();
+    board.focused_preset = glow;
+    board.preview_stored = Some("slang:crt/crt_glow.slangp".into());
+    assert!(matches!(board.apply_current(&mut v), Outcome::All(_)));
+    assert_eq!(v.read.graphics["Consoles"]["NES"]["ScreenFilter"], "slang:crt/crt_glow.slangp");
+    assert_eq!(v.read.graphics["RecentShaders"]["NES"], json!(["slang:crt/crt_glow.slangp", "slang:gone.slangp", "CRT"]));
 
-    // A built-in chosen is stored by its name, and needs no read.
-    let none = index(&view, "shader:None");
-    assert_eq!(view.choose(none), Outcome::Saved(Model::Graphics, view.read.graphics.clone()));
-    assert_eq!(view.read.graphics["Consoles"]["NES"]["ScreenFilter"], "None");
+    board.set_source_in_memory(&v, 0);
+    board.set_category_in_memory(&v, none_cat);
+    let builtin_items = board.visible_items(&v);
+    let none = builtin_items.iter().position(|p| p.stored == "None").unwrap();
+    board.focused_preset = none;
+    board.preview_stored = Some("None".into());
+    assert!(matches!(board.apply_current(&mut v), Outcome::Saved(..)));
+    assert_eq!(v.read.graphics["Consoles"]["NES"]["ScreenFilter"], "None");
 }
 
 #[test]
 fn qt_7_7_a_recent_list_keeps_the_newest_five() {
-    let mut view = view(json!({"RecentShaders": {"NES": ["CRT", "None", "slang:tint.slangp", "slang:a", "slang:b"]}}));
-    open_display_door(&mut view, "shaders");
-    view.choose(0);
-    view.choose(index(&view, "shader:slang:handheld/lcd_grid.slangp"));
-    assert_eq!(view.read.graphics["RecentShaders"]["NES"], json!(["slang:handheld/lcd_grid.slangp", "CRT", "None", "slang:tint.slangp", "slang:a"]));
+    use emusen_qt_models::settings_shaders::ShadersBoard;
+    let mut v = view(json!({"RecentShaders": {"NES": ["CRT", "None", "slang:tint.slangp", "slang:a", "slang:b"]}}));
+    let mut board = ShadersBoard::open_immediate(&v, 0);
+    assert!(board.set_console_in_memory(&v, 0));
+    board.set_source_in_memory(&v, 1);
+    board.set_category_in_memory(&v, 2);
+    let lcd = board.visible_items(&v).iter().position(|p| p.stored == "slang:handheld/lcd_grid.slangp").unwrap();
+    board.focused_preset = lcd;
+    board.preview_stored = Some("slang:handheld/lcd_grid.slangp".into());
+    board.apply_current(&mut v);
+    assert_eq!(v.read.graphics["RecentShaders"]["NES"], json!(["slang:handheld/lcd_grid.slangp", "CRT", "None", "slang:tint.slangp", "slang:a"]));
 }
 
 #[test]
 fn qt_7_7_a_pack_preset_s_levers_are_its_parameters_each_a_slider_saved_and_set_on_the_picture() {
     let mut view = view(json!({"Consoles": {"NES": {"ScreenFilter": "slang:crt/crt_glow.slangp"}}}));
-    open_display_door(&mut view, "levers");
-    assert_eq!(view.trail(), ["Display", "Shader levers"]);
-    assert_eq!(view.rows()[0].value, "crt glow");
-    view.choose(0);
-    assert_eq!(view.trail(), ["Display", "Shader levers", "NES name"]);
+    open_console_levers(&mut view, "NES");
+    assert_eq!(view.trail(), ["Consoles", "NES name", "Shader levers"]);
     // A parameter with no range heads its group; the rest are sliders at the preset's own value.
     assert_eq!(shown(&view), [("--- Glow ---".into(), String::new(), RowKind::Action, false), ("Glow strength".into(), "0.5".into(), RowKind::Slider, false)]);
     assert!(view.rows()[0].held);
@@ -162,8 +164,7 @@ fn qt_7_7_a_pack_preset_s_levers_are_its_parameters_each_a_slider_saved_and_set_
 #[test]
 fn qt_7_7_a_built_in_filter_s_levers_are_its_catalogue_settings_at_the_console_s_own_values() {
     let mut view = view(json!({"Consoles": {"NES": {"ScreenFilter": "CRT"}}, "ShaderParameters": {"NES": {"CRT": {"quality": "2"}}}}));
-    open_display_door(&mut view, "levers");
-    view.choose(0);
+    open_console_levers(&mut view, "NES");
     assert_eq!(shown(&view), [("Quality".into(), "Accurate".into(), RowKind::Steps, false), ("Tube gamma".into(), "2.2".into(), RowKind::Slider, false)]);
     let gamma = view.slider(1).unwrap();
     assert!((gamma[0] - 2.0).abs() < 1e-6 && (gamma[1] - 2.8).abs() < 1e-6 && (gamma[2] - 0.05).abs() < 1e-6 && (gamma[3] - 2.2).abs() < 1e-6, "{gamma:?}");
@@ -177,15 +178,14 @@ fn qt_7_7_a_built_in_filter_s_levers_are_its_catalogue_settings_at_the_console_s
 
 #[test]
 fn qt_7_7_a_shader_without_levers_or_whose_levers_cannot_be_read_says_so() {
-    let mut view = view(json!({"Consoles": {"NES": {"ScreenFilter": "slang:tint.slangp"}, "GB": {"ScreenFilter": "Game Boy LCD"}}}));
-    open_display_door(&mut view, "levers");
-    view.choose(0);
-    assert_eq!(shown(&view), [("tint.slang could not be read".into(), String::new(), RowKind::Action, false)]);
-    view.back();
-    view.choose(1);
-    assert_eq!(shown(&view), [("This shader has no levers.".into(), String::new(), RowKind::Action, false)]);
-    assert!(view.rows()[0].held);
-    assert_eq!(view.choose(0), Outcome::Nothing);
+    let mut bad = view(json!({"Consoles": {"NES": {"ScreenFilter": "slang:tint.slangp"}}}));
+    open_console_levers(&mut bad, "NES");
+    assert_eq!(shown(&bad), [("tint.slang could not be read".into(), String::new(), RowKind::Action, false)]);
+    let mut none = view(json!({"Consoles": {"NES": {"ScreenFilter": "effect.None.nearest"}}}));
+    open_console_levers(&mut none, "NES");
+    assert_eq!(shown(&none), [("This shader has no levers.".into(), String::new(), RowKind::Action, false)]);
+    assert!(none.rows()[0].held);
+    assert_eq!(none.choose(0), Outcome::Nothing);
 }
 
 #[test]
@@ -263,8 +263,12 @@ fn qt_7_7_eclipse_shaders_board_state_favourites_pack_and_sliders() {
     let mut board = ShadersBoard::open(&v, &lib_str, 2);
     let snap = board.to_json(&v, &lib_str, false);
     assert_eq!(snap["categories"].as_array().unwrap().len(), 8);
-    assert_eq!(snap["scopes"].as_array().unwrap().len(), 2);
+    let snes = snap["consoles"].as_array().unwrap().iter().find(|c| c["console"] == "SNES").unwrap();
+    assert_eq!(snes["activeShader"], "test glow");
+    assert!(snap.get("scopes").is_none());
     let dump = snap.to_string();
+    assert!(!dump.contains("Every console"));
+    assert!(!dump.contains("All Televisions"));
     assert!(!dump.contains("ms of each"), "unmeasured timing omitted");
     assert!(!dump.contains("This game"));
     assert!(!dump.contains("Newer pack"));
@@ -278,8 +282,15 @@ fn qt_7_7_eclipse_shaders_board_state_favourites_pack_and_sliders() {
     assert!(board.step_split(0.1));
     let out = board.step_slider(&mut v, &lib_str, 0, 1).expect("live glow slider");
     assert_eq!(out.0, "glow");
-    board.focus_zone = 7;
-    assert!(matches!(board.accept(&mut v, &lib_str), ShadersOutcome::OpenSettingsPage { ref console, .. } if console == "SNES"));
+    board.param_search = "missing".to_owned();
+    assert!(board.to_json(&v, &lib_str, false)["sliders"].as_array().unwrap().is_empty());
+    board.param_search.clear();
+    let reset_outs = board.reset_params_in_memory(&mut v);
+    assert!(matches!(reset_outs, Outcome::All(_) | Outcome::Saved(..)));
+    assert_eq!(v.read.graphics["ShaderParameters"]["SNES"].get("slang:pack/crt/test_glow.slangp"), None);
+    board.focus_zone = 2;
+    board.pack_btn = 0;
+    assert!(matches!(board.accept(&mut v, &lib_str), ShadersOutcome::OpenFolder));
     board.remove_pack(&mut v, &lib_str).unwrap();
     assert!(!pack.join("pack").exists(), "managed pack folder removed");
     assert!(pack.join("custom/user.slangp").exists(), "sibling user preset preserved");
@@ -332,16 +343,18 @@ fn favourites_toggled_while_loading_merge_with_disk_on_open() {
     };
     let mut v = SettingsView::new();
     v.read = settings::read(&source).unwrap();
+    v.read.consoles.consoles = vec![Console { console: "SNES".into(), name: "Super Nintendo".into(), engines: vec!["Engine".into()], ..Console::default() }];
     v.read.catalogue = json!({
         "filters": [
             { "key": "CRT", "name": "CRT", "passes": [], "settings": [] },
             { "key": "Scanlines", "name": "Scanlines", "passes": [], "settings": [] }
-        ]
+        ],
+        "screens": [{ "console": "SNES", "kind": "Television" }]
     });
 
     let mut board = ShadersBoard::open_immediate(&v, 2);
     assert!(!board.favourites_loaded);
-    board.scope = 0;
+    assert!(board.set_console_in_memory(&v, 0));
     board.category = 1;
     board.focused_preset = 0;
     let first_stored = board.visible_items(&v)[0].stored.clone();

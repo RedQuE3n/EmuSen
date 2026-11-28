@@ -1,7 +1,7 @@
 //! Eclipse Scraper (#66) and Scrape Status (#67) state and board JSON projection.
 
 use super::{
-    eclipse_aside_line, eclipse_columns, eclipse_console_lookup, eclipse_filter, eclipse_help_entry, eclipse_move_row,
+    eclipse_aside_line, eclipse_columns, eclipse_console_lookup, eclipse_filter, eclipse_move_row,
     eclipse_row, eclipse_step_filter, eclipse_step_row_up, eclipse_table_help, eclipse_trail, Effect,
 };
 use crate::card::{Pane as CardPane, Row as CardRow};
@@ -10,7 +10,6 @@ use crate::library::LibrarySource;
 use crate::question::{confirm, Question};
 use crate::scrape_run::{self, Run};
 use crate::words::{grouped, now};
-use emusen_kit_core::input::UiButton;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -47,6 +46,7 @@ pub(crate) struct EclipseScraper {
     pub enabled: bool,
     pub initialized: bool,
     pub status_open: bool,
+    pub monitor_visible: bool,
     pub status_focus: usize,
     pub active_filter: String,
     pub focus_zone: usize,
@@ -63,6 +63,7 @@ pub(crate) struct EclipseScraper {
     pub account_name: String,
     pub quota_requests: u64,
     pub quota_max_per_day: Option<u64>,
+    pub quota_threads: u64,
     pub latest_progress: Option<Value>,
     pub pending_paths: Vec<String>,
     pub pending_one: Option<String>,
@@ -168,6 +169,7 @@ impl EclipseScraper {
         self.account_name = account.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
         self.quota_requests = quota.get("requests").and_then(Value::as_u64).unwrap_or(0);
         self.quota_max_per_day = quota.get("max_per_day").and_then(Value::as_u64);
+        self.quota_threads = quota.get("threads").and_then(Value::as_u64).unwrap_or(1).max(1);
 
         let mut run_outcomes: HashMap<String, String> = HashMap::new();
         if let Some(p) = &self.latest_progress {
@@ -440,7 +442,7 @@ impl EclipseScraper {
 
     pub fn apply_question(&mut self, running: bool) -> Effect {
         if running {
-            self.status_open = true;
+            self.monitor_visible = true;
             return Effect::Done;
         }
         let paths: Vec<String> = if !self.marked.is_empty() {
@@ -475,9 +477,16 @@ impl EclipseScraper {
     }
 
     pub fn projection(&self, running: bool, run: Option<&Run>, problem: Option<&str>) -> Value {
-        if self.status_open {
-            return self.status_projection(running, run, problem);
-        }
+        let monitor = if self.monitor_visible || running {
+            self.monitor_projection(running, run, problem)
+        } else {
+            json!({ "shown": false })
+        };
+        let active_path = run.and_then(|r| r.current.as_ref().map(|(p, _)| p.as_str()));
+        let active_stage = run.and_then(|r| r.current.as_ref().map(|(_, s)| s.as_str()));
+        let active_sys = run.and_then(|r| r.current_system.as_deref());
+        let paused = run.is_some_and(|r| r.paused);
+        let active_workers = monitor.get("activeWorkers").and_then(Value::as_u64).unwrap_or(0);
         let vis = self.visible_games();
         let focused_idx = self.focused_row_key.as_ref().and_then(|k| vis.iter().position(|g| &g.path == k)).unwrap_or(0);
         let without_art = self.games.iter().filter(|g| !g.missing.is_empty()).count();
@@ -486,9 +495,18 @@ impl EclipseScraper {
         } else {
             format!("{} · Every game has art", crate::words::games(self.games.len()))
         };
-        let mut filters = vec![eclipse_filter(super::scraper::ALL, "All", self.active_filter == super::scraper::ALL)];
+        let mut filters = Vec::with_capacity(self.consoles.len() + 1);
+        let mut all_filter = eclipse_filter(super::scraper::ALL, "All", self.active_filter == super::scraper::ALL);
+        if running && active_workers > 0 {
+            all_filter["liveCount"] = json!(active_workers);
+        }
+        filters.push(all_filter);
         for (id, label) in &self.consoles {
-            filters.push(eclipse_filter(id, label, self.active_filter == *id));
+            let mut f = eclipse_filter(id, label, self.active_filter == *id);
+            if running && active_workers > 0 && active_sys == Some(id.as_str()) {
+                f["liveCount"] = json!(active_workers);
+            }
+            filters.push(f);
         }
         let (columns, col_widths) = eclipse_columns(&[("", 36.0, 0.0), ("Game", 0.0, 1.4), ("Console", 0.0, 1.1), ("Media", 0.0, 0.6), ("Missing", 0.0, 1.3), ("Last Run", 0.0, 1.3)]);
         let rows: Vec<Value> = vis
@@ -505,7 +523,17 @@ impl EclipseScraper {
                     g.missing.join(", ")
                 };
                 let is_focused = self.focus_zone == 1 && i == focused_idx;
-                eclipse_row(i, &g.path, is_focused, vec![mark, g.title.clone(), g.console.clone(), media, missing, g.last_run.clone()])
+                let is_scraping = running && active_path == Some(g.path.as_str());
+                let last_run = if is_scraping {
+                    if paused { "Paused".to_owned() } else { active_stage.unwrap_or("Scraping…").to_owned() }
+                } else {
+                    g.last_run.clone()
+                };
+                let mut row = eclipse_row(i, &g.path, is_focused, vec![mark, g.title.clone(), g.console.clone(), media, missing, last_run]);
+                if is_scraping {
+                    row["scraping"] = json!(true);
+                }
+                row
             })
             .collect();
 
@@ -561,6 +589,7 @@ impl EclipseScraper {
         json!({
             "mode": "scraper",
             "statusOpen": false,
+            "monitor": monitor,
             "percentSuffix": "%",
             "trail": eclipse_trail(&["Tools", "Scraper"]),
             "title": "Scraper",
@@ -592,12 +621,13 @@ impl EclipseScraper {
         })
     }
 
-    fn status_projection(&self, running: bool, run: Option<&Run>, problem: Option<&str>) -> Value {
+    fn monitor_projection(&self, running: bool, run: Option<&Run>, problem: Option<&str>) -> Value {
         let p = self.latest_progress.as_ref();
         let state = p.and_then(|v| v.get("state")).and_then(Value::as_str).or_else(|| run.map(|r| r.state.as_str())).unwrap_or("idle");
         let paused = p.and_then(|v| v.get("paused")).and_then(Value::as_bool).or_else(|| run.map(|r| r.paused)).unwrap_or(false);
         let total = p.and_then(|v| v.get("total")).and_then(Value::as_u64).or_else(|| run.map(|r| r.total)).unwrap_or(0);
         let done = p.and_then(|v| v.get("done")).and_then(Value::as_u64).or_else(|| run.map(|r| r.done)).unwrap_or(0);
+        let remaining = total.saturating_sub(done);
         let found = p.and_then(|v| v.get("found")).and_then(Value::as_u64).unwrap_or(0);
         let unknown = p.and_then(|v| v.get("unknown")).and_then(Value::as_u64).unwrap_or(0);
         let failed = p.and_then(|v| v.get("failed")).and_then(Value::as_u64).or_else(|| run.map(|r| r.failed)).unwrap_or(0);
@@ -608,63 +638,79 @@ impl EclipseScraper {
         let why = problem.map(str::to_owned).or_else(|| p.and_then(|v| v.get("why")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)).or_else(|| run.and_then(|r| r.why.clone()));
 
         let games_label = if total == 1 { "game" } else { "games" };
+        let pct = if total == 0 { 0 } else { ((done * 100) / total).min(100) };
+        let fraction = if total == 0 { 0.0 } else { (done as f64 / total as f64).clamp(0.0, 1.0) };
         let heading = match (running, paused, state) {
-            (true, true, _) => format!("Paused · {} of {} {games_label}", grouped(done as usize), grouped(total as usize)),
-            (true, false, _) => format!("Scraping {} of {} {games_label}", grouped(done as usize), grouped(total as usize)),
+            (true, true, _) => format!("Scrape paused · {} of {} {games_label} ({pct}%)", grouped(done as usize), grouped(total as usize)),
+            (true, false, _) => format!("Scraping {} of {} {games_label} ({pct}%)", grouped(done as usize), grouped(total as usize)),
             (false, _, "cancelled" | "stopped") => format!("Stopped · {} of {} {games_label}", grouped(done as usize), grouped(total as usize)),
             (false, _, _) if why.is_some() => format!("Failed · {} of {} {games_label}", grouped(done as usize), grouped(total as usize)),
-            _ => format!("Scraped {} of {} {games_label}", grouped(done as usize), grouped(total as usize)),
+            _ => format!("Batch complete · {} of {} {games_label}", grouped(done as usize), grouped(total as usize)),
         };
-        let fraction = if total == 0 { 0.0 } else { (done as f64 / total as f64).clamp(0.0, 1.0) };
 
         let cur = p.and_then(|v| v.get("current")).filter(|c| !c.is_null());
         let sys_name = |id: &str| self.consoles.iter().find(|c| c.0 == id).map(|c| c.1.clone()).unwrap_or_else(|| id.to_owned());
-        let (cur_title, cur_stage) = if running {
-            if paused {
-                let title = cur.and_then(|c| c.get("path").and_then(Value::as_str)).map(|path| {
-                    let sys = cur.and_then(|c| c.get("system").and_then(Value::as_str)).unwrap_or("");
-                    format!("{} · {}", game_stem(path), sys_name(sys))
-                }).unwrap_or_else(|| "Scrape paused".to_owned());
-                (title, "Paused by player".to_owned())
-            } else if let Some(c) = cur {
+        let max_threads = p
+            .and_then(|v| v.get("quota"))
+            .and_then(|q| q.get("threads"))
+            .and_then(Value::as_u64)
+            .or_else(|| run.map(|r| r.max_threads))
+            .unwrap_or(self.quota_threads)
+            .max(1);
+        let workers_live = p.and_then(|v| v.get("workers")).and_then(Value::as_bool).or_else(|| run.map(|r| r.workers_live)).unwrap_or(false);
+        let mut workers: Vec<Value> = Vec::new();
+        if running && !paused {
+            if let Some(c) = cur {
                 let path = c.get("path").and_then(Value::as_str).unwrap_or("");
                 let sys = c.get("system").and_then(Value::as_str).unwrap_or("");
                 let step = c.get("step").and_then(Value::as_str).unwrap_or("");
                 let kind = c.get("kind").and_then(Value::as_str).unwrap_or("media");
                 let stage = match step {
-                    "downloading" => format!("Downloading its {kind}"),
-                    "arrived" => format!("Saved its {kind}"),
+                    "downloading" => format!("Downloading {kind}"),
+                    "arrived" => format!("Saved {kind}"),
                     _ => "Looking up on ScreenScraper".to_owned(),
                 };
-                (format!("{} · {}", game_stem(path), sys_name(sys)), stage)
-            } else {
-                ("Preparing scrape".to_owned(), "Opening ScreenScraper session".to_owned())
+                workers.push(json!({
+                    "slot": 1,
+                    "slotBadge": "T1",
+                    "path": path,
+                    "title": game_stem(path),
+                    "system": sys,
+                    "console": sys_name(sys),
+                    "titleLine": if sys_name(sys).is_empty() { game_stem(path) } else { format!("{} \u{00B7} {}", game_stem(path), sys_name(sys)) },
+                    "stage": stage,
+                    "kind": kind,
+                    "objectName": "scrapeWorkerCard.0",
+                }));
+            } else if workers_live {
+                workers.push(json!({
+                    "slot": 1,
+                    "slotBadge": "T1",
+                    "path": "",
+                    "title": "Opening ScreenScraper session",
+                    "system": "",
+                    "console": "",
+                    "titleLine": "Opening ScreenScraper session",
+                    "stage": "Preparing queue",
+                    "kind": "",
+                    "objectName": "scrapeWorkerCard.0",
+                }));
             }
-        } else if let Some(w) = &why {
-            ("Scrape stopped".to_owned(), w.clone())
-        } else if state == "cancelled" || state == "stopped" {
-            ("Scrape stopped".to_owned(), "Stopped; what was fetched is kept.".to_owned())
-        } else {
-            ("Scrape finished".to_owned(), "All selected games processed.".to_owned())
-        };
+        }
+        let active_workers = workers.len() as u64;
 
         let pace_line = if running && done > 0 && total > done && elapsed_secs > 0 {
             let left = (elapsed_secs * (total - done) as i64) / done as i64;
-            format!("Elapsed {} · about {} left at this run's pace", format_duration(elapsed_secs), format_duration(left))
+            format!("Elapsed {} · ~{} left", format_duration(elapsed_secs), format_duration(left))
         } else {
             format!("Elapsed {}", format_duration(elapsed_secs))
         };
-        let counts_line = format!("Found {found} · Not found {unknown} · Failed {failed} · Skipped {skipped} · Filled by OpenEmu {openemu}");
-        let account_line = if self.account_signed_in {
-            format!("Signed in as {}: member credentials active.", self.account_name)
-        } else {
-            "No member account: EmuSen's developer credentials alone, with their limits.".to_owned()
-        };
+        let counts_line = format!("Found {found} · Not found {unknown} · Failed {failed} · Skipped {skipped} · OpenEmu {openemu}");
         let quota_req = p.and_then(|v| v.get("quota")).and_then(|q| q.get("requests")).and_then(Value::as_u64).unwrap_or(self.quota_requests);
         let quota_max = p.and_then(|v| v.get("quota")).and_then(|q| q.get("max_per_day")).and_then(Value::as_u64).or(self.quota_max_per_day);
         let quota_line = match quota_max {
-            Some(max) => format!("{quota_req} of {max} requests used today · {} left", max.saturating_sub(quota_req)),
-            None => format!("{quota_req} requests used today"),
+            Some(max) => format!("{quota_req}/{max} req today"),
+            None => format!("{quota_req} req today"),
         };
 
         let recent: Vec<String> = p
@@ -675,63 +721,48 @@ impl EclipseScraper {
             .take(3)
             .map(|r| {
                 let title = game_stem(r.get("path").and_then(Value::as_str).unwrap_or(""));
-                let console = sys_name(r.get("system").and_then(Value::as_str).unwrap_or(""));
                 let out = r.get("outcome").and_then(Value::as_str).unwrap_or("");
                 let skipped = r.get("skipped").and_then(Value::as_bool).unwrap_or(false);
-                let kinds: Vec<&str> = r.get("kinds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-                let detail = r.get("detail").and_then(Value::as_str).unwrap_or("");
                 let desc = if skipped {
                     "skipped".to_owned()
                 } else {
                     match out {
-                        "found" if !kinds.is_empty() => format!("found · {}", kinds.join(", ")),
-                        "found" => "nothing new".to_owned(),
+                        "found" => "found".to_owned(),
                         "unknown" => "not found".to_owned(),
-                        "retry" => "to retry".to_owned(),
+                        "retry" => "retrying".to_owned(),
                         "stopped" => "stopped".to_owned(),
-                        _ if detail.is_empty() => "failed".to_owned(),
-                        _ => format!("failed: {detail}"),
+                        _ => "failed".to_owned(),
                     }
                 };
-                format!("{title} ({console}): {desc}")
+                format!("{title}: {desc}")
             })
             .collect();
 
-        let actions = vec![
-            json!({ "key": "pause", "label": if paused { "Resume" } else { "Pause" }, "focused": self.status_focus == 0, "enabled": running, "objectName": "statusAction.0", "glyphObjectName": "statusActionGlyph.0", "labelObjectName": "statusActionWords.0" }),
-            json!({ "key": "cancel", "label": "Cancel...", "focused": self.status_focus == 1, "enabled": running, "objectName": "statusAction.1", "glyphObjectName": "statusActionGlyph.1", "labelObjectName": "statusActionWords.1" }),
-            json!({ "key": "hide", "label": "Hide", "focused": self.status_focus == 2, "enabled": true, "objectName": "statusAction.2", "glyphObjectName": "statusActionGlyph.2", "labelObjectName": "statusActionWords.2" }),
-        ];
-
-        let mut help = Vec::new();
-        eclipse_help_entry(&mut help, UiButton::Left, Some(UiButton::Right), "Move");
-        eclipse_help_entry(&mut help, UiButton::Accept, None, "Choose");
-        eclipse_help_entry(&mut help, UiButton::Back, None, "Back");
-
         json!({
-            "mode": "scrapeStatus",
-            "statusOpen": true,
-            "percentSuffix": "%",
-            "trail": eclipse_trail(&["Tools", "Scraper", "Status"]),
-            "footerObjectName": "statusFooter",
-            "helpObjectName": "statusHelp",
-            "counterObjectName": "statusCounter",
-            "title": heading,
-            "done": grouped(done as usize),
-            "ringSubtitle": format!("of {} {games_label}", grouped(total as usize)),
+            "shown": true,
+            "running": running,
+            "paused": paused,
+            "completed": !running && total > 0,
+            "heading": heading,
+            "total": total,
+            "done": done,
+            "remaining": remaining,
+            "doneBadge": format!("{done} Done"),
+            "remainingBadge": format!("{remaining} Left"),
+            "failed": failed,
+            "failedCountsLine": format!("{failed} Failed \u{00B7} {quota_line}"),
+            "pct": pct,
             "fraction": fraction,
-            "currentTitle": cur_title,
-            "currentStage": cur_stage,
+            "activeWorkers": active_workers,
+            "maxThreads": max_threads,
+            "workersLabel": format!("{active_workers} / {max_threads} active"),
+            "workers": workers,
             "paceLine": pace_line,
             "countsLine": counts_line,
-            "accountLine": account_line,
             "quotaLine": quota_line,
             "recentLines": recent,
-            "actions": actions,
-            "focusedActionIndex": self.status_focus,
-            "footerHelp": help,
-            "actionLines": "",
-            "counter": format!("{} of 3", self.status_focus + 1),
+            "pauseLabel": if paused { "Resume" } else { "Pause" },
+            "cancelLabel": if running { "Cancel..." } else { "Clear" },
         })
     }
 }

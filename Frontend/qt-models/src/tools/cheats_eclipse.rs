@@ -13,8 +13,9 @@ use emusen_kit_core::input::UiButton;
 use emusen_platform_client::cheats::CheatsDatabase;
 use emusen_platform_client::Platform;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Keyboard erase icon SVG path reused cleanly by `EclipseKeyboard`.
 const ERASE_ICON: &str = "M20 6H9l-6 6 6 6h11a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zM17 10l-4 4M13 10l4 4";
@@ -66,6 +67,32 @@ pub struct EclipseGame {
     pub list_path_display: String,
 }
 
+/// Shared handle to the opened platform cheat database for `db_systems`, `db_games`, and `db_find`.
+#[derive(Clone)]
+pub struct DbHandle(pub Arc<CheatsDatabase>);
+
+impl std::fmt::Debug for DbHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DbHandle").finish()
+    }
+}
+
+impl PartialEq for DbHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// System mapping metadata used to match libretro `.cht` folders to EmuSen consoles.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowseSystemInfo {
+    pub folder: String,
+    pub console_id: String,
+    pub label: String,
+    pub total_files: usize,
+    pub matched_files: usize,
+}
+
 /// Global local cheat database snapshot read off the GUI thread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EclipseRead {
@@ -76,6 +103,11 @@ pub struct EclipseRead {
     pub newest: Option<i64>,
     pub codecs: CheatCodecs,
     pub games: Vec<EclipseGame>,
+    pub db: Option<DbHandle>,
+    pub db_entries: Vec<(String, String, String)>,
+    pub db_systems: Vec<BrowseSystemInfo>,
+    pub db_game_matches: Vec<Option<usize>>,
+    pub system_aliases: Vec<(String, String, Vec<String>)>,
 }
 
 /// Focus region on the main `#21` Cheats surface.
@@ -144,6 +176,15 @@ pub struct State {
     pub focused_orig_index: Option<usize>,
     pub browse_open: bool,
     pub browse_cursor: usize,
+    pub browse_system: String,
+    pub browse_matched_only: bool,
+    pub browse_query: String,
+    pub browse_file_idx: Option<usize>,
+    pub browse_entries: Vec<ChtEntry>,
+    pub browse_loaded_path: String,
+    pub browse_checked: BTreeSet<usize>,
+    pub browse_target_game_idx: Option<usize>,
+    pub browse_import_note: String,
     pub editor_open: bool,
     pub editor_edit_orig: Option<usize>,
     pub editor_field: usize,
@@ -172,6 +213,15 @@ impl Default for State {
             focused_orig_index: None,
             browse_open: false,
             browse_cursor: 0,
+            browse_system: String::new(),
+            browse_matched_only: false,
+            browse_query: String::new(),
+            browse_file_idx: None,
+            browse_entries: Vec::new(),
+            browse_loaded_path: String::new(),
+            browse_checked: BTreeSet::new(),
+            browse_target_game_idx: None,
+            browse_import_note: String::new(),
             editor_open: false,
             editor_edit_orig: None,
             editor_field: 0,
@@ -197,6 +247,19 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
     let codecs = source.runtime.cheat_codec_list().unwrap_or_default();
     let systems = source.systems().unwrap_or_default();
     let all_games = source.games().unwrap_or_default();
+    let system_aliases: Vec<(String, String, Vec<String>)> = systems
+        .iter()
+        .filter(|s| !s.cheat_systems.is_empty())
+        .map(|s| (s.id.clone(), console_name(s), s.cheat_systems.clone()))
+        .collect();
+    let db = if found.exists { CheatsDatabase::open(&source.platform, &found.directory).ok().map(Arc::new) } else { None };
+    let db_entries = db.as_ref().and_then(|d| d.entries().ok()).unwrap_or_default();
+    let raw_db_systems: Vec<(String, usize)> = db
+        .as_ref()
+        .and_then(|d| d.query(&json!({ "op": "systems" })).ok())
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+
     let candidates: Vec<_> = all_games
         .into_iter()
         .filter_map(|game| {
@@ -208,6 +271,8 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
         })
         .collect();
     if candidates.is_empty() {
+        let db_systems = build_browse_systems(&raw_db_systems, &db_entries, &[], &system_aliases);
+        let db_game_matches = vec![None; db_entries.len()];
         return Ok(EclipseRead {
             directory: found.directory.clone(),
             exists: found.exists,
@@ -216,6 +281,11 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
             newest: found.newest,
             codecs,
             games: Vec::new(),
+            db: db.map(DbHandle),
+            db_entries,
+            db_systems,
+            db_game_matches,
+            system_aliases,
         });
     }
     let query_games: Vec<_> = candidates.iter().map(|(g, _)| g.clone()).collect();
@@ -224,9 +294,6 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
     let engines: HashMap<String, _> = source.engines(&systems).unwrap_or_default().into_iter().collect();
     let names: HashMap<String, String> = source.names(&query_games).unwrap_or_default().into_iter().collect();
     let covers: HashMap<String, String> = source.media(&systems, &query_games, &[COVER]).unwrap_or_default().into_iter().collect();
-
-    let db = if found.exists { CheatsDatabase::open(&source.platform, &found.directory).ok() } else { None };
-    let db_entries = db.as_ref().and_then(|d| d.entries().ok()).unwrap_or_default();
 
     let mut out_games = Vec::with_capacity(candidates.len());
     for (game, system) in &candidates {
@@ -282,6 +349,8 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
 
     // Put games with active/existing cheats or DB matches first, sorted by title for deterministic overview selection.
     out_games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then_with(|| a.path.cmp(&b.path)));
+    let db_game_matches = map_db_game_matches(&db_entries, &out_games);
+    let db_systems = build_browse_systems(&raw_db_systems, &db_entries, &db_game_matches, &system_aliases);
 
     Ok(EclipseRead {
         directory: found.directory.clone(),
@@ -291,6 +360,11 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
         newest: found.newest,
         codecs,
         games: out_games,
+        db: db.map(DbHandle),
+        db_entries,
+        db_systems,
+        db_game_matches,
+        system_aliases,
     })
 }
 
@@ -316,6 +390,39 @@ fn load_game_cht(source: &ClientSource, codecs: &CheatCodecs, game: &mut Eclipse
         game.cht_entries = load_cht_entries(&source.platform, &source.runtime, &game.console_id, cht_path, codecs);
     }
     game.cht_loaded = true;
+}
+
+fn map_db_game_matches(db_entries: &[(String, String, String)], games: &[EclipseGame]) -> Vec<Option<usize>> {
+    let by_path: HashMap<&str, usize> = games
+        .iter()
+        .enumerate()
+        .filter_map(|(gi, g)| g.db_file.as_ref().map(|(_, _, p)| (p.as_str(), gi)))
+        .collect();
+    db_entries.iter().map(|(_, _, path)| by_path.get(path.as_str()).copied()).collect()
+}
+
+fn build_browse_systems(
+    raw_systems: &[(String, usize)],
+    db_entries: &[(String, String, String)],
+    db_matches: &[Option<usize>],
+    aliases: &[(String, String, Vec<String>)],
+) -> Vec<BrowseSystemInfo> {
+    raw_systems
+        .iter()
+        .map(|(folder, total)| {
+            let (console_id, label) = aliases
+                .iter()
+                .find(|(_, _, list)| list.iter().any(|a| a.eq_ignore_ascii_case(folder)))
+                .map(|(id, name, _)| (id.clone(), name.clone()))
+                .unwrap_or_else(|| (String::new(), folder.clone()));
+            let matched = db_entries
+                .iter()
+                .enumerate()
+                .filter(|(idx, (sys, _, _))| sys.eq_ignore_ascii_case(folder) && db_matches.get(*idx).and_then(|m| *m).is_some())
+                .count();
+            BrowseSystemInfo { folder: folder.clone(), console_id, label, total_files: *total, matched_files: matched }
+        })
+        .collect()
 }
 
 fn find_db_match(db: &CheatsDatabase, entries: &[(String, String, String)], stem: &str, cheat_systems: &[String]) -> Option<(String, String, String)> {
@@ -790,11 +897,102 @@ impl State {
     }
 
     pub fn open_browse(&mut self) {
-        let has_cht = self.current_game().is_some_and(|g| !g.cht_entries.is_empty());
-        if has_cht {
-            self.browse_open = true;
-            self.browse_cursor = 0;
+        let Some(read) = self.read.as_ref() else { return };
+        let cur = read.games.get(self.selected_game);
+        let has_local_cht = cur.is_some_and(|g| !g.cht_entries.is_empty());
+        if read.db_entries.is_empty() && !has_local_cht {
+            return;
         }
+        self.browse_open = true;
+        self.browse_cursor = 0;
+        self.browse_system.clear();
+        self.browse_matched_only = false;
+        self.browse_query.clear();
+        self.browse_import_note.clear();
+        self.browse_target_game_idx = if read.games.is_empty() { None } else { Some(self.selected_game) };
+        if let Some(cur_path) = cur.and_then(|g| g.db_file.as_ref().map(|(_, _, p)| p.clone())) {
+            self.browse_file_idx = read.db_entries.iter().position(|(_, _, p)| *p == cur_path);
+            self.browse_entries = cur.map(|g| g.cht_entries.clone()).unwrap_or_default();
+            self.browse_loaded_path = cur_path;
+        } else {
+            let first = self.browse_visible_indices().into_iter().next();
+            self.browse_file_idx = first;
+            self.browse_entries = Vec::new();
+            self.browse_loaded_path.clear();
+        }
+        self.browse_checked = (0..self.browse_entries.len()).collect();
+    }
+
+    pub fn ensure_browse_preview(&mut self, source: &ClientSource) {
+        if !self.browse_open {
+            return;
+        }
+        let Some(read) = self.read.as_ref() else { return };
+        let Some(idx) = self.browse_file_idx else { return };
+        let Some((sys_folder, _, cht_path)) = read.db_entries.get(idx).cloned() else { return };
+        if self.browse_loaded_path == cht_path {
+            return;
+        }
+        let cur_game = read.games.get(self.selected_game);
+        if let Some(g) = cur_game.filter(|g| g.db_file.as_ref().is_some_and(|(_, _, p)| *p == cht_path) && g.cht_loaded) {
+            self.browse_entries = g.cht_entries.clone();
+            self.browse_loaded_path = cht_path;
+            self.browse_checked = (0..self.browse_entries.len()).collect();
+            return;
+        }
+        let console_id = read
+            .db_systems
+            .iter()
+            .find(|s| s.folder.eq_ignore_ascii_case(&sys_folder))
+            .map(|s| s.console_id.clone())
+            .filter(|id| !id.is_empty())
+            .or_else(|| cur_game.map(|g| g.console_id.clone()))
+            .unwrap_or_else(|| "snes".to_owned());
+        self.browse_entries = load_cht_entries(&source.platform, &source.runtime, &console_id, &cht_path, &read.codecs);
+        self.browse_loaded_path = cht_path;
+        self.browse_checked = (0..self.browse_entries.len()).collect();
+        self.browse_cursor = 0;
+        if let Some(matched) = read.db_game_matches.get(idx).copied().flatten() {
+            self.browse_target_game_idx = Some(matched);
+        } else if let Some(same_sys) = read.games.iter().position(|g| g.console_id == console_id) {
+            self.browse_target_game_idx = Some(same_sys);
+        }
+    }
+
+    pub fn browse_visible_indices(&self) -> Vec<usize> {
+        let Some(read) = self.read.as_ref() else { return Vec::new() };
+        let q = self.browse_query.trim();
+        let indices: Vec<usize> = if let Some(handle) = read.db.as_ref() {
+            if !q.is_empty() && self.browse_system.is_empty() {
+                handle
+                    .0
+                    .query(&json!({ "op": "find", "text": q, "limit": 500 }))
+                    .ok()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default()
+            } else if !self.browse_system.is_empty() {
+                let mut req = json!({ "op": "games", "system": self.browse_system });
+                if !q.is_empty() {
+                    req["filter"] = json!(q);
+                }
+                handle.0.query(&req).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+            } else {
+                (0..read.db_entries.len()).collect()
+            }
+        } else {
+            let ql = q.to_ascii_lowercase();
+            (0..read.db_entries.len())
+                .filter(|&i| {
+                    let (sys, game, _) = &read.db_entries[i];
+                    (self.browse_system.is_empty() || sys.eq_ignore_ascii_case(&self.browse_system))
+                        && (ql.is_empty() || game.to_ascii_lowercase().contains(&ql))
+                })
+                .collect()
+        };
+        indices
+            .into_iter()
+            .filter(|&i| !self.browse_matched_only || read.db_game_matches.get(i).and_then(|m| *m).is_some())
+            .collect()
     }
 
     pub fn open_add_editor(&mut self) {
@@ -901,13 +1099,23 @@ impl State {
     }
 
     pub fn import_cht_entry(&mut self, platform: &Platform, cht_idx: usize) {
-        let Some(game) = self.current_game_mut() else { return };
-        let Some(cht) = game.cht_entries.get(cht_idx).cloned() else { return };
+        let cht = if !self.browse_entries.is_empty() {
+            self.browse_entries.get(cht_idx).cloned()
+        } else {
+            self.current_game().and_then(|g| g.cht_entries.get(cht_idx).cloned())
+        };
+        let Some(cht) = cht else { return };
+        let target_idx = self.browse_target_game_idx.unwrap_or(self.selected_game);
+        let Some(game) = self.read.as_mut().and_then(|r| r.games.get_mut(target_idx)) else { return };
         let resolved = resolve_game_cheats(game);
         let cht_writes = parse_writes(&cht.entry);
         let cht_sig = write_sig(&cht.entry, &cht_writes);
-        if let Some(existing) = resolved.iter().find(|r| write_sig(&game.list.as_ref().unwrap().entries()[r.orig_index], &r.writes) == cht_sig || r.name.eq_ignore_ascii_case(&cht.description)) {
+        if let Some(existing) = resolved.iter().find(|r| {
+            game.list.as_ref().is_some_and(|l| write_sig(&l.entries()[r.orig_index], &r.writes) == cht_sig)
+                || r.name.eq_ignore_ascii_case(&cht.description)
+        }) {
             let idx = existing.orig_index;
+            self.selected_game = target_idx;
             self.toggle_cheat(platform, idx);
             return;
         }
@@ -932,9 +1140,78 @@ impl State {
         let path = game.path.clone();
         game.list = Some(list);
         if saved.is_ok() {
+            self.selected_game = target_idx;
+            self.selected_game_path = path.clone();
             self.focused_orig_index = Some(new_idx);
             self.cheats_dirty_for = Some(path);
             self.clamp_focus();
+        }
+    }
+
+    pub fn import_browse_entries(&mut self, platform: &Platform, selected_only: bool) {
+        let entries = if !self.browse_entries.is_empty() {
+            self.browse_entries.clone()
+        } else {
+            self.current_game().map(|g| g.cht_entries.clone()).unwrap_or_default()
+        };
+        if entries.is_empty() {
+            return;
+        }
+        let target_idx = self.browse_target_game_idx.unwrap_or(self.selected_game);
+        let Some(game) = self.read.as_mut().and_then(|r| r.games.get_mut(target_idx)) else { return };
+        let mut list = match game.list.take() {
+            Some(l) => l,
+            None => match List::of(platform, &game.list_console, &game.path) {
+                Ok(Some(l)) => l,
+                _ => return,
+            },
+        };
+        let mut existing_sigs: Vec<((bool, Vec<(String, u32, u32, i32)>), String)> = list
+            .entries()
+            .iter()
+            .map(|e| (write_sig(e, &parse_writes(e)), e["Description"].as_str().unwrap_or_default().to_ascii_lowercase()))
+            .collect();
+        let mut added = 0usize;
+        for (i, cht) in entries.into_iter().enumerate() {
+            if selected_only && !self.browse_checked.contains(&i) {
+                continue;
+            }
+            let sig = write_sig(&cht.entry, &parse_writes(&cht.entry));
+            let desc_l = cht.description.trim().to_ascii_lowercase();
+            if existing_sigs.iter().any(|(s, d)| *s == sig || *d == desc_l) {
+                continue;
+            }
+            existing_sigs.push((sig, desc_l));
+            let mut to_add = cht.entry;
+            if let Some(obj) = to_add.as_object_mut() {
+                obj.insert("Enabled".into(), Value::Bool(true));
+            }
+            if let Some(arr) = list.file.get_mut("Cheats").and_then(Value::as_array_mut) {
+                arr.push(to_add);
+            } else {
+                list.file = json!({ "Cheats": [to_add] });
+            }
+            added += 1;
+        }
+        let saved = list.save(platform);
+        let path = game.path.clone();
+        let title = game.title.clone();
+        game.list = Some(list);
+        match saved {
+            Ok(()) => {
+                self.selected_game = target_idx;
+                self.selected_game_path = path.clone();
+                if added > 0 {
+                    self.cheats_dirty_for = Some(path);
+                }
+                self.browse_import_note = if added == 0 {
+                    format!("All selected cheats already in {title}.")
+                } else {
+                    format!("Imported {} into {title}.", crate::words::counted(added, "cheat", "cheats"))
+                };
+                self.clamp_focus();
+            }
+            Err(why) => self.browse_import_note = format!("Could not save cheats: {why}"),
         }
     }
 
@@ -959,7 +1236,11 @@ impl State {
 
     pub fn navigate(&mut self, dir: &str) -> Effect {
         if self.browse_open {
-            let n = self.current_game().map_or(0, |g| g.cht_entries.len());
+            let n = if !self.browse_entries.is_empty() {
+                self.browse_entries.len()
+            } else {
+                self.current_game().map_or(0, |g| g.cht_entries.len())
+            };
             match dir {
                 "up" if self.browse_cursor > 0 => self.browse_cursor -= 1,
                 "down" if self.browse_cursor + 1 < n => self.browse_cursor += 1,
@@ -980,7 +1261,7 @@ impl State {
             return Effect::Done;
         }
         let (_, _, order, _, _, _, _) = self.sorted_groups();
-        let has_browse = self.current_game().is_some_and(|g| !g.cht_entries.is_empty());
+        let has_browse = self.current_game().is_some_and(|g| !g.cht_entries.is_empty()) || self.read.as_ref().is_some_and(|r| !r.db_entries.is_empty());
         match dir {
             "up" => match self.zone {
                 Zone::Master => {}
@@ -1064,6 +1345,84 @@ impl State {
                     let idx = key.and_then(|k| k.parse::<usize>().ok()).unwrap_or(self.browse_cursor);
                     self.browse_cursor = idx;
                     self.import_cht_entry(platform, idx);
+                }
+                "browseSystem" => {
+                    self.browse_system = key.unwrap_or_default().to_owned();
+                    let first = self.browse_visible_indices().into_iter().next();
+                    self.browse_file_idx = first;
+                    self.browse_loaded_path.clear();
+                    self.browse_import_note.clear();
+                }
+                "browseModeMatched" => {
+                    self.browse_matched_only = true;
+                    let first = self.browse_visible_indices().into_iter().next();
+                    self.browse_file_idx = first;
+                    self.browse_loaded_path.clear();
+                    self.browse_import_note.clear();
+                }
+                "browseModeAll" => {
+                    self.browse_matched_only = false;
+                    let first = self.browse_visible_indices().into_iter().next();
+                    self.browse_file_idx = first;
+                    self.browse_loaded_path.clear();
+                    self.browse_import_note.clear();
+                }
+                "browseMatchedOnly" => {
+                    self.browse_matched_only = key.is_some_and(|k| k == "1" || k == "true");
+                    let first = self.browse_visible_indices().into_iter().next();
+                    self.browse_file_idx = first;
+                    self.browse_loaded_path.clear();
+                    self.browse_import_note.clear();
+                }
+                "browseSearch" => {
+                    self.browse_query = key.unwrap_or_default().to_owned();
+                    let first = self.browse_visible_indices().into_iter().next();
+                    self.browse_file_idx = first;
+                    self.browse_loaded_path.clear();
+                    self.browse_import_note.clear();
+                }
+                "browseSelectFile" => {
+                    if let Some(idx) = key.and_then(|k| k.parse::<usize>().ok()) {
+                        self.browse_file_idx = Some(idx);
+                        self.browse_loaded_path.clear();
+                        self.browse_import_note.clear();
+                    }
+                }
+                "browseToggleCheck" => {
+                    let idx = key.and_then(|k| k.parse::<usize>().ok()).unwrap_or(self.browse_cursor);
+                    if !self.browse_checked.remove(&idx) {
+                        self.browse_checked.insert(idx);
+                    }
+                }
+                "browseSelectAll" => {
+                    let total = self.browse_entries.len();
+                    if self.browse_checked.len() == total {
+                        self.browse_checked.clear();
+                    } else {
+                        self.browse_checked = (0..total).collect();
+                    }
+                }
+                "browseImportSelected" => self.import_browse_entries(platform, true),
+                "browseImportAll" => self.import_browse_entries(platform, false),
+                "browseNextTarget" => {
+                    let len = self.read.as_ref().map_or(0, |r| r.games.len());
+                    if len > 0 {
+                        let cur = self.browse_target_game_idx.unwrap_or(self.selected_game);
+                        self.browse_target_game_idx = Some((cur + 1) % len);
+                    }
+                }
+                "browseTargetGame" => {
+                    let len = self.read.as_ref().map_or(0, |r| r.games.len());
+                    if len > 0 {
+                        let cur = self.browse_target_game_idx.unwrap_or(self.selected_game);
+                        let next = match key {
+                            Some("-1") => (cur + len - 1) % len,
+                            Some("1") => (cur + 1) % len,
+                            Some(s) => s.parse::<usize>().ok().filter(|&i| i < len).unwrap_or(cur),
+                            None => (cur + 1) % len,
+                        };
+                        self.browse_target_game_idx = Some(next);
+                    }
                 }
                 _ => {}
             }
@@ -1409,15 +1768,19 @@ impl State {
             format!("No .cht match for this game. Database holds {} files \u{00B7} newest {newest_words}.", grouped(read.files))
         };
 
+        let target_idx = self.browse_target_game_idx.unwrap_or(self.selected_game);
+        let target_game = read.games.get(target_idx).unwrap_or(game);
+        let target_resolved = resolve_game_cheats(target_game);
+        let preview_entries: &[ChtEntry] = if !self.browse_entries.is_empty() { &self.browse_entries } else { &game.cht_entries };
         let browse_rows: Vec<Value> = if self.browse_open {
-            game.cht_entries
+            preview_entries
                 .iter()
                 .enumerate()
                 .map(|(i, cht)| {
                     let cht_writes = parse_writes(&cht.entry);
                     let sig = write_sig(&cht.entry, &cht_writes);
-                    let added = all_resolved.iter().any(|r| {
-                        game.list.as_ref().and_then(|l| l.entries().get(r.orig_index)).is_some_and(|e| write_sig(e, &r.writes) == sig)
+                    let added = target_resolved.iter().any(|r| {
+                        target_game.list.as_ref().and_then(|l| l.entries().get(r.orig_index)).is_some_and(|e| write_sig(e, &r.writes) == sig)
                             || r.name.eq_ignore_ascii_case(&cht.description)
                     });
                     json!({
@@ -1425,8 +1788,10 @@ impl State {
                         "indexKey": i.to_string(),
                         "name": cht.description,
                         "code": cht.display_code,
+                        "decoded": cht.decoded,
                         "badge": cht.badge,
                         "isLiveRam": cht.is_live_ram,
+                        "checked": self.browse_checked.contains(&i),
                         "added": added,
                         "statusWords": if added { "In list" } else { "Add" },
                         "focused": self.browse_cursor == i,
@@ -1436,6 +1801,54 @@ impl State {
         } else {
             Vec::new()
         };
+        let browse_visible = if self.browse_open { self.browse_visible_indices() } else { Vec::new() };
+        let browse_files: Vec<Value> = if self.browse_open {
+            browse_visible
+                .iter()
+                .take(150)
+                .map(|&db_idx| {
+                    let (sys_folder, game_name, _) = &read.db_entries[db_idx];
+                    let matched_idx = read.db_game_matches.get(db_idx).copied().flatten();
+                    json!({
+                        "index": db_idx,
+                        "indexKey": db_idx.to_string(),
+                        "title": game_name,
+                        "systemFolder": sys_folder,
+                        "matched": matched_idx.is_some(),
+                        "badgeWords": if matched_idx.is_some() { "Matched" } else { "DB" },
+                        "selected": self.browse_file_idx == Some(db_idx),
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let browse_systems: Vec<Value> = if self.browse_open {
+            let total_matched = read.db_game_matches.iter().filter(|m| m.is_some()).count();
+            let mut list = vec![json!({
+                "folder": "",
+                "label": "All Systems",
+                "countText": format!("{total_matched}/{}", grouped(read.db_entries.len())),
+                "active": self.browse_system.is_empty(),
+            })];
+            for sys in &read.db_systems {
+                list.push(json!({
+                    "folder": sys.folder,
+                    "label": sys.label,
+                    "countText": if sys.matched_files > 0 { format!("{} · {}", sys.matched_files, grouped(sys.total_files)) } else { grouped(sys.total_files) },
+                    "active": self.browse_system.eq_ignore_ascii_case(&sys.folder),
+                }));
+            }
+            list
+        } else {
+            Vec::new()
+        };
+        let browse_selected_file = self
+            .browse_file_idx
+            .and_then(|i| read.db_entries.get(i))
+            .map(|(_, n, _)| format!("{n}.cht"))
+            .or_else(|| game.db_file.as_ref().map(|(_, n, _)| format!("{n}.cht")))
+            .unwrap_or_else(|| "Libretro Cheats".to_owned());
 
         let mut help = Vec::new();
         if self.browse_open {
@@ -1463,7 +1876,7 @@ impl State {
             if self.zone == Zone::Rows && focused_cheat.is_some() {
                 eclipse_help_entry(&mut help, UiButton::Screensaver, None, "Edit or remove\u{2026}");
             }
-            if cht_total > 0 {
+            if cht_total > 0 || !read.db_entries.is_empty() {
                 eclipse_help_entry(&mut help, UiButton::Search, None, "Browse file");
             }
             eclipse_help_entry(&mut help, UiButton::Options, None, "Add code");
@@ -1517,8 +1930,8 @@ impl State {
             "attributionTag": short_attribution(&read.attribution, read.exists),
             "meterPct": meter_pct,
             "copy": db_copy,
-            "showBrowse": cht_total > 0,
-            "browseLabel": format!("Browse {cht_total} in file\u{2026}"),
+            "showBrowse": cht_total > 0 || !read.db_entries.is_empty(),
+            "browseLabel": if cht_total > 0 { format!("Browse {cht_total} in file\u{2026}") } else { format!("Browse {} files\u{2026}", grouped(read.db_entries.len())) },
             "browseFocused": self.zone == Zone::DbBrowse,
             "updateLabel": if downloading { "Stop download" } else if read.exists { "Update database\u{2026}" } else { "Get database\u{2026}" },
             "updateFocused": self.zone == Zone::DbUpdate,
@@ -1577,8 +1990,30 @@ impl State {
         obj.insert("browseCursor".into(), Value::from(self.browse_cursor as i32));
         obj.insert("overlayOpen".into(), Value::Bool(self.browse_open || self.editor_open));
         obj.insert("browseOpen".into(), Value::Bool(self.browse_open));
-        obj.insert("browseTitle".into(), Value::String(game.db_file.as_ref().map(|(_, n, _)| format!("{n}.cht")).unwrap_or_else(|| "Database file".to_owned())));
-        obj.insert("browseSubtitle".into(), Value::String(format!("{cht_total} codes in file")));
+        obj.insert("browseTitle".into(), Value::String(browse_selected_file));
+        obj.insert("browseSubtitle".into(), Value::String(format!("{} codes in archive", preview_entries.len())));
+        obj.insert("browseHeaderSub".into(), Value::String(format!("{} codes in archive \u{00B7} {} files", preview_entries.len(), browse_visible.len())));
+        obj.insert("browseModeMatchedLabel".into(), Value::String("Library Matches".to_owned()));
+        obj.insert("browseModeAllLabel".into(), Value::String("Full Database".to_owned()));
+        obj.insert("browseSearchPlaceholder".into(), Value::String("Search game or .cht\u{2026}".to_owned()));
+        obj.insert("browseTargetLabel".into(), Value::String("Target:".to_owned()));
+        obj.insert("browseTargetSummary".into(), Value::String(format!("{} ({})", target_game.title, target_game.console_name)));
+        obj.insert("browseNextGameLabel".into(), Value::String("Next game".to_owned()));
+        obj.insert("browseToggleAllLabel".into(), Value::String("Toggle all".to_owned()));
+        obj.insert("browseCheckGlyph".into(), Value::String("\u{2713}".to_owned()));
+        obj.insert("browseImportSelectedLabel".into(), Value::String(format!("Import Selected ({})", self.browse_checked.len())));
+        obj.insert("browseImportAllLabel".into(), Value::String("Import All".to_owned()));
+        obj.insert("browseMatchedOnly".into(), Value::Bool(self.browse_matched_only));
+        obj.insert("browseSystem".into(), Value::String(self.browse_system.clone()));
+        obj.insert("browseQuery".into(), Value::String(self.browse_query.clone()));
+        obj.insert("browseTotalFiles".into(), Value::from(browse_visible.len()));
+        obj.insert("browseSystems".into(), Value::Array(browse_systems));
+        obj.insert("browseFiles".into(), Value::Array(browse_files));
+        obj.insert("browseTargetGameTitle".into(), Value::String(target_game.title.clone()));
+        obj.insert("browseTargetConsole".into(), Value::String(target_game.console_name.clone()));
+        obj.insert("browseTargetMulti".into(), Value::Bool(read.games.len() > 1));
+        obj.insert("browseCheckedCount".into(), Value::from(self.browse_checked.len()));
+        obj.insert("browseImportNote".into(), Value::String(self.browse_import_note.clone()));
         obj.insert("browseRows".into(), Value::Array(browse_rows));
         obj.insert("editorOpen".into(), Value::Bool(self.editor_open));
         obj.insert("editorTitle".into(), Value::String(if self.editor_edit_orig.is_some() { "Edit cheat code" } else { "Add a cheat code" }.to_owned()));
@@ -1762,6 +2197,7 @@ mod tests {
                 newest: Some(1_763_600_000),
                 codecs: CheatCodecs::default(),
                 games: vec![sample_game()],
+                ..EclipseRead::default()
             },
             None,
         );

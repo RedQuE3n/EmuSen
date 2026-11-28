@@ -1893,6 +1893,12 @@ impl SettingsView {
         true
     }
 
+    /// Opens `#60` (`ShaderParams`) for `console`'s current pack preset.
+    pub fn open_shader_params(&mut self, console: &str) -> Outcome {
+        let stored = self.shader_of(console);
+        self.open_shader_settings_page(console, &stored, 0)
+    }
+
     /// The consoles' row of the console that holds the system `system`, where an engine runs it.
     pub fn running_row(&self, system: &str) -> Option<usize> {
         self.read.consoles.consoles.iter().position(|c| c.runs() && c.systems.iter().any(|s| s == system))

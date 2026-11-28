@@ -179,33 +179,24 @@ fn qt_3_2_a_theme_draws_settings_and_the_game_page_through_read_only_views() {
     let samples = model::<SettingsModel>(&mut scene, "settingsModel").samples().iter().count();
     assert!(samples > 1, "Text size's pane shows a sample at each size: {}", scene.property("setPane", "text"));
 
-    // A page of choices: Shaders, a console, the CRT chosen among its shaders and the mark moved to it.
-    let shaders = row_where(&mut scene, |_, r| r.id == "shaders").expect("Display's Shaders");
-    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsChoose {shaders}")), "true");
-    wait_for(&mut scene, "setPage", "text", "shaderConsoles", 1000);
-    settings_read_whole(&mut scene, "the shaders' consoles");
-    let first = row_where(&mut scene, |_, r| r.kind == RowKind::Opens && !r.held).expect("a console's shaders");
-    ask(&mut scene, "pagesSettings", &format!("settingsChoose {first}"));
-    scene.wait(300);
-    assert!(scene.property("setPage", "text").starts_with("shaders:"), "{}", scene.property("setPage", "text"));
-    settings_read_whole(&mut scene, "a console's shaders");
-    assert_eq!(drawn(&mut scene, "setHelpEntry0"), "Choose", "a page of choices' help");
-    let crt = row_where(&mut scene, |_, r| r.kind == RowKind::Choice && r.label == "CRT").expect("the CRT among the shaders");
-    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsChoose {crt}")), "true");
-    scene.wait(300);
-    assert_eq!(drawn_rows(&mut scene, crt + 1)[crt][8], "true", "the mark moved to the CRT");
-    ask(&mut scene, "pagesSettings", "settingsBack");
-    wait_for(&mut scene, "setPage", "text", "shaderConsoles", 1000);
-    ask(&mut scene, "pagesSettings", "settingsBack");
-    wait_for(&mut scene, "setPage", "text", "display", 1000);
+    // Display's CRT set so a television console's Shader levers page has live sliders.
+    let crt = row_where(&mut scene, |_, r| r.id == "crt").expect("Display's CRT");
+    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsStep {crt} 1")), "true");
+    scene.wait(200);
 
-    // A door opened and left: Shader levers opens its consoles, the console's CRT its levers, each read whole; a slider moved.
-    let door = row_where(&mut scene, |_, r| r.id == "levers").expect("Display's Shader levers");
-    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsChoose {door}")), "true");
-    wait_for(&mut scene, "setPage", "text", "leverConsoles", 1000);
-    settings_read_whole(&mut scene, "the levers' consoles");
-    assert_eq!(drawn(&mut scene, "setHelpEntry0"), "Change", "a page's help");
-    ask(&mut scene, "pagesSettings", &format!("settingsChoose {first}"));
+    // Consoles: a console's tile, then its page, Shader levers slider, where the shoulders step the console, and B leaves Settings at the last.
+    let consoles = sections.iter().position(|s| s == "Consoles").unwrap();
+    ask(&mut scene, "pagesSettings", &format!("settingsSection {consoles}"));
+    wait_for(&mut scene, "setPage", "text", "consoles", 1000);
+    let nes = (0..200).find(|i| drawn(&mut scene, &format!("setRow{i}")).split('|').nth(16) == Some("2")).expect("the console of the two games");
+    let tile = drawn(&mut scene, &format!("setRow{nes}"));
+    let parts: Vec<&str> = tile.split('|').collect();
+    assert!(!parts[14].is_empty() && !parts[15].is_empty(), "the tile names its console and its system: {tile}");
+    ask(&mut scene, "pagesSettings", &format!("settingsChoose {nes}"));
+    wait_for(&mut scene, "setPage", "text", &format!("console:{}", parts[14]), 1000);
+    settings_read_whole(&mut scene, "the NES's page");
+    let levers = row_where(&mut scene, |_, r| r.id == "consolelevers").expect("NES's Shader levers");
+    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsChoose {levers}")), "true");
     scene.wait(300);
     let page = scene.property("setPage", "text");
     assert!(page.starts_with("levers:"), "a console's levers: {page}");
@@ -224,22 +215,7 @@ fn qt_3_2_a_theme_draws_settings_and_the_game_page_through_read_only_views() {
         panic!("no slider on {page}: {}", drawn_rows(&mut scene, 30).iter().map(|r| r.join("|")).collect::<Vec<_>>().join("\n"));
     }
     assert_eq!(ask(&mut scene, "pagesSettings", "settingsBack"), "true");
-    wait_for(&mut scene, "setPage", "text", "leverConsoles", 1000);
-    ask(&mut scene, "pagesSettings", "settingsBack");
-    wait_for(&mut scene, "setPage", "text", "display", 1000);
-    assert_eq!(scene.property("setFocused", "text").split(' ').next(), Some(door.to_string().as_str()), "B comes back to the door's row");
-
-    // Consoles: a console's tile, then its page, where the shoulders step the console, and B leaves Settings at the last.
-    let consoles = sections.iter().position(|s| s == "Consoles").unwrap();
-    ask(&mut scene, "pagesSettings", &format!("settingsSection {consoles}"));
-    wait_for(&mut scene, "setPage", "text", "consoles", 1000);
-    let nes = (0..200).find(|i| drawn(&mut scene, &format!("setRow{i}")).split('|').nth(16) == Some("2")).expect("the console of the two games");
-    let tile = drawn(&mut scene, &format!("setRow{nes}"));
-    let parts: Vec<&str> = tile.split('|').collect();
-    assert!(!parts[14].is_empty() && !parts[15].is_empty(), "the tile names its console and its system: {tile}");
-    ask(&mut scene, "pagesSettings", &format!("settingsChoose {nes}"));
     wait_for(&mut scene, "setPage", "text", &format!("console:{}", parts[14]), 1000);
-    settings_read_whole(&mut scene, "the NES's page");
     assert_eq!(drawn(&mut scene, "setHelpEntry2"), "Console", "a console's page steps the console on the shoulders");
     assert_eq!(ask(&mut scene, "pagesSettings", "settingsShoulder 1"), "true");
     scene.wait(200);

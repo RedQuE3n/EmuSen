@@ -18,9 +18,12 @@ FocusScope {
     property Component asideMediaSlot: null
     property Component markBarSlot: null
     property Component bodySlot: null
+    property Component topSlot: null
+    property real topSlotHeight: 0
     signal backed()
     readonly property real boardHeight: 1200
     readonly property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
+    readonly property real topOffset: root.topSlot !== null && root.topSlotHeight > 0 ? (root.topSlotHeight + 16) * root.unit : 0
     readonly property bool screenShown: root.screenCode === 0 || root.tool.eclipseScreen === root.screenCode
     readonly property var view: root.screenShown ? root.tool.eclipseState : ({})
     readonly property var aside: root.view?.aside ?? ({})
@@ -340,6 +343,17 @@ FocusScope {
         }
     }
 
+    Loader {
+        id: topSlotLoader
+        active: root.tableShown && root.topSlot !== null && root.topSlotHeight > 0
+        visible: active
+        x: 96 * root.unit
+        y: 266 * root.unit
+        width: 1728 * root.unit
+        height: root.topSlotHeight * root.unit
+        sourceComponent: root.topSlot
+    }
+
     Item {
         visible: root.tableShown
         anchors.fill: parent
@@ -347,7 +361,7 @@ FocusScope {
             id: filterFlick
             objectName: "toolFilters"
             x: 96 * root.unit
-            y: 276 * root.unit
+            y: 276 * root.unit + root.topOffset
             width: 1160 * root.unit
             height: 44 * root.unit
             contentWidth: filterRow.implicitWidth
@@ -364,6 +378,7 @@ FocusScope {
                         required property int index
                         required property var modelData
                         readonly property bool hasCount: (pill.modelData.countText ?? "").length > 0
+                        readonly property int liveCount: pill.modelData.liveCount ?? 0
                         objectName: pill.modelData.objectName ?? ""
                         height: 44 * root.unit
                         width: pillRow.implicitWidth + (pill.hasCount ? 34 : 40) * root.unit
@@ -418,6 +433,15 @@ FocusScope {
                                 family: Kit.Tokens.faceCode
                                 color: pill.modelData.active ? ThemeInk.overAccentMuted : ThemeInk.dim
                             }
+                            Rectangle {
+                                objectName: "filterLiveBadge." + (pill.modelData.key ?? "")
+                                visible: pill.liveCount > 0
+                                y: (pillRow.height - height) / 2
+                                width: 8 * root.unit
+                                height: 8 * root.unit
+                                radius: 4 * root.unit
+                                color: pill.modelData.active ? Kit.Tokens.overAccent : Kit.Tokens.coronaColor
+                            }
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -432,9 +456,9 @@ FocusScope {
             id: tableBlock
             objectName: "toolTable"
             x: 96 * root.unit
-            y: 340 * root.unit
+            y: 340 * root.unit + root.topOffset
             width: 1160 * root.unit
-            height: 672 * root.unit
+            height: Math.max(200 * root.unit, 672 * root.unit - root.topOffset)
             Item {
                 objectName: "tableHeader"
                 x: 0
@@ -524,8 +548,8 @@ FocusScope {
                         anchors.fill: parent
                         radius: 16 * root.unit
                         color: rowItem.rowFocused ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
-                        border.width: rowItem.rowFocused ? 0 : 1 * root.unit
-                        border.color: ThemeInk.hairline
+                        border.width: rowItem.rowFocused ? 0 : (rowItem.itemData.scraping === true ? 1.5 : 1) * root.unit
+                        border.color: rowItem.itemData.scraping === true ? Kit.Tokens.coronaColor : ThemeInk.hairline
                     }
                     Row {
                         id: cellsRow
@@ -632,7 +656,7 @@ FocusScope {
             visible: !root.isStructuredAside
             objectName: !root.isStructuredAside ? (root.view?.asideObjectName ?? "") : ""
             x: 1300 * root.unit
-            y: 276 * root.unit
+            y: 276 * root.unit + root.topOffset
             width: 524 * root.unit
             height: asideCol.implicitHeight + 64 * root.unit
             radius: 28 * root.unit
@@ -706,7 +730,7 @@ FocusScope {
         Column {
             visible: root.isStructuredAside
             x: 1300 * root.unit
-            y: 276 * root.unit
+            y: 276 * root.unit + root.topOffset
             width: 524 * root.unit
             spacing: 16 * root.unit
             Rectangle {

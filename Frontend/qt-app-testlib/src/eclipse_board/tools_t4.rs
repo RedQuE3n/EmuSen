@@ -270,51 +270,29 @@ pub fn tools_t4(backend: &str) {
     wait_for(&mut scene, "jobsModel", "cardOpen", "false", 2000);
     scene.wait(150);
 
-    // 2. Apply -> confirm #14 -> Scrape Status (#67).
+    // 2. Apply -> confirm #14 -> inline live monitor card on Scraper (#66, stays on eclipseScreen=2).
     scene.pad(UiButton::Menu);
     confirm_question(&mut scene);
-    wait_for(&mut scene, "jobsModel", "eclipseScreen", "3", 3000);
-
-    // Wait until at least 3 results appear while run is still active, verify Pause/Resume while active, then check #67 board.
-    until(&mut scene, "3 recent results on #67", 30000, |s| {
+    wait_for(&mut scene, "jobsModel", "eclipseScreen", "2", 3000);
+    until(&mut scene, "inline monitor visible with active run", 10000, |s| {
         let v = view_json(s);
-        v["recentLines"].as_array().is_some_and(|r| r.len() >= 3) && v["actions"][0]["enabled"] == true
+        v["monitor"]["shown"] == true && painted(&s.tree(), "scrapeMonitorCard").is_some()
     });
-    scene.pad(UiButton::Accept);
-    until(&mut scene, "Pause -> Resume", 4000, |s| read(&s.tree(), "statusActionWords.0", "text") == "Resume");
-    scene.pad(UiButton::Accept);
-    until(&mut scene, "Resume -> Pause", 4000, |s| read(&s.tree(), "statusActionWords.0", "text") == "Pause");
-    freeze_header(&mut scene);
-    hold_board(
-        &mut scene,
-        "scrape_status",
-        TABLE_STATUS,
-        &[
-            ("trailWords.0", "Tools", false),
-            ("trailWords.1", "Scraper", false),
-            ("trailWords.2", "Status", false),
-            ("battery", "82%", false),
-            ("clock", "9:41 PM", false),
-            ("statusActionWords.1", "Cancel...", false),
-            ("statusActionWords.2", "Hide", false),
-            ("statusCounter", "1 of 3", false),
-        ],
-        &["◀ ▶", "A", "B"],
-        "statusHelp",
-        &["Move", "Choose", "Back"],
-        &mut differences,
-    );
-    picture(&mut scene, &format!("scrape_status-1920x1200-{backend}.png"));
-
-    // Move to Hide, return to #66, let scrape finish so media.db has SameGame entries too.
-    scene.pad(UiButton::Right);
-    scene.wait(120);
-    scene.pad(UiButton::Right);
-    scene.wait(120);
-    assert_eq!(read(&scene.tree(), "statusCounter", "text"), "3 of 3");
-    scene.pad(UiButton::Accept);
-    wait_for(&mut scene, "jobsModel", "eclipseScreen", "2", 2000);
+    until(&mut scene, "live monitor progress and worker state", 30000, |s| {
+        let v = view_json(s);
+        v["monitor"]["done"].as_u64().unwrap_or(0) >= 1 && v["monitor"]["total"].as_u64().unwrap_or(0) > 0
+    });
+    assert_eq!(scene.property("jobsModel", "eclipseScreen"), "2", "Scraper stays inline during active run");
+    assert!(painted(&scene.tree(), "monitorHeading").is_some());
+    assert!(painted(&scene.tree(), "monitorDoneBadge").is_some());
+    assert!(painted(&scene.tree(), "monitorRemainingBadge").is_some());
+    assert!(painted(&scene.tree(), "monitorWorkersBadge").is_some());
+    click_named(&mut scene, "monitorPauseBtn");
+    until(&mut scene, "Pause -> Resume", 4000, |s| read(&s.tree(), "monitorPauseWords", "text") == "Resume");
+    click_named(&mut scene, "monitorPauseBtn");
+    until(&mut scene, "Resume -> Pause", 4000, |s| read(&s.tree(), "monitorPauseWords", "text") == "Pause");
     wait_for(&mut scene, "jobsModel", "busy", "false", 45000);
+    until(&mut scene, "monitor offers Clear after completion", 4000, |s| read(&s.tree(), "monitorCancelWords", "text") == "Clear");
 
     // Return to Home before opening Library Manager (#68).
     scene.pad(UiButton::Back);

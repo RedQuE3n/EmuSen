@@ -415,6 +415,7 @@ Item {
                 session: shellRoot.session
                 model: shellRoot.model
                 px: shellRoot.px
+                onBackRequested: shellRoot.model.closeDebug()
             }
         }
 

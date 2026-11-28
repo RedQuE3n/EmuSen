@@ -226,6 +226,18 @@ pub mod qobject {
         fn handle_settings_door(self: Pin<&mut DesktopModel>, name: &QString);
 
         #[qinvokable]
+        #[cxx_name = "openDebug"]
+        fn open_debug(self: Pin<&mut DesktopModel>);
+
+        #[qinvokable]
+        #[cxx_name = "syncDebugScreen"]
+        fn sync_debug_screen(self: Pin<&mut DesktopModel>, active: bool);
+
+        #[qinvokable]
+        #[cxx_name = "closeDebug"]
+        fn close_debug(self: Pin<&mut DesktopModel>);
+
+        #[qinvokable]
         #[cxx_name = "clearFilters"]
         fn clear_filters(self: Pin<&mut DesktopModel>);
 
@@ -591,7 +603,7 @@ pub struct DesktopProjection {
 
 const SORT_LABELS: [&str; 7] = words::DESKTOP_SORT_LABELS;
 const SORT_KEYS: [&str; 7] = ["title", "console", "core", "year", "genre", "played", "states"];
-const TOOL_KEYS: [&str; 6] = ["cores", "shaders", "packages", "scraper", "library", "themes"];
+const TOOL_KEYS: [&str; 7] = ["cores", "shaders", "packages", "scraper", "library", "themes", "debug"];
 
 /// Static dictionary of every user-facing string and icon path in Reference Desktop Mode.
 pub fn chrome_json() -> String {
@@ -752,7 +764,8 @@ pub fn chrome_json() -> String {
                 { "key": "packages", "label": words::HOME_PLACES[2] },
                 { "key": "scraper", "label": words::HOME_PLACES[1] },
                 { "key": "library", "label": words::DESKTOP_LIBRARY_MANAGER_LABEL },
-                { "key": "themes", "label": words::DESKTOP_THEMES_HEADING }
+                { "key": "themes", "label": words::DESKTOP_THEMES_HEADING },
+                { "key": "debug", "label": words::DESKTOP_SYSTEM_DEBUG_LABEL }
             ],
             "aboutDetailHeading": words::DESKTOP_ABOUT_DETAIL_HEADING,
             "statusHints": words::DESKTOP_STATUS_HINTS,
@@ -1703,6 +1716,7 @@ pub struct DesktopModelRust {
     counts_sig: Option<(usize, bool, String, bool)>,
     cached: Option<CachedInspector>,
     asking_path: String,
+    debug_return_view: i32,
 }
 
 impl Default for DesktopModelRust {
@@ -1757,6 +1771,7 @@ impl Default for DesktopModelRust {
             counts_sig: None,
             cached: None,
             asking_path: String::new(),
+            debug_return_view: 0,
         }
     }
 }
@@ -2137,6 +2152,10 @@ impl qobject::DesktopModel {
         let Some(key) = TOOL_KEYS.get(usize::try_from(index).ok().unwrap_or(usize::MAX)).copied() else {
             return;
         };
+        if key == "debug" {
+            self.as_mut().open_debug();
+            return;
+        }
         if key == "themes" {
             self.as_mut().set_settings_tool(index);
             self.refresh();
@@ -2286,7 +2305,35 @@ impl qobject::DesktopModel {
                 self.as_mut().door_requested(QString::from(key));
                 true
             }
+            "debug" => {
+                self.as_mut().open_debug();
+                true
+            }
             _ => false,
+        }
+    }
+
+    pub fn open_debug(mut self: Pin<&mut Self>) {
+        if self.view != 3 {
+            let prev = self.view;
+            self.as_mut().rust_mut().debug_return_view = prev;
+        }
+        self.as_mut().set_settings_tool(-1);
+        self.as_mut().set_view(3);
+        self.refresh();
+    }
+
+    pub fn sync_debug_screen(self: Pin<&mut Self>, active: bool) {
+        if active {
+            self.open_debug();
+        }
+    }
+
+    pub fn close_debug(mut self: Pin<&mut Self>) {
+        if self.view == 3 {
+            let back = self.debug_return_view;
+            self.as_mut().set_view(back);
+            self.refresh();
         }
     }
 

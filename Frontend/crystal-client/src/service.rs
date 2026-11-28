@@ -135,7 +135,7 @@ impl SessionService {
     }
 
     /// Memory spaces exposed by the session as JSON.
-    pub fn spaces(&self, session: SessionId) -> Result<Value> {
+    pub fn spaces_json(&self, session: SessionId) -> Result<Value> {
         let f = entry!(self, spaces);
         json("spaces", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
     }

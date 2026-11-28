@@ -45,6 +45,8 @@ pub enum Shown {
     Collections,
     /// Eclipse Tools hub (#9).
     Tools,
+    /// System Telemetry & Dynamic Core Debug workbench.
+    Debug,
 }
 
 /// What asked for a change.
@@ -130,6 +132,7 @@ pub fn tool_screen(key: &str) -> Option<Shown> {
         crate::home_card::CORES => Some(Shown::Cores),
         crate::home_card::THEMES => Some(Shown::Themes),
         "shaders" => Some(Shown::Settings),
+        "debug" => Some(Shown::Debug),
         crate::home_card::SCRAPER | crate::home_card::CHEATS => Some(Shown::Tool),
         _ if crate::tools::jobs::tools().iter().any(|t| t == key) => Some(Shown::Tool),
         _ => None,
@@ -260,11 +263,12 @@ fn card_act(themed: bool, key: &str) -> Option<(Shown, Option<String>)> {
 pub fn tool_back(themed: bool, opened_over: Option<Shown>, shown: Shown, ask: &Ask) -> Option<Shown> {
     match (opened_over, shown, ask) {
         (Some(Shown::Settings), Shown::Cores | Shown::Tool, Ask::Back) => Some(Shown::Settings),
-        (Some(Shown::Tools), Shown::Cores | Shown::Themes | Shown::Tool, Ask::Back) => Some(Shown::Tools),
+        (Some(Shown::Tools), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => Some(Shown::Tools),
         (Some(Shown::Page), Shown::Tool, Ask::Back) => Some(Shown::Page),
-        (Some(Shown::Pause), Shown::Tool, Ask::Back) => Some(Shown::Pause),
-        (Some(Shown::HomeCard), Shown::Cores | Shown::Themes | Shown::Tool, Ask::Back) => Some(library_of(themed)),
-        (_, Shown::Cores | Shown::Tool, Ask::Back) => Some(library_of(themed)),
+        (Some(Shown::Pause), Shown::Tool | Shown::Debug, Ask::Back) => Some(Shown::Pause),
+        (Some(Shown::HomeCard), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => Some(library_of(themed)),
+        (Some(origin), Shown::Debug, Ask::Back) => Some(origin),
+        (_, Shown::Cores | Shown::Tool | Shown::Debug, Ask::Back) => Some(library_of(themed)),
         _ => None,
     }
 }
@@ -524,6 +528,7 @@ pub mod qobject {
         Tool,
         Collections,
         Tools,
+        Debug,
     }
 
     extern "RustQt" {
@@ -650,6 +655,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "openTool"]
         fn open_tool_screen(self: Pin<&mut Screens>, key: &QString);
+        /// Leaves `Debug` when Desktop Mode switches away from the Debug view.
+        #[qinvokable]
+        #[cxx_name = "exitDebugIf"]
+        fn exit_debug_if(self: Pin<&mut Screens>, desktop_debug: bool);
         /// Quit EmuSen answered Yes: the program ends.
         #[qsignal]
         fn quit(self: Pin<&mut Screens>);
@@ -786,6 +795,7 @@ fn shown_of(screen: Screen) -> Shown {
         Screen::Tool => Shown::Tool,
         Screen::Collections => Shown::Collections,
         Screen::Tools => Shown::Tools,
+        Screen::Debug => Shown::Debug,
         _ => Shown::Home,
     }
 }
@@ -809,6 +819,7 @@ fn screen_of(shown: Shown) -> Screen {
         Shown::Tool => Screen::Tool,
         Shown::Collections => Screen::Collections,
         Shown::Tools => Screen::Tools,
+        Shown::Debug => Screen::Debug,
     }
 }
 
@@ -971,6 +982,12 @@ impl qobject::Screens {
         }
     }
 
+    pub fn exit_debug_if(self: Pin<&mut Self>, desktop_debug: bool) {
+        if !desktop_debug && shown_of(self.shown) == Shown::Debug {
+            self.back();
+        }
+    }
+
     fn ask(self: Pin<&mut Self>, ask: Ask) {
         let _ = self.qt_thread().queue(move |screens| screens.apply(ask));
     }
@@ -1003,7 +1020,7 @@ impl qobject::Screens {
             Shown::Game | Shown::Pause if close_origin(self.themed, self.play_origin, self.play_started, &step_ask).is_some() => {
                 close_origin(self.themed, self.play_origin, self.play_started, &step_ask).map(|s| (s, None))
             }
-            _ if !self.big_screen && matches!(was, Shown::Tool | Shown::Cores | Shown::Themes) && step_ask == Ask::Back && self.tool_origin != Some(Shown::Page) => {
+            _ if !self.big_screen && matches!(was, Shown::Tool | Shown::Cores | Shown::Themes | Shown::Debug) && step_ask == Ask::Back && self.tool_origin != Some(Shown::Page) => {
                 Some((library_of(self.themed), None))
             }
             _ => tool_back(self.themed, self.tool_origin, was, &step_ask)
@@ -1024,7 +1041,7 @@ impl qobject::Screens {
             self.as_mut().rust_mut().play_origin = None;
             self.as_mut().rust_mut().play_started = false;
         }
-        if matches!(shown, Shown::Cores | Shown::Themes | Shown::Tool) && shown != was {
+        if matches!(shown, Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug) && shown != was {
             self.as_mut().rust_mut().tool_origin = Some(was);
         }
         let over_tools = (was == Shown::Tools && shown == Shown::Settings) || (self.over_tools && shown == Shown::Settings);
@@ -1278,5 +1295,13 @@ mod tests {
         assert_eq!(settings_tool_for(Shown::HomeCard, Shown::Settings, "", &Ask::Act(crate::home_card::SETTINGS.into())), "");
         assert_eq!(settings_tool_for(Shown::Settings, Shown::Settings, "shaders", &Ask::Back), "shaders");
         assert_eq!(settings_tool_for(Shown::Settings, Shown::Home, "shaders", &Ask::Back), "");
+    }
+
+    #[test]
+    fn debug_tool_routes_to_debug_screen_and_returns_to_origin() {
+        assert_eq!(step_in_look_at(true, false, Shown::Tools, "", &Ask::Act("debug".into())), Some((Shown::Debug, None)));
+        assert_eq!(step_for_face(false, true, false, Shown::Home, &Ask::DesktopTool("debug".into())), Some((Shown::Debug, None)));
+        assert_eq!(tool_back(false, Some(Shown::Tools), Shown::Debug, &Ask::Back), Some(Shown::Tools));
+        assert_eq!(tool_back(false, Some(Shown::Home), Shown::Debug, &Ask::Back), Some(Shown::Home));
     }
 }

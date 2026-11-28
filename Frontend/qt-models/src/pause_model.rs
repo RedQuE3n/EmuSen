@@ -292,6 +292,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "cheatSearchAsked"]
         fn cheat_search_asked(self: Pin<&mut PauseModel>);
+
+        #[qsignal]
+        #[cxx_name = "systemDebugAsked"]
+        fn system_debug_asked(self: Pin<&mut PauseModel>);
     }
 
     unsafe extern "RustQt" {
@@ -603,6 +607,7 @@ impl qobject::PauseModel {
                 self.as_mut().rewind_window_asked();
             }
             Outcome::CheatSearch => self.as_mut().cheat_search_asked(),
+            Outcome::SystemDebug => self.as_mut().system_debug_asked(),
             Outcome::SettingsPage { page, console } => {
                 self.as_mut().turned();
                 self.settings_page_asked(QString::from(page.key()), QString::from(console.as_str()));

@@ -33,4 +33,4 @@ ownGlyph-Choose	59	A filled 34 px	CardGlyph	-	in:cardHelp:0	mid:cardHelp	34	34	-
 ownGlyph-Back	60	B ringed 38 px	CardGlyph	-	-	mid:cardHelp	38	38	-	-	-	built	glyph 16 400
 ownGlyph-Screenshot	61	X ringed 38 px	CardGlyph	-	-	mid:cardHelp	38	38	-	-	-	built	glyph 16 400
 ownGlyph-Resume	62	Menu boxed 34 px	CardGlyph	-	-	mid:cardHelp	-	34	-	-	-	built	word 15 400 8 10
-cardPosition	64	"1 of 5"	PauseModel.positionLine	CardLine	-	mid:cardFooterBar	right:72	26	-	Tokens.muted	21	built	400 0 none
+cardPosition	64	"1 of 6"	PauseModel.positionLine	CardLine	-	mid:cardFooterBar	right:72	26	-	Tokens.muted	21	built	400 0 none

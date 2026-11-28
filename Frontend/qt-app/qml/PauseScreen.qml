@@ -28,6 +28,7 @@ Kit.NormalizedCanvas {
     signal focusActive()
     signal rewindWindowAsked()
     signal cheatSearchAsked()
+    signal systemDebugAsked()
     onFocusActive: if (card.open && !cardCanvas.overlayHidden) card.forceActiveFocus()
     PauseCard {
         id: card
@@ -50,6 +51,7 @@ Kit.NormalizedCanvas {
         onCheatsToolAsked: cardCanvas.screens.openCheats()
         onRewindWindowAsked: cardCanvas.rewindWindowAsked()
         onCheatSearchAsked: cardCanvas.cheatSearchAsked()
+        onSystemDebugAsked: cardCanvas.systemDebugAsked()
         onQuitGame: cardCanvas.session.close()
         onQuitAll: cardCanvas.screens.quit()
         onGone: if (cardCanvas.gameShown) cardCanvas.session.resume()

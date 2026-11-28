@@ -16,6 +16,7 @@ Item {
     required property DesktopModel model
     required property real px
     property bool dockedMode: false
+    signal backRequested()
 
     readonly property var view: JSON.parse(root.debugModel.viewJson)
     readonly property var tel: JSON.parse(root.telemetry.snapshotJson)
@@ -299,6 +300,28 @@ Item {
                     }
                     TapHandler {
                         onTapped: root.model.debugDocked = false
+                    }
+                }
+
+                Rectangle {
+                    objectName: "desktopDebugBack"
+                    visible: !root.dockedMode
+                    Layout.preferredHeight: Math.round(28 * root.px)
+                    radius: Math.round(6 * root.px)
+                    color: ThemeInk.surfaceRaised
+                    border.width: 1
+                    border.color: ThemeInk.hairline
+                    implicitWidth: backBtnTxt.implicitWidth + Math.round(14 * root.px)
+                    Text {
+                        id: backBtnTxt
+                        anchors.centerIn: parent
+                        text: root.labels.backBtn ?? ""
+                        color: ThemeInk.textStrong
+                        font.family: Kit.Tokens.faceInterface
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+                    TapHandler {
+                        onTapped: root.backRequested()
                     }
                 }
             }

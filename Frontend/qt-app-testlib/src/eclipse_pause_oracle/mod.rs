@@ -376,7 +376,7 @@ pub fn pause(backend: &str) {
     scene.wait(150);
     assert_eq!(scene.property("pause", "title"), "Tower Set");
 
-    // Board #35: Pause Card, Game Options (5 rows, 1 of 5, no detail pane).
+    // Board #35: Pause Card, Game Options (6 rows with Eclipse System & Debug, 1 of 6, no detail pane).
     scene.pad(UiButton::Down);
     scene.pad(UiButton::Accept);
     scene.wait(200);
@@ -388,6 +388,7 @@ pub fn pause(backend: &str) {
             ("Display".into(), "".into()),
             ("Sound".into(), "".into()),
             ("Memory Cards".into(), "".into()),
+            ("System & Debug".into(), "".into()),
         ]
     );
     assert_eq!(scene.property("AdaptiveCardPane", "visible"), "false", "Game Options shows no pane");
@@ -401,13 +402,28 @@ pub fn pause(backend: &str) {
             ("cardTitle", "Game Options", false),
             ("cardBattery", "82%", false),
             ("cardClock", "9:41 PM", false),
-            ("cardPosition", "1 of 5", false),
+            ("cardPosition", "1 of 6", false),
         ],
         &["Choose", "Back", "Screenshot", "Resume"],
         &["A", "B", "X", "MENU"],
         &mut differences,
     );
     picture(&mut scene, &format!("pause-options-1920x1200-{backend}.png"));
+
+    // System & Debug opens from Game Options over the paused session and Back returns cleanly to Pause.
+    for _ in 0..5 {
+        scene.pad(UiButton::Down);
+    }
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "debugEclipseCanvas", "visible", "true", 3000);
+    assert_eq!(scene.property("screens", "shown"), "Pause");
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "debugLoader", "active", "false", 2000);
+    assert_eq!(scene.property("pause", "title"), "Game Options");
+    for _ in 0..5 {
+        scene.pad(UiButton::Up);
+    }
+    scene.wait(60);
 
     // Board #39: Pause Card, Game Options, Controllers.
     scene.pad(UiButton::Down);
@@ -644,7 +660,7 @@ pub fn pause(backend: &str) {
     no_cheats.cheats.clear();
     assert!(scene.set_property("pause", "facts", &no_cheats.to_json()));
     scene.wait(80);
-    assert_eq!(card_words(&mut scene).len(), 4, "Game Options hides Cheats when none exist");
+    assert_eq!(card_words(&mut scene).len(), 5, "Game Options hides Cheats when none exist");
     assert!(scene.set_property("pause", "facts", &facts.to_json()));
     scene.pad(UiButton::Back);
     scene.wait(150);

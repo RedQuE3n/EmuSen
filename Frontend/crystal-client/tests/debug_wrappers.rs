@@ -25,7 +25,7 @@ fn session_service_debug_wrappers_enforce_read_only_and_step_frames() {
     let ro = rt.session_service(sid, service_flags::READ_ONLY).unwrap();
     let info = ro.info_json(sid).unwrap();
     let f0 = info["frame"].as_u64().unwrap();
-    let spaces = ro.spaces(sid).unwrap();
+    let spaces = ro.spaces_json(sid).unwrap();
     assert!(!spaces.as_array().unwrap().is_empty());
 
     let space_name = spaces[0]["name"].as_str().unwrap().to_owned();

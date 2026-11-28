@@ -586,6 +586,7 @@ pub const DESKTOP_NONE_LABEL: &str = "None";
 pub const DESKTOP_LIBRARY_MANAGER_LABEL: &str = "Library Manager";
 pub const DESKTOP_RESUME_AUTO_LABEL: &str = "Resume (Auto)";
 pub const DESKTOP_SPEED_MAX_LABEL: &str = "Max";
+pub const DESKTOP_SYSTEM_DEBUG_LABEL: &str = "System & Debug";
 
 pub fn desktop_summary_line(filtered: usize, total: usize, narrowed: bool) -> String {
     if narrowed {

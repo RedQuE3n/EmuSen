@@ -1,20 +1,13 @@
 //! Soft integration tests for Eclipse 2.0 System Telemetry (`SysTelemetryModel` + `DebugEclipse` + `DesktopDebug`).
 
 use crate::common::{sandbox, wait_for};
-use emusen_client_fixture::library;
-use emusen_qt::MAIN_URL;
-use emusen_qt_models::themes;
+use crate::eclipse_resume_oracle::open_eclipse_program;
 
 #[test]
 fn eclipse_telemetry_populates_host_and_process_metrics_in_big_picture_and_desktop() {
     let _world = sandbox("qt-app-eclipse-telemetry", &[("NES", "Aurora.nes")]);
     let mut harness = emusen_qt_test::Harness::new();
-    let mut scene = harness.load(MAIN_URL, 1280, 800);
-    assert!(scene.set_property("program", "splash", "false"));
-    assert!(scene.set_property("program", "platformLibrary", library().to_str().unwrap()));
-    assert!(scene.set_property("program", "theme", &themes::built_in_folder("eclipse")));
-    wait_for(&mut scene, "library", "loading", "false", 10000);
-    wait_for(&mut scene, "host.theme", "ready", "true", 5000);
+    let mut scene = open_eclipse_program(&mut harness, 1280, 800, true, None);
 
     // Confirm background telemetry stays dormant during normal library/gameplay until Debug UI opens.
     assert_eq!(scene.property("sysTelemetry", "active"), "false");

@@ -1,15 +1,16 @@
 //! Soft integration tests for Eclipse 2.0 Core Debug (`DebugEclipse.qml` and `DesktopDebug.qml`).
 
 use crate::common::{sandbox, wait_for};
+use crate::eclipse_resume_oracle::open_eclipse_program;
 use core::pin::Pin;
 use cxx_qt_lib::QString;
 use emusen_client_fixture::library;
 use emusen_crystal_client::{Api, Config, Open, Runtime};
 use emusen_kit_core::input::UiButton;
-use emusen_qt::MAIN_URL;
 use emusen_qt_models::debug_workbench_model::qobject::DebugWorkbenchModel;
+use emusen_qt_models::desktop::qobject::DesktopModel;
+use emusen_qt_models::screens::qobject::Screens;
 use emusen_qt_models::session_model::qobject::SessionModel;
-use emusen_qt_models::themes;
 
 #[test]
 fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
@@ -25,12 +26,7 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     let sid = runtime.open(&Open { path: Some(game_path.to_str().unwrap().into()), ..Open::default() }).unwrap();
 
     let mut harness = emusen_qt_test::Harness::new();
-    let mut scene = harness.load(MAIN_URL, 1280, 800);
-    assert!(scene.set_property("program", "splash", "false"));
-    assert!(scene.set_property("program", "platformLibrary", library().to_str().unwrap()));
-    assert!(scene.set_property("program", "theme", &themes::built_in_folder("eclipse")));
-    wait_for(&mut scene, "library", "loading", "false", 10000);
-    wait_for(&mut scene, "host.theme", "ready", "true", 5000);
+    let mut scene = open_eclipse_program(&mut harness, 1280, 800, true, None);
 
     // Open Big Picture Debug overlay while idle -> Telemetry & DianaSh CLI active, honest idle notice.
     assert!(scene.set_property("program", "debugOpen", "true"));
@@ -83,11 +79,32 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "program", "debugOpen", "false", 2000);
 
-    // Switch to Desktop Mode view 3 Debug and confirm DesktopDebug renders.
+    // F12 and Ctrl+Shift+D toggle Big Picture DebugEclipse cleanly.
+    scene.key(0x0100_003b, 0);
+    wait_for(&mut scene, "debugEclipseCanvas", "visible", "true", 2000);
+    scene.key(0x44, 0x0600_0000);
+    wait_for(&mut scene, "debugLoader", "active", "false", 2000);
+
+    // Switch to Desktop Mode: DesktopModel::openSettingsTool(6), Screens::openTool("debug"), and Esc return to Settings (view 2).
     assert!(scene.set_property("program", "bigScreen", "false"));
     wait_for(&mut scene, "desktopShellLoader", "active", "true", 2000);
-    assert!(scene.set_property("desktopModel", "view", "3"));
+    assert!(scene.set_property("desktopModel", "view", "2"));
+    scene.wait(60);
+    let dm_ptr = scene.object("desktopModel") as *mut DesktopModel;
+    let sc_ptr = scene.object("screens") as *mut Screens;
+    assert!(!dm_ptr.is_null() && !sc_ptr.is_null());
+    unsafe { Pin::new_unchecked(&mut *dm_ptr) }.open_settings_tool(6);
     wait_for(&mut scene, "desktopDebug", "visible", "true", 2000);
+    assert_eq!(scene.property("desktopModel", "view"), "3");
+    scene.key(0x0100_0000, 0);
+    wait_for(&mut scene, "desktopModel", "view", "2", 2000);
+
+    unsafe { Pin::new_unchecked(&mut *sc_ptr) }.open_tool_screen(&QString::from("debug"));
+    wait_for(&mut scene, "desktopDebug", "visible", "true", 2000);
+    assert_eq!(scene.property("desktopModel", "view"), "3");
+    scene.key(0x0100_0000, 0);
+    wait_for(&mut scene, "desktopModel", "view", "2", 2000);
+    assert_ne!(scene.property("screens", "shown"), "Debug");
 
     *unsafe { &*sess_ptr }.shown_handle().lock().unwrap() = None;
     runtime.close(sid).unwrap();

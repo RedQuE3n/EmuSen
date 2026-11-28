@@ -52,7 +52,7 @@ impl<'a> DebugSource for LiveDebugSource<'a> {
         self.service.info_json(self.session).map_err(|e| e.to_string())
     }
     fn spaces(&self) -> Result<Value, String> {
-        self.service.spaces(self.session).map_err(|e| e.to_string())
+        self.service.spaces_json(self.session).map_err(|e| e.to_string())
     }
     fn space_read(&self, space: &str, addr: u32, out: &mut [u8]) -> Result<(), String> {
         self.service.space_read(self.session, space, addr, out).map_err(|e| e.to_string())
@@ -627,6 +627,7 @@ pub fn labels_json() -> Value {
         ("autoRefreshOff", "Auto 1Hz: Off"),
         ("fullViewBtn", "Full Workbench"),
         ("dockCloseBtn", "Hide Debug"),
+        ("backBtn", "Back"),
         ("pauseBtn", "Pause"),
         ("resumeBtn", "Resume"),
         ("stepBtn", "Step"),

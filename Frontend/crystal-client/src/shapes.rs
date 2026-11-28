@@ -556,6 +556,32 @@ pub struct SessionCodecs {
     pub systems: Vec<String>,
 }
 
+/// One hardware graphics or pipeline view exposed by `debug_caps`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct GfxViewInfo {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub width: u32,
+    pub height: u32,
+    pub space: String,
+}
+
+/// Active session architecture and debug view capabilities (`debug_caps`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct DebugCaps {
+    pub architecture: String,
+    pub system: String,
+    pub tile_spaces: Vec<String>,
+    pub tile_bpps: Vec<u32>,
+    pub tilemap_layers: u32,
+    pub has_oam_addr: bool,
+    pub has_tile_addr: bool,
+    pub gfx_views: Vec<GfxViewInfo>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::Discs;

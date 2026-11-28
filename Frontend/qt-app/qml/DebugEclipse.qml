@@ -1086,6 +1086,16 @@ Kit.NormalizedCanvas {
                                     font.family: Kit.Tokens.faceCode
                                     font.pixelSize: 17 * canvas.boardUnit
                                 }
+                                Text {
+                                    visible: (bpSprRow.modelData.addrSummary ?? "").length > 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 14 * canvas.boardUnit
+                                    text: bpSprRow.modelData.addrSummary ?? ""
+                                    color: ThemeInk.corona
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 15 * canvas.boardUnit
+                                }
                                 TapHandler {
                                     onTapped: canvas.debugModel.selectSprite(bpSprRow.index)
                                 }
@@ -1093,40 +1103,97 @@ Kit.NormalizedCanvas {
                         }
 
                         // Tilemaps Panel.
-                        Grid {
+                        ColumnLayout {
                             visible: canvas.activeTab === (canvas.keys.tilemaps ?? "")
-                            anchors.centerIn: parent
-                            columns: 8
-                            spacing: 8 * canvas.boardUnit
-                            Repeater {
-                                model: canvas.view.tilemap?.cells ?? []
-                                delegate: Rectangle {
-                                    id: bpTmCell
-                                    required property var modelData
-                                    width: 112 * canvas.boardUnit
-                                    height: 62 * canvas.boardUnit
-                                    radius: 8 * canvas.boardUnit
-                                    color: ThemeInk.surfaceRaised
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.hairline
-                                    ColumnLayout {
-                                        anchors.centerIn: parent
-                                        spacing: 2 * canvas.boardUnit
-                                        Text {
-                                            text: bpTmCell.modelData.addrHex ?? ""
-                                            color: ThemeInk.corona
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: 13 * canvas.boardUnit
-                                        }
-                                        Text {
-                                            text: bpTmCell.modelData.text ?? ""
-                                            color: Kit.Tokens.text
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: 13 * canvas.boardUnit
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            spacing: 12 * canvas.boardUnit
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10 * canvas.boardUnit
+                                visible: (canvas.view.tilemapLayers ?? []).length > 0 || (canvas.view.tilemap?.scrollText ?? "").length > 0
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8 * canvas.boardUnit
+                                    Repeater {
+                                        model: canvas.view.tilemapLayers ?? []
+                                        delegate: Rectangle {
+                                            id: bpLayerChip
+                                            required property int index
+                                            required property var modelData
+                                            readonly property bool selected: (canvas.view.selectedTilemapLayer ?? 0) === bpLayerChip.index
+                                            width: bpLayerTxt.implicitWidth + 24 * canvas.boardUnit
+                                            height: 36 * canvas.boardUnit
+                                            radius: 9 * canvas.boardUnit
+                                            color: bpLayerChip.selected ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                            border.width: 1 * canvas.boardUnit
+                                            border.color: bpLayerChip.selected ? Kit.Tokens.accent : ThemeInk.hairline
+                                            CardLine {
+                                                id: bpLayerTxt
+                                                anchors.centerIn: parent
+                                                unit: canvas.boardUnit
+                                                text: bpLayerChip.modelData.label ?? ""
+                                                size: 14
+                                                weight: Font.Bold
+                                                color: bpLayerChip.selected ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                            }
+                                            TapHandler {
+                                                onTapped: canvas.debugModel.selectTilemapLayer(bpLayerChip.index)
+                                            }
                                         }
                                     }
-                                    TapHandler {
-                                        onTapped: canvas.debugModel.probeTilemap(bpTmCell.modelData.col ?? 0, bpTmCell.modelData.row ?? 0)
+                                }
+                                CardLine {
+                                    visible: (canvas.view.tilemap?.scrollText ?? "").length > 0
+                                    unit: canvas.boardUnit
+                                    text: canvas.view.tilemap?.scrollText ?? ""
+                                    size: 14
+                                    color: ThemeInk.corona
+                                }
+                            }
+
+                            Flickable {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                contentWidth: bpTmGrid.width
+                                contentHeight: bpTmGrid.height
+                                Grid {
+                                    id: bpTmGrid
+                                    columns: Math.max(1, canvas.view.tilemap?.gridCols ?? 8)
+                                    spacing: 8 * canvas.boardUnit
+                                    Repeater {
+                                        model: canvas.view.tilemap?.cells ?? []
+                                        delegate: Rectangle {
+                                            id: bpTmCell
+                                            required property var modelData
+                                            width: 112 * canvas.boardUnit
+                                            height: 62 * canvas.boardUnit
+                                            radius: 8 * canvas.boardUnit
+                                            color: ThemeInk.surfaceRaised
+                                            border.width: 1 * canvas.boardUnit
+                                            border.color: ThemeInk.hairline
+                                            ColumnLayout {
+                                                anchors.centerIn: parent
+                                                spacing: 2 * canvas.boardUnit
+                                                Text {
+                                                    text: bpTmCell.modelData.addrHex ?? ""
+                                                    color: ThemeInk.corona
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: 13 * canvas.boardUnit
+                                                }
+                                                Text {
+                                                    text: bpTmCell.modelData.text ?? ""
+                                                    color: Kit.Tokens.text
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: 13 * canvas.boardUnit
+                                                }
+                                            }
+                                            TapHandler {
+                                                onTapped: canvas.debugModel.probeTilemap(bpTmCell.modelData.col ?? 0, bpTmCell.modelData.row ?? 0)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1182,23 +1249,114 @@ Kit.NormalizedCanvas {
                             }
                         }
 
-                        // VRAM / GFX Frame Panel.
-                        Item {
+                        // VRAM / GFX Frame & Pipeline Panel.
+                        ColumnLayout {
                             visible: canvas.activeTab === (canvas.keys.gfx ?? "")
                             anchors.fill: parent
                             anchors.margins: 24 * canvas.boardUnit
-                            Image {
-                                anchors.centerIn: parent
-                                width: parent.width
-                                height: parent.height - 40 * canvas.boardUnit
-                                fillMode: Image.PreserveAspectFit
-                                smooth: false
-                                asynchronous: false
-                                source: canvas.view.frameImageUrl ?? ""
+                            spacing: 12 * canvas.boardUnit
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10 * canvas.boardUnit
+                                visible: (canvas.view.gfxViews ?? []).length > 0
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8 * canvas.boardUnit
+                                    Repeater {
+                                        model: canvas.view.gfxViews ?? []
+                                        delegate: Rectangle {
+                                            id: bpGfxChip
+                                            required property var modelData
+                                            readonly property bool selected: (canvas.view.selectedGfxView ?? "") === (bpGfxChip.modelData.id ?? "")
+                                            width: bpGfxTxt.implicitWidth + 24 * canvas.boardUnit
+                                            height: 36 * canvas.boardUnit
+                                            radius: 9 * canvas.boardUnit
+                                            color: bpGfxChip.selected ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                            border.width: 1 * canvas.boardUnit
+                                            border.color: bpGfxChip.selected ? Kit.Tokens.accent : ThemeInk.hairline
+                                            CardLine {
+                                                id: bpGfxTxt
+                                                anchors.centerIn: parent
+                                                unit: canvas.boardUnit
+                                                text: bpGfxChip.modelData.label ?? ""
+                                                size: 14
+                                                weight: Font.Bold
+                                                color: bpGfxChip.selected ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                            }
+                                            TapHandler {
+                                                onTapped: canvas.debugModel.selectGfxView(bpGfxChip.modelData.id ?? "")
+                                            }
+                                        }
+                                    }
+                                }
+                                CardLine {
+                                    visible: canvas.view.gfxView?.hasSummary ?? false
+                                    unit: canvas.boardUnit
+                                    text: canvas.view.gfxView?.summary ?? ""
+                                    size: 14
+                                    color: ThemeInk.corona
+                                }
                             }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+
+                                Image {
+                                    visible: !(canvas.view.gfxView?.isCommands ?? false)
+                                    anchors.fill: parent
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: false
+                                    asynchronous: false
+                                    source: canvas.view.gfxView?.imageUrl ?? canvas.view.frameImageUrl ?? ""
+                                }
+
+                                ListView {
+                                    visible: canvas.view.gfxView?.isCommands ?? false
+                                    anchors.fill: parent
+                                    clip: true
+                                    spacing: 6 * canvas.boardUnit
+                                    model: canvas.view.gfxView?.entries ?? []
+                                    delegate: Rectangle {
+                                        id: bpCmdRow
+                                        required property int index
+                                        required property var modelData
+                                        width: ListView.view.width
+                                        height: 36 * canvas.boardUnit
+                                        radius: 8 * canvas.boardUnit
+                                        color: ThemeInk.surfaceRaised
+                                        border.width: 1 * canvas.boardUnit
+                                        border.color: ThemeInk.hairline
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 12 * canvas.boardUnit
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 12 * canvas.boardUnit
+                                            elide: Text.ElideRight
+                                            text: bpCmdRow.modelData.summary ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 15 * canvas.boardUnit
+                                        }
+                                        TapHandler {
+                                            onTapped: canvas.debugModel.selectGfxCommand(bpCmdRow.index)
+                                        }
+                                    }
+                                }
+
+                                CardLine {
+                                    visible: (canvas.view.gfxView?.isCommands ?? false) && (canvas.view.gfxView?.entries ?? []).length === 0
+                                    anchors.centerIn: parent
+                                    unit: canvas.boardUnit
+                                    text: canvas.labels.noCommandsLabel ?? ""
+                                    size: 17
+                                    color: ThemeInk.dim
+                                }
+                            }
+
                             CardLine {
-                                anchors.bottom: parent.bottom
-                                anchors.left: parent.left
                                 unit: canvas.boardUnit
                                 text: canvas.view.gfxMeta?.frameText ?? ""
                                 size: 17
@@ -1627,6 +1785,26 @@ Kit.NormalizedCanvas {
                                     }
                                     TapHandler {
                                         onTapped: canvas.debugModel.jumpToObjectMemory()
+                                    }
+                                }
+                                Rectangle {
+                                    visible: (canvas.view.inspector?.alt_space ?? "").length > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 42 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+                                    CardLine {
+                                        anchors.centerIn: parent
+                                        unit: canvas.boardUnit
+                                        text: canvas.labels.tileJumpBtn ?? ""
+                                        size: 16
+                                        weight: Font.Bold
+                                        color: ThemeInk.corona
+                                    }
+                                    TapHandler {
+                                        onTapped: canvas.debugModel.jumpToObjectAltMemory()
                                     }
                                 }
                                 Rectangle {

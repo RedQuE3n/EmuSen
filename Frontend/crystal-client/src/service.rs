@@ -7,17 +7,37 @@ use crate::events::Event;
 use crate::out::{check, copy_out, copy_out_absent, json, string, text, to_json};
 use crate::raw;
 use crate::runtime::Runtime;
-use crate::shapes::{ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow};
+use crate::shapes::{DebugCaps, ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow};
 use serde_json::Value;
 use std::ptr::NonNull;
+
+/// True when the provider table's byte size reaches the full slot at `offset`.
+#[inline]
+fn table_reaches(table: *const raw::emusen_session_v1, offset: usize) -> bool {
+    let size = unsafe { std::ptr::addr_of!((*table).size).read() } as usize;
+    size >= offset + std::mem::size_of::<usize>()
+}
+
+/// Reads slot `$f` only after confirming the provider's table size reaches it (`EMUSEN_SESSION_HAS`).
+macro_rules! slot {
+    ($self:ident, $f:ident) => {{
+        let t = $self.table.as_ptr();
+        let offset = std::mem::offset_of!(raw::emusen_session_v1, $f);
+        if table_reaches(t, offset) { unsafe { std::ptr::addr_of!((*t).$f).read() } } else { None }
+    }};
+}
+
+/// True when the provider's table reaches `$f` and provides a non-null pointer (`EMUSEN_SESSION_HAS`).
+macro_rules! has_entry {
+    ($self:ident, $f:ident) => {
+        slot!($self, $f).is_some()
+    };
+}
 
 /// The table's entry `$f` when the provider's table reaches it and has it, as EMUSEN_SESSION_HAS asks.
 macro_rules! entry {
     ($self:ident, $f:ident) => {{
-        let t = $self.table.as_ptr();
-        let end = std::mem::offset_of!(raw::emusen_session_v1, $f) + std::mem::size_of::<usize>();
-        let size = unsafe { std::ptr::addr_of!((*t).size).read() } as usize;
-        match if size >= end { unsafe { std::ptr::addr_of!((*t).$f).read() } } else { None } {
+        match slot!($self, $f) {
             Some(f) => f,
             None => {
                 let words = format!("The session service's table has no {}.", stringify!($f));
@@ -414,5 +434,89 @@ impl SessionService {
         let f = entry!(self, open_console);
         let (e, el) = text(engine);
         self.status(unsafe { f(self.ctx, session, console.as_ptr(), console.len(), e, el) }).map(|n| n as SessionId)
+    }
+
+    /// True when the provider implements `debug_caps` (session service 1.5+).
+    pub fn has_debug_caps(&self) -> bool {
+        has_entry!(self, debug_caps)
+    }
+
+    /// Architecture and dynamic debug capabilities as typed `DebugCaps`.
+    pub fn debug_caps(&self, session: SessionId) -> Result<DebugCaps> {
+        let f = entry!(self, debug_caps);
+        json("debug_caps", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Raw JSON returned by `debug_caps`.
+    pub fn debug_caps_json(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, debug_caps);
+        json("debug_caps", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// True when the provider implements `tilemap_layers` (session service 1.5+).
+    pub fn has_tilemap_layers(&self) -> bool {
+        has_entry!(self, tilemap_layers)
+    }
+
+    /// Bulk decoded tilemap layers as JSON array.
+    pub fn tilemap_layers(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, tilemap_layers);
+        json("tilemap_layers", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// True when the provider implements `gfx_view` (session service 1.5+).
+    pub fn has_gfx_view(&self) -> bool {
+        has_entry!(self, gfx_view)
+    }
+
+    /// Reads a hardware graphics image or pipeline command view by id; `None` when absent.
+    pub fn gfx_view(&self, session: SessionId, view: &str) -> Result<Option<Vec<u8>>> {
+        let f = entry!(self, gfx_view);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, view.as_ptr(), view.len(), o, l) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Wrap {
+        table: NonNull<raw::emusen_session_v1>,
+    }
+
+    unsafe extern "C" fn stub_caps(_: *mut std::ffi::c_void, _: u32, _: *mut u8, _: usize) -> i64 {
+        0
+    }
+
+    unsafe extern "C" fn stub_gfx(_: *mut std::ffi::c_void, _: u32, _: *const u8, _: usize, _: *mut u8, _: usize) -> i64 {
+        0
+    }
+
+    #[test]
+    fn v15_tail_slots_respect_table_size_and_nullability() {
+        let v14_size = std::mem::offset_of!(raw::emusen_session_v1, debug_caps);
+        assert_eq!(v14_size % std::mem::size_of::<usize>(), 0);
+        let mut truncated = vec![0usize; v14_size / std::mem::size_of::<usize>()];
+        // Populate size=v14_size at start of allocation with no v1.5 tail bytes allocated.
+        unsafe { std::ptr::write(truncated.as_mut_ptr().cast::<u32>(), v14_size as u32) };
+        let w14 = Wrap { table: NonNull::new(truncated.as_mut_ptr().cast()).unwrap() };
+        assert!(!has_entry!(w14, debug_caps));
+        assert!(!has_entry!(w14, tilemap_layers));
+        assert!(!has_entry!(w14, gfx_view));
+
+        let full = raw::emusen_session_v1 {
+            size: std::mem::size_of::<raw::emusen_session_v1>() as u32,
+            debug_caps: Some(stub_caps),
+            tilemap_layers: Some(stub_caps),
+            gfx_view: Some(stub_gfx),
+            ..unsafe { std::mem::zeroed() }
+        };
+        let w15 = Wrap { table: NonNull::from(&full) };
+        assert!(has_entry!(w15, debug_caps));
+        assert!(has_entry!(w15, tilemap_layers));
+        assert!(has_entry!(w15, gfx_view));
+        let full_null = raw::emusen_session_v1 { gfx_view: None, ..full };
+        let w15_null = Wrap { table: NonNull::from(&full_null) };
+        assert!(!has_entry!(w15_null, gfx_view));
     }
 }

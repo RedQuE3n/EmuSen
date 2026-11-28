@@ -1,0 +1,13 @@
+# DianaSh golden corpus.
+command tilemaps
+usage 1   tilemaps [<layer>] [--json]   list decoded tilemap layers or inspect one layer grid
+
+case with no target
+target none
+covers 1
+$ tilemaps
+out 65
+Error: No ROM loaded - this command needs an active debug target.
+status 1
+action none
+end

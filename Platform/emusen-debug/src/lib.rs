@@ -105,6 +105,11 @@ pub const COMMANDS: &[(&str, bool, &str)] = &[
         "                                find instructions statically reading <addr>,\n",
         "                                scanning CpuBus (default: <addr>'s own bank, $8000-$FFFF)"
     )),
+    ("debugcaps", true, "  debugcaps [--json]            show active session architecture, tile/tilemap/sprite/gfx capabilities"),
+    ("tilemaps", true, "  tilemaps [<layer>] [--json]   list decoded tilemap layers or inspect one layer grid"),
+    ("gfxview", true, concat!(
+        "  gfxview [<id>] [--json]       list hardware graphics views or inspect a view (image or command stream)"
+    )),
 ];
 
 /// The module: one value, its per-shell state in the call's slot.
@@ -160,10 +165,13 @@ impl Module for Debug {
             "readers" => code::scan(call, &args, "readers", "read"),
             "tile" => views::tile(call, &args),
             "tilemap" => views::tilemap(call, &args),
-            "sprites" => views::sprites(call),
+            "sprites" => views::sprites(call, &args),
             "pal" => views::pal(call, &args),
             "channels" => views::channels(call),
             "mute" => views::mute(call, &args),
+            "debugcaps" => views::debugcaps(call, &args),
+            "tilemaps" => views::tilemaps(call, &args),
+            "gfxview" => views::gfxview(call, &args),
             other => Err(format!("emusen.debug has no command '{other}'")),
         };
         call.answer(answer.unwrap_or_else(Answer::fault))
@@ -181,6 +189,6 @@ mod tests {
             assert_eq!(manifest.matches(&format!("\"name\":\"{name}\"")).count(), 1, "{name}");
         }
         assert!(manifest.contains("\"services\":[{\"name\":\"emusen.session\",\"major\":1,\"minor\":0,\"required\":false}]"));
-        assert_eq!(COMMANDS.len(), 26);
+        assert_eq!(COMMANDS.len(), 29);
     }
 }

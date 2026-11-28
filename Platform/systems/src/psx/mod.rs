@@ -5,6 +5,7 @@ pub mod card;
 mod cp932;
 pub mod disc;
 pub mod shift_jis;
+pub mod views;
 
 /// Each player's pad from the two port settings; a port set to nothing has no player (`PsxSystem.PlayerControllers`).
 pub fn player_controllers(setting: &dyn Fn(&str) -> Option<String>) -> Vec<String> {

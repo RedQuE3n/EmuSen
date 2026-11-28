@@ -19,6 +19,8 @@ openShadersFolderButton	47	"Open Shaders Folder" action pill	ShadersEclipse open
 openShadersFolderLabel	47	"Open Shaders Folder", 15 px	ShadersEclipse open folder label	CardLine	in:openShadersFolderButton:12	mid:openShadersFolderButton	-	-	-	Tokens.text	15	built	600 0 none
 removePackButton	48	"Remove the pack" action pill	ShadersEclipse remove pill	Rectangle	after:openShadersFolderButton:10	mid:openShadersFolderButton	fit:removePackLabel:12	40	20	#00000000	-	built	line 1.5 #D95E647B
 removePackLabel	48	"Remove the pack", 15 px	ShadersEclipse remove label	CardLine	in:removePackButton:12	mid:removePackButton	-	-	-	#FFD7D8DE	15	built	400 0 none
+packActionButton	49	"Update pack" action pill	ShadersEclipse download/update pill	Rectangle	in:packCard:18	below:openShadersFolderButton:10	fit:packActionLabel:12	36	18	Tokens.accent	-	built	-
+packActionLabel	49	"Update pack", 15 px	ShadersEclipse download/update label	CardLine	in:packActionButton:12	mid:packActionButton	-	-	-	Tokens.overAccent	15	built	600 0 none
 sourceSwitch	34	Source toggle container	ShadersEclipse source pill	Rectangle	504	130	462	56	28	Tokens.inputSurface	-	built	line 1 #615E647B
 sourceTab.0	35	EmuSen source tab inactive	ShadersEclipse source tab	Rectangle	in:sourceSwitch:6	top:sourceSwitch:6	225	44	22	#00000000	-	built	-
 sourceWords.0	35	"EmuSen's · N", 18 px	ShadersEclipse source text	CardLine	-	mid:sourceTab.0	-	-	-	#FFD7D8DE	18	built	400 0 none

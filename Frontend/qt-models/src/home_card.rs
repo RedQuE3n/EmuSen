@@ -155,8 +155,8 @@ const TOOL_ROWS: [(&str, &str, &str, &str); 5] = [
 ];
 
 /// The tools after the five with summaries: each opens its own window, said by what A and B do.
-const OTHER_TOOLS: [(&str, &str); 4] =
-    [(THEMES, "Themes"), ("collections", "Collections"), ("compressed", "Compressed Discs"), ("shell", "Shell")];
+const OTHER_TOOLS: [(&str, &str); 5] =
+    [(THEMES, "Themes"), ("collections", "Collections"), ("compressed", "Compressed Discs"), ("shaders", "Shaders"), ("shell", "Shell")];
 
 /// Compressed Discs' sentence, as the tools with summaries have theirs.
 const COMPRESSED_SENTENCE: &str = "Converts the library's disc games to CHD and checks the converted discs.";

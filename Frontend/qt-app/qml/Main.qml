@@ -859,7 +859,7 @@ Window {
             objectName: "settingsSlot"
             anchors.fill: parent
             // The chosen theme's Settings stands in its place where the theme draws one (EmuSen_Qt.md §3.2, `Settings`).
-            active: program.bigScreen && screens.shown === Screens.Settings && !(program.themeHost?.settings ?? false)
+            active: program.bigScreen && screens.shown === Screens.Settings && !(program.themeHost?.settings ?? false) && !(screens.eclipse && screens.settingsShadersTool)
             focus: active
             onActiveChanged: if (!active) program.settleFocus()
             // Opened again on the row it was left on, which the model holds, before the frame's own row is written back.
@@ -880,7 +880,7 @@ Window {
         // Settings.qml's answers to the model while the chosen theme's Settings is shown (EmuSen_Qt.md §3.2, `Settings`).
         Connections {
             target: settingsModel
-            enabled: program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : ((program.themeHost?.desktopSettings ?? false) && desktopModel.view === 2 && !desktopModel.gameShown)
+            enabled: program.bigScreen ? (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings) : ((program.themeHost?.desktopSettings ?? false) && desktopModel.view === 2 && !desktopModel.gameShown)
             function onLeft() { screens.back() }
             function onPassed(key) { screens.act(key) }
             function onRefocus(row) { settingsModel.setFocused(row) }
@@ -902,12 +902,12 @@ Window {
                 inputs: !program.splashShown && !player.session.resumeAsked
             }
         }
-        // Eclipse Screen filter (#20), program-drawn over themed Settings.
+        // Eclipse Shaders (#20), program-drawn over themed Settings or from Tools -> Shaders.
         Loader {
             id: settingsEclipseShaders
             objectName: "settingsEclipseShaders"
             anchors.fill: parent
-            active: !program.splashShown && settingsModel.shadersShown && screens.eclipse && (program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
+            active: !program.splashShown && settingsModel.shadersShown && screens.eclipse && (program.bigScreen ? (((program.themeHost?.settings ?? false) || screens.settingsShadersTool) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
             focus: active && !settingsModel.typing && !player.session.resumeAsked
             onFocusChanged: if (settingsEclipseShaders.focus) settingsEclipseShaders.forceActiveFocus()
             onLoaded: if (settingsEclipseShaders.focus) settingsEclipseShaders.forceActiveFocus()
@@ -937,7 +937,7 @@ Window {
         Loader {
             id: settingsThemeTypingScope
             anchors.fill: parent
-            active: !program.splashShown && settingsModel.typing && (program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
+            active: !program.splashShown && settingsModel.typing && (program.bigScreen ? (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
             focus: active
             onFocusChanged: if (focus) program.settleFocus()
             onActiveChanged: if (!active) program.settleFocus()
@@ -1039,6 +1039,7 @@ Window {
             target: settingsModel
             enabled: screens.shown === Screens.Settings && screens.settingsTool.length > 0 && settingsModel.ready
             function onTrailChanged() { screens.checkToolsSettingsTrail() }
+            function onShadersChanged() { screens.checkToolsSettingsTrail() }
         }
         Loader {
             id: themesLoader

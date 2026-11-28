@@ -28,13 +28,13 @@ const LINES: &str = include_str!("../../../qt-app/tests/eclipse/settings_display
 const BOARD_ROWS: [(&str, &str); 9] = [
     ("Picture shape", "The screen each console was made for, or each of the frame's pixels square."),
     ("CRT shader", "The television's picture for every console that had one."),
-    ("Shader levers", "The CRT's own levers for one console: the mask, the bloom, the scanlines and the glass."),
-    ("Shaders", "Built-in filters, recent choices, and libretro slang presets."),
     ("Crop overscan", "What is hidden at the frame's edges on television consoles."),
     ("Text size", "Scales every screen and card through the interface type scale."),
     ("Background art on Home", "The focused game's art behind Home, dimmed and blurred."),
     ("Reduced motion", "No movement, shorter fades. System follows the desktop's own setting."),
     ("Start-up splash", "The eclipse while big picture starts. Any button skips it."),
+    ("Light or dark", "Dark is the big screen's default; Light, or the desktop's own choice."),
+    ("Play videos", "A game's clip plays in its picture once the focus rests on it, where it has one."),
 ];
 
 /// The board's section icons in its order, each a path in a 24-unit box (gen_settings.py:7-14).
@@ -380,7 +380,7 @@ fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str
     }
     scene.resize(1920, 1200);
     scene.wait(300);
-    // The help line: the board's four, then Section and Home (G:24, R-20261123-20); X taken on CRT shader, declined on a door; ◀ ▶ one key.
+    // The help line: the board's four, then Section and Home (G:24, R-20261123-20); X taken on CRT shader; ◀ ▶ one key.
     let board_line = ["Change", "Choose or open", "Back to the default", "Back", "Section", "Home"].map(str::to_owned).to_vec();
     if help_line(&mut scene) != (board_line.clone(), "true".to_owned()) {
         differences.push(format!("the help line on CRT shader is {:?}", help_line(&mut scene)));
@@ -391,13 +391,6 @@ fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str
     if shown(&mut scene, "ownGlyph2-Change") || !crate::eclipse_board::same(key.h, 34.0 * k) {
         differences.push(format!("◀ ▶ is not one key 34 px high: a second glyph {}, {} high", shown(&mut scene, "ownGlyph2-Change"), key.h / k));
     }
-    press(&mut scene, &sdl, &pad, PadControl::Down);
-    settle(&mut scene);
-    if help_line(&mut scene) != (board_line.clone(), "false".to_owned()) {
-        differences.push(format!("the help line on Shader levers, a door, is {:?}", help_line(&mut scene)));
-    }
-    press(&mut scene, &sdl, &pad, PadControl::Up);
-    settle(&mut scene);
     pictures(&mut scene, backend, "display-crt");
     // On CRT shader still, the game no longer suspended: the preview and its caption go.
     paused_frame(&mut scene, false);
@@ -597,9 +590,9 @@ pub fn renamed(r: &Row, from: usize, to: usize) -> Row {
 /// Row `i`'s table rows by the board's frame, the rule of its form's board row (EmuSen_Qt.md §3.4.11, the proof).
 pub fn like(table: &[Row], i: usize, kind: RowKind, switch: Option<bool>, about: bool, focused: bool) -> Vec<Row> {
     let from = match (switch, kind) {
-        (Some(_), _) => 6,
-        (None, RowKind::Steps | RowKind::Slider) => 4,
-        _ => 3,
+        (Some(_), _) => 4,
+        (None, RowKind::Steps | RowKind::Slider) => 2,
+        _ => 2,
     };
     let suffix = format!(".{from}");
     let mut out: Vec<Row> = table.iter().filter(|r| r.name.ends_with(&suffix) && r.name.starts_with("row")).map(|r| renamed(r, from, i)).collect();

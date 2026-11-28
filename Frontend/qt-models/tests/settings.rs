@@ -364,8 +364,6 @@ fn qt_3_4_11_display_s_rows_carry_their_board_s_short_lines_and_the_others_their
     let board = [
         ("shape", "The screen each console was made for, or each of the frame's pixels square."),
         ("crt", "The television's picture for every console that had one."),
-        ("levers", "The CRT's own levers for one console: the mask, the bloom, the scanlines and the glass."),
-        ("shaders", "Built-in filters, recent choices, and libretro slang presets."),
         ("crop", "What is hidden at the frame's edges on television consoles."),
         ("textsize", "Scales every screen and card through the interface type scale."),
         ("art", "The focused game's art behind Home, dimmed and blurred."),
@@ -436,19 +434,19 @@ fn qt_3_4_11_x_takes_a_row_back_to_its_default_and_declines_a_door() {
     view.to_default(crt);
     assert_eq!(view.rows()[crt].value, before, "the CRT back to each console's own");
     assert!(view.read.graphics["Consoles"]["NES"].get("ScreenFilter").is_none());
-    // A door: X declines it.
-    let levers = index(&view, "levers");
-    assert!(!view.defaultable(levers));
-    assert_eq!(view.to_default(levers), Outcome::Nothing);
-    // The forms a theme draws by.
+    // The forms a theme draws by on Display and a Door row on Library.
     use emusen_qt_models::settings_shown::Form;
     let (rows, facets) = (view.rows(), view.facets());
     assert_eq!(Form::of(&rows[crt], facets[crt].switch), Form::Choice);
     assert_eq!(Form::of(&rows[art], facets[art].switch), Form::Switch);
-    assert_eq!(Form::of(&rows[levers], facets[levers].switch), Form::Door);
-    // On a page, the heading is the page's.
+    // A door: X declines it, and on a page the heading is the page's.
     section(&mut view, "Library");
-    assert_eq!(view.choose(index(&view, "scraping")), Outcome::Opened);
+    let scraping = index(&view, "scraping");
+    assert!(!view.defaultable(scraping));
+    assert_eq!(view.to_default(scraping), Outcome::Nothing);
+    let (lrows, lfacets) = (view.rows(), view.facets());
+    assert_eq!(Form::of(&lrows[scraping], lfacets[scraping].switch), Form::Door);
+    assert_eq!(view.choose(scraping), Outcome::Opened);
     assert_eq!(view.heading(), view.trail().last().cloned().unwrap());
     assert_ne!(view.heading(), "Library");
 }

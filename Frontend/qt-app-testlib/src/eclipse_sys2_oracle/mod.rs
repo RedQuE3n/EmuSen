@@ -341,6 +341,9 @@ pub fn sys2(backend: &str) {
             ("toolBadge.3", "4 to check", false),
             ("toolCardTitle.4", "Themes", false),
             ("toolCardTitle.5", "Memory cards", false),
+            ("toolCardTitle.6", "Compressed Discs", false),
+            ("toolCardTitle.7", "Cheats", false),
+            ("toolCardTitle.8", "Shaders", false),
         ],
         "toolsHelp",
         &["Open", "Back", "Sections"],
@@ -351,14 +354,14 @@ pub fn sys2(backend: &str) {
         picture(&mut scene, "tools.png");
     }
 
-    // All 6 Tools routes open their target screens and B comes back to Tools with focus settled.
+    // All 9 Tools routes open their target screens and B comes back to Tools with focus settled.
     click_named(&mut scene, "toolCard.0");
     wait_for(&mut scene, "screens", "shown", "Cores", 3000);
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Tools", 3000);
     assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Cores");
 
-    for (idx, expected_tool) in [(1, "scraper"), (2, "packages"), (3, "library")] {
+    for (idx, expected_tool) in [(1, "scraper"), (2, "packages"), (3, "library"), (6, "compressed"), (7, "cheats")] {
         click_named(&mut scene, &format!("toolCard.{idx}"));
         wait_for(&mut scene, "screens", "shown", "Tool", 3000);
         assert_eq!(scene.property("screens", "tool"), expected_tool);
@@ -380,6 +383,13 @@ pub fn sys2(backend: &str) {
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Tools", 3000);
     assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Memory cards");
+
+    click_named(&mut scene, "toolCard.8");
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    wait_for(&mut scene, "settingsModel", "shadersShown", "true", 3000);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
+    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Shaders");
 
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
 }

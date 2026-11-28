@@ -1,4 +1,4 @@
-//! Eclipse Tools hub view model (#9) routing to Cores, Scraper, Packages, Library Manager, Themes, and Memory cards.
+//! Eclipse Tools hub view model (#9) routing to all 9 tool suites.
 
 use crate::search_eclipse::{grid_step, handle_grid_key, help_entry, help_pair, nav_sections, step_section_action};
 use crate::words::{counted, games, grouped};
@@ -33,13 +33,16 @@ pub struct ToolsSnapshot {
     pub entries: Vec<ToolEntryData>,
 }
 
-const TOOL_SPECS: [(&str, &str, &str); 6] = [
+const TOOL_SPECS: [(&str, &str, &str); 9] = [
     ("cores", "Cores", "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"),
     ("scraper", "Scraper", "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M15 9.500h.01"),
     ("packages", "Packages", "M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"),
     ("library", "Library Manager", "M5 4h10l4 4v12H5zM15 4v4h4M9 13l2 2 4-4"),
     ("themes", "Themes", "M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2s-.800-1.800 0-2.800 4 .300 5.500-1.700A9 9 0 0 0 12 3zM7.500 11h.01M10 7.500h.01M14.500 7.500h.01"),
     ("cards", "Memory cards", "M7 3h10v18H7zM10 3v5M14 3v5M10 14h4"),
+    ("compressed", "Compressed Discs", "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z"),
+    ("cheats", "Cheats", "M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.9L6.6 20l1-6L3.2 9.4l6.1-.9z"),
+    ("shaders", "Shaders", "M12 3a9 9 0 1 0 0 18V3zM12 7h5M12 12h7M12 17h4"),
 ];
 
 fn summary_str<'a>(tools: &'a Value, key: &str, field: &str) -> Option<&'a str> {
@@ -95,6 +98,19 @@ pub fn open_tools_settings(tool: &str, mut settings: Pin<&mut crate::settings_mo
         }
         let depth = settings.view().trail().len();
         return (depth >= 2).then_some(depth);
+    }
+    if tool == "shaders" {
+        if settings.view().themed_settings {
+            settings.as_mut().open_shaders_door();
+            return Some(1);
+        }
+        let disp_sec = settings.view().section_of("display") as i32;
+        if *settings.section() != disp_sec {
+            settings.as_mut().set_section(disp_sec);
+        }
+        settings.as_mut().open_shader_consoles(false);
+        let depth = settings.view().trail().len();
+        return (depth >= 1).then_some(depth);
     }
     None
 }
@@ -401,6 +417,35 @@ impl qobject::ToolsHubModel {
                     }
                 });
                 (line, explicit_badge.unwrap_or_default())
+            }
+            "compressed" => {
+                let line = explicit_line.or_else(|| summary_str(tools, key, "brief").map(str::to_owned)).unwrap_or_else(|| fallback.to_owned());
+                (line, explicit_badge.unwrap_or_default())
+            }
+            "cheats" => {
+                let line = explicit_line.or_else(|| summary_str(tools, key, "brief").map(str::to_owned)).unwrap_or_else(|| fallback.to_owned());
+                (line, explicit_badge.unwrap_or_default())
+            }
+            "shaders" => {
+                let line = explicit_line.unwrap_or_else(|| {
+                    let Some(s) = settings else {
+                        return "Built-in filters and libretro slang presets per console.".to_owned();
+                    };
+                    let view = s.view();
+                    let active = crate::settings::SettingsView::shader_name(&view.shader_of("SNES"));
+                    let pack_count = view.read.pack.iter().filter(|p| crate::settings_shaders::is_managed_pack_rel(p)).count();
+                    if pack_count > 0 {
+                        format!("{active} · {} in pack.", counted(pack_count, "preset", "presets"))
+                    } else {
+                        format!("{active} · built-in filters.")
+                    }
+                });
+                let badge = explicit_badge.unwrap_or_else(|| {
+                    settings
+                        .map(|s| crate::settings::SettingsView::shader_name(&s.view().shader_of("SNES")))
+                        .unwrap_or_default()
+                });
+                (line, badge)
             }
             _ => {
                 let line = explicit_line.unwrap_or_else(|| {

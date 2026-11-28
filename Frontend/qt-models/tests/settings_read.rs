@@ -166,13 +166,6 @@ fn qt_shaders_loading_favourites_delta_and_save_error_propagate() {
     let fav_file = config.join("shader_favourites.json");
     std::fs::write(&fav_file, serde_json::json!({ "favourites": ["Existing"] }).to_string()).unwrap();
 
-    let source = ClientSettings::open(&library().to_str().unwrap()).unwrap();
-    let mut view = SettingsView::new();
-    view.read = settings::read(&source).unwrap();
-    let display_sec = view.sections().iter().position(|s| s == "Display").unwrap();
-    view.choose_section(display_sec);
-    let shaders_row = view.rows().iter().position(|r| r.id == "shaders").expect("shaders row");
-
     let mut harness = Harness::new();
     let scene_file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/SettingsScene.qml");
     let mut scene = harness.load(&format!("file://{scene_file}"), 640, 480);
@@ -180,9 +173,11 @@ fn qt_shaders_loading_favourites_delta_and_save_error_propagate() {
     assert!(scene.set_property("settings", "themedSettings", "true"));
     assert!(scene.set_property("scene", "open", "true"));
     wait_for(&mut scene, "ready", "true");
+    let display_sec = settings_model(&mut scene).view().sections().iter().position(|s| s == "Display").unwrap();
     assert!(scene.set_property("scene", "section", &display_sec.to_string()));
+    assert!(settings_model(&mut scene).shown_rows().iter().all(|r| r.id != "shaders" && r.id != "levers"));
 
-    assert!(settings_model(&mut scene).choose(shaders_row as i32));
+    assert_eq!(emusen_qt_models::tools_hub::open_tools_settings("shaders", settings_model(&mut scene)), Some(1));
     assert_eq!(scene.property("settings", "shadersShown"), "true");
     assert_eq!(scene.property("settings", "shadersLoading"), "true");
 

@@ -157,3 +157,21 @@ fn home_s_scraper_place_and_the_tools_row_open_the_scraper() {
     assert_eq!(step(Shown::Home, &Ask::Place(1)), Some((Shown::Tool, Some("scraper".into()))));
     assert_eq!(emusen_qt_models::screens::tool_screen("scraper"), Some(Shown::Tool));
 }
+
+#[test]
+fn inline_monitor_reports_remaining_workers_without_leaving_scraper_screen() {
+    let progress = json!({
+        "state": "running",
+        "paused": false,
+        "workers": true,
+        "total": 10,
+        "done": 3,
+        "failed": 1,
+        "quota": { "threads": 4 },
+        "current": { "path": "/roms/snes/mario.sfc", "system": "snes", "kind": "cover", "step": "downloading" }
+    });
+    let r = Run::of(&progress);
+    assert_eq!(r.remaining(), 7);
+    assert_eq!((r.active_workers, r.max_threads, r.workers_live), (1, 4, true));
+    assert_eq!((r.current_system.as_deref(), r.current_kind.as_deref(), r.current_step.as_deref()), (Some("snes"), Some("cover"), Some("downloading")));
+}

@@ -156,7 +156,13 @@ pub struct Run {
     pub total: u64,
     pub done: u64,
     pub failed: u64,
+    pub workers_live: bool,
+    pub max_threads: u64,
+    pub active_workers: u64,
     pub current: Option<(String, String)>,
+    pub current_system: Option<String>,
+    pub current_kind: Option<String>,
+    pub current_step: Option<String>,
     pub why: Option<String>,
     pub last_failure: Option<String>,
     pub results: Vec<(String, String, bool)>,
@@ -167,17 +173,32 @@ impl Run {
         let count = |k: &str| progress[k].as_u64().unwrap_or(0);
         let text = |v: &Value| v.as_str().filter(|w| !w.is_empty()).map(str::to_owned);
         let current = &progress["current"];
+        let paused = progress["paused"].as_bool().unwrap_or(false);
+        let workers_live = progress["workers"].as_bool().unwrap_or(false);
+        let max_threads = progress["quota"]["threads"].as_u64().unwrap_or(1).max(1);
+        let has_cur = current["path"].as_str().is_some();
+        let active_workers = if paused || progress["state"] != "running" { 0 } else if workers_live || has_cur { 1 } else { 0 };
         Run {
             state: progress["state"].as_str().unwrap_or("idle").to_owned(),
-            paused: progress["paused"].as_bool().unwrap_or(false),
+            paused,
             total: count("total"),
             done: count("done"),
             failed: count("failed"),
+            workers_live,
+            max_threads,
+            active_workers,
             current: current["path"].as_str().map(|p| (p.to_owned(), step_words(current))),
+            current_system: text(&current["system"]),
+            current_kind: text(&current["kind"]),
+            current_step: text(&current["step"]),
             why: text(&progress["why"]),
             last_failure: text(&progress["last_failure"]),
             results: progress["results"].as_array().into_iter().flatten().map(|r| (r["path"].as_str().unwrap_or("").to_owned(), result_words(r), failed(r))).collect(),
         }
+    }
+
+    pub fn remaining(&self) -> u64 {
+        self.total.saturating_sub(self.done)
     }
 
     pub fn going(&self) -> bool {

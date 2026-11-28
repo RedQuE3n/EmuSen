@@ -295,8 +295,7 @@ impl Source for Scraper {
                 self.eclipse.ensure_focus(&self.source);
             }
             ("open-status", _) => {
-                self.eclipse.status_open = true;
-                self.eclipse.status_focus = if self.running() { 0 } else { 2 };
+                self.eclipse.monitor_visible = true;
             }
             ("toggle-videos", _) => {
                 self.eclipse.videos = !self.eclipse.videos;
@@ -325,8 +324,7 @@ impl Source for Scraper {
                     self.eclipse.marked.clear();
                     self.eclipse.latest_progress = None;
                     self.eclipse.started_at_ms = crate::words::now();
-                    self.eclipse.status_open = true;
-                    self.eclipse.status_focus = 0;
+                    self.eclipse.monitor_visible = true;
                     self.spawn_run(ALL.to_owned(), Some(paths), Some(self.eclipse.videos), Some(self.eclipse.overwrite));
                 }
             }
@@ -335,8 +333,7 @@ impl Source for Scraper {
                     self.eclipse.marked.remove(&path);
                     self.eclipse.latest_progress = None;
                     self.eclipse.started_at_ms = crate::words::now();
-                    self.eclipse.status_open = true;
-                    self.eclipse.status_focus = 0;
+                    self.eclipse.monitor_visible = true;
                     self.spawn_run(ALL.to_owned(), Some(vec![path]), Some(self.eclipse.videos), Some(self.eclipse.overwrite));
                 }
             }
@@ -428,26 +425,18 @@ impl Source for Scraper {
     }
 
     fn eclipse_focus_zone_code(&mut self, code: i32) {
-        self.eclipse.focus_zone = (code.clamp(0, 2)) as usize;
+        self.eclipse.focus_zone = (code.clamp(0, 3)) as usize;
     }
 
     fn eclipse_act_code(&mut self, code: i32, key: Option<&str>) -> Effect {
         match code {
             0 => {
-                if self.eclipse.status_open {
-                    return Effect::Done;
-                }
                 let Some(g) = key.and_then(|k| self.eclipse.games.iter().find(|r| r.path == k)).or_else(|| self.eclipse.focused_game()).cloned() else {
                     return Effect::Done;
                 };
                 Effect::Page(g.title.clone(), self.eclipse.row_page(&g.path, &self.source))
             }
-            1 => {
-                if self.eclipse.status_open {
-                    return Effect::Done;
-                }
-                Effect::Page("List".to_owned(), self.eclipse.list_page(self.running()))
-            }
+            1 => Effect::Page("List".to_owned(), self.eclipse.list_page(self.running())),
             2 => self.eclipse.apply_question(self.running()),
             3 => {
                 if let Some(k) = key {
@@ -473,9 +462,28 @@ impl Source for Scraper {
                         self.pause(!paused);
                     }
                     Some("cancel") if self.running() => return Effect::Ask(scrape_run::stop_question(), STOP.to_owned()),
-                    Some("hide") => self.eclipse.status_open = false,
+                    Some("cancel" | "clear" | "hide") => self.eclipse.monitor_visible = false,
+                    Some("focusWorker") => {}
                     _ => {}
                 }
+                Effect::Done
+            }
+            6 => {
+                if let Some(p) = key.filter(|s| !s.is_empty()) {
+                    self.eclipse.focused_row_key = Some(p.to_owned());
+                    self.eclipse.focus_zone = 1;
+                    self.eclipse.sync_focused_media(&self.source);
+                }
+                Effect::Done
+            }
+            7 if self.running() => {
+                let paused = self.run.as_ref().is_some_and(|r| r.paused);
+                self.pause(!paused);
+                Effect::Done
+            }
+            8 if self.running() => Effect::Ask(scrape_run::stop_question(), STOP.to_owned()),
+            8 => {
+                self.eclipse.monitor_visible = false;
                 Effect::Done
             }
             _ => Effect::Done,
@@ -512,8 +520,9 @@ impl Source for Scraper {
             _ => return Effect::Done,
         };
         let running = self.running();
+        let pause_hit = self.eclipse.focus_zone == 3 && self.eclipse.monitor_btn == 0 && code == 4 && running;
         let effect = self.eclipse.navigate(&self.source, running, dir);
-        if self.eclipse.status_open && code == 4 && self.eclipse.status_focus == 0 && running {
+        if pause_hit {
             let paused = self.run.as_ref().is_some_and(|r| r.paused);
             self.pause(!paused);
         }
@@ -526,12 +535,6 @@ impl Source for Scraper {
     }
 
     fn eclipse_screen_code(&self) -> i32 {
-        if !self.eclipse.enabled {
-            0
-        } else if self.eclipse.status_open {
-            3
-        } else {
-            2
-        }
+        if self.eclipse.enabled { 2 } else { 0 }
     }
 }

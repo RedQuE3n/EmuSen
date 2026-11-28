@@ -271,6 +271,9 @@ fn failed(document: &Value) -> Result<(), String> {
 fn presets_under(root: &std::path::Path, folder: &std::path::Path, out: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with('.')) {
+            continue;
+        }
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
         if kind.is_dir() {

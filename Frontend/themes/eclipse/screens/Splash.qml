@@ -53,9 +53,9 @@ ThemeScreen {
             }
             readonly property real preX: design.width * 0.50 + (492 - design.width * 0.50) * shiftLeft.value
             readonly property real preY: design.height * 0.438
-            readonly property real ex: preX + (210 - preX) * morph.value
-            readonly property real ey: preY + (155 - preY) * morph.value
-            readonly property real discScale: 1.0 + 2.65 * morph.value
+            readonly property real ex: preX + (150 - preX) * morph.value
+            readonly property real ey: preY + (600 - preY) * morph.value
+            readonly property real discScale: 1.0 + (splashCorona.opened - 1.0) * morph.value
             readonly property real orbitA: (452 - 94 * shiftLeft.value) * (1.0 + 0.18 * morph.value)
             readonly property real orbitB: (208 - 12 * shiftLeft.value) * (1.0 + 0.18 * morph.value)
             readonly property real innerR: 254 - 14 * shiftLeft.value
@@ -285,15 +285,14 @@ ThemeScreen {
                 y: (root.ey - 210) * root.u
                 width: 420 * root.u
                 height: width
-                scale: Tokens.reducedMotion ? 1 : root.discScale
-                opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : Math.max(0, 1 - (root.t - 0.25) / 0.65)) : 1
+                scale: Tokens.reducedMotion ? splashCorona.opened : root.discScale
                 CoronaDisc {
                     objectName: "splashCorona"
                     anchors.fill: parent
                     fill: "transparent"
                     rim: splashCorona.rim * root.u
                     pixelScale: canvas.unit
-                    opacity: Tokens.reducedMotion ? 1 : (root.t < 0.08 ? 0 : root.t < 0.25 ? (root.t - 0.08) / 0.17 : root.t < 0.79 ? 1 : Math.max(0, 1 - (root.t - 0.79) / 0.15))
+                    opacity: Tokens.reducedMotion ? 1 : (root.t < 0.08 ? 0 : root.t < 0.25 ? (root.t - 0.08) / 0.17 : 1)
                     visible: opacity > 0
                     glows: [
                         CoronaGlow {
@@ -319,7 +318,6 @@ ThemeScreen {
                     anchors.fill: parent
                     radius: width / 2
                     color: ink.splashGround
-                    opacity: root.t < 0.78 ? 1 : Math.max(0, 1 - (root.t - 0.78) / 0.15)
                     transform: Translate {
                         x: Tokens.reducedMotion ? 0 : (root.t < 0.09 ? (-68 + 58 * (root.t / 0.09)) : root.t < 0.23 ? (-10 + 10 * ((root.t - 0.09) / 0.14)) : 0) * root.u
                         y: Tokens.reducedMotion ? 0 : (root.t < 0.09 ? (-18 + 15 * (root.t / 0.09)) : root.t < 0.23 ? (-3 + 3 * ((root.t - 0.09) / 0.14)) : 0) * root.u

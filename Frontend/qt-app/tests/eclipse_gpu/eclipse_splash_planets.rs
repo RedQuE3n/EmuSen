@@ -17,8 +17,8 @@ use emusen_qt_test::compositor::Compositor;
 use start_held::{started, PLAIN};
 use std::collections::BTreeSet;
 
-/// A moment every planet of the sixteen has risen and none has begun to set, in ms: the 16th rises from 11% + 15 × 9/11% of the 11 s loop and the first sets from 49% (themes/eclipse/screens/Splash.qml).
-const ALL_RISEN: i64 = 4400;
+/// A moment every planet of the sixteen has risen and none has begun to set, in ms: the 16th finishes rising at 61% and orbitOut starts at 74% of the 11 s loop (themes/eclipse/screens/Splash.qml).
+const ALL_RISEN: i64 = 6820;
 
 #[test]
 fn qt_3_4_8_past_sixteen_cores_the_splash_draws_sixteen_planets_none_stacked() {

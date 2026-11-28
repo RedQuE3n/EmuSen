@@ -702,6 +702,8 @@ pub struct SettingsModelRust {
     shaders_search_is_params: bool,
     shaders_pack_url: QString,
     shaders_pack_gen: u64,
+    shaders_pack_commit_gen: u64,
+    shaders_pack_removing: bool,
     shaders_pack_job: Option<PackJob>,
     shaders_state: Option<crate::settings_shaders::ShadersBoard>,
     shader_preview: crate::shader_preview::ShaderPreview,
@@ -853,6 +855,8 @@ impl Default for SettingsModelRust {
             shaders_search_is_params: false,
             shaders_pack_url: QString::default(),
             shaders_pack_gen: 0,
+            shaders_pack_commit_gen: 0,
+            shaders_pack_removing: false,
             shaders_pack_job: None,
             shaders_state: None,
             shader_preview: crate::shader_preview::ShaderPreview::default(),
@@ -1104,6 +1108,7 @@ impl qobject::SettingsModel {
         let clients = self.clients.clone();
         let (cores, world) = (self.cores.to_string(), self.world.to_string());
         let (open, world_empty) = (self.open, world.is_empty());
+        let pack_commit_gen = self.shaders_pack_commit_gen;
         let manifests: Vec<String> = self.built_ins.iter().map(|m| m.to_string()).collect();
         let board_snap = self.shaders_state.clone();
         self.clients.spawn(move || {
@@ -1145,6 +1150,11 @@ impl qobject::SettingsModel {
                         return;
                     }
                     r.reading = r.read_in_flight > 0 || r.reread_pending > 0;
+                    if r.shaders_pack_commit_gen != pack_commit_gen {
+                        drop(r);
+                        model.as_mut().refresh_inner(false);
+                        return;
+                    }
                 }
                 let mut persist_favs = None;
                 let mut cleared_loading = false;
@@ -2449,7 +2459,7 @@ impl qobject::SettingsModel {
             let mut r = self.as_mut().rust_mut();
             r.shaders_open_gen = r.shaders_open_gen.wrapping_add(1);
             r.shaders_pack_gen = r.shaders_pack_gen.wrapping_add(1);
-            if let Some(job) = r.shaders_pack_job.take() {
+            if let Some(job) = r.shaders_pack_job.as_ref() {
                 job.cancelled.store(true, Ordering::Release);
                 job.download.cancel();
             }
@@ -2926,7 +2936,7 @@ impl qobject::SettingsModel {
             });
             return;
         }
-        if self.shaders_pack_job.is_some() {
+        if self.shaders_pack_job.is_some() || self.shaders_pack_removing {
             return;
         }
         let library = self.platform_library.to_string();
@@ -2940,6 +2950,7 @@ impl qobject::SettingsModel {
             let dir = board.pack_dir.clone();
             let favs_loaded = board.favourites_loaded;
             let deltas = board.pending_fav_deltas.clone();
+            r.shaders_pack_removing = true;
             r.shaders_state = Some(board);
             (r.shaders_open_gen, dir, favs_loaded, probe_board.favourites, deltas, dirty, probe_view.read.graphics)
         };
@@ -2958,6 +2969,7 @@ impl qobject::SettingsModel {
             };
             let _ = qt.queue(move |mut model| match outcome {
                 Err(words) => {
+                    model.as_mut().rust_mut().shaders_pack_removing = false;
                     model.as_mut().end_reread_guard_err(was_reading, asked);
                     model.as_mut().said(format!("The shader pack could not be removed: {words}"));
                     model.as_mut().refresh_inner(false);
@@ -2967,9 +2979,14 @@ impl qobject::SettingsModel {
                     }
                 }
                 Ok(()) => {
-                    if model.shaders_open_gen == open_gen {
-                        let took = {
-                            let mut r = model.as_mut().rust_mut();
+                    let took = {
+                        let mut r = model.as_mut().rust_mut();
+                        r.shaders_pack_removing = false;
+                        r.shaders_pack_commit_gen = r.shaders_pack_commit_gen.wrapping_add(1);
+                        let same_open = r.shaders_open_gen == open_gen;
+                        r.shaders_open_gen = r.shaders_open_gen.wrapping_add(1);
+                        r.shaders_loading = false;
+                        if same_open {
                             if let Some(mut board) = r.shaders_state.take() {
                                 board.finish_remove_pack(&mut r.view);
                                 r.shaders_state = Some(board);
@@ -2977,12 +2994,16 @@ impl qobject::SettingsModel {
                             } else {
                                 false
                             }
-                        };
-                        if took {
-                            model.as_mut().sync_shaders_view();
-                            if model.shaders_shown {
-                                model.as_mut().sync_shaders_preview(true);
-                            }
+                        } else {
+                            r.view.read.pack.clear();
+                            r.view.read.levers.clear();
+                            false
+                        }
+                    };
+                    if took {
+                        model.as_mut().sync_shaders_view();
+                        if model.shaders_shown {
+                            model.as_mut().sync_shaders_preview(true);
                         }
                     }
                     let refreshed = model.as_mut().finish_async_save(was_reading, asked);
@@ -3112,6 +3133,8 @@ impl qobject::SettingsModel {
         {
             let mut r = self.as_mut().rust_mut();
             if let Some(board) = r.shaders_state.as_mut() {
+                board.focus_zone = 2;
+                board.pack_btn = 2;
                 board.pack_transfer = crate::settings_shaders::PackTransfer { error_words: message, ..Default::default() };
             }
         }
@@ -3133,6 +3156,8 @@ impl qobject::SettingsModel {
                 job.cancelled.store(true, Ordering::Release);
                 job.download.cancel();
                 if let Some(board) = r.shaders_state.as_mut() {
+                    board.focus_zone = 2;
+                    board.pack_btn = 2;
                     if board.pack_transfer.downloading {
                         board.pack_transfer.progress_words = "Cancelling\u{2026}".to_owned();
                     }
@@ -3148,7 +3173,7 @@ impl qobject::SettingsModel {
     }
 
     pub fn shaders_download_pack(mut self: Pin<&mut Self>) {
-        if self.shaders_pack_job.is_some() || self.shaders_state.is_none() {
+        if self.shaders_pack_job.is_some() || self.shaders_pack_removing || self.shaders_state.is_none() {
             return;
         }
         let library = self.platform_library.to_string();
@@ -3169,13 +3194,14 @@ impl qobject::SettingsModel {
         } else {
             custom_url
         };
-        let download = match Download::start(&platform, &serde_json::json!({ "url": url, "timeout_ms": null })) {
+        let download = match Download::start(&platform, &serde_json::json!({ "url": url, "timeout_ms": 300_000 })) {
             Ok(d) => Arc::new(d),
             Err(e) => {
                 self.set_shaders_pack_error(format!("Could not start download: {e}"));
                 return;
             }
         };
+        let (was_reading, asked) = self.as_mut().begin_reread_guard();
         let cancelled = Arc::new(AtomicBool::new(false));
         let (open_gen, pack_gen, board_snap, view_snap) = {
             let mut r = self.as_mut().rust_mut();
@@ -3184,9 +3210,8 @@ impl qobject::SettingsModel {
             r.shaders_pack_job = Some(PackJob { download: download.clone(), cancelled: cancelled.clone() });
             if let Some(board) = r.shaders_state.as_mut() {
                 board.confirm_remove = false;
-                if board.focus_zone == 2 && board.pack_btn == 1 {
-                    board.pack_btn = 2;
-                }
+                board.focus_zone = 2;
+                board.pack_btn = 2;
                 board.pack_transfer = crate::settings_shaders::PackTransfer {
                     downloading: true,
                     extracting: false,
@@ -3198,10 +3223,14 @@ impl qobject::SettingsModel {
             (r.shaders_open_gen, pack_gen, r.shaders_state.clone(), r.view.clone())
         };
         self.as_mut().sync_shaders_view();
-        let Some(board_snap) = board_snap else { return };
+        let Some(board_snap) = board_snap else {
+            self.as_mut().rust_mut().shaders_pack_job = None;
+            self.as_mut().end_reread_guard_err(was_reading, asked);
+            return;
+        };
         let qt = self.qt_thread();
         self.clients.spawn(move || {
-            run_pack_transfer(platform, download, cancelled, qt, open_gen, pack_gen, board_snap, view_snap);
+            run_pack_transfer(platform, download, cancelled, qt, open_gen, pack_gen, was_reading, asked, board_snap, view_snap);
         });
     }
 
@@ -3244,25 +3273,32 @@ fn run_pack_transfer(
     qt: cxx_qt::CxxQtThread<qobject::SettingsModel>,
     open_gen: u64,
     pack_gen: u64,
+    was_reading: bool,
+    asked: u64,
     mut board_snap: crate::settings_shaders::ShadersBoard,
     mut view_snap: SettingsView,
 ) {
     let finish_idle = |error_words: String| {
         let _ = qt.queue(move |mut model| {
-            if model.shaders_pack_gen != pack_gen {
-                return;
-            }
-            {
+            let (sync, need_refresh) = {
                 let mut r = model.as_mut().rust_mut();
                 r.shaders_pack_job = None;
-                if r.shaders_open_gen == open_gen {
+                let sync = if r.shaders_pack_gen == pack_gen && r.shaders_open_gen == open_gen {
                     if let Some(board) = r.shaders_state.as_mut() {
                         board.pack_transfer = crate::settings_shaders::PackTransfer { error_words, ..Default::default() };
                     }
-                }
-            }
-            if model.shaders_open_gen == open_gen {
+                    true
+                } else {
+                    false
+                };
+                (sync, was_reading && r.asked == asked)
+            };
+            model.as_mut().end_reread_guard_err(was_reading, asked);
+            if sync {
                 model.as_mut().sync_shaders_view();
+            }
+            if need_refresh {
+                model.as_mut().refresh_inner(false);
             }
         });
     };
@@ -3276,6 +3312,11 @@ fn run_pack_transfer(
         match download.wait(100) {
             DownloadState::Running => {
                 let (_, received, total) = download.progress();
+                if received > crate::shader_pack::MAX_SHADER_PACK_BYTES || total.is_some_and(|t| t > crate::shader_pack::MAX_SHADER_PACK_BYTES) {
+                    download.cancel();
+                    finish_idle(format!("Shader pack download exceeds {} limit.", crate::settings_shaders::format_bytes(crate::shader_pack::MAX_SHADER_PACK_BYTES)));
+                    return;
+                }
                 let (pct, words) = pack_progress_display(received, total);
                 if words != last_words || (pct - last_pct).abs() >= 0.5 {
                     last_pct = pct;
@@ -3318,6 +3359,11 @@ fn run_pack_transfer(
             return;
         }
     };
+    if bytes.len() as u64 > crate::shader_pack::MAX_SHADER_PACK_BYTES {
+        drop(bytes);
+        finish_idle(format!("Shader pack download exceeds {} limit.", crate::settings_shaders::format_bytes(crate::shader_pack::MAX_SHADER_PACK_BYTES)));
+        return;
+    }
     if cancelled.load(Ordering::Acquire) {
         finish_idle(String::new());
         return;
@@ -3371,29 +3417,27 @@ fn run_pack_transfer(
     let open_data = crate::settings_shaders::ShadersBoard::collect_open_data(Some(&platform), &view_snap, &board_snap, true);
 
     let _ = qt.queue(move |mut model| {
-        if model.shaders_pack_gen != pack_gen {
-            return;
-        }
-        let (took, persist_favs) = {
+        let (took, persist_favs, need_refresh) = {
             let mut r = model.as_mut().rust_mut();
             r.shaders_pack_job = None;
+            r.shaders_pack_commit_gen = r.shaders_pack_commit_gen.wrapping_add(1);
+            r.shaders_open_gen = r.shaders_open_gen.wrapping_add(1);
+            r.shaders_loading = false;
             r.view.read.pack = new_pack;
             r.view.read.levers = new_levers;
-            if r.shaders_open_gen == open_gen {
-                if let Some(mut board) = r.shaders_state.take() {
-                    board.clear_managed_meta_cache();
-                    let persist = board.apply_open_data(open_data, &r.view);
-                    board.pack_transfer = Default::default();
-                    board.sync_preview_stored_in_memory(&r.view);
-                    r.shaders_state = Some(board);
-                    (true, persist)
-                } else {
-                    (false, None)
-                }
+            let (took, persist_favs) = if let Some(mut board) = r.shaders_state.take() {
+                board.clear_managed_meta_cache();
+                let persist = board.apply_open_data(open_data, &r.view);
+                board.pack_transfer = Default::default();
+                board.sync_preview_stored_in_memory(&r.view);
+                r.shaders_state = Some(board);
+                (true, persist)
             } else {
                 (false, None)
-            }
+            };
+            (took, persist_favs, was_reading && r.asked == asked)
         };
+        model.as_mut().end_reread_guard_err(was_reading, asked);
         if took {
             model.as_mut().sync_shaders_view();
             model.as_mut().maybe_fetch_shaders_meta();
@@ -3403,6 +3447,9 @@ fn run_pack_transfer(
         }
         if let Some(favs) = persist_favs {
             model.as_mut().spawn_save_favourites(favs);
+        }
+        if need_refresh {
+            model.as_mut().refresh_inner(false);
         }
     });
 }

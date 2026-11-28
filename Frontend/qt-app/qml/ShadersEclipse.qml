@@ -807,6 +807,8 @@ FocusScope {
                         weight: Font.Normal
                         color: ThemeInk.error
                         wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
                         text: root.pack?.errorWords ?? ""
                     }
                 }

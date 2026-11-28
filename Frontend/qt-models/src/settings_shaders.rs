@@ -2030,6 +2030,8 @@ impl ShadersBoard {
             "sources": sources_meta,
             "consoles": consoles_rows,
             "activeConsole": active_console_meta,
+            "packBtn": self.pack_btn,
+            "paramBtn": self.param_btn,
             "pack": {
                 "installed": pack_installed,
                 "status": pack_status,

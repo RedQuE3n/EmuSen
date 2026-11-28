@@ -122,9 +122,7 @@ fn swap_staged_dir(staging_dir: &Path, dest_pack_dir: &Path, backup_dir: &Path) 
             Err(rb) => Err(format!("could not activate staged shader pack ({e}); rollback failed ({rb})")),
         };
     }
-    if let Err(e) = fs::remove_dir_all(backup_dir) {
-        return Err(format!("shader pack installed, but could not remove backup folder: {e}"));
-    }
+    let _ = fs::remove_dir_all(backup_dir);
     Ok(())
 }
 

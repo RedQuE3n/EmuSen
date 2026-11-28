@@ -430,11 +430,20 @@ fn make_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
     buf.into_inner()
 }
 
-fn spawn_pack_server() -> (String, String, String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+struct PackServer {
+    pack_url: String,
+    held_url: String,
+    fail_url: String,
+    badzip_url: String,
+    held_hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn spawn_pack_server() -> PackServer {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     };
 
@@ -455,7 +464,9 @@ fn spawn_pack_server() -> (String, String, String, std::sync::Arc<std::sync::ato
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
+    let held_hits = Arc::new(AtomicUsize::new(0));
     let stop_bg = stop.clone();
+    let held_hits_bg = held_hits.clone();
     std::thread::spawn(move || {
         let _ = listener.set_nonblocking(true);
         let mut first = true;
@@ -468,18 +479,24 @@ fn spawn_pack_server() -> (String, String, String, std::sync::Arc<std::sync::ato
                     let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
                     if path == "/fail" {
                         let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail");
+                    } else if path == "/badzip" {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n<html>404</html>");
                     } else if path == "/held" {
-                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10000\r\nConnection: close\r\n\r\nPK\x03\x04partial");
-                        let _ = stream.flush();
-                        for _ in 0..100 {
-                            if stop_bg.load(Ordering::Acquire) {
-                                break;
+                        held_hits_bg.fetch_add(1, Ordering::AcqRel);
+                        let stop_conn = stop_bg.clone();
+                        std::thread::spawn(move || {
+                            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10000\r\nConnection: close\r\n\r\nPK\x03\x04partial");
+                            let _ = stream.flush();
+                            for _ in 0..100 {
+                                if stop_conn.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(50));
+                                if stream.write_all(b"x").is_err() {
+                                    break;
+                                }
                             }
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                            if stream.write_all(b"x").is_err() {
-                                break;
-                            }
-                        }
+                        });
                     } else {
                         let body = if first {
                             first = false;
@@ -499,12 +516,22 @@ fn spawn_pack_server() -> (String, String, String, std::sync::Arc<std::sync::ato
             }
         }
     });
-    (
-        format!("http://{addr}/pack.zip"),
-        format!("http://{addr}/held"),
-        format!("http://{addr}/fail"),
+    PackServer {
+        pack_url: format!("http://{addr}/pack.zip"),
+        held_url: format!("http://{addr}/held"),
+        fail_url: format!("http://{addr}/fail"),
+        badzip_url: format!("http://{addr}/badzip"),
+        held_hits,
         stop,
-    )
+    }
+}
+
+fn patch_single_entry_uncompressed_size(zip: &mut [u8], new_size: u32) {
+    let le = new_size.to_le_bytes();
+    let lfh = zip.windows(4).position(|w| w == b"PK\x03\x04").expect("local file header");
+    zip[lfh + 22..lfh + 26].copy_from_slice(&le);
+    let cdh = zip.windows(4).position(|w| w == b"PK\x01\x02").expect("central directory header");
+    zip[cdh + 24..cdh + 28].copy_from_slice(&le);
 }
 
 #[test]
@@ -623,7 +650,7 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
     let world = World::new("models-settings-pack-download");
     let platform = Platform::load(library()).unwrap();
     let shaders_dir = platform.directory(DIR_SHADERS).unwrap().expect("shaders dir");
-    let (pack_url, held_url, fail_url, stop_server) = spawn_pack_server();
+    let srv = spawn_pack_server();
 
     let mut harness = Harness::new();
     let scene_file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/SettingsScene.qml");
@@ -635,6 +662,7 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
         scene.wait(50);
         waited += 50;
     }
+    assert_eq!(scene.property("settings", "shadersShown"), "false");
     assert_eq!(scene.property("scene", "ready"), "true");
 
     let ptr = scene.object("settings");
@@ -649,7 +677,7 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
     assert_eq!(scene.property("settings", "shadersShown"), "true");
 
     // 1. Failed HTTP download reports inline errorWords and leaves pack absent.
-    assert!(scene.set_property("settings", "shadersPackUrl", &fail_url));
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.fail_url));
     model.as_mut().shaders_download_pack();
     for _ in 0..100 {
         let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
@@ -662,8 +690,9 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
     assert_eq!(fail_board["pack"]["installed"], false);
     assert!(!fail_board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty());
 
-    // 2. Held download can be cancelled mid-flight without creating DIR_SHADERS/pack.
-    assert!(scene.set_property("settings", "shadersPackUrl", &held_url));
+    // 2. Duplicate calls while active are ignored and held download cancels cleanly.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.held_url));
+    model.as_mut().shaders_download_pack();
     model.as_mut().shaders_download_pack();
     for _ in 0..100 {
         let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
@@ -672,6 +701,7 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
         }
         scene.wait(25);
     }
+    assert_eq!(srv.held_hits.load(Ordering::Acquire), 1, "duplicate download call ignored");
     model.as_mut().shaders_cancel_pack_download();
     for _ in 0..100 {
         let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
@@ -683,7 +713,7 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
     assert!(!shaders_dir.join("pack").exists(), "cancelled download creates no pack folder");
 
     // 3. Successful download extracts and immediately refreshes presets without reopening.
-    assert!(scene.set_property("settings", "shadersPackUrl", &pack_url));
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.pack_url));
     model.as_mut().shaders_download_pack();
     for _ in 0..150 {
         let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
@@ -714,6 +744,118 @@ fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
     assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
     assert_eq!(model.view().read.pack, vec!["pack/handheld/synth_lcd.slangp".to_owned()]);
 
-    stop_server.store(true, Ordering::Release);
+    // 5. HTTP 200 non-zip payload leaves installed pack intact and surfaces errorWords.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.badzip_url));
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == false && board["pack"]["extracting"] == false && !board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty() {
+            break;
+        }
+        scene.wait(50);
+    }
+    let bad_board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+    assert_eq!(bad_board["pack"]["installed"], true);
+    assert!(!bad_board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty());
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+    assert_eq!(model.view().read.pack, vec!["pack/handheld/synth_lcd.slangp".to_owned()]);
+
+    // 6. shaders_back() mid-transfer leaves installed pack consistent upon reopen.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.held_url));
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == true && board["pack"]["progressPct"].as_f64().unwrap_or(0.0) > 0.0 {
+            break;
+        }
+        scene.wait(25);
+    }
+    model.as_mut().shaders_back();
+    assert_eq!(scene.property("settings", "shadersShown"), "false");
+    scene.wait(150);
+    model.as_mut().open_shaders_door();
+    for _ in 0..80 {
+        if scene.property("settings", "shadersLoading") == "false" && scene.property("settings", "shadersShown") == "true" {
+            break;
+        }
+        scene.wait(25);
+    }
+    let reopened: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+    assert_eq!(reopened["pack"]["installed"], true);
+    assert_eq!(reopened["pack"]["downloading"], false);
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+    assert_eq!(model.view().read.pack, vec!["pack/handheld/synth_lcd.slangp".to_owned()]);
+
+    // 7. Dropping SettingsModel mid-transfer cancels cleanly with installed pack intact.
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == true {
+            break;
+        }
+        scene.wait(25);
+    }
+    drop(scene);
+    drop(harness);
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+
+    srv.stop.store(true, Ordering::Release);
     drop(world);
+}
+
+#[test]
+fn pack_zip_rejects_zip_bombs_entry_count_declared_and_spoofed_streams() {
+    use emusen_qt_models::shader_pack::{extract_shader_pack_zip, MAX_SHADER_PACK_BYTES, MAX_SHADER_PACK_ENTRIES};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let world = emusen_client_fixture::World::new("models-shader-pack-bombs");
+    let shaders_dir = world.dir("Shaders");
+    let dest = shaders_dir.join("pack");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("kept.slangp"), b"keep").unwrap();
+
+    // 1. Entry count above MAX_SHADER_PACK_ENTRIES.
+    let mut many_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut many_buf);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for i in 0..=MAX_SHADER_PACK_ENTRIES {
+            writer.start_file(format!("e{i}.slang"), opts).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    let err_entries = extract_shader_pack_zip(&many_buf.into_inner(), &dest).unwrap_err();
+    assert!(err_entries.contains("too many entries"), "{err_entries}");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+
+    // 2. Declared central-directory size above MAX_SHADER_PACK_BYTES.
+    let mut declared_bomb = make_zip(&[("crt/tiny.slang", b"tiny", None)]);
+    patch_single_entry_uncompressed_size(&mut declared_bomb, MAX_SHADER_PACK_BYTES as u32 + 1);
+    let err_declared = extract_shader_pack_zip(&declared_bomb, &dest).unwrap_err();
+    assert!(err_declared.contains(&MAX_SHADER_PACK_BYTES.to_string()), "{err_declared}");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+
+    // 3. Spoofed stream: header declares 1 byte while deflated payload expands past MAX_SHADER_PACK_BYTES.
+    let mut spoof_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut spoof_buf);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1));
+        writer.start_file("crt/bomb.slang", opts).unwrap();
+        let mib = vec![0u8; 1024 * 1024];
+        for _ in 0..513 {
+            writer.write_all(&mib).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    let mut spoof_zip = spoof_buf.into_inner();
+    patch_single_entry_uncompressed_size(&mut spoof_zip, 1);
+    let err_spoof = extract_shader_pack_zip(&spoof_zip, &dest).unwrap_err();
+    assert!(
+        err_spoof.contains(&MAX_SHADER_PACK_BYTES.to_string()) || err_spoof.contains("declared uncompressed size"),
+        "{err_spoof}"
+    );
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+    let leftover_staging = std::fs::read_dir(&shaders_dir).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("staging"));
+    assert!(!leftover_staging, "rejected zip bomb leaves no staging dir");
 }

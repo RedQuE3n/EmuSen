@@ -8,6 +8,8 @@ pub mod card;
 pub mod cards;
 pub mod cheats;
 pub mod card_model;
+pub mod cheat_search_logic;
+pub mod cheat_search_model;
 pub mod clients;
 pub mod clock;
 pub mod collections_eclipse;

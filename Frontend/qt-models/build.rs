@@ -56,6 +56,7 @@ fn main() {
             "src/tools_hub.rs",
             "src/desktop.rs",
             "src/eclipse_list_model.rs",
+            "src/cheat_search_model.rs",
         ])
         .include_dir("cpp")
         .cpp_files(["cpp/session_pictures.cpp", "cpp/folders.cpp", "cpp/short_time.cpp", "cpp/json_variant.cpp"])

@@ -536,6 +536,17 @@ pub struct ServiceInfo {
     pub capabilities: Vec<String>,
 }
 
+/// One memory space as `emusen_session_v1::spaces` reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SpaceInfo {
+    pub name: String,
+    pub size: i32,
+    pub writable: bool,
+    pub side_effects: bool,
+    pub byte_order: String,
+}
+
 /// A session's cheat codecs as its table answers them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]

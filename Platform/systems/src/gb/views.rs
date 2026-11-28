@@ -2,7 +2,7 @@
 //! `GameBoyDebugViews`, reading the same bytes in the same order (Mercury_Debug.md §3, EmuSen_Backend.md §17.2).
 
 use super::cartridge;
-use crate::debug::{Memory, Unit, find, register, unit};
+use crate::debug::{Memory, SpriteLocation, TilemapEntry, TilemapLayer, Unit, find, register, unit};
 
 pub const VRAM: &str = "VRAM";
 pub const OAM: &str = "OAM";
@@ -280,4 +280,95 @@ pub fn summary(registers: &[(String, u64)], memory: &mut dyn Memory, units: &[Un
         text.push_str(&format!("\nAPU  power={} vol={}/{} pan={nr51:02X}", if r(Some(apu), "Power") != 0 { "on" } else { "off" }, (nr50 >> 4) & 7, nr50 & 7));
     }
     Some(text)
+}
+
+/// Returns OAM and VRAM tile addresses for visible GB/GBC sprites.
+pub fn sprite_locations(memory: &mut dyn Memory, units: &[Unit]) -> Vec<SpriteLocation> {
+    let Some(ppu) = unit(units, "PPU") else { return Vec::new() };
+    let Some(oam) = space(memory, OAM, 4 * SPRITE_COUNT) else { return Vec::new() };
+    let vram_space = find(memory, VRAM).filter(|s| s.size >= VRAM_BANK).map(|s| s.name.clone());
+    let height = if r(Some(ppu), "LCDC") & 4 != 0 { 16 } else { 8 };
+    let is_cgb = colour(Some(ppu));
+    let mut out = Vec::new();
+    let table = memory.run(&oam, 4 * SPRITE_COUNT as usize);
+    for i in 0..SPRITE_COUNT {
+        let e = &table[i as usize * 4..i as usize * 4 + 4];
+        let y = e[0] as i32 - 16;
+        if y <= -height || y >= SCREEN_HEIGHT {
+            continue;
+        }
+        let tile = if height == 16 { e[2] & 0xFE } else { e[2] } as u32;
+        let bank_off = if is_cgb && (e[3] & 0x08 != 0) { VRAM_BANK as u32 } else { 0 };
+        out.push(SpriteLocation {
+            index: i,
+            oam_space: Some(oam.clone()),
+            oam_addr: Some((i * 4) as u32),
+            tile_space: vram_space.clone(),
+            tile_addr: vram_space.as_ref().map(|_| bank_off + tile * 16),
+        });
+    }
+    out
+}
+
+/// Decodes GB/GBC BG and Window tilemap layers from VRAM and PPU registers.
+pub fn tilemap_layers(memory: &mut dyn Memory, units: &[Unit]) -> Vec<TilemapLayer> {
+    let Some(vram) = find(memory, VRAM).filter(|s| s.size >= VRAM_BANK).cloned() else { return Vec::new() };
+    let ppu = unit(units, "PPU");
+    let lcdc = r(ppu, "LCDC") as u32;
+    let scx = r(ppu, "SCX") as i32;
+    let scy = r(ppu, "SCY") as i32;
+    let wx = r(ppu, "WX") as i32;
+    let wy = r(ppu, "WY") as i32;
+    let is_cgb = colour(ppu) && vram.size >= 2 * VRAM_BANK;
+    let tile_base = if lcdc & 0x10 != 0 { 0x0000 } else { 0x0800 };
+    let specs = [
+        (0u32, "BG Map", if lcdc & 0x08 != 0 { 0x1C00u32 } else { 0x1800u32 }, scx, scy, (lcdc & 0x80 != 0) && (is_cgb || (lcdc & 0x01 != 0))),
+        (1u32, "Window Map", if lcdc & 0x40 != 0 { 0x1C00u32 } else { 0x1800u32 }, wx.saturating_sub(7), wy, (lcdc & 0xA0) == 0xA0),
+    ];
+    let mut layers = Vec::with_capacity(2);
+    for (index, name, base_addr, scroll_x, scroll_y, enabled) in specs {
+        let map_addrs: Vec<i32> = (0..1024).map(|o| base_addr as i32 + o).collect();
+        let tiles = memory.batch(&vram.name, &map_addrs);
+        let attrs = if is_cgb {
+            let attr_addrs: Vec<i32> = (0..1024).map(|o| base_addr as i32 + VRAM_BANK + o).collect();
+            Some(memory.batch(&vram.name, &attr_addrs))
+        } else {
+            None
+        };
+        let mut entries = Vec::with_capacity(1024);
+        for row in 0..32u32 {
+            for col in 0..32u32 {
+                let off = (row * 32 + col) as usize;
+                let raw = tiles[off] as u32;
+                let a = attrs.as_ref().map_or(0, |b| b[off]);
+                entries.push(TilemapEntry {
+                    col,
+                    row,
+                    addr: base_addr + off as u32,
+                    tile: raw,
+                    palette: if is_cgb { (a & 7) as u32 } else { 0 },
+                    flip_x: is_cgb && (a & 0x20 != 0),
+                    flip_y: is_cgb && (a & 0x40 != 0),
+                    priority: is_cgb && (a & 0x80 != 0),
+                    raw,
+                });
+            }
+        }
+        layers.push(TilemapLayer {
+            index,
+            name: name.to_string(),
+            space: vram.name.clone(),
+            base_addr,
+            cols: 32,
+            rows: 32,
+            bpp: 2,
+            stride: 1,
+            scroll_x,
+            scroll_y,
+            enabled,
+            tile_base,
+            entries,
+        });
+    }
+    layers
 }

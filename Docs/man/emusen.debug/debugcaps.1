@@ -1,0 +1,24 @@
+NAME
+    debugcaps - show active session debug capabilities and hardware views
+
+SYNOPSIS
+    debugcaps [--json]
+
+DESCRIPTION
+    Queries emusen.session debug_caps for the attached core, printing its
+    classified architecture ("tile2d", "vram3d", "mixed", or "generic"),
+    system identifier, tile spaces and bit depths, tilemap layer count,
+    sprite OAM/tile address availability, and available gfxview(1) ids.
+
+    With --json, prints the raw capability descriptor as JSON.
+
+EXAMPLES
+    debugcaps
+    debugcaps --json
+
+EXIT STATUS
+    0   Capabilities printed.
+    1   No target attached or session service fault.
+
+SEE ALSO
+    spaces(1), tilemaps(1), gfxview(1), sprites(1)

@@ -1,6 +1,6 @@
 //! The NES's debugger views, decoded from the spaces any NES engine publishes (Moon_Debug.md §4, EmuSen_CoreAPI.md §31).
 
-use crate::debug::{Memory, Unit, find, register};
+use crate::debug::{Memory, SpriteLocation, TilemapEntry, TilemapLayer, Unit, find, register};
 
 pub const PALETTE: &str = "PALETTE";
 pub const CHR: &str = "CHR";
@@ -309,6 +309,99 @@ pub fn summary(registers: &[(String, u64)], memory: &mut dyn Memory, units: &[Un
         p("Scanline")
     ));
     Some(text)
+}
+
+/// Returns OAM and CHR tile addresses for visible NES sprites.
+pub fn sprite_locations(memory: &mut dyn Memory, units: &[Unit]) -> Vec<SpriteLocation> {
+    let Some(oam) = find(memory, OAM).filter(|s| s.size >= 256).map(|s| s.name.clone()) else { return Vec::new() };
+    let Some(ppu) = unit_named(units, PPU) else { return Vec::new() };
+    let ctrl = value(Some(ppu), "PPUCTRL");
+    let height8x16 = ctrl & 0x20 != 0;
+    let chr_space = find(memory, CHR).filter(|s| s.size > 0).map(|s| s.name.clone());
+    let table = memory.run(&oam, 256);
+    let mut out = Vec::new();
+    for i in 0..64usize {
+        let (y, tile) = (table[i * 4] as i32, table[i * 4 + 1] as u32);
+        if y >= 240 {
+            continue;
+        }
+        let tile_addr = if height8x16 {
+            ((tile & 1) * 0x1000) + ((tile & 0xFE) * 16)
+        } else {
+            (if ctrl & 0x08 != 0 { 0x1000 } else { 0 }) + tile * 16
+        };
+        out.push(SpriteLocation {
+            index: i as i32,
+            oam_space: Some(oam.clone()),
+            oam_addr: Some((i * 4) as u32),
+            tile_space: chr_space.clone(),
+            tile_addr: chr_space.as_ref().map(|_| tile_addr),
+        });
+    }
+    out
+}
+
+/// Decodes NES nametable layers from CIRAM (or NAMETABLE/VRAM fallback).
+pub fn tilemap_layers(memory: &mut dyn Memory, units: &[Unit]) -> Vec<TilemapLayer> {
+    let Some(nt_space) = find(memory, "CIRAM")
+        .or_else(|| find(memory, "NAMETABLE"))
+        .or_else(|| find(memory, "VRAM"))
+        .filter(|s| s.size >= 0x400)
+        .cloned()
+    else {
+        return Vec::new();
+    };
+    let ppu = unit_named(units, PPU);
+    let ctrl = value(ppu, "PPUCTRL");
+    let mask = value(ppu, "PPUMASK");
+    let scroll_x = value(ppu, "PPUSCROLLX") as i32;
+    let scroll_y = value(ppu, "PPUSCROLLY") as i32;
+    let tile_base = if ctrl & 0x10 != 0 { 0x1000 } else { 0 };
+    let enabled = ppu.is_none_or(|_| mask == 0 || (mask & 0x08 != 0));
+    let count = (nt_space.size / 0x400).clamp(1, 4) as u32;
+    let mut layers = Vec::with_capacity(count as usize);
+    for idx in 0..count {
+        let base_addr = idx * 0x400;
+        let addrs: Vec<i32> = (0..0x400).map(|o| (base_addr + o) as i32).collect();
+        let block = memory.batch(&nt_space.name, &addrs);
+        let mut entries = Vec::with_capacity(32 * 30);
+        for row in 0..30u32 {
+            for col in 0..32u32 {
+                let off = (row * 32 + col) as usize;
+                let tile = block[off] as u32;
+                let attr = block[0x3C0 + ((row / 4) * 8 + (col / 4)) as usize];
+                let quad = ((row & 2) << 1) | (col & 2);
+                let palette = ((attr >> quad) & 3) as u32;
+                entries.push(TilemapEntry {
+                    col,
+                    row,
+                    addr: base_addr + off as u32,
+                    tile,
+                    palette,
+                    flip_x: false,
+                    flip_y: false,
+                    priority: false,
+                    raw: tile,
+                });
+            }
+        }
+        layers.push(TilemapLayer {
+            index: idx,
+            name: format!("NT{idx} (${:04X})", 0x2000 + idx * 0x400),
+            space: nt_space.name.clone(),
+            base_addr,
+            cols: 32,
+            rows: 30,
+            bpp: 2,
+            stride: 1,
+            scroll_x,
+            scroll_y,
+            enabled,
+            tile_base,
+            entries,
+        });
+    }
+    layers
 }
 
 #[cfg(test)]

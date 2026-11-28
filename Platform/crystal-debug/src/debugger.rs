@@ -1119,6 +1119,34 @@ impl Debugger {
         if self.attached { views::vectors(&self.info.system) } else { &[] }
     }
 
+    pub fn sprite_locations(&mut self, machine: &mut Machine) -> Vec<emusen_systems::debug::SpriteLocation> {
+        if !self.attached {
+            return Vec::new();
+        }
+        self.with_view_memory(machine, |s, m, u| views::sprite_locations(s, m, u))
+    }
+
+    pub fn tilemap_layers(&mut self, machine: &mut Machine) -> Vec<emusen_systems::debug::TilemapLayer> {
+        if !self.attached {
+            return Vec::new();
+        }
+        self.with_view_memory(machine, |s, m, u| views::tilemap_layers(s, m, u))
+    }
+
+    pub fn gfx_image_view(&mut self, machine: &mut Machine, view: &str) -> Option<views::Picture> {
+        if !self.attached {
+            return None;
+        }
+        self.with_view_memory(machine, |_, m, _| views::gfx_image(m, view))
+    }
+
+    pub fn gfx_command_view(&mut self, machine: &mut Machine, view: &str) -> Option<emusen_systems::debug::GfxCommandView> {
+        if !self.attached {
+            return None;
+        }
+        self.with_view_memory(machine, |_, m, _| views::gfx_commands(m, view))
+    }
+
     /// `ResolvePhysical`: the console's map for an address on the main processor's bus, after the core's translation.
     pub fn resolve_physical(&mut self, machine: &mut Machine, cpu_address: i32) -> Option<(String, i32, bool)> {
         if !self.attached {

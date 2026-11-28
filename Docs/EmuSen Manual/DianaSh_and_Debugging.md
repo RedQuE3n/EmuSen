@@ -39,7 +39,7 @@ DianaSh's shell engine knows zero emulator types; every command domain is an ind
 | Module ID | Crate (`Platform/`) | Key Commands | Summary |
 |---|---|---|---|
 | `dianash.text` | `dianash-text` | `sed`, `grep`, `wc`, `sort`, `uniq`, `awk`, `ls`, `cp`, `cat`, `head`, `tail`, `touch`, `find`, `xxd` (`hexdump`) *(note: `mv` and `rm` are intentionally suspended in the sandbox)* | Portable Unix text processing and read-safe file utilities over sandboxed paths. |
-| `emusen.debug` | `emusen-debug` | `cpus`, `spaces`, `mem`, `write`, `regs`, `setreg`, `vectors`, `addr`, `sprites`, `pal`, `channels`, `mute`, `eval`, `label`, `search`, `memfind`, `snapshot`, `diff`, `dump`, `load`, `tile`, `tilemap`, `disasm`, `callers`, `writers`, `readers` | Core-agnostic CPU, memory, graphics, audio, disassembly, symbol, and memory-diff inspection over `emusen.session` (26 commands). |
+| `emusen.debug` | `emusen-debug` | `cpus`, `spaces`, `mem`, `write`, `regs`, `setreg`, `vectors`, `addr`, `sprites`, `pal`, `channels`, `mute`, `eval`, `label`, `search`, `memfind`, `snapshot`, `diff`, `dump`, `load`, `tile`, `tilemap`, `tilemaps`, `debugcaps`, `gfxview`, `disasm`, `callers`, `writers`, `readers` | Core-agnostic CPU, memory, graphics, pipeline, audio, disassembly, symbol, and memory-diff inspection over `emusen.session` (29 commands). |
 | `emusen.trace` | `emusen-trace` | `bp`, `watch`, `step`, `runto`, `resume` (`continue` / `c`), `bt`, `cov`, `profile`, `counters`, `freeze`, `trace`, `framelog`, `dma`, `cophist`, `copflow`, `log` | Execution control, breakpoints, read/write watchpoints, call stacks, code coverage, instruction profiling, DMA/coprocessor traces, and RAM freezes (16 commands). |
 | `emusen.cheat` | `emusen-cheat` | `cheat` (`add`, `list`, `enable`, `disable`, `remove`, `clear`, `master`, `import`, `export`, `db`, `db find`, `db load`, `db update`, `db prune`) | Multi-console RAM poke and ROM patch cheats, `.cht` import/export, and cheat database lookup/maintenance. |
 | `emusen.session` | `emusen-session` | `summary`, `coretop` | `summary` prints the attached core's free-text state dump (`No target attached.` when idle). Because `dianash_module.h` buffers command output rather than owning a live TTY, `coretop` currently returns an explicit refusal stating that an interactive terminal or frontend dashboard window is required. |
@@ -140,9 +140,13 @@ cov export /Logs/VenusRT/stage1.cov
 ### 4.4 Inspecting Graphics, Audio, DMA, and Binary Dumps
 
 ```sh
-# Render an 8x8 tile or tilemap as ASCII art, and inspect sprites/palettes
+# Render an 8x8 tile, bulk tilemap layers, or hardware graphics/pipeline views
+debugcaps
 tile vram 0x1000 4
 tilemap vram 0x0000
+tilemaps 0
+gfxview ps1_vram
+gfxview n64_rdp --json
 sprites
 pal 0
 
@@ -193,12 +197,13 @@ A module implements two entry points: `manifest()` and `run(call)`:
 - **Read-only enforcement:** Commands marked `"read_only": true` remain usable even when the host attaches a read-only `emusen.session` table (`EMUSEN_CRYSTAL_SERVICE_READ_ONLY`).
 - **Structured answers:** `run(call)` completes by calling `call.answer(...)` with stdout, stderr, and an exit status (`Answer::ok`, `Answer::fail`, or `Answer::fault`).
 
-### 5.2 Session Service Table (`emusen_session.h` v1.3)
+### 5.2 Session Service Table (`emusen_session.h` v1.5)
 
 Modules requesting `"emusen.session"` major `1` receive a borrowed `emusen_session_v1` function table exposed by `emusen_crystal_session_service`. The table exposes:
 
 - **Run control (`EMUSEN_SESSION_RUN_*`):** Pause, resume, step (`n`), step over, step out, run to address/interrupt/scanline/frame.
 - **Inspection & watches (`EMUSEN_SESSION_WATCH_*`, `EMUSEN_SESSION_CONDITION_*`):** Memory spaces, registers (CPUs and hardware units), disassembly, write/read/both watchpoints, conditional or log-only breakpoints.
+- **Capabilities & hardware views (`@since 1.5`):** Architecture classification (`debug_caps`), bulk decoded tilemap layers (`tilemap_layers`), hardware image/pipeline views (`gfx_view`: PS1 VRAM/GP0-OT, N64 TMEM/RDP, framebuffer), and optional `oam_addr`/`tile_addr` on `sprites`.
 - **Analysis (`EMUSEN_SESSION_COVERAGE_*`, `PROFILE_*`, `COUNTERS_*`, `TELEMETRY_*`):** Coverage bitmaps (arm, mark, query, export/import/merge), instruction profiler (`hottest`, `reset_stack`), per-address hardware counters (reads/writes/executes/uninitialized reads), and live telemetry.
 - **Cheats (`EMUSEN_SESSION_CHEAT_*`):** Add, list, enable, disable, remove, clear, master toggle, import, decode, and cheat database status.
 

@@ -1,4 +1,4 @@
-/* emusen_session.h - the session service, emusen.session@1, version 1.3. Owned by Crystal.
+/* emusen_session.h - the session service, emusen.session@1, version 1.5. Owned by Crystal.
  *
  * What a command module calls to reach a running core, and what a frontend's own windows call for the same thing: one
  * C function table, emusen_session_v1, provided by Crystal and handed to a module by the shell, which never reads it.
@@ -6,7 +6,9 @@
  * and where the two disagree the page wins and the header is in error. Section 13.6 there records version 1.0 as
  * built, and the C# provider that serves it until Crystal is written in Rust.
  *
- * Everything here is @since 1.0 unless marked otherwise; section 13.11 there records what 1.1 added, 13.12 what 1.2 did and 13.15 what 1.3 did. Names: the table emusen_session_v1, constants
+ * Everything here is @since 1.0 unless marked otherwise; section 13.11 there records what 1.1 added, 13.12 what 1.2 did,
+ * 13.15 what 1.3 did, 1.4 added wide freezes, and 1.5 added debug_caps, tilemap_layers, gfx_view, and optional sprite
+ * address metadata. Names: the table emusen_session_v1, constants
  * EMUSEN_SESSION_* and, for statuses, EMUSEN_SVC_*; nothing here collides with emusen_core.h or emusen_platform.h, so a
  * module may include all three.
  *
@@ -51,7 +53,7 @@ extern "C" {
 #endif
 
 #define EMUSEN_SESSION_MAJOR 1u
-#define EMUSEN_SESSION_MINOR 4u
+#define EMUSEN_SESSION_MINOR 5u
 #define EMUSEN_SESSION_VERSION ((EMUSEN_SESSION_MAJOR << 16) | EMUSEN_SESSION_MINOR)
 
 /* The name a module asks the shell for, with the major after an @. */
@@ -371,7 +373,8 @@ typedef struct emusen_session_v1 {
     /* reads. 64 palette indices, or none where the core decodes no tiles. */
     int64_t (*tile_pixels)(void *ctx, uint32_t session, const uint8_t *space, size_t space_len, uint32_t address,
                            uint32_t bpp, uint8_t *out, size_t len);
-    /* reads. {"max","sprites":[{"index","x","y","width","height","tile","palette","priority","flip_x","flip_y"}]}. */
+    /* reads. {"max","sprites":[{"index","x","y","width","height","tile","palette","priority","flip_x","flip_y",
+     * ("oam_addr","oam_space","tile_addr","tile_space" @since 1.5 where known)}]}. */
     int64_t (*sprites)(void *ctx, uint32_t session, uint8_t *out, size_t len);
     /* reads. [{"index","colors":[[r,g,b]]}]. */
     int64_t (*palettes)(void *ctx, uint32_t session, uint8_t *out, size_t len);
@@ -452,6 +455,17 @@ typedef struct emusen_session_v1 {
     /* changes. -> the id. big_endian is 0 for little-endian, non-zero for big-endian. */
     int64_t (*freeze_add_wide)(void *ctx, uint32_t session, const uint8_t *space, size_t space_len,
                                uint32_t address, uint64_t value, uint32_t width, uint32_t big_endian);
+
+    /* -- Debug screen capabilities and hardware views (@since 1.5) --------------------------------------------- */
+    /* reads. {"architecture","system","tile_spaces","tile_bpps","tilemap_layers","has_oam_addr","has_tile_addr",
+     * "gfx_views":[{"id","label","kind","width","height","space"}]}. */
+    int64_t (*debug_caps)(void *ctx, uint32_t session, uint8_t *out, size_t len);
+    /* reads. [{"index","name","space","base_addr","cols","rows","bpp","stride","scroll_x","scroll_y","enabled",
+     * "tile_base","entries":[{"col","row","addr","tile","palette","flip_x","flip_y","priority","raw"}]}]. */
+    int64_t (*tilemap_layers)(void *ctx, uint32_t session, uint8_t *out, size_t len);
+    /* reads. Packed [u32_le width][u32_le height][RGBA8888 rows] for image views or JSON command/pipeline records;
+     * ABSENT or NOT_SUPPORTED when the view id is unknown or unexposed. */
+    int64_t (*gfx_view)(void *ctx, uint32_t session, const uint8_t *view, size_t view_len, uint8_t *out, size_t len);
 } emusen_session_v1;
 
 #ifdef __cplusplus

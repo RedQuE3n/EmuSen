@@ -5,7 +5,7 @@
 
 use beryl_sms_colours::{SMS_COLOURS, SMS1_COLOURS, TMS_COLOURS};
 
-use crate::debug::{Memory, Unit, find, register, unit};
+use crate::debug::{Memory, SpriteLocation, TilemapEntry, TilemapLayer, Unit, find, register, unit};
 
 pub const MASTER_SYSTEM: &str = "sms";
 pub const SG1000: &str = "sg1000";
@@ -319,6 +319,114 @@ pub fn summary(registers: &[(String, u64)], memory: &mut dyn Memory, units: &[Un
         text.push_str(&format!("\nIO   $3E={:02X} $3F={:02X}", r(Some(io), "MemoryControl"), r(Some(io), "IoControl")));
     }
     Some(text)
+}
+
+/// Returns VRAM sprite table and tile addresses for visible SMS/SG-1000 sprites.
+pub fn sprite_locations(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<SpriteLocation> {
+    let Some(vdp) = unit(units, VDP) else { return Vec::new() };
+    let Some(vram) = space(memory, VRAM, 0x4000) else { return Vec::new() };
+    let v = Some(vdp);
+    let (r1, r5, r6, lines) = (r(v, "R1"), r(v, "R5"), r(v, "R6"), r(v, "Lines").max(1) as i32);
+    let size = if r1 & 2 != 0 { 16 } else { 8 };
+    let zoom = if r1 & 1 != 0 { 2 } else { 1 };
+    let mut out = Vec::new();
+    if sg(system) {
+        let base = ((r5 & 0x7F) << 7) as i32;
+        let addrs: Vec<i32> = (0..128).map(|i| base + i).collect();
+        let table = memory.batch(&vram, &addrs);
+        let tile_base = ((r6 & 7) << 11) as u32;
+        for i in 0..32 {
+            let e = &table[i * 4..i * 4 + 4];
+            if e[0] == 0xD0 {
+                break;
+            }
+            if shown_y(e[0], size * zoom, lines).is_none() {
+                continue;
+            }
+            let tile = if size == 16 { e[2] & 0xFC } else { e[2] } as u32;
+            out.push(SpriteLocation {
+                index: i as i32,
+                oam_space: Some(vram.clone()),
+                oam_addr: Some((base + i as i32 * 4) as u32),
+                tile_space: Some(vram.clone()),
+                tile_addr: Some((tile_base + tile * 8) & 0x3FFF),
+            });
+        }
+        return out;
+    }
+    let base = ((r5 & 0x7E) << 7) as i32;
+    let addrs: Vec<i32> = (0..256).map(|i| base + i).collect();
+    let table = memory.batch(&vram, &addrs);
+    let height = size * zoom;
+    for i in 0..64 {
+        let y = table[i];
+        if lines == 192 && y == 0xD0 {
+            break;
+        }
+        if shown_y(y, height, lines).is_none() {
+            continue;
+        }
+        let tile = (table[0x81 + 2 * i] as u32) | (((r6 & 4) << 6) as u32);
+        out.push(SpriteLocation {
+            index: i as i32,
+            oam_space: Some(vram.clone()),
+            oam_addr: Some((base + i as i32) as u32),
+            tile_space: Some(vram.clone()),
+            tile_addr: Some((tile * 32) & 0x3FFF),
+        });
+    }
+    out
+}
+
+/// Decodes SMS Mode 4 or SG-1000 TMS9918 name table layer from VRAM.
+pub fn tilemap_layers(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<TilemapLayer> {
+    let Some(vram) = space(memory, VRAM, 0x4000) else { return Vec::new() };
+    let vdp = unit(units, VDP);
+    let r1 = r(vdp, "R1");
+    let r2 = r(vdp, "R2");
+    let enabled = vdp.is_none_or(|_| r1 & 0x40 != 0);
+    if sg(system) {
+        let base_addr = ((r2 & 0x0F) << 10) as u32;
+        let tile_base = ((r(vdp, "R4") & 0x07) << 11) as u32;
+        let addrs: Vec<i32> = (0..768).map(|o| (base_addr as i32 + o) & 0x3FFF).collect();
+        let bytes = memory.batch(&vram, &addrs);
+        let mut entries = Vec::with_capacity(768);
+        for row in 0..24u32 {
+            for col in 0..32u32 {
+                let off = (row * 32 + col) as usize;
+                let tile = bytes[off] as u32;
+                entries.push(TilemapEntry { col, row, addr: (base_addr + off as u32) & 0x3FFF, tile, palette: 0, flip_x: false, flip_y: false, priority: false, raw: tile });
+            }
+        }
+        return vec![TilemapLayer { index: 0, name: "Name Table".into(), space: vram, base_addr, cols: 32, rows: 24, bpp: 1, stride: 1, scroll_x: 0, scroll_y: 0, enabled, tile_base, entries }];
+    }
+    let lines = r(vdp, "Lines").max(192) as i32;
+    let rows = if lines > 192 { 32u32 } else { 28u32 };
+    let base_addr = if lines > 192 { (((r2 & 0x0C) << 10) | 0x0700) as u32 } else { ((r2 & 0x0E) << 10) as u32 };
+    let scroll_x = r(vdp, "R8") as i32;
+    let scroll_y = r(vdp, "R9") as i32;
+    let count = (32 * rows * 2) as i32;
+    let addrs: Vec<i32> = (0..count).map(|o| (base_addr as i32 + o) & 0x3FFF).collect();
+    let bytes = memory.batch(&vram, &addrs);
+    let mut entries = Vec::with_capacity((32 * rows) as usize);
+    for row in 0..rows {
+        for col in 0..32u32 {
+            let off = (row * 32 + col) as usize * 2;
+            let w = (bytes[off] as u32) | ((bytes[off + 1] as u32) << 8);
+            entries.push(TilemapEntry {
+                col,
+                row,
+                addr: (base_addr + off as u32) & 0x3FFF,
+                tile: w & 0x1FF,
+                palette: (w >> 11) & 1,
+                flip_x: (w & 0x200) != 0,
+                flip_y: (w & 0x400) != 0,
+                priority: (w & 0x1000) != 0,
+                raw: w,
+            });
+        }
+    }
+    vec![TilemapLayer { index: 0, name: "Name Table".into(), space: vram, base_addr, cols: 32, rows, bpp: 4, stride: 2, scroll_x, scroll_y, enabled, tile_base: 0, entries }]
 }
 
 #[cfg(test)]

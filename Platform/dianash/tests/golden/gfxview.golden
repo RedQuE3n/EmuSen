@@ -1,0 +1,13 @@
+# DianaSh golden corpus.
+command gfxview
+usage 1   gfxview [<id>] [--json]       list hardware graphics views or inspect a view (image or command stream)
+
+case with no target
+target none
+covers 1
+$ gfxview
+out 65
+Error: No ROM loaded - this command needs an active debug target.
+status 1
+action none
+end

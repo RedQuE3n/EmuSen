@@ -2,7 +2,7 @@
 //! tiles and tilemap entries, the DMA channels from IO ($4000-$43FF as last written), the B bus's names, the vectors,
 //! and what `eval` and a summary derive from the 65816's registers.
 
-use crate::debug::{Memory, find, register};
+use crate::debug::{Memory, TilemapEntry, TilemapLayer, Unit, find, register, unit};
 
 pub const VRAM: &str = "VRAM";
 pub const CGRAM: &str = "CGRAM";
@@ -254,4 +254,75 @@ pub fn summary(registers: &[(String, u64)]) -> Option<String> {
         db as u8,
         if emulation { 1 } else { 0 }
     ))
+}
+
+/// Decodes SNES BG1..BG4 tilemap layers from VRAM and optional PPU unit registers.
+pub fn tilemap_layers(memory: &mut dyn Memory, units: &[Unit]) -> Vec<TilemapLayer> {
+    let Some(vram) = find(memory, VRAM).filter(|s| s.size >= 0x1000).cloned() else { return Vec::new() };
+    let ppu = unit(units, "PPU");
+    let r = |name: &str| ppu.and_then(|u| register(&u.registers, name));
+    let bg_mode = r("BGMODE").unwrap_or(1) as u32 & 7;
+    let tm = r("TM").unwrap_or(0x0F) as u32;
+    let bg12nba = r("BG12NBA").unwrap_or(0) as u32;
+    let bg34nba = r("BG34NBA").unwrap_or(0) as u32;
+    let default_bpps = match bg_mode {
+        0 => [2, 2, 2, 2],
+        1 => [4, 4, 2, 0],
+        2 | 3 | 4 | 5 => [4, 4, 0, 0],
+        _ => [8, 4, 0, 0],
+    };
+    let sc_names = ["BG1SC", "BG2SC", "BG3SC", "BG4SC"];
+    let hofs_names = ["BG1HOFS", "BG2HOFS", "BG3HOFS", "BG4HOFS"];
+    let vofs_names = ["BG1VOFS", "BG2VOFS", "BG3VOFS", "BG4VOFS"];
+    let mut layers = Vec::with_capacity(4);
+    for idx in 0..4usize {
+        let bpp = default_bpps[idx].max(2);
+        let sc = r(sc_names[idx]);
+        let base_addr = sc.map_or((idx as u32) * 0x0800, |v| ((v as u32) & 0xFC) << 9);
+        let tile_base = match idx {
+            0 => (bg12nba & 0x0F) << 13,
+            1 => ((bg12nba >> 4) & 0x0F) << 13,
+            2 => (bg34nba & 0x0F) << 13,
+            _ => ((bg34nba >> 4) & 0x0F) << 13,
+        };
+        let scroll_x = r(hofs_names[idx]).unwrap_or(0) as i32;
+        let scroll_y = r(vofs_names[idx]).unwrap_or(0) as i32;
+        let enabled = ppu.map_or(idx == 0, |_| (tm & (1 << idx)) != 0);
+        let addrs: Vec<i32> = (0..2048).map(|o| (base_addr as i32 + o) % vram.size).collect();
+        let bytes = memory.batch(&vram.name, &addrs);
+        let mut entries = Vec::with_capacity(1024);
+        for row in 0..32u32 {
+            for col in 0..32u32 {
+                let off = (row * 32 + col) as usize * 2;
+                let raw = (bytes[off] as u32) | ((bytes[off + 1] as u32) << 8);
+                entries.push(TilemapEntry {
+                    col,
+                    row,
+                    addr: (base_addr + off as u32) % (vram.size as u32),
+                    tile: raw & 0x3FF,
+                    palette: (raw >> 10) & 7,
+                    flip_x: (raw & 0x4000) != 0,
+                    flip_y: (raw & 0x8000) != 0,
+                    priority: (raw & 0x2000) != 0,
+                    raw,
+                });
+            }
+        }
+        layers.push(TilemapLayer {
+            index: idx as u32,
+            name: format!("BG{}", idx + 1),
+            space: vram.name.clone(),
+            base_addr,
+            cols: 32,
+            rows: 32,
+            bpp,
+            stride: 2,
+            scroll_x,
+            scroll_y,
+            enabled,
+            tile_base,
+            entries,
+        });
+    }
+    layers
 }

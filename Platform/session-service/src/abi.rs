@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 
 pub const MAJOR: u32 = 1;
-pub const MINOR: u32 = 4;
+pub const MINOR: u32 = 5;
 pub const VERSION: u32 = (MAJOR << 16) | MINOR;
 
 /// A processor argument naming none: the session's own registries, as a command that names no processor reaches
@@ -273,6 +273,10 @@ pub struct emusen_session_v1 {
     pub open_game: Option<unsafe extern "C" fn(Ctx, u32, In, usize, In, usize) -> i64>,
     pub open_console: Option<unsafe extern "C" fn(Ctx, u32, In, usize, In, usize) -> i64>,
     pub freeze_add_wide: Option<unsafe extern "C" fn(Ctx, u32, In, usize, u32, u64, u32, u32) -> i64>,
+
+    pub debug_caps: Option<unsafe extern "C" fn(Ctx, u32, Out, usize) -> i64>,
+    pub tilemap_layers: Option<unsafe extern "C" fn(Ctx, u32, Out, usize) -> i64>,
+    pub gfx_view: Option<unsafe extern "C" fn(Ctx, u32, In, usize, Out, usize) -> i64>,
 }
 
 /// The offset of each field, by name, for the test that holds them to a C compiler's.
@@ -289,7 +293,7 @@ pub fn offsets() -> Vec<(&'static str, usize)> {
         label_clear, dma_channels, dma_log_op, register_flow_op, coprocessor_history, vectors, tilemap_entry, tile_pixels,
         sprites, palettes, audio_channels, set_channel_muted, evaluate, symbols, cheat_op, cheat_codecs, trace, trace_off,
         telemetry, tile_sheet, palette_swatch, audio_peek, state_save, state_load, state_default_path, log_switch,
-        log_status, events_drain, games, open_game, open_console, freeze_add_wide)
+        log_status, events_drain, games, open_game, open_console, freeze_add_wide, debug_caps, tilemap_layers, gfx_view)
 }
 
 /// # Safety: If non-null, `out` must be valid for writes of at least `len.min(src.len())` bytes.
@@ -389,5 +393,8 @@ pub const fn blank_table() -> emusen_session_v1 {
         open_game: None,
         open_console: None,
         freeze_add_wide: None,
+        debug_caps: None,
+        tilemap_layers: None,
+        gfx_view: None,
     }
 }

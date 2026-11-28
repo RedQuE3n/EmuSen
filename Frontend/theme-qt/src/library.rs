@@ -293,7 +293,7 @@ impl qobject::ThemeLibrary {
         fill_games(self.shelf, view::shelf(view, &self.suspended, now), filter);
         fill_games(self.favourites, view::games_of(view, FAVOURITES, now), filter);
         // The own look's view reads no collections yet (§3.2 as built), so the list stays empty.
-        fill(self.collections, Vec::new());
+        fill(self.collections, view::collections(view));
         for (id, list) in &self.games {
             fill_games(*list, view::games_of(view, id, now), filter);
         }

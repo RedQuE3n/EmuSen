@@ -104,6 +104,7 @@ pub mod qobject {
         #[qproperty(QString, desktop_strip_cheats, cxx_name = "desktopStripCheats", READ, CONSTANT)]
         #[qproperty(QString, desktop_strip_shot, cxx_name = "desktopStripShot", READ, CONSTANT)]
         #[qproperty(QString, desktop_strip_fullscreen, cxx_name = "desktopStripFullscreen", READ, CONSTANT)]
+        #[qproperty(QString, desktop_strip_debug, cxx_name = "desktopStripDebug", READ, CONSTANT)]
         #[qproperty(QString, desktop_quick_save_label, cxx_name = "desktopQuickSaveLabel", READ, CONSTANT)]
         #[qproperty(QString, desktop_quick_load_label, cxx_name = "desktopQuickLoadLabel", READ, CONSTANT)]
         #[qproperty(QString, desktop_slot_prefix, cxx_name = "desktopSlotPrefix", READ, CONSTANT)]
@@ -298,6 +299,7 @@ pub struct ThemeWordsRust {
     desktop_strip_cheats: QString,
     desktop_strip_shot: QString,
     desktop_strip_fullscreen: QString,
+    desktop_strip_debug: QString,
     desktop_quick_save_label: QString,
     desktop_quick_load_label: QString,
     desktop_slot_prefix: QString,
@@ -420,6 +422,7 @@ impl Default for ThemeWordsRust {
             desktop_strip_cheats: QString::from(words::DESKTOP_STRIP_CHEATS),
             desktop_strip_shot: QString::from(words::DESKTOP_STRIP_SHOT),
             desktop_strip_fullscreen: QString::from(words::DESKTOP_STRIP_FULLSCREEN),
+            desktop_strip_debug: QString::from(words::DESKTOP_STRIP_DEBUG),
             desktop_quick_save_label: QString::from(words::DESKTOP_QUICK_SAVE_LABEL),
             desktop_quick_load_label: QString::from(words::DESKTOP_QUICK_LOAD_LABEL),
             desktop_slot_prefix: QString::from(words::DESKTOP_SLOT_PREFIX),

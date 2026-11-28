@@ -149,6 +149,12 @@ Window {
         player.session.startState = ""
         launch.prepare(path)
     }
+    signal playFresh(string path)
+    onPlayFresh: (path) => {
+        if (player.session.running && player.game === path)
+            player.session.close()
+        program.play(path)
+    }
     // A game chosen with a saved state to start from, by its file: a game's page's Resume or state (EmuSen_Qt.md §7.8).
     signal playFrom(string path, string state)
     onPlayFrom: (path, state) => {
@@ -318,7 +324,7 @@ Window {
             objectName: "library"
             platformLibrary: program.platformLibrary
             // The grid's Year and Rating sort by the scraper's facts, read for the own look only while one of them is chosen.
-            byFacts: games.byFacts || (!program.bigScreen && desktopShell.active)
+            byFacts: games.byFacts || chosenTheme.active || (!program.bigScreen && desktopShell.active)
         }
         PadReader {
             id: pads
@@ -761,6 +767,10 @@ Window {
                     }
                     desktopModel.view = 2
                 }
+                onDesktopDebugRequested: screens.library()
+                onSplashSkipped: themeSplash.skipAsked()
+                onFreshPlayed: (path) => program.playFresh(path)
+                onConsoleStarted: (key) => player.session.openConsole(key)
                 onToolRequested: (key) => screens.openTool(key)
                 onFullScreenToggleRequested: {
                     program.fullScreenAsked = program.visibility !== Window.FullScreen

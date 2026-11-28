@@ -41,7 +41,7 @@ impl Sort {
     }
 }
 
-/// How a section is listed: the sort by its index in `Sort::ALL`, whether the Filter page's Favourites or Not played narrows it, the search's words, and the members of the collection the Filter page narrows it to.
+/// How a section is listed: the sort by its index in `Sort::ALL`, whether the Filter page's Favourites or Not played narrows it, the search's words, the genre filter, and the members of the collection the Filter page narrows it to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     pub sort: usize,
@@ -49,6 +49,7 @@ pub struct Listing {
     /// The games never played: no time in the library's played record (`GameRow::played_at`, library.rs; R-20261115-10).
     pub not_played: bool,
     pub search: String,
+    pub genre: String,
     /// Shared with the model that holds it, so a listing made on each read never copies the members.
     pub collection: Option<std::sync::Arc<std::collections::BTreeSet<String>>>,
 }
@@ -56,8 +57,14 @@ pub struct Listing {
 impl Listing {
     /// Whether the count says how many of the section are shown.
     pub fn narrowed(&self) -> bool {
-        self.favourites_only || self.not_played || self.collection.is_some() || !self.search.trim().is_empty()
+        self.favourites_only || self.not_played || self.collection.is_some() || !self.genre.trim().is_empty() || !self.search.trim().is_empty()
     }
+}
+
+/// Whether a game's genre matches a non-empty filter (case-insensitive substring).
+pub fn genre_matches(game_genre: &str, filter: &str) -> bool {
+    let f = filter.trim().to_lowercase();
+    f.is_empty() || f == "all" || game_genre.to_lowercase().contains(&f)
 }
 
 /// Whether the sort orders by the scraper's facts, which the library reads only while one does.
@@ -75,9 +82,19 @@ pub fn step_sort(sort: usize, by: i32) -> usize {
 /// name, a game without the sort's datum after those with it (Mistress's `GamesScreen.Sorted`; EmuSen_Qt.md §7.9).
 pub fn shown(games: &[GameRow], section: &str, listing: &Listing) -> Vec<GameRow> {
     let words = listing.search.trim().to_lowercase();
+    let genre = listing.genre.trim();
     let favourites_only = listing.favourites_only && section != FAVOURITES;
-    let mut out: Vec<GameRow> =
-        games.iter().filter(|g| (!favourites_only || g.favourite) && (!listing.not_played || g.played_at == 0) && listing.collection.as_ref().is_none_or(|c| c.contains(&g.path)) && (words.is_empty() || g.title.to_lowercase().contains(&words))).cloned().collect();
+    let mut out: Vec<GameRow> = games
+        .iter()
+        .filter(|g| {
+            (!favourites_only || g.favourite)
+                && (!listing.not_played || g.played_at == 0)
+                && listing.collection.as_ref().is_none_or(|c| c.contains(&g.path))
+                && (genre.is_empty() || genre_matches(&g.genre, genre))
+                && (words.is_empty() || g.title.to_lowercase().contains(&words))
+        })
+        .cloned()
+        .collect();
     if section == RECENT && listing.sort == 0 {
         return out;
     }
@@ -116,6 +133,22 @@ pub fn choices(games: &[GameRow], section: &str, collections: &[crate::list_card
     for c in collections {
         out.push(choice(&c.key, &c.name, games.iter().filter(|g| c.members.contains(&g.path)).count()));
     }
+    out
+}
+
+/// Distinct genres in a section's games, headed by All genres (`key: ""`) and sorted alphabetically.
+pub fn genres(games: &[GameRow]) -> Vec<Choice> {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for g in games {
+        let genre = g.genre.trim();
+        if !genre.is_empty() {
+            *counts.entry(genre.to_owned()).or_insert(0) += 1;
+        }
+    }
+    let mut rest: Vec<Choice> = counts.into_iter().map(|(name, count)| Choice { key: name.clone(), name, count }).collect();
+    rest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    let mut out = vec![Choice { key: String::new(), name: crate::words::ALL.to_owned(), count: games.len() }];
+    out.extend(rest);
     out
 }
 

@@ -297,7 +297,8 @@ impl LibrarySource for ClientSource {
             let Some(id) = c.get("id").and_then(Value::as_i64) else { continue };
             let members = self.library.get(&json!({ "what": "members", "id": id })).map_err(words)?;
             let members = members.as_array().map(|m| m.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-            out.push(Collection { id, name: c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(), members });
+            let pinned = c.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            out.push(Collection { id, name: c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(), members, pinned });
         }
         Ok(out)
     }
@@ -313,6 +314,18 @@ impl LibrarySource for ClientSource {
 
     fn state_count(&self, game: &GameFile) -> Result<usize, String> {
         Ok(self.states(game, &app_settings(&self.platform)?)?.len())
+    }
+
+    fn state_counts(&self, games: &[GameFile]) -> Result<Vec<(String, usize)>, String> {
+        let settings = app_settings(&self.platform)?;
+        let mut out = Vec::new();
+        for g in games {
+            let n = self.states(g, &settings)?.len();
+            if n > 0 {
+                out.push((g.path.clone(), n));
+            }
+        }
+        Ok(out)
     }
 
     fn states(&self, game: &GameFile) -> Result<Vec<crate::game_page::State>, String> {

@@ -105,6 +105,17 @@ pub trait LibrarySource: Send + Sync {
     fn state_count(&self, _game: &GameFile) -> Result<usize, String> {
         Ok(0)
     }
+    /// Saved state counts for `games`, keyed by path; default delegates to `state_count` per game.
+    fn state_counts(&self, games: &[GameFile]) -> Result<Vec<(String, usize)>, String> {
+        let mut out = Vec::new();
+        for g in games {
+            let n = self.state_count(g)?;
+            if n > 0 {
+                out.push((g.path.clone(), n));
+            }
+        }
+        Ok(out)
+    }
     /// Saved state entries of `game`, newest first; empty when no saves exist.
     fn states(&self, _game: &GameFile) -> Result<Vec<crate::game_page::State>, String> {
         Ok(Vec::new())
@@ -287,6 +298,12 @@ pub struct Catalog {
     pub covers: Vec<(String, String)>,
     /// Each played game's hero art, by path: the first of `HERO` the media store has.
     pub heroes: Vec<(String, String)>,
+    /// Each game's 3D box art, by path.
+    pub boxes_3d: Vec<(String, String)>,
+    /// Each game's miximage art, by path.
+    pub miximages: Vec<(String, String)>,
+    /// Saved state counts, by path.
+    pub states_counts: Vec<(String, usize)>,
     /// When each played game was last played, by path, in seconds since 1970.
     pub played: Vec<(String, i64)>,
     /// The player's settings.
@@ -319,6 +336,10 @@ pub struct GameRow {
     pub cover: String,
     /// The hero art's file, read for played games alone; empty for none.
     pub hero: String,
+    /// The 3D box art's file; empty for none.
+    pub box3d: String,
+    /// The miximage art's file; empty for none.
+    pub miximage: String,
     /// The console's name, as the facts begin.
     pub console: String,
     /// The console's name and when it was last played: "Super Nintendo · 3 h ago".
@@ -329,12 +350,37 @@ pub struct GameRow {
     pub plays: i64,
     /// Its year of release, from the scraper's release date; empty where none is known.
     pub year: String,
+    /// Its genre, from the scraper's metadata; empty where none is known.
+    pub genre: String,
     /// Its rating from 0 to 1, the scraper's; none where none is known.
     pub rating: Option<f64>,
+    /// How many save states it has; 0 for none.
+    pub states_count: usize,
+    /// How many discs the game holds (`.m3u` count or 1).
+    pub disc_count: usize,
+    /// Whether soft patches are active in its package.
+    pub patched: bool,
 }
 
-/// The media store's type for a cover.
+/// The media store's type for a cover, 3D box, and miximage.
 pub const COVER: &str = "cover";
+pub const BOX3D: &str = "3dbox";
+pub const MIXIMAGE: &str = "miximage";
+
+/// Disc count for a game file: `.m3u` playlist entry count (>= 1) or 1.
+pub fn disc_count_of(path: &str) -> usize {
+    if !path.to_ascii_lowercase().ends_with(".m3u") {
+        return 1;
+    }
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count().max(1))
+        .unwrap_or(1)
+}
+
+/// Whether `package` points to a game package with active soft-patch layers.
+pub fn is_patched_package(package: Option<&str>) -> bool {
+    package.is_some_and(|folder| crate::game_page_source::package_save_key(std::path::Path::new(folder)).is_some())
+}
 
 /// A game's hero art, the picture Home's top shows for a game with no session: fan art, else a screenshot, else the
 /// title screen, as Mistress's game art chooses it (EmuSen_Qt.md §7.1, step 6).
@@ -379,6 +425,8 @@ pub fn games_of_at(key: &str, systems: &[SystemRow], catalog: &Catalog, now: i64
 fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow> {
     let by_path = |pairs: &[(String, String)]| -> HashMap<String, String> { pairs.iter().cloned().collect() };
     let (covers, heroes, names) = (by_path(&catalog.covers), by_path(&catalog.heroes), by_path(&catalog.names));
+    let (boxes_3d, miximages) = (by_path(&catalog.boxes_3d), by_path(&catalog.miximages));
+    let states: HashMap<&str, usize> = catalog.states_counts.iter().map(|(p, n)| (p.as_str(), *n)).collect();
     let played: HashMap<&str, i64> = catalog.played.iter().map(|(p, at)| (p.as_str(), *at)).collect();
     let favourites: HashSet<&str> = catalog.favourites.iter().map(String::as_str).collect();
     let consoles: HashMap<&str, &SystemRow> = systems.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -392,17 +440,24 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
             let of = consoles.get(system.as_str());
             let console = of.map(|s| console_name(s)).unwrap_or_default();
             let when = played.get(g.path.as_str()).map(|at| words::ago(*at, now));
+            let meta = metadata.get(g.path.as_str());
             GameRow {
                 title: names.get(&g.path).cloned().unwrap_or_else(|| title_of(&g.path)),
                 hue: of.map_or(0.0, |s| s.look.hue),
                 favourite: favourites.contains(g.path.as_str()),
                 cover: covers.get(&g.path).cloned().unwrap_or_default(),
                 hero: heroes.get(&g.path).cloned().unwrap_or_default(),
+                box3d: boxes_3d.get(&g.path).cloned().unwrap_or_default(),
+                miximage: miximages.get(&g.path).cloned().unwrap_or_default(),
                 facts: [Some(console.clone()), when].into_iter().flatten().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · "),
                 played_at: played.get(g.path.as_str()).copied().unwrap_or(0),
                 plays: plays.get(g.path.as_str()).copied().unwrap_or(0),
-                year: metadata.get(g.path.as_str()).and_then(|m| crate::esde_shelves::release_date(m)).and_then(|d| crate::esde_shelves::year_of(&d)).unwrap_or_default(),
-                rating: metadata.get(g.path.as_str()).and_then(|m| crate::esde_shelves::rating(m)),
+                year: meta.and_then(|m| crate::esde_shelves::release_date(m)).and_then(|d| crate::esde_shelves::year_of(&d)).unwrap_or_default(),
+                genre: meta.and_then(|m| m.get("genre")).cloned().unwrap_or_default(),
+                rating: meta.and_then(|m| crate::esde_shelves::rating(m)),
+                states_count: states.get(g.path.as_str()).copied().unwrap_or(0),
+                disc_count: disc_count_of(&g.path),
+                patched: is_patched_package(g.package.as_deref()),
                 path: g.path.clone(),
                 system,
                 console,
@@ -706,6 +761,9 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
     let covers = source.media(&systems, &games, &[COVER])?;
     let played_games: Vec<GameFile> = games.iter().filter(|g| recent.contains(&g.path)).cloned().collect();
     let heroes = source.media(&systems, &played_games, &HERO)?;
+    let boxes_3d = source.media(&systems, &games, &[BOX3D])?;
+    let miximages = source.media(&systems, &games, &[MIXIMAGE])?;
+    let states_counts = source.state_counts(&games)?;
     let played = match &records {
         Some(r) => played_from_records(r, &games),
         None => source.played(&games)?,
@@ -721,7 +779,14 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
         Some(e) => names_from_edits(e, &games),
         None => source.names(&games)?,
     };
-    let collections = source.collections()?;
+    let mut collections = source.collections()?;
+    if let Some(pinned_list) = settings.get("BigPictureCollections").and_then(|b| b.get("PinnedCollections")).and_then(serde_json::Value::as_array) {
+        for c in &mut collections {
+            if pinned_list.iter().any(|v| v.as_i64() == Some(c.id) || v.as_str() == Some(c.name.as_str())) {
+                c.pinned = true;
+            }
+        }
+    }
     let last = recent.first().and_then(|p| games.iter().find(|g| &g.path == p));
     let console = last.and_then(|g| systems.iter().find(|s| Some(&s.id) == g.system.as_ref()));
     let last_cheats = match (last, console) {
@@ -729,7 +794,7 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
         _ => 0,
     };
     let screens = source.screens()?;
-    let catalog = Catalog { games, favourites, recent, covers, heroes, played, settings, plays, metadata, firmware, names, collections, last_cheats, screens };
+    let catalog = Catalog { games, favourites, recent, covers, heroes, boxes_3d, miximages, states_counts, played, settings, plays, metadata, firmware, names, collections, last_cheats, screens };
     let shelves = source.shelves()?;
     let mut shelved: Vec<SystemRow> = systems.clone();
     shelved.sort_by_key(|s| shelves.iter().position(|id| id == &s.id).unwrap_or(usize::MAX));

@@ -66,10 +66,16 @@ fn qt_3_2_each_list_has_the_api_s_roles_and_no_other() {
             "hero",
             "lastPlayedWords",
             "facts",
-            "consoleName"
+            "consoleName",
+            "statesCount",
+            "discCount",
+            "box3d",
+            "miximage",
+            "patched"
         ]
     );
-    assert_eq!(view::COLLECTION_ROLES, ["key", "name", "count"]);
+    assert_eq!(view::COLLECTION_ROLES, ["key", "name", "count", "pinned"]);
+    assert_eq!(view::GENRE_ROLES, ["key", "name", "count"]);
     assert_eq!(view::HELP_ROLES, ["button", "label", "pair", "enabled", "action"]);
 }
 

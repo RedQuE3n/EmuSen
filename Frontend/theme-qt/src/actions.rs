@@ -81,6 +81,22 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "stepLetter"]
         fn step_letter(self: Pin<&mut ThemeActions>, by: i32) -> bool;
+        /// Dismisses the active splash early, launches a game with no resume state, starts an empty console, or filters by genre (1.25).
+        #[qinvokable]
+        #[cxx_name = "skipSplash"]
+        fn skip_splash(self: Pin<&mut ThemeActions>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "playFresh"]
+        fn play_fresh(self: Pin<&mut ThemeActions>, game: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "startConsole"]
+        fn start_console(self: Pin<&mut ThemeActions>, console: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "stepGenre"]
+        fn step_genre(self: Pin<&mut ThemeActions>, by: i32) -> bool;
+        #[qinvokable]
+        #[cxx_name = "setGenre"]
+        fn set_genre(self: Pin<&mut ThemeActions>, genre: &QString) -> bool;
         /// Whether the host would take `act(key)` now, without acting: a declined action's item and help entry look disabled.
         #[qinvokable]
         fn enabled(self: &ThemeActions, key: &QString) -> bool;
@@ -237,6 +253,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "workspaceShaders"]
         fn workspace_shaders(self: Pin<&mut ThemeActions>) -> bool;
+        /// Desktop Workspace Debug workbench door (1.25).
+        #[qinvokable]
+        #[cxx_name = "workspaceDebug"]
+        fn workspace_debug(self: Pin<&mut ThemeActions>) -> bool;
 
         /// Live Session calls (1.23).
         #[qinvokable]
@@ -341,6 +361,11 @@ pub enum Action {
     SetFilter(String),
     StepSort(i32),
     StepLetter(i32),
+    SkipSplash,
+    PlayFresh(String),
+    StartConsole(String),
+    StepGenre(i32),
+    SetGenre(String),
 }
 
 /// A change a theme's Settings or game page asks for, each a call of the program's model for that screen.
@@ -399,6 +424,7 @@ pub enum WorkspaceAction {
     AddGamesToCollection(Vec<String>, String),
     OpenLibrary,
     OpenShaders,
+    OpenDebug,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -655,6 +681,26 @@ impl qobject::ThemeActions {
         self.take(Action::StepLetter(by))
     }
 
+    pub fn skip_splash(self: Pin<&mut Self>) -> bool {
+        self.take(Action::SkipSplash)
+    }
+
+    pub fn play_fresh(self: Pin<&mut Self>, game: &QString) -> bool {
+        self.take(Action::PlayFresh(game.to_string()))
+    }
+
+    pub fn start_console(self: Pin<&mut Self>, console: &QString) -> bool {
+        self.take(Action::StartConsole(console.to_string()))
+    }
+
+    pub fn step_genre(self: Pin<&mut Self>, by: i32) -> bool {
+        self.take(Action::StepGenre(by))
+    }
+
+    pub fn set_genre(self: Pin<&mut Self>, genre: &QString) -> bool {
+        self.take(Action::SetGenre(genre.to_string()))
+    }
+
     pub fn enabled(&self, key: &QString) -> bool {
         self.sink.as_ref().is_some_and(|sink| sink.would(&Action::Act(key.to_string())))
     }
@@ -778,6 +824,10 @@ impl qobject::ThemeActions {
 
     pub fn workspace_shaders(self: Pin<&mut Self>) -> bool {
         self.call_workspace(WorkspaceAction::OpenShaders)
+    }
+
+    pub fn workspace_debug(self: Pin<&mut Self>) -> bool {
+        self.call_workspace(WorkspaceAction::OpenDebug)
     }
 
     pub fn session_pause(self: Pin<&mut Self>) -> bool {

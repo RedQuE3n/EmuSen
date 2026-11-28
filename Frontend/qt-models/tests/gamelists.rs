@@ -67,7 +67,7 @@ fn a_sort_name_orders_the_name_sort_and_indexes_the_quick_selector_and_an_uncoun
     let setup = EsdeGame { file: "/s/b.sfc".into(), favourite: true, not_counted: true, ..g("Setup") };
     let shelf = Shelf::regular("snes", "snes", "Super Nintendo", vec![counted, setup]);
     let settings = Settings { auto: vec![ALL_GAMES.into(), FAVORITES.into()], ..Settings::default() };
-    let custom = [Collection { id: 1, name: "Mine".into(), members: vec!["/s/a.sfc".into(), "/s/b.sfc".into()] }];
+    let custom = [Collection { id: 1, name: "Mine".into(), members: vec!["/s/a.sfc".into(), "/s/b.sfc".into()], pinned: false }];
     let shelves = with_collections(vec![shelf], &custom, &settings, &|_| true, &[]);
     for s in &shelves[1..] {
         assert_eq!(names(&s.games), ["Counted"], "{}", s.name);
@@ -130,8 +130,8 @@ fn two_consoles() -> (Shelf, Shelf, [Collection; 2]) {
     let nes = Shelf::regular("nes", "nes", "Nintendo Entertainment System", vec![EsdeGame { file: "/n/fable.nes".into(), esde_system: "nes".into(), ..g("Fable") }]);
     let snes = Shelf::regular("snes", "snes", "Super Nintendo", vec![EsdeGame { file: "/s/a.sfc".into(), favourite: true, ..g("Aurora") }, EsdeGame { file: "/s/b.sfc".into(), ..g("Brass") }]);
     let custom = [
-        Collection { id: 1, name: "Platform".into(), members: vec!["/s/a.sfc".into(), "/n/fable.nes".into(), "/gone.sfc".into()] },
-        Collection { id: 2, name: "Beat".into(), members: vec!["/s/b.sfc".into()] },
+        Collection { id: 1, name: "Platform".into(), members: vec!["/s/a.sfc".into(), "/n/fable.nes".into(), "/gone.sfc".into()], pinned: false },
+        Collection { id: 2, name: "Beat".into(), members: vec!["/s/b.sfc".into()], pinned: false },
     ];
     (nes, snes, custom)
 }

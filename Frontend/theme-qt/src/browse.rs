@@ -61,6 +61,9 @@ pub mod qobject {
         #[qproperty(QString, time_played, cxx_name = "timePlayed", READ, NOTIFY)]
         #[qproperty(i32, states, READ, NOTIFY)]
         #[qproperty(bool, sort_ascending, cxx_name = "sortAscending", READ, NOTIFY)]
+        /// Active genre filter key (`""` for all genres) and distinct genre choices in the section (1.25).
+        #[qproperty(QString, genre_filter, cxx_name = "genreFilter", READ, NOTIFY)]
+        #[qproperty(*mut ThemeRows, genres, READ, CONSTANT)]
         type ThemeBrowse = super::ThemeBrowseRust;
     }
 
@@ -93,6 +96,7 @@ pub struct BrowseFacts {
     pub sort: String,
     pub sort_ascending: bool,
     pub letter: String,
+    pub genre_filter: String,
 }
 
 pub struct ThemeBrowseRust {
@@ -118,6 +122,8 @@ pub struct ThemeBrowseRust {
     sort_line: QString,
     letters: *mut ThemeRows,
     letter: QString,
+    genre_filter: QString,
+    genres: *mut ThemeRows,
     facts_key: QString,
     year: QString,
     genre: QString,
@@ -152,6 +158,8 @@ impl Default for ThemeBrowseRust {
             sort_line: QString::default(),
             letters: std::ptr::null_mut(),
             letter: QString::default(),
+            genre_filter: QString::default(),
+            genres: std::ptr::null_mut(),
             facts_key: QString::default(),
             year: QString::default(),
             genre: QString::default(),
@@ -173,10 +181,16 @@ impl cxx_qt::Initialize for qobject::ThemeBrowse {
             }
             list
         };
-        let (games, filters, letters) = (made(&crate::view::GAME_ROLES), made(&crate::view::FILTER_ROLES), made(&crate::view::LETTER_ROLES));
+        let (games, filters, letters, genres) = (
+            made(&crate::view::GAME_ROLES),
+            made(&crate::view::FILTER_ROLES),
+            made(&crate::view::LETTER_ROLES),
+            made(&crate::view::GENRE_ROLES),
+        );
         self.as_mut().rust_mut().games = games;
         self.as_mut().rust_mut().filters = filters;
         self.as_mut().rust_mut().letters = letters;
+        self.as_mut().rust_mut().genres = genres;
     }
 }
 
@@ -223,6 +237,7 @@ impl qobject::ThemeBrowse {
         plain!(self, sort_ascending, sort_ascending_changed, facts.sort_ascending);
         text!(self, sort_line, sort_line_changed, emusen_qt_models::listing::sort_line(&facts.sort));
         text!(self, letter, letter_changed, facts.letter);
+        text!(self, genre_filter, genre_filter_changed, facts.genre_filter);
     }
 
     /// The host's feed of the focused game's facts, as `library::facts_of` read them.
@@ -237,9 +252,9 @@ impl qobject::ThemeBrowse {
         text!(self, facts_key, facts_key_changed, facts.path);
     }
 
-    /// The host's feed of the Filter page's choices and the shown games' letters, each replaced whole.
-    pub fn show_listing(&self, filters: Vec<Row>, letters: Vec<Row>) {
-        for (list, rows) in [(self.filters, filters), (self.letters, letters)] {
+    /// The host's feed of the Filter page's choices, shown games' letters, and distinct genres, each replaced whole.
+    pub fn show_listing(&self, filters: Vec<Row>, letters: Vec<Row>, genres: Vec<Row>) {
+        for (list, rows) in [(self.filters, filters), (self.letters, letters), (self.genres, genres)] {
             // Safety: each list is the singleton's child, made at its start and alive as long as it.
             if let Some(list) = unsafe { list.as_mut() } {
                 unsafe { Pin::new_unchecked(list) }.replace(rows);

@@ -149,7 +149,7 @@ fn collections_opens_the_filter_page_whose_collections_narrow_the_section_to_the
     use emusen_qt_models::gamelists::Collection;
     let list = pages_of(list_card::CARD).unwrap();
     assert_eq!(list.choose(list_card::FIRST, list_card::COLLECTIONS), Choice::Turn(list_card::FILTER.to_owned()));
-    let text = list_card::collections_text(&[Collection { id: 7, name: "Couch".into(), members: vec!["/r/brass.nes".into()] }]);
+    let text = list_card::collections_text(&[Collection { id: 7, name: "Couch".into(), members: vec!["/r/brass.nes".into()], pinned: false }]);
     let listed = list_card::collections_of(&text);
     let f = json!({ "favouritesSection": false, "collections": [{ "key": listed[0].key, "name": listed[0].name }] });
     assert_eq!(labels(list_card::CARD, list_card::FILTER, &f), ["Every game", "Favourites", "Couch"]);

@@ -105,383 +105,409 @@ Module {
             lineNumber: 43
             Parameter { name: "by"; type: "int" }
         }
+        Method { name: "skipSplash"; type: "bool"; lineNumber: 44 }
+        Method {
+            name: "playFresh"
+            type: "bool"
+            lineNumber: 45
+            Parameter { name: "game"; type: "QString" }
+        }
+        Method {
+            name: "startConsole"
+            type: "bool"
+            lineNumber: 46
+            Parameter { name: "console"; type: "QString" }
+        }
+        Method {
+            name: "stepGenre"
+            type: "bool"
+            lineNumber: 47
+            Parameter { name: "by"; type: "int" }
+        }
+        Method {
+            name: "setGenre"
+            type: "bool"
+            lineNumber: 48
+            Parameter { name: "genre"; type: "QString" }
+        }
         Method {
             name: "enabled"
             type: "bool"
             isMethodConstant: true
-            lineNumber: 44
+            lineNumber: 49
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "setBigScreen"
             type: "bool"
-            lineNumber: 45
+            lineNumber: 50
             Parameter { name: "big_screen"; type: "bool" }
         }
         Method {
             name: "settingsStep"
             type: "bool"
-            lineNumber: 46
+            lineNumber: 51
             Parameter { name: "row"; type: "int" }
             Parameter { name: "by"; type: "int" }
         }
         Method {
             name: "settingsChoose"
             type: "bool"
-            lineNumber: 47
+            lineNumber: 52
             Parameter { name: "row"; type: "int" }
         }
         Method {
             name: "settingsSlide"
             type: "bool"
-            lineNumber: 48
+            lineNumber: 53
             Parameter { name: "row"; type: "int" }
             Parameter { name: "amount"; type: "double" }
         }
         Method {
             name: "settingsSection"
             type: "bool"
-            lineNumber: 49
+            lineNumber: 54
             Parameter { name: "section"; type: "int" }
         }
         Method {
             name: "settingsFocus"
             type: "bool"
-            lineNumber: 50
+            lineNumber: 55
             Parameter { name: "row"; type: "int" }
         }
         Method {
             name: "settingsShoulder"
             type: "bool"
-            lineNumber: 51
+            lineNumber: 56
             Parameter { name: "by"; type: "int" }
         }
-        Method { name: "settingsBack"; type: "bool"; lineNumber: 52 }
+        Method { name: "settingsBack"; type: "bool"; lineNumber: 57 }
         Method {
             name: "settingsInlinePill"
             type: "bool"
-            lineNumber: 53
+            lineNumber: 58
             Parameter { name: "index"; type: "int" }
         }
         Method {
             name: "pageSection"
             type: "bool"
-            lineNumber: 54
+            lineNumber: 59
             Parameter { name: "section"; type: "int" }
         }
         Method {
             name: "pageAct"
             type: "bool"
-            lineNumber: 55
+            lineNumber: 60
             Parameter { name: "action"; type: "int" }
         }
         Method {
             name: "pageStepAction"
             type: "bool"
-            lineNumber: 56
+            lineNumber: 61
             Parameter { name: "action"; type: "int" }
             Parameter { name: "by"; type: "int" }
         }
         Method {
             name: "pageChoose"
             type: "bool"
-            lineNumber: 57
+            lineNumber: 62
             Parameter { name: "row"; type: "int" }
         }
         Method {
             name: "pageStep"
             type: "bool"
-            lineNumber: 58
+            lineNumber: 63
             Parameter { name: "row"; type: "int" }
             Parameter { name: "by"; type: "int" }
         }
         Method {
             name: "pageFocus"
             type: "bool"
-            lineNumber: 59
+            lineNumber: 64
             Parameter { name: "action"; type: "int" }
             Parameter { name: "row"; type: "int" }
         }
         Method {
             name: "pageDeclared"
             type: "bool"
-            lineNumber: 60
+            lineNumber: 65
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "pageAnswer"
             type: "bool"
-            lineNumber: 61
+            lineNumber: 66
             Parameter { name: "choice"; type: "int" }
         }
-        Method { name: "pageBack"; type: "bool"; lineNumber: 62 }
+        Method { name: "pageBack"; type: "bool"; lineNumber: 67 }
         Method {
             name: "pageTab"
             type: "bool"
-            lineNumber: 63
+            lineNumber: 68
             Parameter { name: "tab"; type: "int" }
         }
         Method {
             name: "pageViewKey"
             type: "bool"
-            lineNumber: 64
+            lineNumber: 69
             Parameter { name: "key"; type: "int" }
             Parameter { name: "modifiers"; type: "int" }
         }
         Method {
             name: "pageViewPages"
             type: "bool"
-            lineNumber: 65
+            lineNumber: 70
             Parameter { name: "pages"; type: "int" }
         }
         Method {
             name: "workspaceView"
             type: "bool"
-            lineNumber: 66
+            lineNumber: 71
             Parameter { name: "view"; type: "int" }
         }
         Method {
             name: "workspaceSetSidebar"
             type: "bool"
-            lineNumber: 67
+            lineNumber: 72
             Parameter { name: "open"; type: "bool" }
         }
         Method {
             name: "workspaceSetInspector"
             type: "bool"
-            lineNumber: 68
+            lineNumber: 73
             Parameter { name: "open"; type: "bool" }
         }
         Method {
             name: "workspaceSetDrawer"
             type: "bool"
-            lineNumber: 69
+            lineNumber: 74
             Parameter { name: "open"; type: "bool" }
         }
         Method {
             name: "workspaceSetDrawerTab"
             type: "bool"
-            lineNumber: 70
+            lineNumber: 75
             Parameter { name: "tab"; type: "int" }
         }
         Method {
             name: "workspaceSelectConsole"
             type: "bool"
-            lineNumber: 71
+            lineNumber: 76
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "workspaceSetConsoleFilter"
             type: "bool"
-            lineNumber: 72
+            lineNumber: 77
             Parameter { name: "filter"; type: "QString" }
         }
         Method {
             name: "workspaceSetConsoleScope"
             type: "bool"
-            lineNumber: 73
+            lineNumber: 78
             Parameter { name: "scope"; type: "int" }
         }
         Method {
             name: "workspaceSetFilter"
             type: "bool"
-            lineNumber: 74
+            lineNumber: 79
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "workspaceSetSearch"
             type: "bool"
-            lineNumber: 75
+            lineNumber: 80
             Parameter { name: "query"; type: "QString" }
         }
         Method {
             name: "workspaceSetSort"
             type: "bool"
-            lineNumber: 76
+            lineNumber: 81
             Parameter { name: "index"; type: "int" }
         }
         Method {
             name: "workspaceSortByColumn"
             type: "bool"
-            lineNumber: 77
+            lineNumber: 82
             Parameter { name: "column"; type: "int" }
         }
         Method {
             name: "workspaceSelectGame"
             type: "bool"
-            lineNumber: 78
+            lineNumber: 83
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "workspaceMarkToggle"
             type: "bool"
-            lineNumber: 79
+            lineNumber: 84
             Parameter { name: "key"; type: "QString" }
         }
-        Method { name: "workspaceMarkAll"; type: "bool"; lineNumber: 80 }
-        Method { name: "workspaceClearMarked"; type: "bool"; lineNumber: 81 }
+        Method { name: "workspaceMarkAll"; type: "bool"; lineNumber: 85 }
+        Method { name: "workspaceClearMarked"; type: "bool"; lineNumber: 86 }
         Method {
             name: "workspaceBatchFavourite"
             type: "bool"
-            lineNumber: 82
+            lineNumber: 87
             Parameter { name: "on"; type: "bool" }
         }
-        Method { name: "workspaceClearFilters"; type: "bool"; lineNumber: 83 }
+        Method { name: "workspaceClearFilters"; type: "bool"; lineNumber: 88 }
         Method {
             name: "workspaceOpenFolder"
             type: "bool"
-            lineNumber: 84
+            lineNumber: 89
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "playFrom"
             type: "bool"
-            lineNumber: 85
+            lineNumber: 90
             Parameter { name: "game"; type: "QString" }
             Parameter { name: "state"; type: "QString" }
         }
         Method {
             name: "openDesktopDoor"
             type: "bool"
-            lineNumber: 86
+            lineNumber: 91
             Parameter { name: "key"; type: "QString" }
         }
         Method {
             name: "openTool"
             type: "bool"
-            lineNumber: 87
+            lineNumber: 92
             Parameter { name: "key"; type: "QString" }
         }
-        Method { name: "toggleFullScreen"; type: "bool"; lineNumber: 88 }
+        Method { name: "toggleFullScreen"; type: "bool"; lineNumber: 93 }
         Method {
             name: "addGamesToCollection"
             type: "bool"
-            lineNumber: 89
+            lineNumber: 94
             Parameter { name: "games"; type: "QStringList" }
             Parameter { name: "collection_id"; type: "QString" }
         }
-        Method { name: "workspaceLibrary"; type: "bool"; lineNumber: 90 }
-        Method { name: "workspaceShaders"; type: "bool"; lineNumber: 91 }
-        Method { name: "sessionPause"; type: "bool"; lineNumber: 92 }
-        Method { name: "sessionResume"; type: "bool"; lineNumber: 93 }
-        Method { name: "sessionRestart"; type: "bool"; lineNumber: 94 }
-        Method { name: "sessionClose"; type: "bool"; lineNumber: 95 }
-        Method { name: "sessionScreenshot"; type: "bool"; lineNumber: 96 }
+        Method { name: "workspaceLibrary"; type: "bool"; lineNumber: 95 }
+        Method { name: "workspaceShaders"; type: "bool"; lineNumber: 96 }
+        Method { name: "workspaceDebug"; type: "bool"; lineNumber: 97 }
+        Method { name: "sessionPause"; type: "bool"; lineNumber: 98 }
+        Method { name: "sessionResume"; type: "bool"; lineNumber: 99 }
+        Method { name: "sessionRestart"; type: "bool"; lineNumber: 100 }
+        Method { name: "sessionClose"; type: "bool"; lineNumber: 101 }
+        Method { name: "sessionScreenshot"; type: "bool"; lineNumber: 102 }
         Method {
             name: "sessionChooseSlot"
             type: "bool"
-            lineNumber: 97
+            lineNumber: 103
             Parameter { name: "slot"; type: "int" }
         }
         Method {
             name: "sessionSaveState"
             type: "bool"
-            lineNumber: 98
+            lineNumber: 104
             Parameter { name: "slot"; type: "int" }
         }
         Method {
             name: "sessionLoadState"
             type: "bool"
-            lineNumber: 99
+            lineNumber: 105
             Parameter { name: "slot"; type: "int" }
         }
         Method {
             name: "sessionChooseSpeed"
             type: "bool"
-            lineNumber: 100
+            lineNumber: 106
             Parameter { name: "percent"; type: "int" }
         }
         Method {
             name: "sessionRewindTo"
             type: "bool"
-            lineNumber: 101
+            lineNumber: 107
             Parameter { name: "frame"; type: "double" }
         }
         Method {
             name: "sessionSetMasterCheats"
             type: "bool"
-            lineNumber: 102
+            lineNumber: 108
             Parameter { name: "on"; type: "bool" }
         }
         Method {
             name: "sessionSwitchCheat"
             type: "bool"
-            lineNumber: 103
+            lineNumber: 109
             Parameter { name: "index"; type: "int" }
         }
         Method {
             name: "sessionStepConsoleOption"
             type: "bool"
-            lineNumber: 104
+            lineNumber: 110
             Parameter { name: "key"; type: "QString" }
             Parameter { name: "by"; type: "int" }
         }
-        Method { name: "sessionSwapPlayers"; type: "bool"; lineNumber: 105 }
+        Method { name: "sessionSwapPlayers"; type: "bool"; lineNumber: 111 }
         Method {
             name: "sessionAnswerResume"
             type: "bool"
-            lineNumber: 106
+            lineNumber: 112
             Parameter { name: "resume"; type: "bool" }
         }
         Method {
             name: "settingsSetFilter"
             type: "bool"
-            lineNumber: 107
+            lineNumber: 113
             Parameter { name: "filter"; type: "QString" }
         }
         Method {
             name: "settingsSetModifiedOnly"
             type: "bool"
-            lineNumber: 108
+            lineNumber: 114
             Parameter { name: "on"; type: "bool" }
         }
         Method {
             name: "settingsOpenTool"
             type: "bool"
-            lineNumber: 109
+            lineNumber: 115
             Parameter { name: "index"; type: "int" }
         }
         Method {
             name: "themesSetKind"
             type: "bool"
-            lineNumber: 110
+            lineNumber: 116
             Parameter { name: "kind"; type: "QString" }
         }
         Method {
             name: "themesFocus"
             type: "bool"
-            lineNumber: 111
+            lineNumber: 117
             Parameter { name: "row"; type: "int" }
         }
         Method {
             name: "themesUse"
             type: "bool"
-            lineNumber: 112
+            lineNumber: 118
             Parameter { name: "id"; type: "QString" }
         }
         Method {
             name: "themesStep"
             type: "bool"
-            lineNumber: 113
+            lineNumber: 119
             Parameter { name: "row"; type: "int" }
             Parameter { name: "by"; type: "int" }
         }
         Method {
             name: "themesCheck"
             type: "bool"
-            lineNumber: 114
+            lineNumber: 120
             Parameter { name: "id"; type: "QString" }
         }
         Method {
             name: "toolsFocus"
             type: "bool"
-            lineNumber: 115
+            lineNumber: 121
             Parameter { name: "index"; type: "int" }
         }
         Method {
             name: "toolsOpen"
             type: "bool"
-            lineNumber: 116
+            lineNumber: 122
             Parameter { name: "key"; type: "QString" }
         }
     }
@@ -509,7 +535,7 @@ Module {
     }
     Component {
         file: "browse.cxxqt.h"
-        lineNumber: 248
+        lineNumber: 257
         name: "ThemeBrowse"
         accessSemantics: "reference"
         prototype: "QObject"
@@ -523,7 +549,7 @@ Module {
             read: "getSection"
             notify: "sectionChanged"
             index: 0
-            lineNumber: 254
+            lineNumber: 263
             isReadonly: true
         }
         Property {
@@ -532,7 +558,7 @@ Module {
             read: "getHeading"
             notify: "headingChanged"
             index: 1
-            lineNumber: 255
+            lineNumber: 264
             isReadonly: true
         }
         Property {
@@ -541,7 +567,7 @@ Module {
             read: "getWorld"
             notify: "worldChanged"
             index: 2
-            lineNumber: 256
+            lineNumber: 265
             isReadonly: true
         }
         Property {
@@ -550,7 +576,7 @@ Module {
             read: "getHue"
             notify: "hueChanged"
             index: 3
-            lineNumber: 257
+            lineNumber: 266
             isReadonly: true
         }
         Property {
@@ -559,7 +585,7 @@ Module {
             read: "getCountLine"
             notify: "countLineChanged"
             index: 4
-            lineNumber: 258
+            lineNumber: 267
             isReadonly: true
         }
         Property {
@@ -568,7 +594,7 @@ Module {
             read: "getPrevious"
             notify: "previousChanged"
             index: 5
-            lineNumber: 259
+            lineNumber: 268
             isReadonly: true
         }
         Property {
@@ -577,7 +603,7 @@ Module {
             read: "getNext"
             notify: "nextChanged"
             index: 6
-            lineNumber: 260
+            lineNumber: 269
             isReadonly: true
         }
         Property {
@@ -586,7 +612,7 @@ Module {
             read: "getFocusRow"
             notify: "focusRowChanged"
             index: 7
-            lineNumber: 261
+            lineNumber: 270
             isReadonly: true
         }
         Property {
@@ -595,7 +621,7 @@ Module {
             read: "getSearching"
             notify: "searchingChanged"
             index: 8
-            lineNumber: 262
+            lineNumber: 271
             isReadonly: true
         }
         Property {
@@ -604,7 +630,7 @@ Module {
             read: "getTyping"
             notify: "typingChanged"
             index: 9
-            lineNumber: 263
+            lineNumber: 272
             isReadonly: true
         }
         Property {
@@ -613,7 +639,7 @@ Module {
             read: "getListOpen"
             notify: "listOpenChanged"
             index: 10
-            lineNumber: 264
+            lineNumber: 273
             isReadonly: true
         }
         Property {
@@ -622,7 +648,7 @@ Module {
             isPointer: true
             read: "getGames"
             index: 11
-            lineNumber: 265
+            lineNumber: 274
             isReadonly: true
             isPropertyConstant: true
         }
@@ -632,7 +658,7 @@ Module {
             read: "getSearched"
             notify: "searchedChanged"
             index: 12
-            lineNumber: 266
+            lineNumber: 275
             isReadonly: true
         }
         Property {
@@ -641,7 +667,7 @@ Module {
             read: "getKind"
             notify: "kindChanged"
             index: 13
-            lineNumber: 267
+            lineNumber: 276
             isReadonly: true
         }
         Property {
@@ -650,7 +676,7 @@ Module {
             read: "getEmptyWords"
             notify: "emptyWordsChanged"
             index: 14
-            lineNumber: 268
+            lineNumber: 277
             isReadonly: true
         }
         Property {
@@ -659,7 +685,7 @@ Module {
             isPointer: true
             read: "getFilters"
             index: 15
-            lineNumber: 269
+            lineNumber: 278
             isReadonly: true
             isPropertyConstant: true
         }
@@ -669,7 +695,7 @@ Module {
             read: "getFilter"
             notify: "filterChanged"
             index: 16
-            lineNumber: 270
+            lineNumber: 279
             isReadonly: true
         }
         Property {
@@ -678,7 +704,7 @@ Module {
             read: "getSort"
             notify: "sortChanged"
             index: 17
-            lineNumber: 271
+            lineNumber: 280
             isReadonly: true
         }
         Property {
@@ -687,7 +713,7 @@ Module {
             read: "getSortLine"
             notify: "sortLineChanged"
             index: 18
-            lineNumber: 272
+            lineNumber: 281
             isReadonly: true
         }
         Property {
@@ -696,7 +722,7 @@ Module {
             isPointer: true
             read: "getLetters"
             index: 19
-            lineNumber: 273
+            lineNumber: 282
             isReadonly: true
             isPropertyConstant: true
         }
@@ -706,7 +732,7 @@ Module {
             read: "getLetter"
             notify: "letterChanged"
             index: 20
-            lineNumber: 274
+            lineNumber: 283
             isReadonly: true
         }
         Property {
@@ -715,7 +741,7 @@ Module {
             read: "getFactsKey"
             notify: "factsKeyChanged"
             index: 21
-            lineNumber: 275
+            lineNumber: 284
             isReadonly: true
         }
         Property {
@@ -724,7 +750,7 @@ Module {
             read: "getYear"
             notify: "yearChanged"
             index: 22
-            lineNumber: 276
+            lineNumber: 285
             isReadonly: true
         }
         Property {
@@ -733,7 +759,7 @@ Module {
             read: "getGenre"
             notify: "genreChanged"
             index: 23
-            lineNumber: 277
+            lineNumber: 286
             isReadonly: true
         }
         Property {
@@ -742,7 +768,7 @@ Module {
             read: "getPlayers"
             notify: "playersChanged"
             index: 24
-            lineNumber: 278
+            lineNumber: 287
             isReadonly: true
         }
         Property {
@@ -751,7 +777,7 @@ Module {
             read: "getDescription"
             notify: "descriptionChanged"
             index: 25
-            lineNumber: 279
+            lineNumber: 288
             isReadonly: true
         }
         Property {
@@ -760,7 +786,7 @@ Module {
             read: "getTimePlayed"
             notify: "timePlayedChanged"
             index: 26
-            lineNumber: 280
+            lineNumber: 289
             isReadonly: true
         }
         Property {
@@ -769,7 +795,7 @@ Module {
             read: "getStates"
             notify: "statesChanged"
             index: 27
-            lineNumber: 281
+            lineNumber: 290
             isReadonly: true
         }
         Property {
@@ -778,35 +804,55 @@ Module {
             read: "getSortAscending"
             notify: "sortAscendingChanged"
             index: 28
-            lineNumber: 282
+            lineNumber: 291
             isReadonly: true
         }
-        Signal { name: "sectionChanged"; lineNumber: 316 }
-        Signal { name: "headingChanged"; lineNumber: 317 }
-        Signal { name: "worldChanged"; lineNumber: 318 }
-        Signal { name: "hueChanged"; lineNumber: 319 }
-        Signal { name: "countLineChanged"; lineNumber: 320 }
-        Signal { name: "previousChanged"; lineNumber: 321 }
-        Signal { name: "nextChanged"; lineNumber: 322 }
-        Signal { name: "focusRowChanged"; lineNumber: 323 }
-        Signal { name: "searchingChanged"; lineNumber: 324 }
-        Signal { name: "typingChanged"; lineNumber: 325 }
-        Signal { name: "listOpenChanged"; lineNumber: 326 }
-        Signal { name: "searchedChanged"; lineNumber: 327 }
-        Signal { name: "kindChanged"; lineNumber: 328 }
-        Signal { name: "emptyWordsChanged"; lineNumber: 329 }
-        Signal { name: "filterChanged"; lineNumber: 330 }
-        Signal { name: "sortChanged"; lineNumber: 331 }
-        Signal { name: "sortLineChanged"; lineNumber: 332 }
-        Signal { name: "letterChanged"; lineNumber: 333 }
-        Signal { name: "factsKeyChanged"; lineNumber: 334 }
-        Signal { name: "yearChanged"; lineNumber: 335 }
-        Signal { name: "genreChanged"; lineNumber: 336 }
-        Signal { name: "playersChanged"; lineNumber: 337 }
-        Signal { name: "descriptionChanged"; lineNumber: 338 }
-        Signal { name: "timePlayedChanged"; lineNumber: 339 }
-        Signal { name: "statesChanged"; lineNumber: 340 }
-        Signal { name: "sortAscendingChanged"; lineNumber: 341 }
+        Property {
+            name: "genreFilter"
+            type: "QString"
+            read: "getGenreFilter"
+            notify: "genreFilterChanged"
+            index: 29
+            lineNumber: 292
+            isReadonly: true
+        }
+        Property {
+            name: "genres"
+            type: "ThemeRows"
+            isPointer: true
+            read: "getGenres"
+            index: 30
+            lineNumber: 293
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Signal { name: "sectionChanged"; lineNumber: 329 }
+        Signal { name: "headingChanged"; lineNumber: 330 }
+        Signal { name: "worldChanged"; lineNumber: 331 }
+        Signal { name: "hueChanged"; lineNumber: 332 }
+        Signal { name: "countLineChanged"; lineNumber: 333 }
+        Signal { name: "previousChanged"; lineNumber: 334 }
+        Signal { name: "nextChanged"; lineNumber: 335 }
+        Signal { name: "focusRowChanged"; lineNumber: 336 }
+        Signal { name: "searchingChanged"; lineNumber: 337 }
+        Signal { name: "typingChanged"; lineNumber: 338 }
+        Signal { name: "listOpenChanged"; lineNumber: 339 }
+        Signal { name: "searchedChanged"; lineNumber: 340 }
+        Signal { name: "kindChanged"; lineNumber: 341 }
+        Signal { name: "emptyWordsChanged"; lineNumber: 342 }
+        Signal { name: "filterChanged"; lineNumber: 343 }
+        Signal { name: "sortChanged"; lineNumber: 344 }
+        Signal { name: "sortLineChanged"; lineNumber: 345 }
+        Signal { name: "letterChanged"; lineNumber: 346 }
+        Signal { name: "factsKeyChanged"; lineNumber: 347 }
+        Signal { name: "yearChanged"; lineNumber: 348 }
+        Signal { name: "genreChanged"; lineNumber: 349 }
+        Signal { name: "playersChanged"; lineNumber: 350 }
+        Signal { name: "descriptionChanged"; lineNumber: 351 }
+        Signal { name: "timePlayedChanged"; lineNumber: 352 }
+        Signal { name: "statesChanged"; lineNumber: 353 }
+        Signal { name: "sortAscendingChanged"; lineNumber: 354 }
+        Signal { name: "genreFilterChanged"; lineNumber: 355 }
     }
     Component {
         file: "collections.cxxqt.h"
@@ -2804,7 +2850,7 @@ Module {
     }
     Component {
         file: "splash.cxxqt.h"
-        lineNumber: 41
+        lineNumber: 50
         name: "ThemeSplash"
         accessSemantics: "reference"
         prototype: "QObject"
@@ -2818,7 +2864,7 @@ Module {
             read: "getShown"
             notify: "shownChanged"
             index: 0
-            lineNumber: 47
+            lineNumber: 56
             isReadonly: true
         }
         Property {
@@ -2827,7 +2873,7 @@ Module {
             read: "getTime"
             notify: "timeChanged"
             index: 1
-            lineNumber: 48
+            lineNumber: 57
             isReadonly: true
         }
         Property {
@@ -2836,12 +2882,22 @@ Module {
             read: "getEase"
             notify: "easeChanged"
             index: 2
-            lineNumber: 49
+            lineNumber: 58
             isReadonly: true
         }
-        Signal { name: "shownChanged"; lineNumber: 57 }
-        Signal { name: "timeChanged"; lineNumber: 58 }
-        Signal { name: "easeChanged"; lineNumber: 59 }
+        Property {
+            name: "moonrise"
+            type: "bool"
+            read: "getMoonrise"
+            notify: "moonriseChanged"
+            index: 3
+            lineNumber: 59
+            isReadonly: true
+        }
+        Signal { name: "shownChanged"; lineNumber: 68 }
+        Signal { name: "timeChanged"; lineNumber: 69 }
+        Signal { name: "easeChanged"; lineNumber: 70 }
+        Signal { name: "moonriseChanged"; lineNumber: 71 }
     }
     Component {
         file: "themes.cxxqt.h"
@@ -3780,11 +3836,20 @@ Module {
             isPropertyConstant: true
         }
         Property {
+            name: "desktopStripDebug"
+            type: "QString"
+            read: "getDesktopStripDebug"
+            index: 82
+            lineNumber: 111
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
             name: "desktopQuickSaveLabel"
             type: "QString"
             read: "getDesktopQuickSaveLabel"
-            index: 82
-            lineNumber: 111
+            index: 83
+            lineNumber: 112
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3792,8 +3857,8 @@ Module {
             name: "desktopQuickLoadLabel"
             type: "QString"
             read: "getDesktopQuickLoadLabel"
-            index: 83
-            lineNumber: 112
+            index: 84
+            lineNumber: 113
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3801,8 +3866,8 @@ Module {
             name: "desktopSlotPrefix"
             type: "QString"
             read: "getDesktopSlotPrefix"
-            index: 84
-            lineNumber: 113
+            index: 85
+            lineNumber: 114
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3810,8 +3875,8 @@ Module {
             name: "desktopEmptySlotLabel"
             type: "QString"
             read: "getDesktopEmptySlotLabel"
-            index: 85
-            lineNumber: 114
+            index: 86
+            lineNumber: 115
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3819,8 +3884,8 @@ Module {
             name: "desktopRewindAvailable"
             type: "QString"
             read: "getDesktopRewindAvailable"
-            index: 86
-            lineNumber: 115
+            index: 87
+            lineNumber: 116
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3828,8 +3893,8 @@ Module {
             name: "desktopNoRewindLabel"
             type: "QString"
             read: "getDesktopNoRewindLabel"
-            index: 87
-            lineNumber: 116
+            index: 88
+            lineNumber: 117
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3837,8 +3902,8 @@ Module {
             name: "desktopMasterCheatsLabel"
             type: "QString"
             read: "getDesktopMasterCheatsLabel"
-            index: 88
-            lineNumber: 117
+            index: 89
+            lineNumber: 118
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3846,8 +3911,8 @@ Module {
             name: "desktopNoCheatsLabel"
             type: "QString"
             read: "getDesktopNoCheatsLabel"
-            index: 89
-            lineNumber: 118
+            index: 90
+            lineNumber: 119
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3855,8 +3920,8 @@ Module {
             name: "desktopShadersHeading"
             type: "QString"
             read: "getDesktopShadersHeading"
-            index: 90
-            lineNumber: 119
+            index: 91
+            lineNumber: 120
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3864,8 +3929,8 @@ Module {
             name: "desktopNoDisplayRowsLabel"
             type: "QString"
             read: "getDesktopNoDisplayRowsLabel"
-            index: 91
-            lineNumber: 120
+            index: 92
+            lineNumber: 121
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3873,8 +3938,8 @@ Module {
             name: "desktopSpeedLabel"
             type: "QString"
             read: "getDesktopSpeedLabel"
-            index: 92
-            lineNumber: 121
+            index: 93
+            lineNumber: 122
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3882,8 +3947,8 @@ Module {
             name: "desktopSwapPlayersLabel"
             type: "QString"
             read: "getDesktopSwapPlayersLabel"
-            index: 93
-            lineNumber: 122
+            index: 94
+            lineNumber: 123
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3891,8 +3956,8 @@ Module {
             name: "desktopRestartLabel"
             type: "QString"
             read: "getDesktopRestartLabel"
-            index: 94
-            lineNumber: 123
+            index: 95
+            lineNumber: 124
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3900,8 +3965,8 @@ Module {
             name: "desktopQuitGameLabel"
             type: "QString"
             read: "getDesktopQuitGameLabel"
-            index: 95
-            lineNumber: 124
+            index: 96
+            lineNumber: 125
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3909,8 +3974,8 @@ Module {
             name: "desktopSettingsFilterPlaceholder"
             type: "QString"
             read: "getDesktopSettingsFilterPlaceholder"
-            index: 96
-            lineNumber: 125
+            index: 97
+            lineNumber: 126
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3918,8 +3983,8 @@ Module {
             name: "desktopSettingsHeading"
             type: "QString"
             read: "getDesktopSettingsHeading"
-            index: 97
-            lineNumber: 126
+            index: 98
+            lineNumber: 127
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3927,8 +3992,8 @@ Module {
             name: "desktopToolsHeading"
             type: "QString"
             read: "getDesktopToolsHeading"
-            index: 98
-            lineNumber: 127
+            index: 99
+            lineNumber: 128
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3936,8 +4001,8 @@ Module {
             name: "desktopModifiedOnlyLabel"
             type: "QString"
             read: "getDesktopModifiedOnlyLabel"
-            index: 99
-            lineNumber: 128
+            index: 100
+            lineNumber: 129
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3945,8 +4010,8 @@ Module {
             name: "desktopBackLabel"
             type: "QString"
             read: "getDesktopBackLabel"
-            index: 100
-            lineNumber: 129
+            index: 101
+            lineNumber: 130
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3954,8 +4019,8 @@ Module {
             name: "desktopThemesHeading"
             type: "QString"
             read: "getDesktopThemesHeading"
-            index: 101
-            lineNumber: 130
+            index: 102
+            lineNumber: 131
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3963,8 +4028,8 @@ Module {
             name: "desktopThemesSubtitle"
             type: "QString"
             read: "getDesktopThemesSubtitle"
-            index: 102
-            lineNumber: 131
+            index: 103
+            lineNumber: 132
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3972,8 +4037,8 @@ Module {
             name: "desktopUseThemeLabel"
             type: "QString"
             read: "getDesktopUseThemeLabel"
-            index: 103
-            lineNumber: 132
+            index: 104
+            lineNumber: 133
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3981,8 +4046,8 @@ Module {
             name: "desktopInUseLabel"
             type: "QString"
             read: "getDesktopInUseLabel"
-            index: 104
-            lineNumber: 133
+            index: 105
+            lineNumber: 134
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3990,8 +4055,8 @@ Module {
             name: "desktopDualFaceBadge"
             type: "QString"
             read: "getDesktopDualFaceBadge"
-            index: 105
-            lineNumber: 134
+            index: 106
+            lineNumber: 135
             isReadonly: true
             isPropertyConstant: true
         }
@@ -3999,8 +4064,8 @@ Module {
             name: "desktopBigPictureBadge"
             type: "QString"
             read: "getDesktopBigPictureBadge"
-            index: 106
-            lineNumber: 135
+            index: 107
+            lineNumber: 136
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4008,8 +4073,8 @@ Module {
             name: "desktopEsdeBadge"
             type: "QString"
             read: "getDesktopEsdeBadge"
-            index: 107
-            lineNumber: 136
+            index: 108
+            lineNumber: 137
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4017,8 +4082,8 @@ Module {
             name: "desktopCheckThemeLabel"
             type: "QString"
             read: "getDesktopCheckThemeLabel"
-            index: 108
-            lineNumber: 137
+            index: 109
+            lineNumber: 138
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4026,8 +4091,8 @@ Module {
             name: "desktopAboutDetailHeading"
             type: "QString"
             read: "getDesktopAboutDetailHeading"
-            index: 109
-            lineNumber: 138
+            index: 110
+            lineNumber: 139
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4035,8 +4100,8 @@ Module {
             name: "desktopStatusHints"
             type: "QString"
             read: "getDesktopStatusHints"
-            index: 110
-            lineNumber: 139
+            index: 111
+            lineNumber: 140
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4044,8 +4109,8 @@ Module {
             name: "desktopNeverPlayed"
             type: "QString"
             read: "getDesktopNeverPlayed"
-            index: 111
-            lineNumber: 140
+            index: 112
+            lineNumber: 141
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4053,8 +4118,8 @@ Module {
             name: "desktopReadInPlace"
             type: "QString"
             read: "getDesktopReadInPlace"
-            index: 112
-            lineNumber: 141
+            index: 113
+            lineNumber: 142
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4062,8 +4127,8 @@ Module {
             name: "desktopNoneLabel"
             type: "QString"
             read: "getDesktopNoneLabel"
-            index: 113
-            lineNumber: 142
+            index: 114
+            lineNumber: 143
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4071,8 +4136,8 @@ Module {
             name: "desktopLibraryManagerLabel"
             type: "QString"
             read: "getDesktopLibraryManagerLabel"
-            index: 114
-            lineNumber: 143
+            index: 115
+            lineNumber: 144
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4080,8 +4145,8 @@ Module {
             name: "desktopResumeAutoLabel"
             type: "QString"
             read: "getDesktopResumeAutoLabel"
-            index: 115
-            lineNumber: 144
+            index: 116
+            lineNumber: 145
             isReadonly: true
             isPropertyConstant: true
         }
@@ -4089,45 +4154,45 @@ Module {
             name: "desktopSpeedMaxLabel"
             type: "QString"
             read: "getDesktopSpeedMaxLabel"
-            index: 116
-            lineNumber: 145
+            index: 117
+            lineNumber: 146
             isReadonly: true
             isPropertyConstant: true
         }
-        Signal { name: "nowChanged"; lineNumber: 267 }
+        Signal { name: "nowChanged"; lineNumber: 269 }
         Method {
             name: "games"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 268
+            lineNumber: 270
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "count"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 269
+            lineNumber: 271
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "line"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 270
+            lineNumber: 272
             Parameter { name: "parts"; type: "QStringList" }
         }
         Method {
             name: "percent"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 271
+            lineNumber: 273
             Parameter { name: "charge"; type: "int" }
         }
         Method {
             name: "place"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 272
+            lineNumber: 274
             Parameter { name: "index"; type: "int" }
             Parameter { name: "count"; type: "int" }
         }
@@ -4135,14 +4200,14 @@ Module {
             name: "ago"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 273
+            lineNumber: 275
             Parameter { name: "at"; type: "double" }
         }
         Method {
             name: "pausedFacts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 274
+            lineNumber: 276
             Parameter { name: "console"; type: "QString" }
             Parameter { name: "paused_since"; type: "double" }
         }
@@ -4150,7 +4215,7 @@ Module {
             name: "facts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 275
+            lineNumber: 277
             Parameter { name: "maker"; type: "QString" }
             Parameter { name: "year"; type: "int" }
             Parameter { name: "count"; type: "int" }
@@ -4160,7 +4225,7 @@ Module {
             name: "runsOn"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 276
+            lineNumber: 278
             Parameter { name: "engine_name"; type: "QString" }
             Parameter { name: "engine_kind"; type: "QString" }
         }
@@ -4168,7 +4233,7 @@ Module {
             name: "statusLine"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 277
+            lineNumber: 279
             Parameter { name: "controllers"; type: "int" }
             Parameter { name: "clock"; type: "QString" }
         }
@@ -4176,14 +4241,14 @@ Module {
             name: "splashCaption"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 278
+            lineNumber: 280
             Parameter { name: "consoles"; type: "int" }
         }
         Method {
             name: "splashCounts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 279
+            lineNumber: 281
             Parameter { name: "games"; type: "int" }
             Parameter { name: "cores"; type: "int" }
         }
@@ -4191,7 +4256,7 @@ Module {
             name: "summary"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 280
+            lineNumber: 282
             Parameter { name: "consoles"; type: "int" }
             Parameter { name: "games"; type: "int" }
         }
@@ -4199,14 +4264,14 @@ Module {
             name: "pausedAgo"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 281
+            lineNumber: 283
             Parameter { name: "paused_since"; type: "double" }
         }
         Method {
             name: "playedFacts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 282
+            lineNumber: 284
             Parameter { name: "at"; type: "double" }
             Parameter { name: "seconds"; type: "double" }
         }
@@ -4214,28 +4279,28 @@ Module {
             name: "continueLine"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 283
+            lineNumber: 285
             Parameter { name: "console"; type: "QString" }
         }
         Method {
             name: "resumePoint"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 284
+            lineNumber: 286
             Parameter { name: "paused_since"; type: "double" }
         }
         Method {
             name: "gameArt"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 285
+            lineNumber: 287
             Parameter { name: "title"; type: "QString" }
         }
         Method {
             name: "shortTime"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 286
+            lineNumber: 288
             Parameter { name: "at"; type: "double" }
         }
     }

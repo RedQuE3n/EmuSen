@@ -54,6 +54,7 @@ Item {
     property real splashTime: 0
     // From 1.10: the hand-over's length in ms after Home whole, the theme's `Splash.ease`.
     property real splashEase: 0
+    property alias splashMoonrise: feed.splashMoonrise
     readonly property bool searching: themed.screens.shown === Screens.Search || themed.screens.shown === Screens.SearchGrid
     readonly property bool typing: themed.screens.shown === Screens.Search
     readonly property bool listOpen: themed.screens.shown === Screens.List
@@ -95,6 +96,10 @@ Item {
     signal desktopDoorRequested(string key)
     signal desktopLibraryRequested()
     signal desktopShadersRequested()
+    signal desktopDebugRequested()
+    signal splashSkipped()
+    signal freshPlayed(string path)
+    signal consoleStarted(string key)
     signal toolRequested(string key)
     signal fullScreenToggleRequested()
     signal focusActiveSlot()
@@ -183,6 +188,10 @@ Item {
         onDesktopDoorRequested: (key) => themed.desktopDoorRequested(key)
         onDesktopLibraryRequested: themed.desktopLibraryRequested()
         onDesktopShadersRequested: themed.desktopShadersRequested()
+        onDesktopDebugRequested: themed.desktopDebugRequested()
+        onSplashSkipped: themed.splashSkipped()
+        onFreshPlayed: (game) => themed.freshPlayed(game)
+        onConsoleStarted: (key) => themed.consoleStarted(key)
         onToolRequested: (key) => themed.toolRequested(key)
         onFullScreenToggleRequested: themed.fullScreenToggleRequested()
     }

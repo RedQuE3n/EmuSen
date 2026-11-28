@@ -48,7 +48,7 @@ pub const PLACE_ROLES: [&str; 7] = ["key", "name", "kind", "line", "attention", 
 /// `Library.shelves`: the library's three places, All, Favourites and Recent, which `gamesOf` also takes.
 pub const SHELF_ROLES: [&str; 4] = ["key", "name", "line", "count"];
 /// `Library.gamesOf`, `recent`, `favourites` and `search`: one game a row.
-pub const GAME_ROLES: [&str; 19] = [
+pub const GAME_ROLES: [&str; 24] = [
     "key",
     "title",
     "cover",
@@ -68,11 +68,18 @@ pub const GAME_ROLES: [&str; 19] = [
     "lastPlayedWords",
     "facts",
     "consoleName",
+    "statesCount",
+    "discCount",
+    "box3d",
+    "miximage",
+    "patched",
 ];
 /// `Browse.filters`: the Filter page's choices (1.7).
 pub const FILTER_ROLES: [&str; 5] = ["key", "name", "count", "line", "chip"];
 /// `Browse.letters`: the shown games' first letters (1.7).
 pub const LETTER_ROLES: [&str; 1] = ["letter"];
+/// `Browse.genres`: distinct genres in the active section (1.25).
+pub const GENRE_ROLES: [&str; 3] = ["key", "name", "count"];
 
 /// The Filter page's choices as `Browse.filters` holds them.
 pub fn filters(choices: &[emusen_qt_models::listing::Choice]) -> Vec<Row> {
@@ -90,8 +97,22 @@ pub fn letters(letters: &[String]) -> Vec<Row> {
     letters.iter().map(|l| vec![text(l)]).collect()
 }
 
+/// The genre choices as `Browse.genres` holds them.
+pub fn genres(list: &[emusen_qt_models::listing::Choice]) -> Vec<Row> {
+    list.iter().map(|g| vec![text(&g.key), text(&g.name), Cell::Whole(g.count as i32)]).collect()
+}
+
 /// `Library.collections`: the player's collections.
-pub const COLLECTION_ROLES: [&str; 3] = ["key", "name", "count"];
+pub const COLLECTION_ROLES: [&str; 4] = ["key", "name", "count", "pinned"];
+
+/// The player's collections as `Library.collections` holds them.
+pub fn collections(view: &LibraryView) -> Vec<Row> {
+    view.catalog
+        .collections
+        .iter()
+        .map(|c| vec![text(&format!("collection:{}", c.id)), text(&c.name), Cell::Whole(c.members.len() as i32), Cell::Flag(c.pinned)])
+        .collect()
+}
 /// `Library.sections`: the program's top sections, in a nav's order (1.8).
 pub const SECTION_ROLES: [&str; 2] = ["key", "name"];
 
@@ -257,8 +278,9 @@ fn game(g: &GameRow, shapes: &HashMap<&str, f64>, meta: Option<&std::collections
     let played = g.played_at > 0;
     let str_field = |k: &str| meta.and_then(|m| m.get(k)).cloned().unwrap_or_default();
     let players = meta.and_then(|m| m.get("players")).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
-    let genre = str_field("genre");
+    let genre = if g.genre.is_empty() { str_field("genre") } else { g.genre.clone() };
     let description = meta.and_then(|m| m.get("description").or_else(|| m.get("desc"))).cloned().unwrap_or_default();
+    let rating = g.rating.unwrap_or(0.0);
     vec![
         text(&g.path),
         text(&g.title),
@@ -272,13 +294,18 @@ fn game(g: &GameRow, shapes: &HashMap<&str, f64>, meta: Option<&std::collections
         Cell::Whole(players),
         Cell::Whole(g.year.parse().unwrap_or(0)),
         Cell::Text(genre),
-        Cell::Number(0.0),
+        Cell::Number(rating),
         Cell::Text(description),
         text(""),
         Cell::Text(cover_url(if g.hero.is_empty() { &g.cover } else { &g.hero })),
         Cell::Text(if played { words::ago(g.played_at, now) } else { String::new() }),
         text(&g.facts),
         text(&g.console),
+        Cell::Whole(g.states_count.min(i32::MAX as usize) as i32),
+        Cell::Whole(g.disc_count.max(1).min(i32::MAX as usize) as i32),
+        Cell::Text(cover_url(&g.box3d)),
+        Cell::Text(cover_url(&g.miximage)),
+        Cell::Flag(g.patched),
     ]
 }
 
@@ -289,10 +316,10 @@ pub fn games(view: &LibraryView, list: &[GameRow], now: i64) -> Vec<Row> {
     list.iter().map(|g| game(g, &shapes, meta.get(g.path.as_str()).copied(), now)).collect()
 }
 
-/// Rewrites `cover` (col 2) and `hero` (col 15) URLs across `GAME_ROLES` rows with `map`.
+/// Rewrites `cover` (col 2), `hero` (col 15), `box3d` (col 21), and `miximage` (col 22) URLs across `GAME_ROLES` rows with `map`.
 pub fn map_game_urls(rows: &mut [Row], map: &dyn Fn(String) -> String) {
     for row in rows {
-        for col in [2, 15] {
+        for col in [2, 15, 21, 22] {
             if let Some(Cell::Text(url)) = row.get_mut(col) {
                 if !url.is_empty() {
                     *url = map(std::mem::take(url));

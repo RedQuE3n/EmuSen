@@ -668,6 +668,7 @@ pub fn labels_json() -> Value {
         ("setRegBtn", "Set Reg"),
         ("cliPlaceholder", "Enter DianaSh command (e.g. spaces, regs, mem WRAM 0 32, sysinfo)..."),
         ("cliRunBtn", "Run"),
+        ("keyboardBtn", "Keyboard"),
         ("muteOn", "Muted"),
         ("muteOff", "Active"),
         ("removeBtn", "Remove"),
@@ -689,6 +690,13 @@ pub fn collect_view(
     auto_refresh: bool,
 ) -> (Value, Option<(Vec<u8>, i32, i32)>) {
     let Some(src) = source else {
+        state.selected_space.clear();
+        state.tile_space.clear();
+        state.tilemap_space.clear();
+        state.sprite_space.clear();
+        state.palette_space.clear();
+        state.gfx_space.clear();
+        state.probe = None;
         let tabs = build_tabs(false, false, false, 0, 0, 0, 0, false, &[], &[], 0, 0, 0, &[]);
         if !tabs.iter().any(|t| t.id == state.active_tab) {
             state.active_tab = "telemetry".to_owned();
@@ -763,15 +771,11 @@ pub fn collect_view(
     let packed_pal_swatch = src.palette_swatch().ok().flatten();
     let has_palette_swatch = has_valid_packed_image(&packed_pal_swatch);
 
-    if state.tile_space.is_empty() {
-        if let Some(sp) = space_named(&spaces, &["CHR", "VRAM"]) {
-            state.tile_space = sp.to_owned();
-        }
+    if state.tile_space.is_empty() || space_named(&spaces, &[&state.tile_space]).is_none() {
+        state.tile_space = space_named(&spaces, &["CHR", "VRAM"]).unwrap_or("").to_owned();
     }
-    if state.tilemap_space.is_empty() {
-        if let Some(sp) = space_named(&spaces, &["VRAM", "CIRAM", "NAMETABLE"]) {
-            state.tilemap_space = sp.to_owned();
-        }
+    if state.tilemap_space.is_empty() || space_named(&spaces, &[&state.tilemap_space]).is_none() {
+        state.tilemap_space = space_named(&spaces, &["VRAM", "CIRAM", "NAMETABLE"]).unwrap_or("").to_owned();
     }
     state.sprite_space = space_named(&spaces, &["OAM", "SPRAM", "SPRITES"]).unwrap_or("").to_owned();
     state.palette_space = space_named(&spaces, &["CGRAM", "PALETTE", "CRAM", "PAL"]).unwrap_or("").to_owned();
@@ -1361,5 +1365,19 @@ mod tests {
         assert_eq!(probe.space, "VRAM");
         assert_eq!(probe.addr, (16 + 3) * 32);
         assert_eq!(probe.physical_text, "ROM + 0x000260");
+        assert!(!probe.details.is_empty());
+        assert!(!doc["tilemap"]["cells"].as_array().unwrap().is_empty());
+        assert_eq!(doc["palettes"][0]["swatches"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["registers"][0]["valueHex"], "0x8000");
+        assert_eq!(doc["disasm"][0]["addrHex"], "0x008000");
+
+        // Revalidate and clear tile/tilemap spaces when switching cores or closing session.
+        let wram_only = FakeDebug::default();
+        let (_, _) = collect_view(Some(&wram_only), &mut st, true, false);
+        assert!(st.tile_space.is_empty());
+        assert!(st.tilemap_space.is_empty());
+        st.tile_space = "CHR".into();
+        let (_, _) = collect_view(None, &mut st, false, false);
+        assert!(st.tile_space.is_empty());
     }
 }

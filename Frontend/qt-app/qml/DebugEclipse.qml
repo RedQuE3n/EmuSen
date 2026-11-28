@@ -26,6 +26,7 @@ Kit.NormalizedCanvas {
     readonly property var emptyObj: JSON.parse(canvas.debugModel.emptyObjectJson)
     readonly property var labels: canvas.view.labels ?? canvas.emptyObj
     readonly property var keys: canvas.view.keys ?? canvas.emptyObj
+    readonly property var ops: canvas.view.ops ?? canvas.emptyObj
     readonly property var telLabels: canvas.tel.labels ?? canvas.emptyObj
     readonly property var hostTel: canvas.tel.host ?? canvas.emptyObj
     readonly property var procTel: canvas.tel.process ?? canvas.emptyObj
@@ -170,6 +171,94 @@ Kit.NormalizedCanvas {
                             size: 16
                             weight: Font.Bold
                             color: ThemeInk.corona
+                        }
+                    }
+
+                    Row {
+                        objectName: "debugEclipseRunControls"
+                        visible: canvas.hasSession
+                        y: (parent.height - height) / 2
+                        spacing: 10 * canvas.boardUnit
+
+                        Rectangle {
+                            width: bpRunBadgeTxt.width + 24 * canvas.boardUnit
+                            height: 36 * canvas.boardUnit
+                            radius: 18 * canvas.boardUnit
+                            color: (canvas.view.paused ?? false) ? ThemeInk.attentionFill : ThemeInk.successFill
+                            border.width: 1 * canvas.boardUnit
+                            border.color: (canvas.view.paused ?? false) ? ThemeInk.attention : ThemeInk.success
+                            CardLine {
+                                id: bpRunBadgeTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.view.runBadge ?? ""
+                                size: 15
+                                weight: Font.Bold
+                                color: (canvas.view.paused ?? false) ? ThemeInk.attention : ThemeInk.success
+                            }
+                        }
+
+                        Rectangle {
+                            width: bpPauseTxt.width + 24 * canvas.boardUnit
+                            height: 36 * canvas.boardUnit
+                            radius: 18 * canvas.boardUnit
+                            color: Kit.Tokens.accent
+                            CardLine {
+                                id: bpPauseTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: (canvas.view.paused ?? false) ? (canvas.labels.resumeBtn ?? "") : (canvas.labels.pauseBtn ?? "")
+                                size: 15
+                                weight: Font.Bold
+                                color: Kit.Tokens.overAccent
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.runControl((canvas.view.paused ?? false) ? (canvas.ops.resume ?? "") : (canvas.ops.pause ?? ""))
+                            }
+                        }
+
+                        Rectangle {
+                            width: bpStepTxt.width + 22 * canvas.boardUnit
+                            height: 36 * canvas.boardUnit
+                            radius: 18 * canvas.boardUnit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * canvas.boardUnit
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: bpStepTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.labels.stepBtn ?? ""
+                                size: 15
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.runControl(canvas.ops.step ?? "")
+                            }
+                        }
+
+                        Rectangle {
+                            width: bpFrameTxt.width + 22 * canvas.boardUnit
+                            height: 36 * canvas.boardUnit
+                            radius: 18 * canvas.boardUnit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * canvas.boardUnit
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: bpFrameTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.labels.stepFrameBtn ?? ""
+                                size: 15
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.runControl(canvas.ops.stepFrame ?? "")
+                            }
                         }
                     }
                 }
@@ -867,6 +956,25 @@ Kit.NormalizedCanvas {
                             }
                         }
                         Rectangle {
+                            Layout.preferredWidth: bpCliKbdTxt.width + 28 * canvas.boardUnit
+                            Layout.preferredHeight: 48 * canvas.boardUnit
+                            radius: 12 * canvas.boardUnit
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1 * canvas.boardUnit
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: bpCliKbdTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                text: canvas.labels.keyboardBtn ?? ""
+                                size: 17
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.cliTyping = true
+                            }
+                        }
+                        Rectangle {
                             Layout.preferredWidth: bpCliRunTxt.width + 32 * canvas.boardUnit
                             Layout.preferredHeight: 48 * canvas.boardUnit
                             radius: 12 * canvas.boardUnit
@@ -884,6 +992,24 @@ Kit.NormalizedCanvas {
                                 onTapped: canvas.debugModel.runCli(bpCliInput.text)
                             }
                         }
+                    }
+
+                    Kit.KeyboardModel {
+                        id: cliTypist
+                        onTextChanged: bpCliInput.text = cliTypist.text
+                        onClosed: (kept) => canvas.debugModel.finishCliTyping(kept, cliTypist.text)
+                    }
+
+                    EclipseKeyboard {
+                        id: cliKeyboard
+                        objectName: "debugEclipseCliKeyboard"
+                        visible: canvas.debugModel.cliTyping
+                        Layout.alignment: Qt.AlignHCenter
+                        unit: canvas.boardUnit
+                        pixelScale: canvas.unit
+                        typist: cliTypist
+                        focus: canvas.debugModel.cliTyping
+                        activeFocusOnKeys: canvas.debugModel.cliTyping && !canvas.splashShown
                     }
                 }
 
@@ -1210,11 +1336,15 @@ Kit.NormalizedCanvas {
                                 model: canvas.view.audioChannels ?? []
                                 delegate: Rectangle {
                                     id: bpAudRow
+                                    required property int index
                                     required property var modelData
+                                    readonly property bool selected: (canvas.view.audioCursor ?? 0) === bpAudRow.index
                                     width: ListView.view.width
                                     height: 40 * canvas.boardUnit
                                     radius: 10 * canvas.boardUnit
-                                    color: ThemeInk.surfaceRaised
+                                    color: bpAudRow.selected ? ThemeInk.glowWeak : ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpAudRow.selected ? ThemeInk.corona : ThemeInk.hairline
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 14 * canvas.boardUnit
@@ -1408,6 +1538,98 @@ Kit.NormalizedCanvas {
                                     font.family: Kit.Tokens.faceCode
                                     font.pixelSize: 22 * canvas.boardUnit
                                     font.weight: Font.Bold
+                                }
+                            }
+
+                            RowLayout {
+                                visible: Boolean(canvas.view.inspector) && (canvas.view.inspector?.physical_text ?? "").length > 0
+                                Layout.fillWidth: true
+                                CardLine {
+                                    unit: canvas.boardUnit
+                                    boardLine: true
+                                    text: canvas.labels.physLabel ?? ""
+                                    size: 18
+                                    color: Kit.Tokens.muted
+                                }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    text: canvas.view.inspector?.physical_text ?? ""
+                                    color: Kit.Tokens.text
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 18 * canvas.boardUnit
+                                }
+                            }
+
+                            CardLine {
+                                visible: Boolean(canvas.view.inspector) && (canvas.view.inspector?.summary ?? "").length > 0
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                unit: canvas.boardUnit
+                                text: canvas.view.inspector?.summary ?? ""
+                                size: 18
+                                color: Kit.Tokens.text
+                            }
+
+                            Repeater {
+                                model: canvas.view.inspector?.details ?? []
+                                delegate: RowLayout {
+                                    id: bpDetRow
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        text: bpDetRow.modelData[0] ?? ""
+                                        size: 17
+                                        color: Kit.Tokens.muted
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: bpDetRow.modelData[1] ?? ""
+                                        color: Kit.Tokens.textStrong
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 17 * canvas.boardUnit
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                visible: Boolean(canvas.view.inspector)
+                                Layout.fillWidth: true
+                                spacing: 12 * canvas.boardUnit
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 42 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: Kit.Tokens.accent
+                                    CardLine {
+                                        anchors.centerIn: parent
+                                        unit: canvas.boardUnit
+                                        text: canvas.labels.jumpMemBtn ?? ""
+                                        size: 16
+                                        weight: Font.Bold
+                                        color: Kit.Tokens.overAccent
+                                    }
+                                    TapHandler {
+                                        onTapped: canvas.debugModel.jumpToObjectMemory()
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 42 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+                                    CardLine {
+                                        anchors.centerIn: parent
+                                        unit: canvas.boardUnit
+                                        text: canvas.labels.watchBtn ?? ""
+                                        size: 16
+                                        color: Kit.Tokens.text
+                                    }
+                                    TapHandler {
+                                        onTapped: canvas.debugModel.watchObjectAddress()
+                                    }
                                 }
                             }
 

@@ -66,10 +66,20 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     let after: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
     assert!(after["frame"].as_u64().unwrap_or(0) > f0);
 
+    // Verify switching across panels (tiles, memory, cpu, cli + EclipseKeyboard) renders cleanly.
+    for tab in ["tiles", "memory", "cpu", "cli"] {
+        unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from(tab));
+        scene.wait(40);
+        assert_eq!(scene.property("debugWorkbench", "activeTab"), tab);
+    }
+    assert!(scene.set_property("debugWorkbench", "cliTyping", "true"));
+    wait_for(&mut scene, "debugEclipseCliKeyboard", "visible", "true", 1000);
+    assert!(scene.set_property("debugWorkbench", "cliTyping", "false"));
+
     // RB steps dynamic tab bar cleanly; Back closes DebugEclipse.
     scene.pad(UiButton::PageDown);
     scene.wait(80);
-    assert_ne!(scene.property("debugWorkbench", "activeTab"), "telemetry");
+    assert_ne!(scene.property("debugWorkbench", "activeTab"), "cli");
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "program", "debugOpen", "false", 2000);
 

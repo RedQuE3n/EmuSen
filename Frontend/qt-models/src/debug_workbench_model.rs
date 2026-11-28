@@ -50,6 +50,7 @@ pub mod qobject {
         #[qproperty(QString, footer_help, cxx_name = "footerHelp", READ, NOTIFY)]
         #[qproperty(QString, action_lines, cxx_name = "actionLines", READ, CONSTANT)]
         #[qproperty(QString, cli_output, cxx_name = "cliOutput", READ, NOTIFY)]
+        #[qproperty(bool, cli_typing, cxx_name = "cliTyping", READ, WRITE = set_cli_typing, NOTIFY)]
         #[qproperty(QString, problem, READ, NOTIFY)]
         type DebugWorkbenchModel = super::DebugWorkbenchRust;
 
@@ -64,6 +65,9 @@ pub mod qobject {
 
         #[cxx_name = "setActiveTab"]
         fn set_active_tab(self: Pin<&mut DebugWorkbenchModel>, tab: QString);
+
+        #[cxx_name = "setCliTyping"]
+        fn set_cli_typing(self: Pin<&mut DebugWorkbenchModel>, typing: bool);
 
         #[qinvokable]
         fn refresh(self: Pin<&mut DebugWorkbenchModel>);
@@ -161,6 +165,10 @@ pub mod qobject {
         fn run_cli(self: Pin<&mut DebugWorkbenchModel>, line: &QString);
 
         #[qinvokable]
+        #[cxx_name = "finishCliTyping"]
+        fn finish_cli_typing(self: Pin<&mut DebugWorkbenchModel>, kept: bool, text: &QString);
+
+        #[qinvokable]
         #[cxx_name = "handleKey"]
         fn handle_key(self: Pin<&mut DebugWorkbenchModel>, key: i32, modifiers: i32) -> bool;
 
@@ -213,6 +221,7 @@ pub struct DebugWorkbenchRust {
     footer_help: QString,
     action_lines: QString,
     cli_output: QString,
+    cli_typing: bool,
     problem: QString,
     state: WorkbenchState,
     buffers: Buffers,
@@ -262,6 +271,7 @@ impl Default for DebugWorkbenchRust {
             footer_help: QString::from(build_footer_help().as_str()),
             action_lines: QString::from("previous PageUp\nnext PageDown\ninspect Search\nmemory Screensaver\n"),
             cli_output: QString::default(),
+            cli_typing: false,
             problem: QString::default(),
             state,
             buffers: Arc::new(Mutex::new(HashMap::new())),
@@ -308,9 +318,12 @@ impl qobject::DebugWorkbenchModel {
 
     pub fn clear_session_if(mut self: Pin<&mut Self>, ptr_hex: &QString) {
         if u64::from_str_radix(&ptr_hex.to_string(), 16).ok() == Some((self.session as usize) as u64) {
-            let mut r = self.as_mut().rust_mut();
-            r.session = std::ptr::null_mut();
-            *r.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            {
+                let mut r = self.as_mut().rust_mut();
+                r.session = std::ptr::null_mut();
+                *r.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+            self.refresh();
         }
     }
 
@@ -420,6 +433,20 @@ impl qobject::DebugWorkbenchModel {
 
     fn set_active_tab(self: Pin<&mut Self>, tab: QString) {
         self.select_tab(&tab);
+    }
+
+    pub fn set_cli_typing(mut self: Pin<&mut Self>, typing: bool) {
+        if self.cli_typing != typing {
+            self.as_mut().rust_mut().cli_typing = typing;
+            self.as_mut().cli_typing_changed();
+        }
+    }
+
+    pub fn finish_cli_typing(mut self: Pin<&mut Self>, kept: bool, text: &QString) {
+        self.as_mut().set_cli_typing(false);
+        if kept && !text.is_empty() {
+            self.run_cli(text);
+        }
     }
 
     pub fn refresh(mut self: Pin<&mut Self>) {
@@ -942,6 +969,17 @@ impl qobject::DebugWorkbenchModel {
                         self.as_mut().select_memory_cursor(next);
                         true
                     }
+                    "audio" => {
+                        let len = self.last_doc["audioChannels"].as_array().map_or(0, Vec::len);
+                        if len > 0 {
+                            let next = (self.state.audio_cursor as i32 + dy + dx).clamp(0, len as i32 - 1) as usize;
+                            if next != self.state.audio_cursor {
+                                self.as_mut().rust_mut().state.audio_cursor = next;
+                                self.refresh();
+                            }
+                        }
+                        true
+                    }
                     _ => false,
                 }
             }
@@ -953,8 +991,16 @@ impl qobject::DebugWorkbenchModel {
                         true
                     }
                     "audio" => {
-                        let ch = self.state.audio_cursor as i32;
+                        let ch = self.last_doc["audioChannels"]
+                            .as_array()
+                            .and_then(|a| a.get(self.state.audio_cursor))
+                            .and_then(|c| c["index"].as_i64())
+                            .unwrap_or(self.state.audio_cursor as i64) as i32;
                         self.as_mut().toggle_channel_mute(ch);
+                        true
+                    }
+                    "cli" if !self.cli_typing => {
+                        self.as_mut().set_cli_typing(true);
                         true
                     }
                     _ => false,

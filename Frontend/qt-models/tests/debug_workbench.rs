@@ -119,7 +119,25 @@ Window {
     unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.step_tab(1);
     assert_ne!(scene.property("debugModel", "activeTab"), start_tab);
 
-    // Clear shown handle before runtime closes.
-    *unsafe { &*sess_ptr }.shown_handle().lock().unwrap() = None;
+    // Exercise CLI virtual keyboard toggle and audio D-pad cursor navigation.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cli"));
+    assert_eq!(scene.property("debugModel", "cliTyping"), "false");
+    assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0004, 0));
+    assert_eq!(scene.property("debugModel", "cliTyping"), "true");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.finish_cli_typing(true, &QString::from("sysinfo"));
+    assert_eq!(scene.property("debugModel", "cliTyping"), "false");
+
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("audio"));
+    assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0015, 0));
+    assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0013, 0));
+
+    // Verify clearSessionIf / clearTelemetryIf cleanly detach matching peer pointers and refresh view.
+    let tel_ptr = scene.object("telemetry");
+    let sess_hex = QString::from(format!("{:x}", sess_ptr as usize).as_str());
+    let tel_hex = QString::from(format!("{:x}", tel_ptr as usize).as_str());
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.clear_telemetry_if(&tel_hex);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.clear_session_if(&sess_hex);
+    assert_eq!(scene.property("debugModel", "hasSession"), "false");
+
     runtime.close(sid).unwrap();
 }

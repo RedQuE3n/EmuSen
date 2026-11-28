@@ -37,11 +37,36 @@ bool debugPicturesServe(const QObject &object, const QString &name, rust::Box<De
     return true;
 }
 
+namespace {
+struct PeerWatcher final : QObject {
+    QMetaObject::Connection destroyedConn;
+    QMetaObject::Connection runConn;
+    QMetaObject::Connection pauseConn;
+    explicit PeerWatcher(const QString &key, QObject *parent) : QObject(parent) { setObjectName(key); }
+    void clear()
+    {
+        QObject::disconnect(destroyedConn);
+        QObject::disconnect(runConn);
+        QObject::disconnect(pauseConn);
+        destroyedConn = {};
+        runConn = {};
+        pauseConn = {};
+    }
+    ~PeerWatcher() override { clear(); }
+};
+} // namespace
+
 void debugWatchPeer(const QObject &owner, const QObject &target, bool isSession)
 {
     QObject *mutableOwner = const_cast<QObject *>(&owner);
+    const QString key = isSession ? QStringLiteral("__dbg_peer_session") : QStringLiteral("__dbg_peer_telemetry");
+    auto *watcher = static_cast<PeerWatcher *>(mutableOwner->findChild<QObject *>(key, Qt::FindDirectChildrenOnly));
+    if (!watcher)
+        watcher = new PeerWatcher(key, mutableOwner);
+    watcher->clear();
+
     const QString ptrKey = QString::number(static_cast<quint64>(reinterpret_cast<quintptr>(&target)), 16);
-    QObject::connect(&target, &QObject::destroyed, mutableOwner, [mutableOwner, ptrKey, isSession]() {
+    watcher->destroyedConn = QObject::connect(&target, &QObject::destroyed, mutableOwner, [mutableOwner, ptrKey, isSession]() {
         QMetaObject::invokeMethod(mutableOwner, isSession ? "clearSessionIf" : "clearTelemetryIf", Q_ARG(QString, ptrKey));
     });
     if (isSession) {
@@ -51,8 +76,8 @@ void debugWatchPeer(const QObject &owner, const QObject &target, bool isSession)
         int pauseIdx = tmo->indexOfSignal("pausedChanged()");
         int refIdx = omo->indexOfMethod("refresh()");
         if (runIdx >= 0 && refIdx >= 0)
-            QObject::connect(&target, tmo->method(runIdx), mutableOwner, omo->method(refIdx), Qt::UniqueConnection);
+            watcher->runConn = QObject::connect(&target, tmo->method(runIdx), mutableOwner, omo->method(refIdx), Qt::UniqueConnection);
         if (pauseIdx >= 0 && refIdx >= 0)
-            QObject::connect(&target, tmo->method(pauseIdx), mutableOwner, omo->method(refIdx), Qt::UniqueConnection);
+            watcher->pauseConn = QObject::connect(&target, tmo->method(pauseIdx), mutableOwner, omo->method(refIdx), Qt::UniqueConnection);
     }
 }

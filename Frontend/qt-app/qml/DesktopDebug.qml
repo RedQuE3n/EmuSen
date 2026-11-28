@@ -2176,6 +2176,38 @@ Item {
                             }
                         }
 
+                        Text {
+                            visible: (root.view.inspector?.summary ?? "").length > 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: root.view.inspector?.summary ?? ""
+                            color: ThemeInk.text
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+
+                        Repeater {
+                            model: root.view.inspector?.details ?? []
+                            delegate: RowLayout {
+                                id: deskDetRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Text {
+                                    text: deskDetRow.modelData[0] ?? ""
+                                    color: ThemeInk.dim
+                                    font.family: Kit.Tokens.faceInterface
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    text: deskDetRow.modelData[1] ?? ""
+                                    color: ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                            }
+                        }
+
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Math.round(8 * root.px)

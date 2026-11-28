@@ -611,6 +611,33 @@ impl<'a> Session<'a> {
         let f = req_entry!(self, events_drain);
         self.json(|o, l| unsafe { f(self.ctx(), self.session, kinds, o, l) })
     }
+
+    pub fn has_debug_caps(&self) -> bool {
+        opt_entry!(self, debug_caps).is_some()
+    }
+
+    pub fn debug_caps(&self) -> Answer<Value> {
+        let f = req_entry!(self, debug_caps);
+        self.json(|o, l| unsafe { f(self.ctx(), self.session, o, l) })
+    }
+
+    pub fn has_tilemap_layers(&self) -> bool {
+        opt_entry!(self, tilemap_layers).is_some()
+    }
+
+    pub fn tilemap_layers(&self) -> Answer<Value> {
+        let f = req_entry!(self, tilemap_layers);
+        self.json(|o, l| unsafe { f(self.ctx(), self.session, o, l) })
+    }
+
+    pub fn has_gfx_view(&self) -> bool {
+        opt_entry!(self, gfx_view).is_some()
+    }
+
+    pub fn gfx_view(&self, view: &str) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, gfx_view);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, view.as_ptr(), view.len(), o, l) })
+    }
 }
 
 /// Whether a cheat op answers with a record: the reads, and the master switch asked rather than set.
@@ -795,5 +822,42 @@ mod tests {
         let s13_fail = unsafe { Session::from_table((&t13_fail as *const emusen_session_v1).cast()) }.unwrap();
         assert!(s13_fail.freeze_add_wide("WRAM", 0x20, 0xABCD, 2, false).unwrap_err().is(abi::status::FAULT));
         assert_eq!(fail_ctx.removed_ids.borrow().as_slice(), &[1]);
+    }
+
+    #[test]
+    fn v15_debug_views_work_and_v14_reports_not_supported() {
+        unsafe extern "C" fn mock_caps(_ctx: *mut c_void, _s: u32, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"{"architecture":"tile2d","system":"snes"}"#, o, l) }
+        }
+        unsafe extern "C" fn mock_layers(_ctx: *mut c_void, _s: u32, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"[{"index":0,"name":"BG1"}]"#, o, l) }
+        }
+        unsafe extern "C" fn mock_gfx(_ctx: *mut c_void, _s: u32, v: *const u8, vl: usize, o: *mut u8, l: usize) -> i64 {
+            let view = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(v, vl)) };
+            if view == "ps1_vram" {
+                unsafe { abi::copy_answer(&[1, 0, 0, 0, 1, 0, 0, 0, 255, 0, 0, 255], o, l) }
+            } else {
+                abi::status::ABSENT as i64
+            }
+        }
+        let mut ctx = MockCtx::default();
+        let mut t15 = empty_table(&mut ctx, std::mem::size_of::<emusen_session_v1>() as u32, abi::VERSION);
+        t15.debug_caps = Some(mock_caps);
+        t15.tilemap_layers = Some(mock_layers);
+        t15.gfx_view = Some(mock_gfx);
+        let s15 = unsafe { Session::from_table((&t15 as *const emusen_session_v1).cast()) }.unwrap();
+        assert!(s15.has_debug_caps() && s15.has_tilemap_layers() && s15.has_gfx_view());
+        assert_eq!(s15.debug_caps().unwrap()["architecture"], "tile2d");
+        assert_eq!(s15.tilemap_layers().unwrap()[0]["name"], "BG1");
+        assert_eq!(s15.gfx_view("ps1_vram").unwrap().len(), 12);
+        assert!(s15.gfx_view("unknown").unwrap_err().is(abi::status::ABSENT));
+
+        let v14_size = std::mem::offset_of!(emusen_session_v1, debug_caps) as u32;
+        let t14 = empty_table(&mut ctx, v14_size, (1 << 16) | 4);
+        let s14 = unsafe { Session::from_table((&t14 as *const emusen_session_v1).cast()) }.unwrap();
+        assert!(!s14.has_debug_caps() && !s14.has_tilemap_layers() && !s14.has_gfx_view());
+        assert!(s14.debug_caps().unwrap_err().is(abi::status::NOT_SUPPORTED));
+        assert!(s14.tilemap_layers().unwrap_err().is(abi::status::NOT_SUPPORTED));
+        assert!(s14.gfx_view("ps1_vram").unwrap_err().is(abi::status::NOT_SUPPORTED));
     }
 }

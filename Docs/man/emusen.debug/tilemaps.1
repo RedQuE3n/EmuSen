@@ -1,0 +1,27 @@
+NAME
+    tilemaps - list decoded tilemap layers or inspect one layer grid
+
+SYNOPSIS
+    tilemaps [<layer>] [--json]
+
+DESCRIPTION
+    Reads bulk decoded tilemap layers from the active session's PPU/VDP
+    state. With no layer argument, prints a summary row per layer
+    including backing memory space, base address, dimensions, bit depth,
+    scroll offsets, and enable flag.
+
+    When <layer> is given (by numeric index or layer name such as BG1 or
+    NT0), prints a decoded grid of tile indices and palette banks. With
+    --json, outputs the structured layer records as JSON.
+
+EXAMPLES
+    tilemaps
+    tilemaps 0
+    tilemaps BG1 --json
+
+EXIT STATUS
+    0   Tilemap layers or selected grid printed.
+    1   No target attached, unknown layer, or session service fault.
+
+SEE ALSO
+    tilemap(1), tile(1), debugcaps(1), pal(1)

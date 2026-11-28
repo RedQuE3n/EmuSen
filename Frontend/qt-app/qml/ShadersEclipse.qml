@@ -605,6 +605,8 @@ FocusScope {
                 color: Kit.Tokens.inputSurface
                 border.width: 1 * root.px
                 border.color: ThemeInk.hairline
+                readonly property bool isBusy: (root.pack?.downloading === true) || (root.pack?.extracting === true)
+                readonly property bool hasError: (root.pack?.errorWords ?? "").length > 0
                 Column {
                     id: packCol
                     x: 18 * root.px
@@ -678,7 +680,7 @@ FocusScope {
                         Rectangle {
                             id: removeBtn
                             objectName: "removePackButton"
-                            visible: root.pack?.installed === true
+                            visible: root.pack?.installed === true && !packCard.isBusy
                             width: removeText.width + 24 * root.px
                             height: 40 * root.px
                             radius: 20 * root.px
@@ -716,6 +718,98 @@ FocusScope {
                                 onClicked: canvas.settings.shadersAskRemove()
                             }
                         }
+                    }
+                    Row {
+                        spacing: 10 * root.px
+                        Rectangle {
+                            id: packActionBtn
+                            objectName: "packActionButton"
+                            width: packActionText.width + 24 * root.px
+                            height: 36 * root.px
+                            radius: 18 * root.px
+                            color: packCard.isBusy ? ThemeInk.errorFill : Kit.Tokens.accent
+                            border.width: packActionBtn.isFocused || packCard.isBusy ? 1.5 * root.px : 0
+                            border.color: packActionBtn.isFocused ? Kit.Tokens.textStrong : (packCard.isBusy ? ThemeInk.error : "transparent")
+                            readonly property bool isFocused: canvas.settings.shadersFocusZone === 2 && root.packBtnIdx === 2
+                            Kit.FocusRing {
+                                objectName: "packActionRing"
+                                visible: packActionBtn.isFocused
+                                anchors.fill: parent
+                                radius: 18 * root.px
+                                gap: 3 * root.px
+                                thickness: 2 * root.px
+                                glowColor: Kit.Tokens.glowColor
+                                glowBlur: 28 * root.px
+                                glowSpread: 6 * root.px
+                                pixelScale: canvas.unit
+                            }
+                            CardLine {
+                                id: packActionText
+                                objectName: "packActionLabel"
+                                x: 12 * root.px
+                                y: (packActionBtn.height - packActionText.height) / 2
+                                unit: root.px
+                                boardLine: true
+                                size: 15
+                                weight: Font.DemiBold
+                                color: packCard.isBusy ? ThemeInk.error : Kit.Tokens.overAccent
+                                text: packCard.isBusy ? (root.labels?.cancelPack ?? "") : ((root.pack?.installed === true) ? (root.labels?.updatePack ?? "") : (root.labels?.downloadPack ?? ""))
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: canvas.settings.shadersPackAction()
+                            }
+                        }
+                    }
+                    Column {
+                        visible: packCard.isBusy
+                        width: parent.width
+                        spacing: 6 * root.px
+                        Rectangle {
+                            id: packProgressTrack
+                            objectName: "packProgressTrack"
+                            width: parent.width
+                            height: 6 * root.px
+                            radius: 3 * root.px
+                            color: ThemeInk.track
+                            Rectangle {
+                                objectName: "packProgressFill"
+                                x: 0
+                                y: 0
+                                width: packProgressTrack.width * Math.max(0, Math.min(1, (root.pack?.progressPct ?? 0) / 100))
+                                height: packProgressTrack.height
+                                radius: 3 * root.px
+                                color: Kit.Tokens.accent
+                            }
+                        }
+                        CardLine {
+                            objectName: "packProgressLabel"
+                            width: parent.width
+                            unit: root.px
+                            boardLine: true
+                            boardLineHeight: 17
+                            size: 13
+                            weight: Font.Normal
+                            color: Kit.Tokens.muted
+                            elide: Text.ElideRight
+                            text: root.pack?.progressWords ?? ""
+                        }
+                    }
+                    CardLine {
+                        objectName: "packErrorLabel"
+                        visible: !packCard.isBusy && packCard.hasError
+                        width: parent.width
+                        unit: root.px
+                        boardLine: true
+                        boardLineHeight: 17
+                        size: 13
+                        weight: Font.Normal
+                        color: ThemeInk.error
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        text: root.pack?.errorWords ?? ""
                     }
                 }
             }

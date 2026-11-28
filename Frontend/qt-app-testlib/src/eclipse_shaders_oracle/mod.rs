@@ -204,6 +204,7 @@ pub fn oracle_software() {
                 ("previewAfterWords", "crt-royale"),
                 ("previewScrubWords", "RS or LB / RB moves split"),
                 ("openShadersFolderLabel", "Open Shaders Folder"),
+                ("packActionLabel", "Update pack"),
                 ("shadersCounter", "1 of 2"),
             ] {
                 let got = read(&tree, name, "text");
@@ -313,6 +314,52 @@ pub fn oracle_software() {
         until(scene, "pack cleared locally", |s| !pack.join("pack").exists() && pack.join("custom/user.slangp").exists() && !shown(s, "dialogDisc"));
         assert!(pack.join("custom/user.slang").exists());
         until(scene, "navScope regains focus", |s| s.property("shadersNavScope", "activeFocus") == "true");
+        until(scene, "action label switches to Download pack", |s| read(&s.tree(), "packActionLabel", "text") == "Download pack");
+
+        // Download pack via loopback server: verify Zone 2 D-pad nav + QML Cancel, then immediate preset refresh.
+        let zip_bytes = stored_zip(&[
+            ("slang-shaders-master/crt/downloaded_crt.slang", ROYALE_SLANG.as_bytes()),
+            ("slang-shaders-master/crt/downloaded_crt.slangp", b"shaders = 1\nshader0 = downloaded_crt.slang\n"),
+        ]);
+        let (pack_url, held_url, release_rest, stop_pack_server) = spawn_streamed_pack_server(zip_bytes);
+        let (cx, cy) = centre(scene, "consoleRow.0");
+        scene.click(cx, cy);
+        for _ in 0..20 {
+            if read(&scene.tree(), "openFolderRing", "visible") == "true" {
+                break;
+            }
+            press(scene, sdl, pad, PadControl::Down);
+        }
+        assert_eq!(read(&scene.tree(), "openFolderRing", "visible"), "true");
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "Zone 2 D-pad lights packActionRing", |s| read(&s.tree(), "packActionRing", "visible") == "true");
+        assert!(scene.set_property("settingsModel", "shadersPackUrl", &held_url));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "progress track and Cancel shown", |s| shown(s, "packProgressTrack") && read(&s.tree(), "packActionLabel", "text") == "Cancel");
+        let (dx, dy) = centre(scene, "packActionButton");
+        scene.click(dx, dy);
+        until(scene, "Cancel click stops active transfer cleanly", |s| {
+            !shown(s, "packProgressTrack") && read(&s.tree(), "packActionLabel", "text") == "Download pack"
+        });
+        assert!(!pack.join("pack").exists());
+
+        assert!(scene.set_property("settingsModel", "shadersPackUrl", &pack_url));
+        scene.click(dx, dy);
+        until(scene, "streamed download starts with Cancel", |s| shown(s, "packProgressTrack") && read(&s.tree(), "packActionLabel", "text") == "Cancel");
+        release_rest.store(true, std::sync::atomic::Ordering::Release);
+        until(scene, "downloaded pack extracted and visible", |s| {
+            let board = s.property("settingsModel", "shadersBoard");
+            assert!(!board.contains("\"errorWords\":\"Could not") && !board.contains("\"errorWords\":\"Download"), "pack error: {board}");
+            pack.join("pack/crt/downloaded_crt.slangp").is_file()
+                && read(&s.tree(), "packActionLabel", "text") == "Update pack"
+                && board.contains("libretro · 1")
+        });
+        stop_pack_server.store(true, std::sync::atomic::Ordering::Release);
+        let (s1x, s1y) = centre(scene, "sourceTab.1");
+        scene.click(s1x, s1y);
+        until(scene, "downloaded preset listed in libretro tab", |s| {
+            s.property("settingsModel", "shadersBoard").contains("downloaded crt")
+        });
 
         press_handoff(scene, sdl, pad, PadControl::East, "B returns to Tools", |s| {
             s.property("settingsModel", "shadersShown") == "false" && s.property("screens", "shown") == "Tools"
@@ -373,4 +420,141 @@ pub fn oracle_gpu() {
         sdl.press(pad, west, false);
         scene.wait(200);
     });
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let sum = crc32(data);
+        let len = data.len() as u32;
+        let name_b = name.as_bytes();
+        let name_len = name_b.len() as u16;
+        out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&sum.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_b);
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&sum.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_b);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len() as u16;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn spawn_streamed_pack_server(zip: Vec<u8>) -> (String, String, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let release = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let release_bg = release.clone();
+    let stop_bg = stop.clone();
+    std::thread::spawn(move || {
+        let _ = listener.set_nonblocking(true);
+        while !stop_bg.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut req = [0u8; 512];
+                    let _ = stream.read(&mut req);
+                    let req_line = String::from_utf8_lossy(&req);
+                    let path = req_line.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                    if path == "/held" {
+                        let stop_conn = stop_bg.clone();
+                        std::thread::spawn(move || {
+                            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10000\r\nConnection: close\r\n\r\nPK\x03\x04partial");
+                            let _ = stream.flush();
+                            for _ in 0..100 {
+                                if stop_conn.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(50));
+                                if stream.write_all(b"x").is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    } else {
+                        let zip_clone = zip.clone();
+                        let rel_conn = release_bg.clone();
+                        let stop_conn = stop_bg.clone();
+                        std::thread::spawn(move || {
+                            let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", zip_clone.len());
+                            let split = zip_clone.len() / 2;
+                            let _ = stream.write_all(hdr.as_bytes());
+                            let _ = stream.write_all(&zip_clone[..split]);
+                            let _ = stream.flush();
+                            for _ in 0..200 {
+                                if rel_conn.load(Ordering::Acquire) || stop_conn.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(25));
+                            }
+                            let _ = stream.write_all(&zip_clone[split..]);
+                            let _ = stream.flush();
+                        });
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (format!("http://{addr}/pack.zip"), format!("http://{addr}/held"), release, stop)
 }

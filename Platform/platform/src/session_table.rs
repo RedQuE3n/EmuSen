@@ -569,6 +569,19 @@ unsafe extern "C" fn audio_peek(ctx: *mut c_void, session: u32, o: *mut u8, len:
     out(unsafe { table(ctx, session, |c| views::audio_peek(c)) }, o, len)
 }
 
+unsafe extern "C" fn debug_caps(ctx: *mut c_void, session: u32, o: *mut u8, len: usize) -> i64 {
+    out(unsafe { table(ctx, session, views::debug_caps) }, o, len)
+}
+
+unsafe extern "C" fn tilemap_layers(ctx: *mut c_void, session: u32, o: *mut u8, len: usize) -> i64 {
+    out(unsafe { table(ctx, session, views::tilemap_layers) }, o, len)
+}
+
+unsafe extern "C" fn gfx_view(ctx: *mut c_void, session: u32, view: *const u8, view_len: usize, o: *mut u8, len: usize) -> i64 {
+    let view = unsafe { Raw::new(view, view_len) };
+    out(unsafe { table(ctx, session, |c| views::gfx_view(c, view)) }, o, len)
+}
+
 // ---- Cheats -----------------------------------------------------------------------------------------------------
 
 /// A cheat op's answer: its record copied out where it has one, else its value.
@@ -687,6 +700,9 @@ fn template() -> emusen_session_v1 {
         cheat_op: Some(cheat_op),
         cheat_codecs: Some(cheat_codecs),
         freeze_add_wide: Some(freeze_add_wide),
+        debug_caps: Some(debug_caps),
+        tilemap_layers: Some(tilemap_layers),
+        gfx_view: Some(gfx_view),
     }
 }
 

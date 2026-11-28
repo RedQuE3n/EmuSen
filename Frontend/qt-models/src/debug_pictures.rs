@@ -63,7 +63,7 @@ pub fn debug_picture(buffers: &Buffers, runtime: Option<&Runtime>, session: Opti
         "tile_sheet" => unpack_rgba(svc.tile_sheet(sid).ok()??),
         "palette_swatch" => unpack_rgba(svc.palette_swatch(sid).ok()??),
         "frame" => pictures::picture(rt, sid, "now"),
-        _ => None,
+        _ => what.strip_prefix("gfx/").and_then(|v| unpack_rgba(svc.gfx_view(sid, v).ok()??)),
     }
 }
 

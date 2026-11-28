@@ -2,8 +2,8 @@
 //! views, `N64DebugViews`): every view is `emusen-systems`' and reads memory through its `Memory`; a system with no pack,
 //! or a view its pack has not, answers what the C# interface's default answers.
 
-use emusen_systems::debug::{Memory, Reference, Unit, unit};
-use emusen_systems::{gb, n64, nes, sms, snes};
+use emusen_systems::debug::{GfxCommandView, Memory, Reference, SpriteLocation, TilemapLayer, Unit, unit};
+use emusen_systems::{gb, n64, nes, psx, sms, snes};
 
 /// A palette's index and colours.
 pub type Palette = (i32, Vec<(u8, u8, u8)>);
@@ -36,7 +36,7 @@ fn is_sms(system: &str) -> bool {
 
 /// Whether the system has a pack with views at all, `Views` not null.
 pub fn has(system: &str) -> bool {
-    matches!(system, "nes" | "snes" | "gb" | "gbc" | "n64") || is_sms(system)
+    matches!(system, "nes" | "snes" | "gb" | "gbc" | "n64" | "psx") || is_sms(system)
 }
 
 pub fn palettes(system: &str, m: &mut dyn Memory, units: &[Unit]) -> Vec<Palette> {
@@ -224,4 +224,43 @@ pub fn disassemble(system: &str, m: &mut dyn Memory, space: &str, address: i32, 
 /// A unit of a list by name, for a caller that holds units.
 pub fn find_unit<'a>(units: &'a [Unit], name: &str) -> Option<&'a Unit> {
     unit(units, name)
+}
+
+/// Returns OAM and tile memory locations for sprites when known by the system pack.
+pub fn sprite_locations(system: &str, m: &mut dyn Memory, units: &[Unit]) -> Vec<SpriteLocation> {
+    match system {
+        "nes" => nes::views::sprite_locations(m, units),
+        s if is_gb(s) => gb::views::sprite_locations(m, units),
+        s if is_sms(s) => sms::views::sprite_locations(m, units, s),
+        _ => Vec::new(),
+    }
+}
+
+/// Returns bulk decoded tilemap layers for 2D tile consoles.
+pub fn tilemap_layers(system: &str, m: &mut dyn Memory, units: &[Unit]) -> Vec<TilemapLayer> {
+    match system {
+        "nes" => nes::views::tilemap_layers(m, units),
+        "snes" => snes::views::tilemap_layers(m, units),
+        s if is_gb(s) => gb::views::tilemap_layers(m, units),
+        s if is_sms(s) => sms::views::tilemap_layers(m, units, s),
+        _ => Vec::new(),
+    }
+}
+
+/// Decodes a named hardware image view (`ps1_vram` or `n64_tmem`) for its matching system.
+pub fn gfx_image(system: &str, m: &mut dyn Memory, view: &str) -> Option<Picture> {
+    match (system, view) {
+        ("psx", "ps1_vram") => psx::views::vram_image(m),
+        ("n64", "n64_tmem") => n64::views::tmem_image(m),
+        _ => None,
+    }
+}
+
+/// Decodes a named hardware command/pipeline view (`n64_rdp` or `ps1_gp0_ot`) for its matching system.
+pub fn gfx_commands(system: &str, m: &mut dyn Memory, view: &str) -> Option<GfxCommandView> {
+    match (system, view) {
+        ("n64", "n64_rdp") => n64::views::rdp_commands(m),
+        ("psx", "ps1_gp0_ot") => psx::views::gp0_commands(m),
+        _ => None,
+    }
 }

@@ -3,7 +3,8 @@
 use emusen_core_host::{sha256, sidecar, trust::MANIFEST};
 use emusen_crystal::open::Asked;
 use emusen_crystal::runtime::{Config, Runtime};
-use emusen_crystal::service::{args::Raw, machine, registries, Call};
+use emusen_crystal::service::{args::Raw, machine, registries, views, Call};
+use emusen_session_service::abi::status;
 use emusen_crystal::session::OpenedWith;
 use emusen_galaxia::tree::{tree_mut, Override};
 use serde_json::Value;
@@ -73,6 +74,21 @@ fn info_spaces_bulk_read_and_wide_freeze_work_over_session_service() {
     assert_eq!(list[0]["width"], 4);
     assert_eq!(list[0]["big_endian"], true);
     assert_eq!(list[0]["value"], 0x1234_5678);
+
+    let caps: Value = serde_json::from_slice(&views::debug_caps(&call).unwrap()).unwrap();
+    assert_eq!(caps["architecture"], "generic");
+    assert_eq!(caps["system"], "test");
+    assert_eq!(caps["tilemap_layers"], 0);
+    assert_eq!(caps["has_oam_addr"], false);
+    assert!(caps["gfx_views"].as_array().unwrap().iter().any(|v| v["id"] == "framebuffer"));
+
+    let layers: Value = serde_json::from_slice(&views::tilemap_layers(&call).unwrap()).unwrap();
+    assert_eq!(layers.as_array().unwrap().len(), 0);
+
+    let fb = views::gfx_view(&call, Raw::from_slice(b"framebuffer")).unwrap();
+    assert!(fb.len() > 8);
+    let err = views::gfx_view(&call, Raw::from_slice(b"ps1_vram")).unwrap_err();
+    assert_eq!(err.0, status::ABSENT);
 
     drop(s);
     let _ = rt.close(id);

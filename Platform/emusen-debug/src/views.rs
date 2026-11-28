@@ -4,8 +4,9 @@
 use crate::memory::find;
 use crate::{core_name, session, Run};
 use dianash_module::{Answer, Call};
-use emusen_session_service::words::parse_hex;
+use emusen_session_service::words::{parse_hex, split_common_flags};
 use emusen_session_service::Record;
+use serde_json::Value;
 
 /// A .NET `bool` as text.
 fn boolean(value: bool) -> &'static str {
@@ -69,14 +70,35 @@ pub fn tilemap(call: &Call, parts: &[String]) -> Run {
     Ok(Answer::ok(out.trim_end_matches('\n')))
 }
 
-pub fn sprites(call: &Call) -> Run {
+pub fn sprites(call: &Call, parts: &[String]) -> Run {
+    let (_, flags) = split_common_flags(&parts[1..])?;
     let session = session(call)?;
     let sprites = session.sprites()?;
+    if flags.json {
+        return Ok(Answer::ok(sprites.to_string()));
+    }
     let list = sprites.list("sprites");
     let mut out = format!("{} active sprite(s):\n", list.len());
     for s in list {
+        let mut extra = String::new();
+        if let Some(addr) = s.optional_int("oam_addr") {
+            let sp = s.optional_text("oam_space").unwrap_or_default();
+            if sp.is_empty() {
+                extra += &format!(" oam=0x{addr:04X}");
+            } else {
+                extra += &format!(" oam={sp}:0x{addr:04X}");
+            }
+        }
+        if let Some(addr) = s.optional_int("tile_addr") {
+            let sp = s.optional_text("tile_space").unwrap_or_default();
+            if sp.is_empty() {
+                extra += &format!(" tile_addr=0x{addr:04X}");
+            } else {
+                extra += &format!(" tile_addr={sp}:0x{addr:04X}");
+            }
+        }
         out += &format!(
-            "  #{}: x={} y={} {}x{} tile=0x{:03X} pal={} pri={} flipX={} flipY={}\n",
+            "  #{}: x={} y={} {}x{} tile=0x{:03X} pal={} pri={} flipX={} flipY={}{extra}\n",
             s.int("index"),
             s.int("x"),
             s.int("y"),
@@ -142,4 +164,216 @@ pub fn mute(call: &Call, parts: &[String]) -> Run {
     let on = parts[2].eq_ignore_ascii_case("on");
     session.set_channel_muted(index as u32, on)?;
     Ok(Answer::ok(format!("Channel {index} {}.", if on { "muted" } else { "unmuted" })))
+}
+
+pub fn debugcaps(call: &Call, parts: &[String]) -> Run {
+    let (_, flags) = split_common_flags(&parts[1..])?;
+    let session = session(call)?;
+    let caps = session.debug_caps()?;
+    if flags.json {
+        return Ok(Answer::ok(caps.to_string()));
+    }
+    let tile_spaces: Vec<&str> = caps.list("tile_spaces").iter().filter_map(Value::as_str).collect();
+    let bpps: Vec<String> = caps.list("tile_bpps").iter().filter_map(emusen_session_service::number).map(|n| n.to_string()).collect();
+    let mut out = format!(
+        "Architecture: {}  System: {}\nTile spaces: {}  BPPs: {}\nTilemap layers: {}  OAM addr: {}  Tile addr: {}\n",
+        caps.text("architecture"),
+        caps.text("system"),
+        if tile_spaces.is_empty() { "(none)".to_owned() } else { tile_spaces.join(", ") },
+        if bpps.is_empty() { "(none)".to_owned() } else { bpps.join(", ") },
+        caps.int("tilemap_layers"),
+        if caps.flag("has_oam_addr") { "yes" } else { "no" },
+        if caps.flag("has_tile_addr") { "yes" } else { "no" },
+    );
+    let views = caps.list("gfx_views");
+    if views.is_empty() {
+        out += "Gfx views: (none)";
+    } else {
+        out += "Gfx views:\n";
+        for v in views {
+            let space = v.text("space");
+            let space_part = if space.is_empty() { String::new() } else { format!(", space={space}") };
+            out += &format!("  {:<12} ({}, {}x{}{}) - {}\n", v.text("id"), v.text("kind"), v.int("width"), v.int("height"), space_part, v.text("label"));
+        }
+    }
+    Ok(Answer::ok(out.trim_end()))
+}
+
+pub fn tilemaps(call: &Call, parts: &[String]) -> Run {
+    let (pos, flags) = split_common_flags(&parts[1..])?;
+    let session = session(call)?;
+    let layers = session.tilemap_layers()?;
+    let list = layers.items();
+    if let Some(wanted) = pos.first() {
+        let layer = wanted
+            .parse::<usize>()
+            .ok()
+            .and_then(|idx| list.iter().find(|l| l.int("index") as usize == idx))
+            .or_else(|| list.iter().find(|l| l.text("name").eq_ignore_ascii_case(wanted)))
+            .ok_or_else(|| format!("No tilemap layer matching '{wanted}'."))?;
+        if flags.json {
+            return Ok(Answer::ok(layer.to_string()));
+        }
+        let cols = layer.int("cols").max(1) as usize;
+        let rows = layer.int("rows").max(1) as usize;
+        let mut out = format!(
+            "[{}] {}  {} @ 0x{:04X}  {}x{}  {}bpp  scroll=({},{})  {}\n",
+            layer.int("index"),
+            layer.text("name"),
+            layer.text("space"),
+            layer.int("base_addr"),
+            cols,
+            rows,
+            layer.int("bpp"),
+            layer.int("scroll_x"),
+            layer.int("scroll_y"),
+            if layer.flag("enabled") { "enabled" } else { "disabled" }
+        );
+        let entries = layer.list("entries");
+        for r in 0..rows.min(16) {
+            let mut row_cells = Vec::new();
+            for c in 0..cols.min(16) {
+                if let Some(e) = entries.get(r * cols + c) {
+                    row_cells.push(format!("{:03X}p{}", e.int("tile"), e.int("palette")));
+                }
+            }
+            if !row_cells.is_empty() {
+                out += &format!("  {:02}: {}\n", r, row_cells.join(" "));
+            }
+        }
+        return Ok(Answer::ok(out.trim_end()));
+    }
+    if flags.json {
+        return Ok(Answer::ok(layers.to_string()));
+    }
+    if list.is_empty() {
+        return Ok(Answer::ok("(no tilemap layers exposed)"));
+    }
+    let mut out = format!("{} tilemap layer(s):\n", list.len());
+    for l in list {
+        out += &format!(
+            "  [{}] {:<12} {} @ 0x{:04X}  {}x{}  {}bpp  scroll=({},{})  {}\n",
+            l.int("index"),
+            l.text("name"),
+            l.text("space"),
+            l.int("base_addr"),
+            l.int("cols"),
+            l.int("rows"),
+            l.int("bpp"),
+            l.int("scroll_x"),
+            l.int("scroll_y"),
+            if l.flag("enabled") { "enabled" } else { "disabled" }
+        );
+    }
+    Ok(Answer::ok(out.trim_end()))
+}
+
+pub fn gfxview(call: &Call, parts: &[String]) -> Run {
+    let (pos, flags) = split_common_flags(&parts[1..])?;
+    let session = session(call)?;
+    if pos.is_empty() {
+        let caps = session.debug_caps()?;
+        let views = caps.list("gfx_views");
+        if flags.json {
+            return Ok(Answer::ok(Value::Array(views.to_vec()).to_string()));
+        }
+        if views.is_empty() {
+            return Ok(Answer::ok("(no gfx views exposed)"));
+        }
+        let mut out = format!("{} gfx view(s):\n", views.len());
+        for v in views {
+            out += &format!("  {:<12} {}  {}x{}  {}\n", v.text("id"), v.text("kind"), v.int("width"), v.int("height"), v.text("label"));
+        }
+        return Ok(Answer::ok(out.trim_end()));
+    }
+    let view_id = &pos[0];
+    let raw = session.gfx_view(view_id)?;
+    if let Ok(doc) = serde_json::from_slice::<Value>(&raw) {
+        if flags.json {
+            return Ok(Answer::ok(doc.to_string()));
+        }
+        let mut out = format!("{} ({})\n", doc.text("title"), doc.text("summary"));
+        for e in doc.list("entries") {
+            out += &format!(
+                "  #{:<3} {}:0x{:06X}  {} {:<14} {}\n",
+                e.int("index"),
+                e.text("space"),
+                e.int("addr"),
+                e.text("opcode"),
+                e.text("name"),
+                e.text("details")
+            );
+        }
+        return Ok(Answer::ok(out.trim_end()));
+    }
+    if raw.len() >= 8 {
+        let w = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        let h = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+        if flags.json {
+            return Ok(Answer::ok(serde_json::json!({"view": view_id, "kind": "image", "width": w, "height": h, "bytes": raw.len() - 8}).to_string()));
+        }
+        return Ok(Answer::ok(format!("{view_id}: {w}x{h} RGBA8888 ({} bytes)", raw.len() - 8)));
+    }
+    Ok(Answer::ok(format!("{view_id}: {} bytes", raw.len())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emusen_dianash::shell::{Config, Shell, Submitted};
+    use emusen_session_service::abi::{self, emusen_session_v1};
+    use std::ffi::c_void;
+
+    unsafe extern "C" fn mock_info(_: *mut c_void, _: u32, o: *mut u8, l: usize) -> i64 {
+        unsafe { abi::copy_answer(br#"{"id":1,"engine":"TestCore","system":"psx","byte_order":"little","frame":10,"capabilities":[]}"#, o, l) }
+    }
+    unsafe extern "C" fn mock_sprites(_: *mut c_void, _: u32, o: *mut u8, l: usize) -> i64 {
+        unsafe { abi::copy_answer(br#"{"max":64,"sprites":[{"index":0,"x":12,"y":34,"width":8,"height":8,"tile":5,"palette":1,"priority":1,"flip_x":false,"flip_y":false,"oam_addr":0,"oam_space":"OAM","tile_addr":80,"tile_space":"CHR"}]}"#, o, l) }
+    }
+    unsafe extern "C" fn mock_caps(_: *mut c_void, _: u32, o: *mut u8, l: usize) -> i64 {
+        unsafe { abi::copy_answer(br#"{"architecture":"vram3d","system":"psx","tile_spaces":[],"tile_bpps":[],"tilemap_layers":0,"has_oam_addr":false,"has_tile_addr":false,"gfx_views":[{"id":"ps1_vram","label":"PS1 VRAM (1024x512)","kind":"image","width":1024,"height":512,"space":"VRAM"},{"id":"ps1_gp0_ot","label":"GP0 Ordering Table","kind":"commands","width":0,"height":0,"space":"RAM"}]}"#, o, l) }
+    }
+    unsafe extern "C" fn mock_tilemaps(_: *mut c_void, _: u32, o: *mut u8, l: usize) -> i64 {
+        unsafe { abi::copy_answer(br#"[{"index":0,"name":"BG1","space":"VRAM","base_addr":0,"cols":32,"rows":32,"bpp":4,"stride":2,"scroll_x":4,"scroll_y":8,"enabled":true,"tile_base":0,"entries":[{"col":0,"row":0,"addr":0,"tile":3,"palette":2,"flip_x":false,"flip_y":false,"priority":false,"raw":2051}]}]"#, o, l) }
+    }
+    unsafe extern "C" fn mock_gfx(_: *mut c_void, _: u32, v: *const u8, vl: usize, o: *mut u8, l: usize) -> i64 {
+        let view = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(v, vl)) };
+        match view {
+            "ps1_vram" => unsafe { abi::copy_answer(&[2, 0, 0, 0, 1, 0, 0, 0, 255, 0, 0, 255, 0, 255, 0, 255], o, l) },
+            "ps1_gp0_ot" => unsafe { abi::copy_answer(br#"{"view":"ps1_gp0_ot","title":"PS1 GP0 Ordering Table","summary":"1 packet","entries":[{"index":0,"addr":256,"space":"RAM","opcode":"0x20","name":"TRI","details":"rgb=0x8000FF"}]}"#, o, l) },
+            _ => abi::status::ABSENT as i64,
+        }
+    }
+
+    #[test]
+    fn debugcaps_tilemaps_gfxview_and_sprites_work_in_shell() {
+        let mut table = abi::blank_table();
+        table.info = Some(mock_info);
+        table.sprites = Some(mock_sprites);
+        table.debug_caps = Some(mock_caps);
+        table.tilemap_layers = Some(mock_tilemaps);
+        table.gfx_view = Some(mock_gfx);
+        let mut sh = Shell::new(Config { sessions: false, ..Config::default() });
+        sh.add_module(&crate::MODULE).unwrap();
+        sh.set_service_table(abi::SERVICE, abi::MAJOR, abi::MINOR, (&table as *const emusen_session_v1).cast()).unwrap();
+
+        assert_eq!(sh.submit(0, "debugcaps --json").unwrap(), Submitted::Done);
+        let caps: Value = serde_json::from_str(&sh.take_output()).unwrap();
+        assert_eq!(caps["architecture"], "vram3d");
+
+        assert_eq!(sh.submit(0, "tilemaps 0").unwrap(), Submitted::Done);
+        let tm = sh.take_output();
+        assert!(tm.contains("[0] BG1") && tm.contains("003p2"), "{tm}");
+
+        assert_eq!(sh.submit(0, "gfxview ps1_vram").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("2x1 RGBA8888"));
+
+        assert_eq!(sh.submit(0, "gfxview ps1_gp0_ot --json").unwrap(), Submitted::Done);
+        let cmd: Value = serde_json::from_str(&sh.take_output()).unwrap();
+        assert_eq!(cmd["entries"][0]["opcode"], "0x20");
+
+        assert_eq!(sh.submit(0, "sprites").unwrap(), Submitted::Done);
+        let spr = sh.take_output();
+        assert!(spr.contains("oam=OAM:0x0000") && spr.contains("tile_addr=CHR:0x0050"), "{spr}");
+    }
 }

@@ -134,3 +134,90 @@ pub struct Unit {
 pub fn unit<'a>(units: &'a [Unit], name: &str) -> Option<&'a Unit> {
     units.iter().find(|u| u.name.eq_ignore_ascii_case(&name))
 }
+
+/// Optional OAM and tile memory locations for a decoded sprite entry.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct SpriteLocation {
+    pub index: i32,
+    pub oam_space: Option<String>,
+    pub oam_addr: Option<u32>,
+    pub tile_space: Option<String>,
+    pub tile_addr: Option<u32>,
+}
+
+/// One decoded tilemap cell inside a bulk tilemap layer snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TilemapEntry {
+    pub col: u32,
+    pub row: u32,
+    pub addr: u32,
+    pub tile: u32,
+    pub palette: u32,
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub priority: bool,
+    pub raw: u32,
+}
+
+/// One decoded tilemap layer with geometry, scroll state, and bulk cells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TilemapLayer {
+    pub index: u32,
+    pub name: String,
+    pub space: String,
+    pub base_addr: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub bpp: u32,
+    pub stride: u32,
+    pub scroll_x: i32,
+    pub scroll_y: i32,
+    pub enabled: bool,
+    pub tile_base: u32,
+    pub entries: Vec<TilemapEntry>,
+}
+
+/// One decoded graphics pipeline or ordering-table command entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GfxCommandEntry {
+    pub index: u32,
+    pub addr: u32,
+    pub space: String,
+    pub opcode: String,
+    pub name: String,
+    pub details: String,
+}
+
+/// Structured command or pipeline view returned by `gfx_view`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GfxCommandView {
+    pub view: String,
+    pub title: String,
+    pub summary: String,
+    pub entries: Vec<GfxCommandEntry>,
+}
+
+/// Shared flat memory fixture used by system debug view unit tests.
+#[cfg(test)]
+pub(crate) struct TestMem(pub Vec<Space>, pub Vec<Vec<u8>>);
+
+#[cfg(test)]
+impl TestMem {
+    pub fn from_slices(spaces: &[(&str, Vec<u8>)]) -> Self {
+        let meta = spaces.iter().map(|(n, d)| Space { name: (*n).to_owned(), size: d.len() as i32, side_effects: false }).collect();
+        let data = spaces.iter().map(|(_, d)| d.clone()).collect();
+        Self(meta, data)
+    }
+}
+
+#[cfg(test)]
+impl Memory for TestMem {
+    fn spaces(&self) -> &[Space] {
+        &self.0
+    }
+
+    fn read(&mut self, space: &str, address: i32) -> u8 {
+        let i = self.0.iter().position(|s| s.name == space).unwrap();
+        self.1[i].get(address as usize).copied().unwrap_or(0)
+    }
+}

@@ -2,8 +2,8 @@
 
 use crate::debug_pictures::{self, Buffers, DebugImageSource};
 use crate::debug_workbench::{
-    collect_view, dispatch_run_op, parse_addr, probe_palette, probe_sprite, probe_tile_at, probe_tilemap_at, watch_probe, CliEntry,
-    LiveDebugSource, WorkbenchState, MEMORY_PAGE_BYTES,
+    collect_view, collect_workbench, dispatch_run_op, parse_addr, probe_gfx_command, probe_palette, probe_sprite, probe_tile_at,
+    probe_tilemap_at, watch_probe, CliEntry, LiveDebugSource, WorkbenchState, MEMORY_PAGE_BYTES,
 };
 use crate::help::pair_of;
 use crate::pictures::Shown;
@@ -142,6 +142,18 @@ pub mod qobject {
         fn probe_tilemap(self: Pin<&mut DebugWorkbenchModel>, col: i32, row: i32);
 
         #[qinvokable]
+        #[cxx_name = "selectTilemapLayer"]
+        fn select_tilemap_layer(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "selectGfxView"]
+        fn select_gfx_view(self: Pin<&mut DebugWorkbenchModel>, id: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "selectGfxCommand"]
+        fn select_gfx_command(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
         #[cxx_name = "selectSprite"]
         fn select_sprite(self: Pin<&mut DebugWorkbenchModel>, index: i32);
 
@@ -152,6 +164,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "jumpToObjectMemory"]
         fn jump_to_object_memory(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "jumpToObjectAltMemory"]
+        fn jump_to_object_alt_memory(self: Pin<&mut DebugWorkbenchModel>);
 
         #[qinvokable]
         #[cxx_name = "watchObjectAddress"]
@@ -457,36 +473,42 @@ impl qobject::DebugWorkbenchModel {
         self.as_mut().sync_shown_provider();
         let (pair, paused) = self.active_runtime_session();
         let auto = self.auto_refresh;
-        let (doc, atlas) = match pair {
+        let collected = match pair {
             Some((rt, sid)) => match rt.session_service(sid, READ_ONLY) {
                 Ok(svc) => {
                     let src = LiveDebugSource { service: &svc, session: sid };
                     let mut st = self.state.clone();
-                    let res = collect_view(Some(&src), &mut st, paused, auto);
+                    let res = collect_workbench(Some(&src), &mut st, paused, auto);
                     self.as_mut().rust_mut().state = st;
                     res
                 }
                 Err(err) => {
                     self.as_mut().set_problem_text(&err.to_string());
                     let mut st = self.state.clone();
-                    let res = collect_view(None, &mut st, paused, auto);
+                    let res = collect_workbench(None, &mut st, paused, auto);
                     self.as_mut().rust_mut().state = st;
                     res
                 }
             },
             None => {
                 let mut st = self.state.clone();
-                let res = collect_view(None, &mut st, paused, auto);
+                let res = collect_workbench(None, &mut st, paused, auto);
                 self.as_mut().rust_mut().state = st;
                 res
             }
         };
+        let doc = collected.doc;
         {
             let mut guard = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(buf) = atlas {
+            if let Some(buf) = collected.tile_atlas {
                 guard.insert("tile_atlas".to_owned(), buf);
             } else {
                 guard.remove("tile_atlas");
+            }
+            if let Some(buf) = collected.gfx_image {
+                guard.insert("gfx_view".to_owned(), buf);
+            } else {
+                guard.remove("gfx_view");
             }
         }
         let has_sess = doc["hasSession"].as_bool().unwrap_or(false);
@@ -782,6 +804,33 @@ impl qobject::DebugWorkbenchModel {
         self.refresh();
     }
 
+    pub fn select_tilemap_layer(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        self.as_mut().rust_mut().state.tilemap_layer = index as usize;
+        self.refresh();
+    }
+
+    pub fn select_gfx_view(mut self: Pin<&mut Self>, id: &QString) {
+        let next = id.to_string();
+        if !next.is_empty() {
+            self.as_mut().rust_mut().state.selected_gfx_view = next;
+            self.refresh();
+        }
+    }
+
+    pub fn select_gfx_command(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let entries = self.last_doc["gfxView"]["entries"].as_array().cloned().unwrap_or_default();
+        let mut st = self.state.clone();
+        probe_gfx_command(&mut st, &entries, index as usize);
+        self.as_mut().rust_mut().state = st;
+        self.refresh();
+    }
+
     pub fn select_sprite(mut self: Pin<&mut Self>, index: i32) {
         if index < 0 {
             return;
@@ -813,6 +862,20 @@ impl qobject::DebugWorkbenchModel {
         self.as_mut().rust_mut().state.selected_space = probe.space;
         self.as_mut().rust_mut().state.memory_addr = probe.addr & !0xF;
         self.as_mut().rust_mut().state.memory_cursor = (probe.addr & 0xF) as usize;
+        self.as_mut().rust_mut().state.active_tab = "memory".to_owned();
+        self.as_mut().set_problem_text("");
+        self.refresh();
+    }
+
+    pub fn jump_to_object_alt_memory(mut self: Pin<&mut Self>) {
+        let Some(probe) = self.state.probe.clone() else { return };
+        if probe.alt_space.is_empty() {
+            self.as_mut().set_problem_text("No tile memory space exposed for this sprite.");
+            return;
+        }
+        self.as_mut().rust_mut().state.selected_space = probe.alt_space;
+        self.as_mut().rust_mut().state.memory_addr = probe.alt_addr & !0xF;
+        self.as_mut().rust_mut().state.memory_cursor = (probe.alt_addr & 0xF) as usize;
         self.as_mut().rust_mut().state.active_tab = "memory".to_owned();
         self.as_mut().set_problem_text("");
         self.refresh();

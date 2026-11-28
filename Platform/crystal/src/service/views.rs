@@ -93,9 +93,24 @@ pub fn tile_pixels(c: &Call, name: Raw, address: u32, bpp: u32) -> Answer<Vec<u8
     })
 }
 
-fn sprite(j: &mut Json, s: &views::Sprite) {
+fn sprite(j: &mut Json, s: &views::Sprite, loc: Option<&emusen_systems::debug::SpriteLocation>) {
     j.begin_object().int("index", s.0 as i64).int("x", s.1 as i64).int("y", s.2 as i64).int("width", s.3 as i64).int("height", s.4 as i64);
-    j.int("tile", s.5 as i64).int("palette", s.6 as i64).int("priority", s.7 as i64).bool("flip_x", s.8).bool("flip_y", s.9).end_object();
+    j.int("tile", s.5 as i64).int("palette", s.6 as i64).int("priority", s.7 as i64).bool("flip_x", s.8).bool("flip_y", s.9);
+    if let Some(loc) = loc {
+        if let Some(addr) = loc.oam_addr {
+            j.u64("oam_addr", u64::from(addr));
+        }
+        if let Some(sp) = loc.oam_space.as_deref() {
+            j.str("oam_space", sp);
+        }
+        if let Some(addr) = loc.tile_addr {
+            j.u64("tile_addr", u64::from(addr));
+        }
+        if let Some(sp) = loc.tile_space.as_deref() {
+            j.str("tile_space", sp);
+        }
+    }
+    j.end_object();
 }
 
 fn palette(j: &mut Json, p: &views::Palette) {
@@ -125,11 +140,19 @@ pub fn sprites(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
         let (d, m) = dm(e);
-        let all = m.map(|m| d.sprites(m)).unwrap_or_default();
+        let (all, locs) = match m {
+            Some(m) => {
+                let s = d.sprites(m);
+                let l = d.sprite_locations(m);
+                (s, l)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
         let mut j = Json::new();
         j.begin_object().int("max", d.max_sprites() as i64).key_array("sprites");
         for s in &all {
-            sprite(&mut j, s);
+            let loc = locs.iter().find(|l| l.index == s.0);
+            sprite(&mut j, s, loc);
         }
         j.end_array().end_object();
         Ok(j.finish().into_bytes())
@@ -237,7 +260,15 @@ pub fn telemetry(c: &Call, which: u32) -> Answer<Vec<u8>> {
             kind::VIDEO => registers(Set::Video),
             kind::APU => registers(Set::Apu),
             kind::COPROCESSOR => registers(Set::Coprocessor),
-            kind::SPRITES => list(&m.map(|m| d.sprites(m)).unwrap_or_default(), sprite),
+            kind::SPRITES => {
+                let mut j = Json::new();
+                j.begin_array();
+                for s in m.map(|m| d.sprites(m)).unwrap_or_default() {
+                    sprite(&mut j, &s, None);
+                }
+                j.end_array();
+                j.finish().into_bytes()
+            }
             kind::PALETTES => list(&m.map(|m| d.palettes(m)).unwrap_or_default(), palette),
             kind::AUDIO_CHANNELS => list(&m.map(|m| d.audio_channels(m)).unwrap_or_default(), channel),
             kind::HARDWARE_LOAD => {
@@ -292,5 +323,227 @@ pub fn audio_peek(c: &Call) -> Answer<Vec<u8>> {
             bytes.extend_from_slice(&s.to_le_bytes());
         }
         Ok(bytes)
+    })
+}
+
+fn find_space<'a>(spaces: &'a [emusen_crystal_debug::debugger::SpaceView], candidates: &[&str]) -> Option<&'a emusen_crystal_debug::debugger::SpaceView> {
+    for want in candidates {
+        if let Some(s) = spaces.iter().find(|s| s.name.eq_ignore_ascii_case(want) && s.size > 0) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn tilemap_layer_count(system: &str, spaces: &[emusen_crystal_debug::debugger::SpaceView]) -> usize {
+    let vram = find_space(spaces, &["VRAM"]);
+    match system {
+        "nes" => find_space(spaces, &["CIRAM", "NAMETABLE", "VRAM"])
+            .filter(|s| s.size >= 0x400)
+            .map_or(0, |s| (s.size / 0x400).clamp(1, 4) as usize),
+        "snes" => usize::from(vram.is_some_and(|s| s.size >= 0x1000)) * 4,
+        "gb" | "gbc" => usize::from(vram.is_some_and(|s| s.size >= 0x2000)) * 2,
+        "sms" | "sg1000" => usize::from(vram.is_some_and(|s| s.size >= 0x4000)),
+        _ => 0,
+    }
+}
+
+/// Derives architecture, tile/tilemap/sprite address capabilities, and hardware graphics views for the active core.
+pub fn debug_caps(c: &Call) -> Answer<Vec<u8>> {
+    c.target()?;
+    c.read(|e, _| {
+        let system = e.debug.d.info().system.clone();
+        let base_w = e.mi.max_width;
+        let base_h = e.mi.max_height;
+        let shape_w = e.shape.width.max(0) as u32;
+        let shape_h = e.shape.height.max(0) as u32;
+        let has_machine = e.machine.is_some();
+        let (d, m) = dm(e);
+        let spaces = m.as_deref().map(|m| d.spaces(m)).unwrap_or_default();
+        let stride = d.tilemap_entry_stride();
+        let max_sprites = d.max_sprites();
+        let layer_count = if m.is_some() { tilemap_layer_count(&system, &spaces) } else { 0 };
+        let vram = find_space(&spaces, &["VRAM"]);
+        let chr = find_space(&spaces, &["CHR"]);
+        let oam = find_space(&spaces, &["OAM", "SPRAM", "SPRITES"]);
+        let rdram = find_space(&spaces, &["RDRAM"]);
+        let dmem = find_space(&spaces, &["DMEM"]);
+        let tmem = find_space(&spaces, &["TMEM"]);
+        let ram = find_space(&spaces, &["RAM"]);
+        let fb = find_space(&spaces, &["FRAMEBUFFER"]);
+        let is_ps1 = system == "psx" || (stride == 0 && vram.is_some_and(|s| s.size >= 1024 * 512 * 2));
+        let is_n64 = system == "n64" || (rdram.is_some() && (dmem.is_some() || tmem.is_some()));
+        let mut tile_spaces: Vec<&str> = Vec::new();
+        if stride > 0 {
+            if let Some(s) = chr {
+                tile_spaces.push(&s.name);
+            } else if let Some(s) = vram {
+                tile_spaces.push(&s.name);
+            }
+        } else if !is_ps1 {
+            if let Some(s) = chr {
+                tile_spaces.push(&s.name);
+            }
+        }
+        let tile_bpps: Vec<i64> = if tile_spaces.is_empty() {
+            Vec::new()
+        } else {
+            match system.as_str() {
+                "nes" | "gb" | "gbc" => vec![2],
+                "sg1000" => vec![1],
+                "sms" => vec![4],
+                "snes" => vec![2, 4, 8],
+                _ => vec![2, 4],
+            }
+        };
+        let is_sms_sys = system == "sms" || system == "sg1000";
+        let has_oam_addr = max_sprites > 0 && (oam.is_some() || (is_sms_sys && vram.is_some()));
+        let has_tile_addr = max_sprites > 0 && (chr.is_some() || vram.is_some());
+        let has_tile2d = !tile_spaces.is_empty() || layer_count > 0 || max_sprites > 0;
+        let has_vram3d = is_ps1 || is_n64;
+        let arch = match (has_tile2d, has_vram3d) {
+            (true, true) => "mixed",
+            (false, true) => "vram3d",
+            (true, false) => "tile2d",
+            (false, false) => "generic",
+        };
+        let mut j = Json::new();
+        j.begin_object()
+            .str("architecture", arch)
+            .str("system", &system)
+            .strs("tile_spaces", tile_spaces)
+            .key_array("tile_bpps");
+        for b in tile_bpps {
+            j.int_value(b);
+        }
+        j.end_array()
+            .int("tilemap_layers", layer_count as i64)
+            .bool("has_oam_addr", has_oam_addr)
+            .bool("has_tile_addr", has_tile_addr)
+            .key_array("gfx_views");
+        if is_ps1 {
+            if let Some(v) = vram.filter(|s| s.size >= 1024 * 512 * 2) {
+                j.begin_object().str("id", "ps1_vram").str("label", "PS1 VRAM (1024x512)").str("kind", "image").int("width", 1024).int("height", 512).str("space", &v.name).end_object();
+            }
+            if let Some(r) = ram {
+                j.begin_object().str("id", "ps1_gp0_ot").str("label", "GP0 Ordering Table").str("kind", "commands").int("width", 0).int("height", 0).str("space", &r.name).end_object();
+            }
+        }
+        if is_n64 {
+            if let Some(sp) = tmem.or(rdram).or(dmem) {
+                j.begin_object().str("id", "n64_tmem").str("label", "N64 TMEM (4 KiB)").str("kind", "image").int("width", 64).int("height", 32).str("space", &sp.name).end_object();
+            }
+            if let Some(sp) = rdram.or(dmem) {
+                j.begin_object().str("id", "n64_rdp").str("label", "RDP Display List").str("kind", "commands").int("width", 0).int("height", 0).str("space", &sp.name).end_object();
+            }
+        }
+        if (has_machine && (shape_w > 0 || base_w > 0)) || fb.is_some() {
+            let fw = if shape_w > 0 { shape_w } else { base_w };
+            let fh = if shape_h > 0 { shape_h } else { base_h };
+            let fspace = fb.or(vram).or(rdram).map_or("", |s| s.name.as_str());
+            j.begin_object().str("id", "framebuffer").str("label", "Display Output").str("kind", "image").int("width", fw as i64).int("height", fh as i64).str("space", fspace).end_object();
+        }
+        j.end_array().end_object();
+        Ok(j.finish().into_bytes())
+    })
+}
+
+/// Bulk decoded tilemap layers for the active target.
+pub fn tilemap_layers(c: &Call) -> Answer<Vec<u8>> {
+    c.target()?;
+    c.read(|e, _| {
+        let (d, m) = dm(e);
+        let layers = m.map(|m| d.tilemap_layers(m)).unwrap_or_default();
+        let mut j = Json::new();
+        j.begin_array();
+        for layer in &layers {
+            j.begin_object()
+                .u64("index", u64::from(layer.index))
+                .str("name", &layer.name)
+                .str("space", &layer.space)
+                .u64("base_addr", u64::from(layer.base_addr))
+                .u64("cols", u64::from(layer.cols))
+                .u64("rows", u64::from(layer.rows))
+                .u64("bpp", u64::from(layer.bpp))
+                .u64("stride", u64::from(layer.stride))
+                .int("scroll_x", i64::from(layer.scroll_x))
+                .int("scroll_y", i64::from(layer.scroll_y))
+                .bool("enabled", layer.enabled)
+                .u64("tile_base", u64::from(layer.tile_base))
+                .key_array("entries");
+            for entry in &layer.entries {
+                j.begin_object()
+                    .u64("col", u64::from(entry.col))
+                    .u64("row", u64::from(entry.row))
+                    .u64("addr", u64::from(entry.addr))
+                    .u64("tile", u64::from(entry.tile))
+                    .u64("palette", u64::from(entry.palette))
+                    .bool("flip_x", entry.flip_x)
+                    .bool("flip_y", entry.flip_y)
+                    .bool("priority", entry.priority)
+                    .u64("raw", u64::from(entry.raw))
+                    .end_object();
+            }
+            j.end_array().end_object();
+        }
+        j.end_array();
+        Ok(j.finish().into_bytes())
+    })
+}
+
+/// Hardware graphics or pipeline command view for `view` id.
+pub fn gfx_view(c: &Call, view: Raw) -> Answer<Vec<u8>> {
+    let view = view.text()?.ok_or_else(|| refused(status::BAD_ARGUMENT, "gfx_view needs a view id"))?;
+    c.target()?;
+    c.read(|e, _| {
+        if view == "framebuffer" {
+            let need = e.copy_picture(&mut [], true).map_err(|r| refused(r.status, r.words))?;
+            if need > 0 && e.shape.width > 0 && e.shape.height > 0 {
+                let mut rgba = vec![0u8; need];
+                let copied = e.copy_picture(&mut rgba, true).map_err(|r| refused(r.status, r.words))?;
+                if copied == need {
+                    let h = e.shape.height.saturating_mul(e.shape.row_repeat.max(1));
+                    return Ok(picture((rgba, e.shape.width, h)));
+                }
+            }
+            return Err(refused(status::ABSENT, "no framebuffer picture available yet"));
+        }
+        let system = e.debug.d.info().system.clone();
+        let (d, m) = dm(e);
+        let Some(m) = m else { return Err(refused(status::ABSENT, "the target has no active machine")) };
+        let sys_ok = match view {
+            "ps1_vram" | "ps1_gp0_ot" => system == "psx",
+            "n64_tmem" | "n64_rdp" => system == "n64",
+            _ => false,
+        };
+        if !sys_ok {
+            return Err(refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core")));
+        }
+        match view {
+            "ps1_vram" | "n64_tmem" => d
+                .gfx_image_view(m, view)
+                .map(picture)
+                .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core"))),
+            "n64_rdp" | "ps1_gp0_ot" => {
+                let doc = d
+                    .gfx_command_view(m, view)
+                    .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core")))?;
+                let mut j = Json::new();
+                j.begin_object().str("view", &doc.view).str("title", &doc.title).str("summary", &doc.summary).key_array("entries");
+                for entry in &doc.entries {
+                    j.begin_object()
+                        .u64("index", u64::from(entry.index))
+                        .u64("addr", u64::from(entry.addr))
+                        .str("space", &entry.space)
+                        .str("opcode", &entry.opcode)
+                        .str("name", &entry.name)
+                        .str("details", &entry.details)
+                        .end_object();
+                }
+                j.end_array().end_object();
+                Ok(j.finish().into_bytes())
+            }
+            _ => Err(refused(status::ABSENT, format!("unknown gfx_view '{view}'"))),
+        }
     })
 }

@@ -1,0 +1,29 @@
+NAME
+    gfxview - list or inspect hardware graphics and pipeline views
+
+SYNOPSIS
+    gfxview [<id>] [--json]
+
+DESCRIPTION
+    Lists or inspects hardware-specific graphics views exposed by the
+    attached core via debug_caps and gfx_view. With no view id, prints
+    each exposed view's id, kind ("image" or "commands"), dimensions, and
+    backing space.
+
+    When <id> is given (for example "ps1_vram", "ps1_gp0_ot",
+    "n64_tmem", "n64_rdp", or "framebuffer"), image views report decoded
+    RGBA8888 dimensions and byte size, while structured pipeline views
+    print decoded command entries with space, address, opcode, and
+    arguments. With --json, outputs structured JSON.
+
+EXAMPLES
+    gfxview
+    gfxview ps1_vram
+    gfxview n64_rdp --json
+
+EXIT STATUS
+    0   View listing or decoded view printed.
+    1   No target attached, unknown/unexposed view, or session fault.
+
+SEE ALSO
+    debugcaps(1), tilemaps(1), tile(1), spaces(1)

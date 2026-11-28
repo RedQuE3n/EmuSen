@@ -203,3 +203,196 @@ pub fn held_words(seconds: f64) -> String {
     let held = if seconds >= 1.0 { format!("{} s available", seconds.floor()) } else { "Under a second available".to_string() };
     format!("{held}. A opens the reel; Left and Right step through it.")
 }
+
+/// Picture URL for a moment (`now` or `reel/<frame>`), empty when no picture prefix is set.
+pub fn moment_picture(prefix: &str, frame: u64, now: bool) -> String {
+    if prefix.is_empty() {
+        String::new()
+    } else if now {
+        format!("{prefix}now")
+    } else {
+        format!("{prefix}reel/{frame}")
+    }
+}
+
+/// Dedicated Eclipse Rewind preview window state, chronological oldest (0) to Now (last).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RewindWindow {
+    pub marks: Vec<Mark>,
+    pub at: usize,
+    pub holding: bool,
+}
+
+impl RewindWindow {
+    /// Opens the preview window one snapshot before Now; returns None when fewer than two moments exist.
+    pub fn open(held: &[u64], now: u64, hz: f64) -> Option<Self> {
+        let mut marks = marks_of(held, now, hz);
+        if marks.len() < 2 {
+            return None;
+        }
+        marks.reverse();
+        let at = marks.len().saturating_sub(2);
+        Some(RewindWindow { marks, at, holding: false })
+    }
+
+    pub fn focused(&self) -> Option<&Mark> {
+        self.marks.get(self.at)
+    }
+
+    /// Steps backward (-1 older) or forward (+1 newer) along the timeline.
+    pub fn step(&mut self, delta: i32, holding: bool) {
+        let last = self.marks.len().saturating_sub(1);
+        self.at = (self.at as i64 + delta as i64).clamp(0, last as i64) as usize;
+        self.holding = holding;
+    }
+
+    /// Strides by +/- 5 seconds (shoulder) or jumps to oldest/Now (trigger).
+    pub fn stride(&mut self, delta: i32, to_end: bool) {
+        if self.marks.is_empty() {
+            return;
+        }
+        let last = self.marks.len() - 1;
+        if to_end {
+            self.at = if delta > 0 { last } else { 0 };
+            return;
+        }
+        let Some(from) = self.focused().map(|m| m.seconds_back) else { return };
+        let dir = if delta >= 0 { 1i64 } else { -1i64 };
+        let mut target = if dir > 0 { last } else { 0 };
+        let mut i = self.at as i64 + dir;
+        while i >= 0 && i <= last as i64 {
+            let s = self.marks[i as usize].seconds_back;
+            let apart = if dir < 0 { s - from } else { from - s };
+            if apart >= STRIDE_SECONDS - SAME_MOMENT {
+                target = i as usize;
+                break;
+            }
+            i += dir;
+        }
+        self.at = target;
+    }
+
+    pub fn select(&mut self, index: usize) {
+        if !self.marks.is_empty() {
+            self.at = index.min(self.marks.len() - 1);
+        }
+        self.holding = false;
+    }
+
+    pub fn set_holding(&mut self, holding: bool) {
+        self.holding = holding;
+    }
+
+    /// Selected historical frame to rewind to, or None when positioned at Now.
+    pub fn selected_frame(&self) -> Option<u64> {
+        self.focused().filter(|m| !m.now).map(|m| m.frame)
+    }
+
+    /// Filmstrip indices (up to 16 evenly sampled across oldest..Now).
+    pub fn filmstrip_indices(&self) -> Vec<usize> {
+        let len = self.marks.len();
+        if len <= 16 {
+            return (0..len).collect();
+        }
+        let last = len - 1;
+        let mut out: Vec<usize> = (0..16).map(|i| (i * last) / 15).collect();
+        out.dedup();
+        out
+    }
+
+    /// Plain-data view model for `RewindWindowEclipse.qml`.
+    pub fn to_json(&self, pictures: &str, game_title: &str, hz: f64) -> serde_json::Value {
+        let Some(cur) = self.focused() else {
+            return serde_json::json!({ "open": false });
+        };
+        let hz = if hz > 0.0 { hz } else { 60.0 };
+        let total_secs = self.marks.first().map_or(0.0, |m| m.seconds_back);
+        let interval_ms = (1000.0 / SNAPSHOTS_PER_SECOND).round() as u32;
+        let buffer_summary = format!(
+            "{} s Buffered · {} Snapshots · {} ms Interval",
+            tenths(total_secs),
+            crate::words::grouped(self.marks.len()),
+            interval_ms
+        );
+        let prev = self.at.checked_sub(1).and_then(|i| self.marks.get(i));
+        let next = self.marks.get(self.at + 1);
+        let strip_indices = self.filmstrip_indices();
+        let active_thumb = strip_indices.iter().copied().min_by_key(|&idx| idx.abs_diff(self.at)).unwrap_or(self.at);
+        let filmstrip: Vec<serde_json::Value> = strip_indices
+            .into_iter()
+            .filter_map(|idx| {
+                self.marks.get(idx).map(|m| {
+                    serde_json::json!({
+                        "index": idx,
+                        "frame": m.frame,
+                        "label": if m.now { "Now".to_string() } else { format!("-{}", m.short()) },
+                        "picture": moment_picture(pictures, m.frame, m.now),
+                        "active": idx == active_thumb,
+                    })
+                })
+            })
+            .collect();
+        let _ = hz;
+        serde_json::json!({
+            "open": true,
+            "heading": "Rewind",
+            "gameTitle": game_title,
+            "bufferSummary": buffer_summary,
+            "modeLabel": if self.holding { "Rewinding" } else { "Paused" },
+            "holding": self.holding,
+            "count": self.marks.len(),
+            "at": self.at,
+            "canBack": prev.is_some(),
+            "canForward": next.is_some(),
+            "isNow": cur.now,
+            "selectedFrame": cur.frame,
+            "timeBadge": if cur.now { "LIVE · Now".to_string() } else { format!("-{}", cur.short()) },
+            "frameBadge": format!("Frame {}", crate::words::grouped(cur.frame as usize)),
+            "mainPicture": moment_picture(pictures, cur.frame, cur.now),
+            "prevAvailable": prev.is_some(),
+            "prevLabel": prev.map_or_else(|| "Start of Buffer".to_string(), |m| format!("-{}", m.short())),
+            "prevPicture": prev.map_or_else(String::new, |m| moment_picture(pictures, m.frame, m.now)),
+            "nextAvailable": next.is_some(),
+            "nextLabel": next.map_or_else(|| "Live Edge".to_string(), |m| if m.now { "Now".to_string() } else { format!("-{}", m.short()) }),
+            "nextPicture": next.map_or_else(String::new, |m| moment_picture(pictures, m.frame, m.now)),
+            "oldestLabel": self.marks.first().map_or_else(String::new, |m| format!("-{}", m.short())),
+            "newestLabel": "Now",
+            "filmstrip": filmstrip,
+            "labels": {
+                "prevTag": "-1 Frame",
+                "nextTag": "+1 Frame",
+                "holdRewind": "Hold Rewind",
+                "stepBack": "-1",
+                "stepForward": "+1",
+                "back": "Back",
+                "commit": if cur.now { "Resume From Now" } else { "Resume From Here" },
+                "hintBar": "[← / →] Step · [LB / RB] ±5s · [Hold ◀] Rewind · [A] Resume Here · [B] Back",
+                "noPicture": "No Preview",
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_window_orders_oldest_to_now_and_navigates() {
+        let mut rw = RewindWindow::open(&[60, 120, 180], 240, 60.0).expect("window");
+        assert_eq!(rw.marks.len(), 4);
+        assert_eq!(rw.marks[0].frame, 60);
+        assert_eq!(rw.marks[3].frame, 240);
+        assert!(rw.marks[3].now);
+        assert_eq!(rw.at, 2);
+        assert_eq!(rw.selected_frame(), Some(180));
+        rw.step(-1, true);
+        assert_eq!(rw.at, 1);
+        assert!(rw.holding);
+        rw.stride(1, true);
+        assert_eq!(rw.at, 3);
+        assert_eq!(rw.selected_frame(), None);
+        rw.select(0);
+        assert_eq!(rw.selected_frame(), Some(60));
+    }
+}

@@ -399,13 +399,14 @@ fn eclipse_pause_card_breadcrumbs_dividers_subtitle_help_and_slot_when() {
 
     // #6 First page: divider after Speed, 4-entry help on Load State, PAUSED · PlayStation breadcrumb, short timestamps.
     let first_ends: Vec<(String, bool)> = c.rows().into_iter().map(|r| (r.label, r.section_end)).collect();
-    assert_eq!(first_ends[4], ("Speed".into(), true));
-    assert_eq!(first_ends[5], ("Change Disc".into(), false));
+    assert_eq!(first_ends[4], ("Cheat Search".into(), false));
+    assert_eq!(first_ends[5], ("Speed".into(), true));
+    assert_eq!(first_ends[6], ("Change Disc".into(), false));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Paused · PlayStation");
     assert_eq!(c.subtitle(), "");
     c.focus(at(&c, "Load State"));
     assert_eq!(c.help(), Screen::Pause, "Eclipse #6 keeps 4-entry bar on Save/Load");
-    assert_eq!(c.position_line(), "4 of 8");
+    assert_eq!(c.position_line(), "3 of 9");
     let whens: Vec<String> = c.pane().tiles.into_iter().map(|t| t.when).collect();
     assert_eq!(whens, ["8:40 PM", "8 November", "Empty"]);
     // Fallback to SlotFact.when when slot_when has no entry for a slot.
@@ -625,4 +626,53 @@ fn rewind_and_load_mark_dimmed_only_when_unavailable() {
     let rows = available.rows();
     assert!(!rows.iter().find(|r| r.key == pause::REWIND).unwrap().dimmed);
     assert!(!rows.iter().find(|r| r.key == pause::LOAD).unwrap().dimmed);
+}
+
+#[test]
+fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
+    let mut c = Card {
+        eclipse: true,
+        facts: Facts {
+            slot: 2,
+            held: vec![60, 120, 180],
+            now: 240,
+            hz: 60.0,
+            rewind_seconds: 3.0,
+            slots: vec![SlotFact { slot: 2, exists: true, when: "Sun".into(), ..SlotFact::default() }],
+            ..Facts::default()
+        },
+        ..Card::default()
+    };
+    let rows = c.rows();
+    let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(labels, ["Resume", "Save State", "Load State", "Rewind", "Cheat Search", "Speed", "Game Options", "Leave"]);
+    let cs = rows.iter().find(|r| r.key == pause::CHEAT_SEARCH).unwrap();
+    assert_eq!(cs.value, "Search");
+    assert!(cs.opens);
+
+    c.cheat_search_active = true;
+    c.cheat_search_hits = 12;
+    c.cheat_search_frozen = 2;
+    let updated = c.rows();
+    assert_eq!(updated.iter().find(|r| r.key == pause::CHEAT_SEARCH).unwrap().value, "12 Hits · 2 Frozen");
+
+    assert_eq!(c.act(pause::REWIND), Outcome::RewindWindow);
+    assert_eq!(c.act(pause::CHEAT_SEARCH), Outcome::CheatSearch);
+
+    assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 1\u{2013}3");
+    c.quick_strip_step(1);
+    assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 4\u{2013}6");
+    c.quick_strip_step(1);
+    assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 7\u{2013}8");
+    c.quick_strip_step(1);
+    assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 1\u{2013}3");
+
+    let one_mark = Card {
+        eclipse: true,
+        facts: Facts { held: Vec::new(), now: 120, hz: 60.0, ..Facts::default() },
+        ..Card::default()
+    };
+    assert!(one_mark.rows().iter().find(|r| r.key == pause::REWIND).unwrap().dimmed);
+    let mut one_mut = one_mark;
+    assert_eq!(one_mut.act(pause::REWIND), Outcome::Nothing);
 }

@@ -350,6 +350,8 @@ pub const TRAY: &str = "tray";
 pub const CONTROLLER: &str = "controller";
 /// A cheat of Cheats' page, each found by its place on the page.
 pub const CHEAT: &str = "cheat";
+/// Eclipse's live in-game cheat search overlay.
+pub const CHEAT_SEARCH: &str = "cheatSearch";
 /// Eclipse's link from Pause Cheats to the Cheats tool.
 pub const MANAGE_CHEATS: &str = "manageCheats";
 /// A row of Display's or Sound's page, each found by its place on the page.
@@ -452,6 +454,10 @@ pub enum Outcome {
     Cheat { index: usize, on: bool },
     /// Eclipse Pause Cheats' link to open the full Cheats tool.
     ManageCheats,
+    /// Eclipse dedicated Rewind Preview Window opened.
+    RewindWindow,
+    /// Eclipse in-game Cheat Search workbench opened.
+    CheatSearch,
     /// Display's or Sound's page turned to, for Settings to read its rows for the running console.
     SettingsPage { page: CardPage, console: String },
     /// A row of Display's or Sound's page stepped (`by` ±1) or chosen (`by` 0), for Settings to carry out.
@@ -581,11 +587,28 @@ pub struct Card {
     pub settings: CardRows,
     /// Whether Eclipse Pause Card breadcrumbs, dividers, subtitle and help bar are active.
     pub eclipse: bool,
+    pub cheat_search_hits: usize,
+    pub cheat_search_frozen: usize,
+    pub cheat_search_active: bool,
+    pub quick_strip_base: u32,
 }
 
 impl Default for Card {
     fn default() -> Self {
-        Card { page: Page::First, current: 0, reel: None, facts: Facts::default(), shelf: Vec::new(), controllers: Vec::new(), settings: CardRows::default(), eclipse: false }
+        Card {
+            page: Page::First,
+            current: 0,
+            reel: None,
+            facts: Facts::default(),
+            shelf: Vec::new(),
+            controllers: Vec::new(),
+            settings: CardRows::default(),
+            eclipse: false,
+            cheat_search_hits: 0,
+            cheat_search_frozen: 0,
+            cheat_search_active: false,
+            quick_strip_base: 1,
+        }
     }
 }
 
@@ -610,13 +633,34 @@ impl Card {
         match self.page {
             Page::First => {
                 let slot = slot_value(facts.slot, facts.saved());
-                let mut rows = vec![
-                    row(RESUME, "Resume", String::new()),
-                    Row { dimmed: facts.rewind_why.is_some(), ..row(REWIND, "Rewind", rewind_value(facts)) },
-                    Row { steps: true, ..row(SAVE, "Save State", slot.clone()) },
-                    Row { steps: true, dimmed: !facts.saved(), ..row(LOAD, "Load State", slot) },
-                    Row { steps: true, section_end: self.eclipse, ..row(SPEED, "Speed", speed_value(facts.speed)) },
-                ];
+                let mut rows = if self.eclipse {
+                    let cheat_badge = if self.cheat_search_active || self.cheat_search_frozen > 0 {
+                        format!(
+                            "{} · {}",
+                            crate::words::counted(self.cheat_search_hits, "Hit", "Hits"),
+                            crate::words::counted(self.cheat_search_frozen, "Frozen", "Frozen")
+                        )
+                    } else {
+                        "Search".to_string()
+                    };
+                    let rewind_disabled = facts.rewind_why.is_some() || reel::marks_of(&facts.held, facts.now, facts.hz).len() < 2;
+                    vec![
+                        row(RESUME, "Resume", String::new()),
+                        Row { steps: true, ..row(SAVE, "Save State", slot.clone()) },
+                        Row { steps: true, dimmed: !facts.saved(), ..row(LOAD, "Load State", slot) },
+                        Row { opens: true, dimmed: rewind_disabled, ..row(REWIND, "Rewind", rewind_value(facts)) },
+                        Row { opens: true, ..row(CHEAT_SEARCH, "Cheat Search", cheat_badge) },
+                        Row { steps: true, section_end: true, ..row(SPEED, "Speed", speed_value(facts.speed)) },
+                    ]
+                } else {
+                    vec![
+                        row(RESUME, "Resume", String::new()),
+                        Row { dimmed: facts.rewind_why.is_some(), ..row(REWIND, "Rewind", rewind_value(facts)) },
+                        Row { steps: true, ..row(SAVE, "Save State", slot.clone()) },
+                        Row { steps: true, dimmed: !facts.saved(), ..row(LOAD, "Load State", slot) },
+                        Row { steps: true, ..row(SPEED, "Speed", speed_value(facts.speed)) },
+                    ]
+                };
                 if facts.discs.can_change {
                     rows.push(Row { opens: true, ..row(CHANGE_DISC, "Change Disc", String::new()) });
                 } else if facts.second_player {
@@ -651,6 +695,7 @@ impl Card {
             Page::Cheats => {
                 let mut rows: Vec<Row> = facts.cheats.iter().map(|c| Row { steps: true, ..row(CHEAT, &c.description, on_words(c.on).to_owned()) }).collect();
                 if self.eclipse {
+                    rows.push(Row { opens: true, ..row(CHEAT_SEARCH, "Search for cheats…", String::new()) });
                     rows.push(Row { opens: true, ..row(MANAGE_CHEATS, "All cheats…", String::new()) });
                 }
                 rows
@@ -832,7 +877,15 @@ impl Card {
         match key {
             RESUME => Outcome::Resume,
             SCREENSHOT => Outcome::Screenshot,
+            REWIND if self.eclipse => {
+                if self.facts.rewind_why.is_some() || reel::marks_of(&self.facts.held, self.facts.now, self.facts.hz).len() < 2 {
+                    Outcome::Nothing
+                } else {
+                    Outcome::RewindWindow
+                }
+            }
             REWIND => self.open_reel(),
+            CHEAT_SEARCH if self.eclipse => Outcome::CheatSearch,
             SAVE => Outcome::Save(self.facts.slot),
             LOAD if self.facts.saved() => Outcome::Load(self.facts.slot),
             SPEED => self.step_speed(1),
@@ -1010,6 +1063,11 @@ impl Card {
         match (self.page, self.key_at(self.current)) {
             (Page::Reel, _) => self.moment_pane(),
             (Page::First, Some(REWIND)) => self.reel_pane(),
+            (Page::First, Some(CHEAT_SEARCH)) if self.eclipse => Pane {
+                kind: PaneKind::Sentence,
+                sentence: "Scan memory while paused, poke or freeze addresses, and save cheats.".to_string(),
+                ..Pane::none()
+            },
             (Page::First, Some(key @ (SAVE | LOAD))) => self.slots_pane(key == LOAD),
             (Page::Disc, _) => self.disc_pane(),
             (Page::Cards, _) => self.cards_pane(),
@@ -1290,5 +1348,64 @@ impl Card {
             return Pane { kind: PaneKind::Sentence, sentence, ..Pane::none() };
         };
         Pane { kind: PaneKind::Cover, big, title: name, sentence: sentence.to_string(), ..Pane::none() }
+    }
+
+    /// Steps the inline Quick State Strip bank between Slots 1-3, 4-6, and 7-8.
+    pub fn quick_strip_step(&mut self, delta: i32) {
+        let bases = [1u32, 4, 7];
+        let at = bases.iter().position(|&b| b == self.quick_strip_base).unwrap_or(0) as i32;
+        let next = (at + delta).rem_euclid(bases.len() as i32) as usize;
+        self.quick_strip_base = bases[next];
+    }
+
+    /// Quick State Strip JSON for the left-docked Eclipse Pause Drawer.
+    pub fn quick_strip_json(&self) -> Value {
+        let base = if matches!(self.quick_strip_base, 1 | 4 | 7) { self.quick_strip_base } else { 1 };
+        let last = (base + 2).min(SLOTS);
+        let slots: Vec<Value> = (base..=last)
+            .map(|slot| {
+                let fact = self.facts.slot_fact(slot);
+                let exists = fact.is_some_and(|f| f.exists);
+                let when = if exists {
+                    self.facts
+                        .slot_when
+                        .get(&slot)
+                        .filter(|w| !w.is_empty())
+                        .cloned()
+                        .or_else(|| fact.map(|f| f.when.clone()))
+                        .unwrap_or_default()
+                } else {
+                    EMPTY.to_string()
+                };
+                let picture = fact.filter(|_| exists).map(|f| f.picture.clone()).unwrap_or_default();
+                json!({
+                    "slot": slot,
+                    "label": format!("Slot {slot}"),
+                    "exists": exists,
+                    "when": when,
+                    "picture": picture,
+                    "selected": slot == self.facts.slot,
+                })
+            })
+            .collect();
+        json!({
+            "visible": self.eclipse && self.page == Page::First,
+            "header": "QUICK SAVE STATES",
+            "rangeLabel": format!("Slots {base}\u{2013}{last}"),
+            "saveLabel": "Save",
+            "loadLabel": "Load",
+            "emptyLabel": EMPTY,
+            "base": base,
+            "slots": slots,
+        })
+    }
+
+    /// Localized static labels for the Eclipse Pause Drawer chrome.
+    pub fn drawer_labels_json(&self) -> Value {
+        json!({
+            "quickMenuTag": "Quick Menu",
+            "closeHint": "[B] Close Pause Menu",
+            "autoSaveLabel": "Auto-Save Enabled",
+        })
     }
 }

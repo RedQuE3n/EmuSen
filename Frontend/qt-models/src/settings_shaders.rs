@@ -9,6 +9,7 @@ use crate::display::PACK_PREFIX;
 use crate::settings::{at, set_at, text_of, wrapped, Model, Outcome, Page, Pane, Preview, Row, SettingsView};
 use crate::settings_controllers::Typed;
 use crate::settings_shown::{BoardAside, BoardRow, Form};
+pub use crate::shader_pack::{extract_shader_pack_zip, ExtractStats, LIBRETRO_SHADER_PACK_URL};
 use emusen_kit_core::settings::{RowKind, SliderRange};
 use serde_json::{json, Map, Value};
 
@@ -677,6 +678,21 @@ pub struct ShaderItem {
     pub builtin_key: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PackTransfer {
+    pub downloading: bool,
+    pub extracting: bool,
+    pub progress_pct: f64,
+    pub progress_words: String,
+    pub error_words: String,
+}
+
+impl PackTransfer {
+    pub fn is_busy(&self) -> bool {
+        self.downloading || self.extracting
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ShadersOutcome {
     None,
@@ -687,6 +703,8 @@ pub enum ShadersOutcome {
     OpenSettingsPage { console: String, stored: String, return_row: usize },
     OpenFolder,
     RemoveConfirmed,
+    StartPackDownload,
+    CancelPackTransfer,
 }
 
 /// Background-collected shader pack scan, favourites, and preset metadata for `ShadersBoard`.
@@ -696,6 +714,7 @@ pub struct ShadersOpenData {
     pub pack_dir: Option<std::path::PathBuf>,
     pub pack_bytes: u64,
     pub pack_date: String,
+    pub pack_transfer: PackTransfer,
     pub meta_cache: std::collections::BTreeMap<String, PresetMeta>,
 }
 
@@ -759,6 +778,7 @@ pub struct ShadersBoard {
     pub pack_dir: Option<std::path::PathBuf>,
     pub pack_bytes: u64,
     pub pack_date: String,
+    pub pack_transfer: PackTransfer,
     pub meta_cache: std::collections::BTreeMap<String, PresetMeta>,
     pub preview_stored: Option<String>,
 }
@@ -816,6 +836,7 @@ impl ShadersBoard {
             pack_dir: None,
             pack_bytes: 0,
             pack_date: String::new(),
+            pack_transfer: PackTransfer::default(),
             meta_cache: std::collections::BTreeMap::new(),
             preview_stored: None,
         };
@@ -1190,7 +1211,7 @@ impl ShadersBoard {
         let stored = self.current_stored(view);
         let console = self.current_console().to_owned();
         let total_settings = self.levers_in_memory(view, &stored, &console).1.iter().filter(|l| !l.heading).count();
-        let has_remove = self.has_managed_pack(view);
+        let has_remove = self.has_managed_pack(view) && !self.pack_transfer.is_busy();
         match self.focus_zone {
             0 => {
                 if dx < 0 {
@@ -1235,7 +1256,15 @@ impl ShadersBoard {
             }
             2 => {
                 if dy < 0 {
-                    self.focus_zone = 1;
+                    if self.pack_btn == 2 {
+                        self.pack_btn = 0;
+                    } else {
+                        self.focus_zone = 1;
+                    }
+                    return ShadersOutcome::Changed;
+                }
+                if dy > 0 && self.pack_btn != 2 {
+                    self.pack_btn = 2;
                     return ShadersOutcome::Changed;
                 }
                 if dx < 0 && has_remove && self.pack_btn == 1 {
@@ -1470,7 +1499,13 @@ impl ShadersBoard {
     pub fn accept(&mut self, view: &mut SettingsView, _platform_library: &str) -> ShadersOutcome {
         match self.focus_zone {
             2 => {
-                if self.pack_btn == 1 && self.has_managed_pack(view) {
+                if self.pack_btn == 2 {
+                    if self.pack_transfer.is_busy() {
+                        ShadersOutcome::CancelPackTransfer
+                    } else {
+                        ShadersOutcome::StartPackDownload
+                    }
+                } else if self.pack_btn == 1 && self.has_managed_pack(view) && !self.pack_transfer.is_busy() {
                     self.confirm_remove = true;
                     ShadersOutcome::Changed
                 } else {
@@ -1678,17 +1713,25 @@ impl ShadersBoard {
         Ok(())
     }
 
+    /// Drops cached metadata for managed `slang:pack/...` presets before reloading an updated pack.
+    pub fn clear_managed_meta_cache(&mut self) {
+        self.meta_cache.retain(|k, _| !is_managed_pack_stored(k));
+    }
+
     /// Prunes managed `slang:pack/...` entries from memory, favourites, and graphics config; returns whether `graphics` changed.
     pub fn finish_remove_pack(&mut self, view: &mut SettingsView) -> bool {
         view.read.pack.retain(|p| !is_managed_pack_rel(p));
         view.read.levers.retain(|k, _| !is_managed_pack_stored(k));
-        self.meta_cache.retain(|k, _| !is_managed_pack_stored(k));
+        self.clear_managed_meta_cache();
         self.favourites.retain(|s| !is_managed_pack_stored(s));
         self.pending_fav_deltas.retain(|k, _| !is_managed_pack_stored(k));
         let dirty = clear_managed_pack_graphics(&mut view.read.graphics);
         self.pack_bytes = 0;
         self.pack_date.clear();
         self.confirm_remove = false;
+        if self.pack_btn == 1 {
+            self.pack_btn = 0;
+        }
         self.set_source_in_memory(view, 0);
         dirty
     }
@@ -1928,6 +1971,9 @@ impl ShadersBoard {
             "packTitle": "libretro's shader pack",
             "openFolder": "Open Shaders Folder",
             "removePack": "Remove the pack",
+            "downloadPack": "Download pack",
+            "updatePack": "Update pack",
+            "cancelPack": "Cancel",
             "noFilter": "No filter",
             "rsGlyph": "RS",
             "paramSearchPlaceholder": if self.param_search.is_empty() { "Search parameters\u{2026}".to_owned() } else { self.param_search.clone() },
@@ -1984,9 +2030,16 @@ impl ShadersBoard {
             "sources": sources_meta,
             "consoles": consoles_rows,
             "activeConsole": active_console_meta,
+            "packBtn": self.pack_btn,
+            "paramBtn": self.param_btn,
             "pack": {
                 "installed": pack_installed,
                 "status": pack_status,
+                "downloading": self.pack_transfer.downloading,
+                "extracting": self.pack_transfer.extracting,
+                "progressPct": self.pack_transfer.progress_pct,
+                "progressWords": self.pack_transfer.progress_words,
+                "errorWords": self.pack_transfer.error_words,
             },
             "search": {
                 "text": self.search,
@@ -2052,8 +2105,14 @@ impl ShadersBoard {
                 "pack": {
                     "installed": pack_installed,
                     "status": pack_status,
+                    "downloading": self.pack_transfer.downloading,
+                    "extracting": self.pack_transfer.extracting,
+                    "progressPct": self.pack_transfer.progress_pct,
+                    "progressWords": self.pack_transfer.progress_words,
+                    "errorWords": self.pack_transfer.error_words,
                     "openFocused": self.focus_zone == 2 && self.pack_btn == 0,
                     "removeFocused": self.focus_zone == 2 && self.pack_btn == 1,
+                    "actionFocused": self.focus_zone == 2 && self.pack_btn == 2,
                 },
                 "search": {
                     "text": self.search,
@@ -2419,7 +2478,7 @@ fn format_day_month(secs: i64) -> String {
     }
 }
 
-fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     if bytes >= 1_048_576 {
         format!("{} MB", (bytes + 524_288) / 1_048_576)
     } else if bytes >= 1024 {

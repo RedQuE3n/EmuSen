@@ -410,3 +410,452 @@ fn favourites_toggled_while_loading_merge_with_disk_on_open() {
     board.nav_in_memory(&v, 0, -1);
     assert!(matches!(board.focus_zone, 3 | 8));
 }
+
+fn make_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut buf);
+        for (name, body, mode) in entries {
+            let mut opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            if let Some(m) = mode {
+                opts = opts.unix_permissions(*m);
+            }
+            writer.start_file(*name, opts).unwrap();
+            writer.write_all(body).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+struct PackServer {
+    pack_url: String,
+    held_url: String,
+    fail_url: String,
+    badzip_url: String,
+    held_hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn spawn_pack_server() -> PackServer {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+
+    const SLANG: &str = concat!(
+        "#version 450\n",
+        "#pragma parameter glow \"Glow\" 0.5 0.0 1.0 0.05\n",
+        "#pragma stage vertex\nvoid main() {}\n",
+        "#pragma stage fragment\nvoid main() {}\n",
+    );
+    let zip_one = make_zip(&[
+        ("slang-shaders-master/crt/synth_crt.slang", SLANG.as_bytes(), None),
+        ("slang-shaders-master/crt/synth_crt.slangp", b"shaders = 1\nshader0 = synth_crt.slang\n", None),
+    ]);
+    let zip_two = make_zip(&[
+        ("slang-shaders-master/handheld/synth_lcd.slang", SLANG.as_bytes(), None),
+        ("slang-shaders-master/handheld/synth_lcd.slangp", b"shaders = 1\nshader0 = synth_lcd.slang\n", None),
+    ]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let held_hits = Arc::new(AtomicUsize::new(0));
+    let stop_bg = stop.clone();
+    let held_hits_bg = held_hits.clone();
+    std::thread::spawn(move || {
+        let _ = listener.set_nonblocking(true);
+        let mut first = true;
+        while !stop_bg.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut req_buf = [0u8; 1024];
+                    let _ = stream.read(&mut req_buf);
+                    let req = String::from_utf8_lossy(&req_buf);
+                    let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                    if path == "/fail" {
+                        let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail");
+                    } else if path == "/badzip" {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n<html>404</html>");
+                    } else if path == "/held" {
+                        held_hits_bg.fetch_add(1, Ordering::AcqRel);
+                        let stop_conn = stop_bg.clone();
+                        std::thread::spawn(move || {
+                            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10000\r\nConnection: close\r\n\r\nPK\x03\x04partial");
+                            let _ = stream.flush();
+                            for _ in 0..100 {
+                                if stop_conn.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(50));
+                                if stream.write_all(b"x").is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    } else {
+                        let body = if first {
+                            first = false;
+                            &zip_one
+                        } else {
+                            &zip_two
+                        };
+                        let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        let _ = stream.write_all(hdr.as_bytes());
+                        let _ = stream.write_all(body);
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    PackServer {
+        pack_url: format!("http://{addr}/pack.zip"),
+        held_url: format!("http://{addr}/held"),
+        fail_url: format!("http://{addr}/fail"),
+        badzip_url: format!("http://{addr}/badzip"),
+        held_hits,
+        stop,
+    }
+}
+
+fn patch_single_entry_uncompressed_size(zip: &mut [u8], new_size: u32) {
+    let le = new_size.to_le_bytes();
+    let lfh = zip.windows(4).position(|w| w == b"PK\x03\x04").expect("local file header");
+    zip[lfh + 22..lfh + 26].copy_from_slice(&le);
+    let cdh = zip.windows(4).position(|w| w == b"PK\x01\x02").expect("central directory header");
+    zip[cdh + 24..cdh + 28].copy_from_slice(&le);
+}
+
+#[test]
+fn pack_zip_extracts_flat_and_nested_archives_safely() {
+    use emusen_qt_models::shader_pack::{extract_shader_pack_zip, ExtractStats};
+
+    let world = emusen_client_fixture::World::new("models-shader-pack-extract");
+    let dest = world.dir("Shaders").join("pack");
+    let flat_files: [(&str, &[u8]); 3] = [
+        ("crt/glow.slang", b"shader"),
+        ("crt/glow.slangp", b"shaders = 1\nshader0 = glow.slang\n"),
+        ("tint.slangp", b"shaders = 1\nshader0 = crt/glow.slang\n"),
+    ];
+    let flat_entries: Vec<(&str, &[u8], Option<u32>)> = flat_files.iter().map(|(k, v)| (*k, *v, None)).collect();
+    let flat_zip = make_zip(&flat_entries);
+    let expected_flat_bytes: u64 = flat_files.iter().map(|(_, v)| v.len() as u64).sum();
+    let stats = extract_shader_pack_zip(&flat_zip, &dest).unwrap();
+    assert_eq!(stats, ExtractStats { files: 3, presets: 2, bytes: expected_flat_bytes });
+    assert_eq!(std::fs::read_to_string(dest.join("crt/glow.slang")).unwrap(), "shader");
+    assert!(dest.join("tint.slangp").is_file());
+
+    let nested_files: [(&str, &[u8]); 4] = [
+        ("slang-shaders-master/crt/royale.slang", b"royale"),
+        ("slang-shaders-master/crt/royale.slangp", b"shaders = 1\nshader0 = royale.slang\n"),
+        ("slang-shaders-master/handheld/lcd.slangp", b"shaders = 1\n"),
+        ("slang-shaders-master/README.md", b"readme"),
+    ];
+    let nested_entries: Vec<(&str, &[u8], Option<u32>)> = nested_files.iter().map(|(k, v)| (*k, *v, None)).collect();
+    let nested_zip = make_zip(&nested_entries);
+    let expected_nested_bytes: u64 = nested_files.iter().map(|(_, v)| v.len() as u64).sum();
+    let stats2 = extract_shader_pack_zip(&nested_zip, &dest).unwrap();
+    assert_eq!(stats2, ExtractStats { files: 4, presets: 2, bytes: expected_nested_bytes });
+    assert!(!dest.join("slang-shaders-master").exists(), "uniform top-level directory stripped");
+    assert!(!dest.join("tint.slangp").exists(), "prior pack files replaced atomically");
+    assert!(dest.join("crt/royale.slangp").is_file());
+    assert!(dest.join("handheld/lcd.slangp").is_file());
+    assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "readme");
+}
+
+#[test]
+fn pack_zip_rejects_zip_slip_symlinks_and_corrupt_archives_keeping_existing_pack() {
+    use emusen_qt_models::shader_pack::extract_shader_pack_zip;
+
+    let world = emusen_client_fixture::World::new("models-shader-pack-guards");
+    let shaders_dir = world.dir("Shaders");
+    let dest = shaders_dir.join("pack");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("kept.slangp"), b"keep").unwrap();
+
+    for bad_path in ["../escape.slangp", "crt/../../escape.slang", "/etc/passwd", "C:\\evil.slangp", "..\\back.slangp", "./sub/../evil.slang"] {
+        let bad_zip = make_zip(&[(bad_path, b"evil", None)]);
+        assert!(extract_shader_pack_zip(&bad_zip, &dest).is_err(), "expected Zip Slip rejection for {bad_path}");
+        assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+    }
+    assert!(!shaders_dir.join("escape.slangp").exists());
+
+    let mut symlink_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut symlink_buf);
+        writer.add_symlink("slang-shaders-master/link.slangp", "/etc/passwd", zip::write::SimpleFileOptions::default()).unwrap();
+        writer.finish().unwrap();
+    }
+    assert!(extract_shader_pack_zip(&symlink_buf.into_inner(), &dest).is_err(), "symlink entry must be rejected");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+
+    assert!(extract_shader_pack_zip(&b"not a zip"[..], &dest).is_err(), "non-zip bytes must fail");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+
+    let mut two_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut two_buf);
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("crt/good.slangp", stored).unwrap();
+        std::io::Write::write_all(&mut writer, b"shaders = 1\n").unwrap();
+        writer.start_file("crt/bad.slang", stored).unwrap();
+        std::io::Write::write_all(&mut writer, b"BADPAYLOAD").unwrap();
+        writer.finish().unwrap();
+    }
+    let mut corrupt_zip = two_buf.into_inner();
+    let payload_pos = corrupt_zip.windows(10).position(|w| w == b"BADPAYLOAD").expect("stored payload");
+    corrupt_zip[payload_pos] ^= 0xFF;
+    assert!(extract_shader_pack_zip(&corrupt_zip, &dest).is_err(), "corrupt archive must fail mid-extraction");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+    assert!(!dest.join("crt/good.slangp").exists());
+    assert!(!dest.join("crt/bad.slang").exists());
+    let leftover_staging = std::fs::read_dir(&shaders_dir).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("staging"));
+    assert!(!leftover_staging, "failed extraction leaves no staging dir");
+}
+
+#[test]
+fn pack_zip_zone2_nav_and_accept_outcomes() {
+    use emusen_qt_models::settings_shaders::{ShadersBoard, ShadersOutcome};
+
+    let mut v = view(json!({}));
+    let mut board = ShadersBoard::open_immediate(&v, 0);
+    board.focus_zone = 2;
+    board.pack_btn = 0;
+    board.nav_in_memory(&v, 0, 1);
+    assert_eq!(board.pack_btn, 2);
+    assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::StartPackDownload));
+    board.pack_transfer.downloading = true;
+    assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::CancelPackTransfer));
+    board.nav_in_memory(&v, 0, -1);
+    assert_eq!(board.pack_btn, 0);
+}
+
+#[test]
+fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
+    use emusen_client_fixture::{library, World};
+    use emusen_platform_client::galaxia::consts::DIR_SHADERS;
+    use emusen_platform_client::Platform;
+    use emusen_qt_models::settings_model::qobject::SettingsModel;
+    use emusen_qt_test::Harness;
+    use std::sync::atomic::Ordering;
+
+    let world = World::new("models-settings-pack-download");
+    let platform = Platform::load(library()).unwrap();
+    let shaders_dir = platform.directory(DIR_SHADERS).unwrap().expect("shaders dir");
+    let srv = spawn_pack_server();
+
+    let mut harness = Harness::new();
+    let scene_file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/SettingsScene.qml");
+    let mut scene = harness.load(&format!("file://{scene_file}"), 640, 480);
+    assert!(scene.set_property("scene", "platformLibrary", library().to_str().unwrap()));
+    assert!(scene.set_property("scene", "open", "true"));
+    let mut waited = 0;
+    while scene.property("scene", "ready") != "true" && waited < 5000 {
+        scene.wait(50);
+        waited += 50;
+    }
+    assert_eq!(scene.property("settings", "shadersShown"), "false");
+    assert_eq!(scene.property("scene", "ready"), "true");
+
+    let ptr = scene.object("settings");
+    let mut model = unsafe { core::pin::Pin::new_unchecked(&mut *(ptr as *mut SettingsModel)) };
+    model.as_mut().open_shaders_door();
+    for _ in 0..60 {
+        if scene.property("settings", "shadersLoading") == "false" && scene.property("settings", "shadersShown") == "true" {
+            break;
+        }
+        scene.wait(25);
+    }
+    assert_eq!(scene.property("settings", "shadersShown"), "true");
+
+    // 1. Failed HTTP download reports inline errorWords and leaves pack absent.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.fail_url));
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == false && board["pack"]["extracting"] == false && !board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty() {
+            break;
+        }
+        scene.wait(50);
+    }
+    let fail_board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+    assert_eq!(fail_board["pack"]["installed"], false);
+    assert!(!fail_board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty());
+
+    // 2. Duplicate calls while active are ignored and held download cancels cleanly.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.held_url));
+    model.as_mut().shaders_download_pack();
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == true && board["pack"]["progressPct"].as_f64().unwrap_or(0.0) > 0.0 {
+            break;
+        }
+        scene.wait(25);
+    }
+    assert_eq!(srv.held_hits.load(Ordering::Acquire), 1, "duplicate download call ignored");
+    model.as_mut().shaders_cancel_pack_download();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == false && board["pack"]["extracting"] == false {
+            break;
+        }
+        scene.wait(25);
+    }
+    assert!(!shaders_dir.join("pack").exists(), "cancelled download creates no pack folder");
+
+    // 3. Successful download extracts and immediately refreshes presets without reopening.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.pack_url));
+    model.as_mut().shaders_download_pack();
+    for _ in 0..150 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["installed"] == true && board["pack"]["downloading"] == false && board["pack"]["extracting"] == false {
+            break;
+        }
+        scene.wait(50);
+    }
+    let ok_board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+    assert_eq!(ok_board["pack"]["installed"], true);
+    assert_eq!(ok_board["pack"]["errorWords"], "");
+    assert_eq!(ok_board["sources"][1]["text"], "libretro · 1");
+    assert!(shaders_dir.join("pack/crt/synth_crt.slangp").is_file());
+    assert!(model.view().read.pack.contains(&"pack/crt/synth_crt.slangp".to_owned()));
+
+    // 4. Update replaces the existing pack cleanly with the new archive's presets.
+    model.as_mut().shaders_download_pack();
+    for _ in 0..150 {
+        if model.view().read.pack.contains(&"pack/handheld/synth_lcd.slangp".to_owned()) {
+            let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+            if board["pack"]["downloading"] == false && board["pack"]["extracting"] == false {
+                break;
+            }
+        }
+        scene.wait(50);
+    }
+    assert!(!shaders_dir.join("pack/crt/synth_crt.slangp").exists());
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+    assert_eq!(model.view().read.pack, vec!["pack/handheld/synth_lcd.slangp".to_owned()]);
+
+    // 5. HTTP 200 non-zip payload leaves installed pack intact and surfaces errorWords.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.badzip_url));
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == false && board["pack"]["extracting"] == false && !board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty() {
+            break;
+        }
+        scene.wait(50);
+    }
+    let bad_board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+    assert_eq!(bad_board["pack"]["installed"], true);
+    assert!(!bad_board["pack"]["errorWords"].as_str().unwrap_or_default().is_empty());
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+    assert_eq!(model.view().read.pack, vec!["pack/handheld/synth_lcd.slangp".to_owned()]);
+
+    // 6. shaders_back() mid-transfer leaves installed pack consistent upon reopen.
+    assert!(scene.set_property("settings", "shadersPackUrl", &srv.held_url));
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == true && board["pack"]["progressPct"].as_f64().unwrap_or(0.0) > 0.0 {
+            break;
+        }
+        scene.wait(25);
+    }
+    model.as_mut().shaders_back();
+    assert_eq!(scene.property("settings", "shadersShown"), "false");
+    scene.wait(150);
+    model.as_mut().open_shaders_door();
+    for _ in 0..80 {
+        if scene.property("settings", "shadersLoading") == "false" && scene.property("settings", "shadersShown") == "true" {
+            break;
+        }
+        scene.wait(25);
+    }
+    let reopened: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+    assert_eq!(reopened["pack"]["installed"], true);
+    assert_eq!(reopened["pack"]["downloading"], false);
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+    assert_eq!(model.view().read.pack, vec!["pack/handheld/synth_lcd.slangp".to_owned()]);
+
+    // 7. Dropping SettingsModel mid-transfer cancels cleanly with installed pack intact.
+    model.as_mut().shaders_download_pack();
+    for _ in 0..100 {
+        let board: Value = serde_json::from_str(&scene.property("settings", "shadersBoard")).unwrap();
+        if board["pack"]["downloading"] == true {
+            break;
+        }
+        scene.wait(25);
+    }
+    drop(scene);
+    drop(harness);
+    assert!(shaders_dir.join("pack/handheld/synth_lcd.slangp").is_file());
+
+    srv.stop.store(true, Ordering::Release);
+    drop(world);
+}
+
+#[test]
+fn pack_zip_rejects_zip_bombs_entry_count_declared_and_spoofed_streams() {
+    use emusen_qt_models::shader_pack::{extract_shader_pack_zip, MAX_SHADER_PACK_BYTES, MAX_SHADER_PACK_ENTRIES};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let world = emusen_client_fixture::World::new("models-shader-pack-bombs");
+    let shaders_dir = world.dir("Shaders");
+    let dest = shaders_dir.join("pack");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("kept.slangp"), b"keep").unwrap();
+
+    // 1. Entry count above MAX_SHADER_PACK_ENTRIES.
+    let mut many_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut many_buf);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for i in 0..=MAX_SHADER_PACK_ENTRIES {
+            writer.start_file(format!("e{i}.slang"), opts).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    let err_entries = extract_shader_pack_zip(&many_buf.into_inner(), &dest).unwrap_err();
+    assert!(err_entries.contains("too many entries"), "{err_entries}");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+
+    // 2. Declared central-directory size above MAX_SHADER_PACK_BYTES.
+    let mut declared_bomb = make_zip(&[("crt/tiny.slang", b"tiny", None)]);
+    patch_single_entry_uncompressed_size(&mut declared_bomb, MAX_SHADER_PACK_BYTES as u32 + 1);
+    let err_declared = extract_shader_pack_zip(&declared_bomb, &dest).unwrap_err();
+    assert!(err_declared.contains(&MAX_SHADER_PACK_BYTES.to_string()), "{err_declared}");
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+
+    // 3. Spoofed stream: header declares 1 byte while deflated payload expands past MAX_SHADER_PACK_BYTES.
+    let mut spoof_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut spoof_buf);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1));
+        writer.start_file("crt/bomb.slang", opts).unwrap();
+        let mib = vec![0u8; 1024 * 1024];
+        for _ in 0..513 {
+            writer.write_all(&mib).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    let mut spoof_zip = spoof_buf.into_inner();
+    patch_single_entry_uncompressed_size(&mut spoof_zip, 1);
+    let err_spoof = extract_shader_pack_zip(&spoof_zip, &dest).unwrap_err();
+    assert!(
+        err_spoof.contains(&MAX_SHADER_PACK_BYTES.to_string()) || err_spoof.contains("declared uncompressed size"),
+        "{err_spoof}"
+    );
+    assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
+    let leftover_staging = std::fs::read_dir(&shaders_dir).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("staging"));
+    assert!(!leftover_staging, "rejected zip bomb leaves no staging dir");
+}

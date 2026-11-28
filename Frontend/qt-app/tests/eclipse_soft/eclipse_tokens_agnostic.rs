@@ -198,6 +198,8 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "packCard", "#FFECE5D8", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "packTitle", "#FF181512", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "packStatus", "#FF39342D", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "packActionButton", "#FFC85A32", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "packActionLabel", "#FFFFFFFF", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "searchBar", "#FFECE5D8", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "searchText", "#FF5A5248", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "paramSearchBar", "#FFECE5D8", "ShadersEclipse");

@@ -36,6 +36,8 @@ emusen-esde = { path = "../esde" }
 emusen-native = { path = "../../EmuSen/Cores/Shared/emusen-native" }
 # The cores folder's free space for Cores' meter (statvfs), which neither client crate answers.
 libc = "0.2"
+# Safe in-process extraction of Libretro's slang-shaders pack archive.
+zip.workspace = true
 
 [build-dependencies]
 cxx-qt-build.workspace = true

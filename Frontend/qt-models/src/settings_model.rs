@@ -2397,6 +2397,11 @@ impl qobject::SettingsModel {
     /// Opens `ShaderConsoles` directly (used by Tools -> Shaders on Reference UI).
     pub(crate) fn open_shader_consoles(mut self: Pin<&mut Self>, levers: bool) {
         let outcome = self.as_mut().rust_mut().view.open_shader_consoles(levers);
+        let disp_sec = self.view.section_of("display") as i32;
+        if self.section != disp_sec {
+            self.as_mut().rust_mut().section = disp_sec;
+            self.as_mut().section_changed();
+        }
         self.outcome(outcome);
     }
 

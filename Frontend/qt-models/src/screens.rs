@@ -1030,31 +1030,19 @@ impl qobject::Screens {
         let over_tools = (was == Shown::Tools && shown == Shown::Settings) || (self.over_tools && shown == Shown::Settings);
         self.as_mut().rust_mut().over_tools = over_tools;
         let existing_tool = self.settings_tool.to_string();
-        let next_tool = if shown == Shown::Settings {
-            if was == Shown::Tools {
-                match &ask {
-                    Ask::Act(k) if k == THEMES => THEMES,
-                    Ask::Act(k) if k == "cards" => "cards",
-                    Ask::Act(k) if k == "shaders" => "shaders",
-                    _ => "",
-                }
-                .to_owned()
-            } else if was == Shown::Settings {
-                existing_tool
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        };
+        let next_tool = settings_tool_for(was, shown, &existing_tool, &ask);
         let next_tool_q = QString::from(next_tool.as_str());
         let tool_changed = self.settings_tool != next_tool_q;
+        let prev_shaders_tool = self.settings_shaders_tool;
+        let next_shaders_tool = next_tool == "shaders";
         if tool_changed || next_tool.is_empty() {
             self.as_mut().rust_mut().tool_trail_depth = 0;
         }
         if tool_changed {
             self.as_mut().rust_mut().settings_tool = next_tool_q;
-            self.as_mut().rust_mut().settings_shaders_tool = next_tool == "shaders";
+        }
+        if prev_shaders_tool != next_shaders_tool {
+            self.as_mut().rust_mut().settings_shaders_tool = next_shaders_tool;
         }
         self.as_mut().rust_mut().grid_origin = next_grid_origin(was, shown, &ask, self.grid_origin);
         let search_origin = if shown == Shown::Search && !matches!(was, Shown::Search | Shown::SearchGrid | Shown::Page) {
@@ -1166,10 +1154,29 @@ impl qobject::Screens {
         if tool_changed {
             self.as_mut().settings_tool_changed();
         }
+        if prev_shaders_tool != next_shaders_tool {
+            self.as_mut().settings_shaders_tool_changed();
+        }
         if !next_tool.is_empty() {
             self.as_mut().apply_settings_tool();
         }
     }
+}
+
+fn settings_tool_for(was: Shown, shown: Shown, existing: &str, ask: &Ask) -> String {
+    if shown != Shown::Settings {
+        return String::new();
+    }
+    if matches!(was, Shown::Tools | Shown::HomeCard) {
+        return match ask {
+            Ask::Act(k) if k == THEMES => THEMES,
+            Ask::Act(k) if k == "cards" => "cards",
+            Ask::Act(k) if k == "shaders" => "shaders",
+            _ => "",
+        }
+        .to_owned();
+    }
+    if was == Shown::Settings { existing.to_owned() } else { String::new() }
 }
 
 #[cfg(test)]
@@ -1261,5 +1268,15 @@ mod tests {
         assert_eq!(next_grid_origin(Shown::Page, Shown::Grid, &Ask::Back, origin), Some(Shown::Collections));
         assert_eq!(next_grid_origin(Shown::Page, Shown::Grid, &Ask::Open("snes".into()), origin), Some(Shown::Consoles));
         assert_eq!(next_grid_origin(Shown::Game, Shown::Home, &Ask::Closed, in_game), None);
+    }
+
+    #[test]
+    fn home_card_and_tools_shaders_route_to_settings_and_set_settings_tool() {
+        assert_eq!(step(Shown::HomeCard, &Ask::Act("shaders".into())), Some((Shown::Settings, None)));
+        assert_eq!(settings_tool_for(Shown::HomeCard, Shown::Settings, "", &Ask::Act("shaders".into())), "shaders");
+        assert_eq!(settings_tool_for(Shown::Tools, Shown::Settings, "", &Ask::Act("shaders".into())), "shaders");
+        assert_eq!(settings_tool_for(Shown::HomeCard, Shown::Settings, "", &Ask::Act(crate::home_card::SETTINGS.into())), "");
+        assert_eq!(settings_tool_for(Shown::Settings, Shown::Settings, "shaders", &Ask::Back), "shaders");
+        assert_eq!(settings_tool_for(Shown::Settings, Shown::Home, "shaders", &Ask::Back), "");
     }
 }

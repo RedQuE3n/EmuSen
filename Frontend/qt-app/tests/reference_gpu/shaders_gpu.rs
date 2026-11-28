@@ -76,6 +76,9 @@ fn open_tools_shaders(scene: &mut Scene<'_>) {
     }
     wait_for(scene, "screens", "shown", "Settings", 2000);
     wait_for(scene, "settingsModel", "ready", "true", 5000);
+    until(scene, 2, "Shaders consoles page open", |s| {
+        s.property("settingsModel", "section") == "1" && s.property("settingsSentence", "text").contains(" \u{00B7} ")
+    });
 }
 
 /// Down from the first row until the pane's sentence is `sentence`, then A.

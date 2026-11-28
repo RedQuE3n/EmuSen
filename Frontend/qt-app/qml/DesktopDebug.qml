@@ -30,6 +30,7 @@ Item {
     readonly property string activeTab: root.view.activeTab ?? ""
     readonly property bool hasSession: root.view.hasSession ?? false
     readonly property string panelNotice: root.view.panelNotice ?? ""
+    readonly property string problemText: root.debugModel.problem.length > 0 ? root.debugModel.problem : root.telemetry.problem
 
     Rectangle {
         anchors.fill: parent
@@ -40,7 +41,7 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // Workbench top toolbar: Console/Core badge, execution step controls, and live telemetry pill.
+        // Workbench top toolbar: Console/Core badge, execution step controls, auto-refresh, and live telemetry pill.
         Rectangle {
             id: toolbar
             objectName: "desktopDebugToolbar"
@@ -54,7 +55,7 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: Math.round(12 * root.px)
                 anchors.rightMargin: Math.round(12 * root.px)
-                spacing: Math.round(8 * root.px)
+                spacing: Math.round(6 * root.px)
 
                 Rectangle {
                     Layout.preferredHeight: Math.round(26 * root.px)
@@ -97,7 +98,7 @@ Item {
                     Layout.preferredHeight: Math.round(28 * root.px)
                     radius: Math.round(6 * root.px)
                     color: Kit.Tokens.accent
-                    implicitWidth: pauseBtnTxt.implicitWidth + Math.round(16 * root.px)
+                    implicitWidth: pauseBtnTxt.implicitWidth + Math.round(14 * root.px)
                     Text {
                         id: pauseBtnTxt
                         anchors.centerIn: parent
@@ -119,7 +120,7 @@ Item {
                     color: ThemeInk.surfaceRaised
                     border.width: 1
                     border.color: ThemeInk.hairline
-                    implicitWidth: stepBtnTxt.implicitWidth + Math.round(14 * root.px)
+                    implicitWidth: stepBtnTxt.implicitWidth + Math.round(12 * root.px)
                     Text {
                         id: stepBtnTxt
                         anchors.centerIn: parent
@@ -140,7 +141,49 @@ Item {
                     color: ThemeInk.surfaceRaised
                     border.width: 1
                     border.color: ThemeInk.hairline
-                    implicitWidth: stepFrameTxt.implicitWidth + Math.round(14 * root.px)
+                    implicitWidth: stepOverTxt.implicitWidth + Math.round(12 * root.px)
+                    Text {
+                        id: stepOverTxt
+                        anchors.centerIn: parent
+                        text: root.labels.stepOverBtn ?? ""
+                        color: ThemeInk.textStrong
+                        font.family: Kit.Tokens.faceInterface
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+                    TapHandler {
+                        onTapped: root.debugModel.runControl(root.ops.stepOver ?? "")
+                    }
+                }
+
+                Rectangle {
+                    visible: root.hasSession && !root.dockedMode
+                    Layout.preferredHeight: Math.round(28 * root.px)
+                    radius: Math.round(6 * root.px)
+                    color: ThemeInk.surfaceRaised
+                    border.width: 1
+                    border.color: ThemeInk.hairline
+                    implicitWidth: stepOutTxt.implicitWidth + Math.round(12 * root.px)
+                    Text {
+                        id: stepOutTxt
+                        anchors.centerIn: parent
+                        text: root.labels.stepOutBtn ?? ""
+                        color: ThemeInk.textStrong
+                        font.family: Kit.Tokens.faceInterface
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+                    TapHandler {
+                        onTapped: root.debugModel.runControl(root.ops.stepOut ?? "")
+                    }
+                }
+
+                Rectangle {
+                    visible: root.hasSession && !root.dockedMode
+                    Layout.preferredHeight: Math.round(28 * root.px)
+                    radius: Math.round(6 * root.px)
+                    color: ThemeInk.surfaceRaised
+                    border.width: 1
+                    border.color: ThemeInk.hairline
+                    implicitWidth: stepFrameTxt.implicitWidth + Math.round(12 * root.px)
                     Text {
                         id: stepFrameTxt
                         anchors.centerIn: parent
@@ -160,7 +203,7 @@ Item {
                     color: ThemeInk.surfaceRaised
                     border.width: 1
                     border.color: ThemeInk.hairline
-                    implicitWidth: refBtnTxt.implicitWidth + Math.round(14 * root.px)
+                    implicitWidth: refBtnTxt.implicitWidth + Math.round(12 * root.px)
                     Text {
                         id: refBtnTxt
                         anchors.centerIn: parent
@@ -171,6 +214,26 @@ Item {
                     }
                     TapHandler {
                         onTapped: root.debugModel.refresh()
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredHeight: Math.round(28 * root.px)
+                    radius: Math.round(6 * root.px)
+                    color: root.debugModel.autoRefresh ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                    border.width: 1
+                    border.color: root.debugModel.autoRefresh ? Kit.Tokens.accent : ThemeInk.hairline
+                    implicitWidth: autoBtnTxt.implicitWidth + Math.round(12 * root.px)
+                    Text {
+                        id: autoBtnTxt
+                        anchors.centerIn: parent
+                        text: root.debugModel.autoRefresh ? (root.labels.autoRefreshOn ?? "") : (root.labels.autoRefreshOff ?? "")
+                        color: root.debugModel.autoRefresh ? Kit.Tokens.overAccent : ThemeInk.text
+                        font.family: Kit.Tokens.faceInterface
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+                    TapHandler {
+                        onTapped: root.debugModel.autoRefresh = !root.debugModel.autoRefresh
                     }
                 }
 
@@ -241,6 +304,47 @@ Item {
             }
         }
 
+        // Visible problem banner when a session/telemetry/debug action fails.
+        Rectangle {
+            objectName: "desktopDebugProblemBanner"
+            visible: root.problemText.length > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(34 * root.px)
+            color: Qt.alpha(ThemeInk.error, 0.16)
+            border.width: 1
+            border.color: ThemeInk.error
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Math.round(12 * root.px)
+                anchors.rightMargin: Math.round(12 * root.px)
+                Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: root.problemText
+                    color: ThemeInk.error
+                    font.family: Kit.Tokens.faceCode
+                    font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                }
+                Rectangle {
+                    Layout.preferredHeight: Math.round(22 * root.px)
+                    radius: Math.round(5 * root.px)
+                    color: ThemeInk.surfaceRaised
+                    implicitWidth: deskDismissTxt.implicitWidth + Math.round(10 * root.px)
+                    Text {
+                        id: deskDismissTxt
+                        anchors.centerIn: parent
+                        text: root.labels.dismissBtn ?? ""
+                        color: ThemeInk.text
+                        font.family: Kit.Tokens.faceInterface
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+                    TapHandler {
+                        onTapped: root.debugModel.clearProblem()
+                    }
+                }
+            }
+        }
+
         // 3-Zone Workbench Body: Left dynamic nav rail, Center panel, Right Object Inspector.
         RowLayout {
             Layout.fillWidth: true
@@ -252,16 +356,15 @@ Item {
                 id: navRail
                 objectName: "desktopDebugNav"
                 Layout.fillHeight: true
-                Layout.preferredWidth: Math.round((root.dockedMode ? 156 : 204) * root.px)
+                Layout.preferredWidth: root.dockedMode ? Math.round(136 * root.px) : Math.round(180 * root.px)
                 color: ThemeInk.glass
                 border.width: 1
                 border.color: ThemeInk.hairline
 
                 ListView {
                     anchors.fill: parent
-                    anchors.margins: Math.round(10 * root.px)
+                    anchors.margins: Math.round(8 * root.px)
                     spacing: Math.round(4 * root.px)
-                    clip: true
                     model: root.view.tabs ?? []
                     delegate: Rectangle {
                         id: railBtn
@@ -270,29 +373,24 @@ Item {
                         readonly property bool supported: railBtn.modelData.supported ?? true
                         width: ListView.view.width
                         height: Math.round(34 * root.px)
-                        radius: Math.round(7 * root.px)
-                        color: railBtn.active ? ThemeInk.glowWeak : railHover.hovered ? ThemeInk.surfaceRaised : "transparent"
-                        border.width: railBtn.active ? 1 : 0
-                        border.color: ThemeInk.coronaSoft
-                        opacity: railBtn.supported ? 1.0 : 0.48
+                        radius: Math.round(8 * root.px)
+                        opacity: railBtn.supported ? 1.0 : 0.45
+                        color: railBtn.active ? Kit.Tokens.accent : "transparent"
+                        border.width: railBtn.active ? 0 : 1
+                        border.color: railBtn.active ? "transparent" : ThemeInk.hairline
 
-                        RowLayout {
-                            anchors.fill: parent
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
                             anchors.leftMargin: Math.round(10 * root.px)
-                            anchors.rightMargin: Math.round(10 * root.px)
-                            Text {
-                                Layout.fillWidth: true
-                                text: railBtn.modelData.label ?? ""
-                                elide: Text.ElideRight
-                                color: railBtn.active ? ThemeInk.textStrong : ThemeInk.text
-                                font.family: Kit.Tokens.faceInterface
-                                font.pixelSize: Math.max(11, Math.round(12 * root.px))
-                                font.weight: railBtn.active ? Kit.Tokens.weightTitle : Kit.Tokens.weightSentence
-                            }
-                        }
-
-                        HoverHandler {
-                            id: railHover
+                            anchors.right: parent.right
+                            anchors.rightMargin: Math.round(8 * root.px)
+                            elide: Text.ElideRight
+                            text: railBtn.modelData.label ?? ""
+                            color: railBtn.active ? Kit.Tokens.overAccent : ThemeInk.textStrong
+                            font.family: Kit.Tokens.faceInterface
+                            font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                            font.weight: railBtn.active ? Kit.Tokens.weightTitle : Kit.Tokens.weightSentence
                         }
 
                         TapHandler {
@@ -302,36 +400,36 @@ Item {
                 }
             }
 
-            // Center Dynamic Panel Area.
+            // Center Panel Area.
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                // Notice overlay when a panel is unexposed or no session is active (for non-telemetry/non-cli tabs).
+                // Panel notice card for unexposed capabilities or idle session.
                 Rectangle {
                     visible: root.panelNotice.length > 0 && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.cli ?? "")
                     anchors.centerIn: parent
-                    width: Math.min(parent.width - Math.round(48 * root.px), Math.round(520 * root.px))
-                    height: noticeCol.implicitHeight + Math.round(40 * root.px)
-                    radius: Math.round(14 * root.px)
-                    color: ThemeInk.surfaceRaised
+                    width: Math.min(parent.width - 48, Math.round(460 * root.px))
+                    height: noticeCol.implicitHeight + Math.round(36 * root.px)
+                    radius: Math.round(12 * root.px)
+                    color: ThemeInk.glass
                     border.width: 1
                     border.color: ThemeInk.hairline
 
                     ColumnLayout {
                         id: noticeCol
-                        anchors.centerIn: parent
-                        width: parent.width - Math.round(40 * root.px)
+                        anchors.fill: parent
+                        anchors.margins: Math.round(18 * root.px)
                         spacing: Math.round(8 * root.px)
                         Text {
                             objectName: "desktopDebugPanelNotice"
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
                             horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
                             text: root.panelNotice
                             color: ThemeInk.textStrong
                             font.family: Kit.Tokens.faceInterface
-                            font.pixelSize: Math.max(13, Math.round(15 * root.px))
+                            font.pixelSize: Math.max(12, Math.round(14 * root.px))
                             font.weight: Kit.Tokens.weightTitle
                         }
                     }
@@ -429,6 +527,30 @@ Item {
                                     }
                                 }
 
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: Math.round(6 * root.px)
+                                    Repeater {
+                                        model: root.hostTel.perCore ?? []
+                                        delegate: Rectangle {
+                                            id: coreBadge
+                                            required property var modelData
+                                            width: coreBadgeTxt.implicitWidth + Math.round(10 * root.px)
+                                            height: Math.round(20 * root.px)
+                                            radius: Math.round(4 * root.px)
+                                            color: ThemeInk.surfaceRaised
+                                            Text {
+                                                id: coreBadgeTxt
+                                                anchors.centerIn: parent
+                                                text: coreBadge.modelData.summary ?? ""
+                                                color: ThemeInk.muted
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                            }
+                                        }
+                                    }
+                                }
+
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Text {
@@ -443,6 +565,12 @@ Item {
                                         color: ThemeInk.textStrong
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                                    }
+                                    Text {
+                                        text: root.hostTel.swapText ?? ""
+                                        color: ThemeInk.dim
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                     }
                                 }
 
@@ -482,6 +610,12 @@ Item {
                                     Text {
                                         text: root.hostTel.gpuVramText ?? ""
                                         color: ThemeInk.muted
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    }
+                                    Text {
+                                        text: root.hostTel.gpuGttText ?? ""
+                                        color: ThemeInk.dim
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                     }
@@ -614,6 +748,30 @@ Item {
                                     }
                                 }
 
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: Math.round(6 * root.px)
+                                    Repeater {
+                                        model: root.procTel.threadGroups ?? []
+                                        delegate: Rectangle {
+                                            id: tgChip
+                                            required property var modelData
+                                            width: tgTxt.implicitWidth + Math.round(10 * root.px)
+                                            height: Math.round(20 * root.px)
+                                            radius: Math.round(4 * root.px)
+                                            color: ThemeInk.surfaceRaised
+                                            Text {
+                                                id: tgTxt
+                                                anchors.centerIn: parent
+                                                text: tgChip.modelData.summary ?? ""
+                                                color: ThemeInk.muted
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                            }
+                                        }
+                                    }
+                                }
+
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Text {
@@ -631,6 +789,12 @@ Item {
                                     }
                                     Text {
                                         text: root.procTel.pssText ?? ""
+                                        color: ThemeInk.dim
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    }
+                                    Text {
+                                        text: root.procTel.privateText ?? ""
                                         color: ThemeInk.dim
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
@@ -759,7 +923,7 @@ Item {
                     }
                 }
 
-                // Panel 2: Tile Atlas (crisp nearest-neighbour image + BPP pills + click-to-probe).
+                // Panel 2: Tile Atlas (crisp nearest-neighbour image + BPP pills + letterbox-aware click-to-probe).
                 ColumnLayout {
                     visible: root.activeTab === (root.keys.tiles ?? "") && root.panelNotice.length === 0
                     anchors.fill: parent
@@ -824,10 +988,13 @@ Item {
                             TapHandler {
                                 onTapped: (eventPoint) => {
                                     const cols = Math.max(1, root.view.tileConfig?.cols ?? 16);
+                                    const rows = Math.max(1, root.view.tileConfig?.rows ?? 1);
                                     const pxW = Math.max(1, tileAtlasImg.paintedWidth);
+                                    const pxH = Math.max(1, tileAtlasImg.paintedHeight);
                                     const ox = (tileAtlasImg.width - pxW) / 2;
+                                    const oy = (tileAtlasImg.height - pxH) / 2;
                                     const col = Math.max(0, Math.min(cols - 1, Math.floor(((eventPoint.position.x - ox) / pxW) * cols)));
-                                    const row = Math.max(0, Math.floor((eventPoint.position.y / Math.max(1, tileAtlasImg.height)) * cols));
+                                    const row = Math.max(0, Math.min(rows - 1, Math.floor(((eventPoint.position.y - oy) / pxH) * rows)));
                                     root.debugModel.probeTile(col, row);
                                 }
                             }
@@ -859,20 +1026,20 @@ Item {
                             anchors.leftMargin: Math.round(10 * root.px)
                             anchors.rightMargin: Math.round(10 * root.px)
                             Text {
-                                text: String(sprRow.modelData.index ?? sprRow.index)
+                                text: sprRow.modelData.indexText ?? ""
                                 color: ThemeInk.corona
                                 font.family: Kit.Tokens.faceCode
                                 font.pixelSize: Math.max(10, Math.round(11 * root.px))
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: String(sprRow.modelData.x ?? 0) + root.labels.spaceLabel.slice(0, 0)
+                                text: sprRow.modelData.coordsText ?? ""
                                 color: ThemeInk.text
                                 font.family: Kit.Tokens.faceCode
                                 font.pixelSize: Math.max(10, Math.round(11 * root.px))
                             }
                             Text {
-                                text: String(sprRow.modelData.tile ?? 0)
+                                text: sprRow.modelData.tileHex ?? ""
                                 color: ThemeInk.muted
                                 font.family: Kit.Tokens.faceCode
                                 font.pixelSize: Math.max(10, Math.round(11 * root.px))
@@ -884,7 +1051,201 @@ Item {
                     }
                 }
 
-                // Panel 4: Memory Hex Editor.
+                // Panel 4: Tilemaps Grid.
+                ColumnLayout {
+                    visible: root.activeTab === (root.keys.tilemaps ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(10 * root.px)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: root.labels.tilemapHeading ?? ""
+                            color: ThemeInk.corona
+                            font.family: Kit.Tokens.faceInterface
+                            font.pixelSize: Math.max(12, Math.round(13 * root.px))
+                            font.weight: Kit.Tokens.weightTitle
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: root.view.tilemap?.space ?? ""
+                            color: ThemeInk.muted
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                        Text {
+                            text: root.view.tilemap?.baseHex ?? ""
+                            color: ThemeInk.textStrong
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                    }
+                    Flickable {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        contentWidth: tmGrid.implicitWidth
+                        contentHeight: tmGrid.implicitHeight
+                        clip: true
+                        Grid {
+                            id: tmGrid
+                            columns: 8
+                            spacing: Math.round(6 * root.px)
+                            Repeater {
+                                model: root.view.tilemap?.cells ?? []
+                                delegate: Rectangle {
+                                    id: tmCell
+                                    required property var modelData
+                                    width: Math.round(96 * root.px)
+                                    height: Math.round(48 * root.px)
+                                    radius: Math.round(6 * root.px)
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1
+                                    border.color: ThemeInk.hairline
+                                    ColumnLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 2
+                                        Text {
+                                            text: tmCell.modelData.addrHex ?? ""
+                                            color: ThemeInk.corona
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                        }
+                                        Text {
+                                            text: tmCell.modelData.text ?? ""
+                                            color: ThemeInk.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                        }
+                                    }
+                                    TapHandler {
+                                        onTapped: root.debugModel.probeTilemap(tmCell.modelData.col ?? 0, tmCell.modelData.row ?? 0)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Panel 5: Palettes Swatches & Bank Image.
+                ColumnLayout {
+                    visible: root.activeTab === (root.keys.palettes ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+                    Image {
+                        visible: (root.view.paletteImageUrl ?? "").length > 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.round(84 * root.px)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: false
+                        asynchronous: false
+                        source: root.view.paletteImageUrl ?? ""
+                    }
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: Math.round(6 * root.px)
+                        model: root.view.palettes ?? []
+                        delegate: Rectangle {
+                            id: palRow
+                            required property int index
+                            required property var modelData
+                            readonly property bool selected: (root.view.paletteCursor ?? 0) === palRow.index
+                            width: ListView.view.width
+                            height: Math.round(38 * root.px)
+                            radius: Math.round(7 * root.px)
+                            color: palRow.selected ? ThemeInk.glowWeak : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: palRow.selected ? ThemeInk.corona : ThemeInk.hairline
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: Math.round(10 * root.px)
+                                anchors.rightMargin: Math.round(10 * root.px)
+                                spacing: Math.round(8 * root.px)
+                                Text {
+                                    text: palRow.modelData.title ?? ""
+                                    color: ThemeInk.corona
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                                Row {
+                                    spacing: Math.round(3 * root.px)
+                                    Repeater {
+                                        model: palRow.modelData.swatches ?? []
+                                        delegate: Rectangle {
+                                            id: swBox
+                                            required property var modelData
+                                            width: Math.round(16 * root.px)
+                                            height: Math.round(16 * root.px)
+                                            radius: Math.round(3 * root.px)
+                                            color: swBox.modelData.css ?? ThemeInk.surfaceRaised
+                                        }
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    text: palRow.modelData.countText ?? ""
+                                    color: ThemeInk.dim
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                }
+                            }
+                            TapHandler {
+                                onTapped: root.debugModel.selectPalette(palRow.index)
+                            }
+                        }
+                    }
+                }
+
+                // Panel 6: VRAM / GFX Framebuffer Output.
+                ColumnLayout {
+                    visible: root.activeTab === (root.keys.gfx ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: root.labels.gfxHeading ?? ""
+                            color: ThemeInk.corona
+                            font.family: Kit.Tokens.faceInterface
+                            font.pixelSize: Math.max(12, Math.round(13 * root.px))
+                            font.weight: Kit.Tokens.weightTitle
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: root.view.gfxMeta?.space ?? ""
+                            color: ThemeInk.muted
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                        Text {
+                            text: root.view.gfxMeta?.frameText ?? ""
+                            color: ThemeInk.textStrong
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: Math.round(10 * root.px)
+                        color: ThemeInk.surfaceRaised
+                        border.width: 1
+                        border.color: ThemeInk.hairline
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: Math.round(8 * root.px)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: false
+                            asynchronous: false
+                            source: root.view.frameImageUrl ?? ""
+                        }
+                    }
+                }
+
+                // Panel 7: Memory Hex Editor (Spaces, Seek, Write, Cursor Decode).
                 ColumnLayout {
                     visible: root.activeTab === (root.keys.memory ?? "") && root.panelNotice.length === 0
                     anchors.fill: parent
@@ -927,7 +1288,7 @@ Item {
                         spacing: Math.round(6 * root.px)
 
                         Rectangle {
-                            Layout.preferredWidth: Math.round(160 * root.px)
+                            Layout.preferredWidth: Math.round(140 * root.px)
                             Layout.preferredHeight: Math.round(28 * root.px)
                             radius: Math.round(6 * root.px)
                             color: ThemeInk.inputSurface
@@ -1006,6 +1367,45 @@ Item {
                                 onTapped: root.debugModel.stepMemoryPage(1)
                             }
                         }
+
+                        Rectangle {
+                            Layout.preferredWidth: Math.round(105 * root.px)
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: writeValInput.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                            TextField {
+                                id: writeValInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(8 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.writePlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                                onAccepted: root.debugModel.writeMemory(root.view.memoryCursor?.addrHex ?? "", writeValInput.text, 1)
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: Kit.Tokens.accent
+                            implicitWidth: writeBtnTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: writeBtnTxt
+                                anchors.centerIn: parent
+                                text: root.labels.writeBtn ?? ""
+                                color: Kit.Tokens.overAccent
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler {
+                                onTapped: root.debugModel.writeMemory(root.view.memoryCursor?.addrHex ?? "", writeValInput.text, 1)
+                            }
+                        }
                     }
 
                     ListView {
@@ -1063,140 +1463,523 @@ Item {
                             }
                         }
                     }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(12 * root.px)
+                        Text {
+                            text: root.labels.cursorHeading ?? ""
+                            color: ThemeInk.muted
+                            font.family: Kit.Tokens.faceInterface
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                        Text {
+                            text: root.view.memoryCursor?.addrHex ?? ""
+                            color: ThemeInk.corona
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                        Text {
+                            text: root.view.memoryCursor?.u8 ?? ""
+                            color: ThemeInk.text
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                        Text {
+                            text: root.view.memoryCursor?.u16le ?? ""
+                            color: ThemeInk.text
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                        Text {
+                            text: root.view.memoryCursor?.u32le ?? ""
+                            color: ThemeInk.text
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                    }
                 }
 
-                // Panel 5: CPU & Registers + Disassembly.
-                RowLayout {
+                // Panel 8: CPU & Registers + Switcher + Call Stack + Reg Edit.
+                ColumnLayout {
                     visible: root.activeTab === (root.keys.cpu ?? "") && root.panelNotice.length === 0
                     anchors.fill: parent
                     anchors.margins: Math.round(14 * root.px)
-                    spacing: Math.round(12 * root.px)
+                    spacing: Math.round(8 * root.px)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Repeater {
+                            model: root.view.processors ?? []
+                            delegate: Rectangle {
+                                id: cpuChip
+                                required property var modelData
+                                readonly property bool current: (root.view.selectedCpu ?? 0) === (cpuChip.modelData.index ?? 0)
+                                Layout.preferredHeight: Math.round(26 * root.px)
+                                radius: Math.round(6 * root.px)
+                                color: cpuChip.current ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                border.width: 1
+                                border.color: cpuChip.current ? Kit.Tokens.accent : ThemeInk.hairline
+                                implicitWidth: cpuChipTxt.implicitWidth + Math.round(12 * root.px)
+                                Text {
+                                    id: cpuChipTxt
+                                    anchors.centerIn: parent
+                                    text: cpuChip.modelData.name ?? ""
+                                    color: cpuChip.current ? Kit.Tokens.overAccent : ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                                TapHandler {
+                                    onTapped: root.debugModel.selectCpu(cpuChip.modelData.index ?? 0)
+                                }
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Rectangle {
+                            Layout.preferredWidth: Math.round(70 * root.px)
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            TextField {
+                                id: regNameInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(6 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.regNamePlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: Math.round(90 * root.px)
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            TextField {
+                                id: regValInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(6 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.regValPlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                                onAccepted: root.debugModel.setRegister(regNameInput.text, regValInput.text)
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: Kit.Tokens.accent
+                            implicitWidth: setRegTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: setRegTxt
+                                anchors.centerIn: parent
+                                text: root.labels.setRegBtn ?? ""
+                                color: Kit.Tokens.overAccent
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler {
+                                onTapped: root.debugModel.setRegister(regNameInput.text, regValInput.text)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: Math.round(12 * root.px)
+
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: Math.round(3 * root.px)
+                            model: root.view.disasm ?? []
+                            delegate: Rectangle {
+                                id: disRow
+                                required property var modelData
+                                width: ListView.view.width
+                                height: Math.round(24 * root.px)
+                                color: ThemeInk.surfaceRaised
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(8 * root.px)
+                                    anchors.rightMargin: Math.round(8 * root.px)
+                                    spacing: Math.round(8 * root.px)
+                                    Text {
+                                        text: disRow.modelData.addrHex ?? ""
+                                        color: ThemeInk.corona
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    }
+                                    Text {
+                                        text: disRow.modelData.mnemonic ?? ""
+                                        color: ThemeInk.textStrong
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        text: disRow.modelData.operands ?? ""
+                                        color: ThemeInk.text
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.preferredWidth: Math.round(220 * root.px)
+                            Layout.fillHeight: true
+                            spacing: Math.round(8 * root.px)
+
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: Math.round(3 * root.px)
+                                model: root.view.registers ?? []
+                                delegate: Rectangle {
+                                    id: regRow
+                                    required property var modelData
+                                    width: ListView.view.width
+                                    height: Math.round(26 * root.px)
+                                    radius: Math.round(5 * root.px)
+                                    color: ThemeInk.glass
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Math.round(8 * root.px)
+                                        anchors.rightMargin: Math.round(8 * root.px)
+                                        Text {
+                                            text: regRow.modelData.name ?? ""
+                                            color: ThemeInk.muted
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text {
+                                            text: regRow.modelData.valueHex ?? ""
+                                            color: ThemeInk.textStrong
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: root.labels.stackHeading ?? ""
+                                color: ThemeInk.muted
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                font.weight: Kit.Tokens.weightTitle
+                            }
+
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(110 * root.px)
+                                clip: true
+                                spacing: Math.round(2 * root.px)
+                                model: root.view.callStack ?? []
+                                delegate: Text {
+                                    id: stkRow
+                                    required property var modelData
+                                    text: stkRow.modelData.summary ?? ""
+                                    color: ThemeInk.dim
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Panel 9: Audio, DMA & Vectors.
+                ColumnLayout {
+                    visible: root.activeTab === (root.keys.audio ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: Math.round(6 * root.px)
+                        clip: true
+                        model: root.view.audioChannels ?? []
+                        delegate: Rectangle {
+                            id: audRow
+                            required property var modelData
+                            width: ListView.view.width
+                            height: Math.round(34 * root.px)
+                            radius: Math.round(7 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: Math.round(10 * root.px)
+                                anchors.rightMargin: Math.round(10 * root.px)
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: audRow.modelData.name ?? ""
+                                    color: ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceInterface
+                                    font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                                }
+                                Text {
+                                    text: audRow.modelData.info ?? ""
+                                    color: ThemeInk.dim
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                                Text {
+                                    text: (audRow.modelData.muted ?? false) ? (root.labels.muteOn ?? "") : (root.labels.muteOff ?? "")
+                                    color: (audRow.modelData.muted ?? false) ? ThemeInk.error : ThemeInk.success
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                            }
+                            TapHandler {
+                                onTapped: root.debugModel.toggleChannelMute(audRow.modelData.index ?? 0)
+                            }
+                        }
+                    }
+
+                    ListView {
+                        visible: (root.view.dmaChannels ?? []).length > 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.round(96 * root.px)
+                        clip: true
+                        model: root.view.dmaChannels ?? []
+                        delegate: Text {
+                            id: dmaRow
+                            required property var modelData
+                            text: dmaRow.modelData.summary ?? ""
+                            color: ThemeInk.muted
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                    }
+
+                    ListView {
+                        visible: (root.view.vectors ?? []).length > 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.round(96 * root.px)
+                        clip: true
+                        model: root.view.vectors ?? []
+                        delegate: Text {
+                            id: vecRow
+                            required property var modelData
+                            text: vecRow.modelData.summary ?? ""
+                            color: ThemeInk.dim
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                    }
+                }
+
+                // Panel 10: Breakpoints & Data Watches.
+                ColumnLayout {
+                    visible: root.activeTab === (root.keys.breakpoints ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            TextField {
+                                id: bpInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(8 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.bpPlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                                onAccepted: root.debugModel.toggleBreakpoint(bpInput.text)
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: Kit.Tokens.accent
+                            implicitWidth: toggleBpTxt.implicitWidth + Math.round(14 * root.px)
+                            Text {
+                                id: toggleBpTxt
+                                anchors.centerIn: parent
+                                text: root.labels.toggleBpBtn ?? ""
+                                color: Kit.Tokens.overAccent
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler {
+                                onTapped: root.debugModel.toggleBreakpoint(bpInput.text)
+                            }
+                        }
+                    }
 
                     ListView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
-                        spacing: Math.round(3 * root.px)
-                        model: root.view.disasm ?? []
+                        spacing: Math.round(4 * root.px)
+                        model: root.view.breakpoints?.code ?? []
                         delegate: Rectangle {
-                            id: disRow
+                            id: bpItemRow
                             required property var modelData
                             width: ListView.view.width
-                            height: Math.round(24 * root.px)
+                            height: Math.round(30 * root.px)
+                            radius: Math.round(6 * root.px)
                             color: ThemeInk.surfaceRaised
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: Math.round(8 * root.px)
-                                anchors.rightMargin: Math.round(8 * root.px)
-                                spacing: Math.round(8 * root.px)
-                                Text {
-                                    text: String(disRow.modelData.address ?? 0)
-                                    color: ThemeInk.corona
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
-                                }
-                                Text {
-                                    text: disRow.modelData.mnemonic ?? ""
-                                    color: ThemeInk.textStrong
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
-                                    font.weight: Kit.Tokens.weightTitle
-                                }
+                                anchors.leftMargin: Math.round(10 * root.px)
+                                anchors.rightMargin: Math.round(10 * root.px)
                                 Text {
                                     Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                    text: disRow.modelData.operands ?? ""
+                                    text: bpItemRow.modelData.summary ?? ""
                                     color: ThemeInk.text
                                     font.family: Kit.Tokens.faceCode
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                 }
+                                Text {
+                                    text: root.labels.removeBtn ?? ""
+                                    color: ThemeInk.error
+                                    font.family: Kit.Tokens.faceInterface
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    TapHandler {
+                                        onTapped: root.debugModel.toggleBreakpoint(bpItemRow.modelData.addrHex ?? "")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Rectangle {
+                            Layout.preferredWidth: Math.round(110 * root.px)
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            TextField {
+                                id: watchSpaceInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(8 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.watchSpacePlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            TextField {
+                                id: watchAddrInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(8 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.watchAddrPlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                                onAccepted: root.debugModel.addWatch(watchSpaceInput.text, watchAddrInput.text, 1)
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: addWatchTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: addWatchTxt
+                                anchors.centerIn: parent
+                                text: root.labels.addWatchBtn ?? ""
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler {
+                                onTapped: root.debugModel.addWatch(watchSpaceInput.text, watchAddrInput.text, 1)
                             }
                         }
                     }
 
                     ListView {
-                        Layout.preferredWidth: Math.round(210 * root.px)
+                        Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
-                        spacing: Math.round(3 * root.px)
-                        model: root.view.registers ?? []
+                        spacing: Math.round(4 * root.px)
+                        model: root.view.watches ?? []
                         delegate: Rectangle {
-                            id: regRow
+                            id: wRow
                             required property var modelData
                             width: ListView.view.width
-                            height: Math.round(26 * root.px)
-                            radius: Math.round(5 * root.px)
-                            color: ThemeInk.glass
+                            height: Math.round(30 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: Math.round(8 * root.px)
-                                anchors.rightMargin: Math.round(8 * root.px)
+                                anchors.leftMargin: Math.round(10 * root.px)
+                                anchors.rightMargin: Math.round(10 * root.px)
                                 Text {
-                                    text: regRow.modelData.name ?? ""
-                                    color: ThemeInk.muted
+                                    Layout.fillWidth: true
+                                    text: wRow.modelData.summary ?? ""
+                                    color: ThemeInk.text
                                     font.family: Kit.Tokens.faceCode
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                 }
-                                Item { Layout.fillWidth: true }
                                 Text {
-                                    text: String(regRow.modelData.value ?? 0)
-                                    color: ThemeInk.textStrong
-                                    font.family: Kit.Tokens.faceCode
+                                    text: root.labels.removeBtn ?? ""
+                                    color: ThemeInk.error
+                                    font.family: Kit.Tokens.faceInterface
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    TapHandler {
+                                        onTapped: root.debugModel.removeWatch(wRow.modelData.id ?? -1)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Panel 6: Audio & DMA & Vectors.
-                ListView {
-                    visible: root.activeTab === (root.keys.audio ?? "") && root.panelNotice.length === 0
-                    anchors.fill: parent
-                    anchors.margins: Math.round(14 * root.px)
-                    spacing: Math.round(6 * root.px)
-                    clip: true
-                    model: root.view.audioChannels ?? []
-                    delegate: Rectangle {
-                        id: audRow
-                        required property var modelData
-                        width: ListView.view.width
-                        height: Math.round(34 * root.px)
-                        radius: Math.round(7 * root.px)
-                        color: ThemeInk.surfaceRaised
-                        border.width: 1
-                        border.color: ThemeInk.hairline
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: Math.round(10 * root.px)
-                            anchors.rightMargin: Math.round(10 * root.px)
-                            Text {
-                                Layout.fillWidth: true
-                                text: audRow.modelData.name ?? ""
-                                color: ThemeInk.textStrong
-                                font.family: Kit.Tokens.faceInterface
-                                font.pixelSize: Math.max(11, Math.round(12 * root.px))
-                            }
-                            Text {
-                                text: audRow.modelData.info ?? ""
-                                color: ThemeInk.dim
-                                font.family: Kit.Tokens.faceCode
-                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
-                            }
-                            Text {
-                                text: (audRow.modelData.muted ?? false) ? (root.labels.muteOn ?? "") : (root.labels.muteOff ?? "")
-                                color: (audRow.modelData.muted ?? false) ? ThemeInk.error : ThemeInk.success
-                                font.family: Kit.Tokens.faceCode
-                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
-                            }
-                        }
-                        TapHandler {
-                            onTapped: root.debugModel.toggleChannelMute(audRow.modelData.index ?? 0)
-                        }
-                    }
-                }
-
-                // Panel 7: DianaSh CLI REPL.
+                // Panel 11: DianaSh CLI REPL.
                 ColumnLayout {
                     visible: root.activeTab === (root.keys.cli ?? "")
                     anchors.fill: parent

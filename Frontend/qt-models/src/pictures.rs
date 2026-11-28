@@ -61,7 +61,7 @@ impl PictureSource {
 pub fn picture(runtime: &Runtime, session: SessionId, what: &str) -> Option<(Vec<u8>, i32, i32)> {
     if let Some(frame) = what.strip_prefix("reel/") {
         let packed = runtime.rewind_picture(session, frame.parse().ok()?).ok()??;
-        unpack(packed)
+        unpack_rgba(packed)
     } else if what == "now" {
         now(runtime, session)
     } else {
@@ -69,16 +69,36 @@ pub fn picture(runtime: &Runtime, session: SessionId, what: &str) -> Option<(Vec
     }
 }
 
-/// A packed picture as the runtime hands one: width and height as two little-endian u32, then RGBA rows.
-fn unpack(mut packed: Vec<u8>) -> Option<(Vec<u8>, i32, i32)> {
-    let word = |at: usize| packed.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i32);
+/// Validates RGBA dimensions and computes `width * height * 4` without integer overflow.
+pub(crate) fn checked_rgba_len(width: i32, height: i32) -> Option<usize> {
+    if width <= 0 || height <= 0 || width > i32::MAX / 4 {
+        return None;
+    }
+    (width as usize).checked_mul(height as usize)?.checked_mul(4)
+}
+
+/// A packed picture `[w_le, h_le, rgba...]` verified against integer overflow and payload length.
+pub(crate) fn unpack_rgba(mut packed: Vec<u8>) -> Option<(Vec<u8>, i32, i32)> {
+    let word = |at: usize| packed.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let (width, height) = (word(0)?, word(4)?);
-    if width <= 0 || height <= 0 || packed.len() < 8 + (width * height * 4) as usize {
+    let expected = checked_rgba_len(width, height)?;
+    let total = 8usize.checked_add(expected)?;
+    if packed.len() < total {
         return None;
     }
     packed.drain(..8);
-    packed.truncate((width * height * 4) as usize);
+    packed.truncate(expected);
     Some((packed, width, height))
+}
+
+/// Transfers validated RGBA8888 bytes into a `QImage`, returning an empty image if bounds or length fail.
+pub(crate) fn rgba_to_qimage(rgba: Vec<u8>, width: i32, height: i32) -> QImage {
+    let Some(expected) = checked_rgba_len(width, height) else { return QImage::default() };
+    if rgba.len() < expected {
+        return QImage::default();
+    }
+    // SAFETY: `checked_rgba_len` verified positive dimensions, `stride <= i32::MAX`, and `rgba.len() >= width * height * 4`.
+    unsafe { QImage::from_raw_bytes(rgba, width, height, QImageFormat::Format_RGBA8888) }
 }
 
 /// The picture on show, its repeated rows written out (Mistress's `CurrentPicture`); none where none is read back.
@@ -103,9 +123,8 @@ fn now(runtime: &Runtime, session: SessionId) -> Option<(Vec<u8>, i32, i32)> {
 /// The picture on show written to `path` as a PNG (Mistress's `WritePicture`); false where none is read back or written.
 pub fn save_now(runtime: &Runtime, session: SessionId, path: &str) -> bool {
     let Some((rgba, width, height)) = now(runtime, session) else { return false };
-    // SAFETY: the bytes are width × height RGBA rows, which QImage takes over and frees with them.
-    let image = unsafe { QImage::from_raw_bytes(rgba, width, height, QImageFormat::Format_RGBA8888) };
-    ffi::save_png(&image, &QString::from(path))
+    let image = rgba_to_qimage(rgba, width, height);
+    !image.is_null() && ffi::save_png(&image, &QString::from(path))
 }
 
 fn picture_of(source: &PictureSource, id: &QString) -> QImage {
@@ -120,8 +139,7 @@ fn picture_of(source: &PictureSource, id: &QString) -> QImage {
     let shown = source.shown.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let Some((runtime, session)) = shown else { return QImage::default() };
     match picture(&runtime, session, what) {
-        // SAFETY: the bytes are width × height RGBA rows, which QImage takes over and frees with them.
-        Some((rgba, width, height)) => unsafe { QImage::from_raw_bytes(rgba, width, height, QImageFormat::Format_RGBA8888) },
+        Some((rgba, width, height)) => rgba_to_qimage(rgba, width, height),
         None => QImage::default(),
     }
 }

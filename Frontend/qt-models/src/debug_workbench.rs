@@ -1,7 +1,6 @@
 //! Pure Rust state, dynamic capability discovery, hex/disasm formatting, and probe logic for Core Debug.
 
 use emusen_crystal_client::consts::{RUN_STEP, RUN_STEP_OUT, RUN_STEP_OVER, RUN_TO_FRAME, WATCH_WRITE};
-use emusen_crystal_client::service_flags::READ_ONLY;
 use emusen_crystal_client::shapes::SessionId;
 use emusen_crystal_client::{Runtime, SessionService};
 use serde::{Deserialize, Serialize};
@@ -194,6 +193,9 @@ pub struct WorkbenchState {
     pub tilemap_cols: u32,
     pub tilemap_rows: u32,
     pub tilemap_cursor: (u32, u32),
+    pub sprite_space: String,
+    pub palette_space: String,
+    pub gfx_space: String,
     pub sprite_cursor: usize,
     pub palette_cursor: usize,
     pub audio_cursor: usize,
@@ -221,6 +223,9 @@ impl Default for WorkbenchState {
             tilemap_cols: 32,
             tilemap_rows: 32,
             tilemap_cursor: (0, 0),
+            sprite_space: String::new(),
+            palette_space: String::new(),
+            gfx_space: String::new(),
             sprite_cursor: 0,
             palette_cursor: 0,
             audio_cursor: 0,
@@ -276,12 +281,174 @@ pub fn format_hex_rows(base: u32, data: &[u8], valid_len: usize) -> Vec<HexRow> 
 
 fn has_valid_packed_image(bytes: &Option<Vec<u8>>) -> bool {
     let Some(buf) = bytes.as_ref() else { return false };
-    if buf.len() < 8 {
+    let Some((w, h)) = buf.get(..8).map(|b| (i32::from_le_bytes([b[0], b[1], b[2], b[3]]), i32::from_le_bytes([b[4], b[5], b[6], b[7]]))) else {
         return false;
-    }
-    let w = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
-    let h = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
-    w > 0 && h > 0 && buf.len() >= 8 + (w as usize) * (h as usize) * 4
+    };
+    crate::pictures::checked_rgba_len(w, h).and_then(|n| 8usize.checked_add(n)).is_some_and(|need| buf.len() >= need)
+}
+
+fn format_disasm_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .map(|mut item| {
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let bytes_hex = item
+                .get("bytes")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_u64).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "))
+                .unwrap_or_default();
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("addrHex".into(), json!(format!("0x{addr:06X}")));
+                obj.insert("bytesHex".into(), json!(bytes_hex));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_register_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .map(|mut item| {
+            let val = item.get("value").and_then(Value::as_u64).unwrap_or(0);
+            let bits = item.get("bits").and_then(Value::as_u64).unwrap_or(16).clamp(4, 64) as usize;
+            let width = bits.div_ceil(4);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("valueHex".into(), json!(format!("0x{val:0width$X}")));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_sprite_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let idx = item.get("index").and_then(Value::as_u64).unwrap_or(i as u64);
+            let x = item.get("x").and_then(Value::as_i64).unwrap_or(0);
+            let y = item.get("y").and_then(Value::as_i64).unwrap_or(0);
+            let w = item.get("width").and_then(Value::as_i64).unwrap_or(8);
+            let h = item.get("height").and_then(Value::as_i64).unwrap_or(8);
+            let tile = item.get("tile").and_then(Value::as_u64).unwrap_or(0);
+            let pal = item.get("palette").and_then(Value::as_i64).unwrap_or(0);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("indexText".into(), json!(format!("#{idx:03}")));
+                obj.insert("coordsText".into(), json!(format!("({x}, {y})  {w}×{h}")));
+                obj.insert("tileHex".into(), json!(format!("0x{tile:03X} · P{pal}")));
+                obj.insert("summary".into(), json!(format!("#{idx:03}  ({x},{y}) {w}×{h}  0x{tile:03X}")));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_palette_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let idx = item.get("index").and_then(Value::as_u64).unwrap_or(i as u64);
+            let swatches: Vec<Value> = item
+                .get("colors")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .enumerate()
+                        .map(|(ci, c)| {
+                            let ch = c.as_array();
+                            let r = ch.and_then(|a| a.first()).and_then(Value::as_u64).unwrap_or(0) as u8;
+                            let g = ch.and_then(|a| a.get(1)).and_then(Value::as_u64).unwrap_or(0) as u8;
+                            let b = ch.and_then(|a| a.get(2)).and_then(Value::as_u64).unwrap_or(0) as u8;
+                            let css = format!("#{r:02X}{g:02X}{b:02X}");
+                            json!({ "index": ci, "css": css, "hexText": css })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let count = swatches.len();
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("title".into(), json!(format!("Palette #{idx}")));
+                obj.insert("countText".into(), json!(format!("{count} colors")));
+                obj.insert("swatches".into(), Value::Array(swatches));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_bp_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .map(|mut item| {
+            let id = item.get("id").and_then(Value::as_u64).unwrap_or(0);
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let enabled = item.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            let tag = if enabled { "ON" } else { "OFF" };
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("addrHex".into(), json!(format!("0x{addr:06X}")));
+                obj.insert("summary".into(), json!(format!("BP #{id}  0x{addr:06X}  [{tag}]")));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_watch_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .map(|mut item| {
+            let space = item.get("space").and_then(Value::as_str).unwrap_or("").to_owned();
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let len = item.get("length").and_then(Value::as_u64).unwrap_or(1);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("addrHex".into(), json!(format!("0x{addr:06X}")));
+                obj.insert("summary".into(), json!(format!("{space} 0x{addr:06X} ({len}B)")));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_stack_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+            let summary = if name.is_empty() { format!("#{i}  0x{addr:06X}") } else { format!("#{i}  0x{addr:06X}  {name}") };
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("addrHex".into(), json!(format!("0x{addr:06X}")));
+                obj.insert("summary".into(), json!(summary));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_dma_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let ch = item.get("channel").and_then(Value::as_u64).unwrap_or(i as u64);
+            let src = item.get("source").and_then(Value::as_u64).unwrap_or(0);
+            let dst = item.get("dest").and_then(Value::as_u64).unwrap_or(0);
+            let cnt = item.get("count").and_then(Value::as_u64).unwrap_or(0);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("summary".into(), json!(format!("DMA {ch}  0x{src:06X} -> 0x{dst:06X} (0x{cnt:X})")));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_vector_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .map(|mut item| {
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("VEC").to_owned();
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let target = item.get("target").and_then(Value::as_u64).unwrap_or(0);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("summary".into(), json!(format!("{name}  0x{addr:04X} -> 0x{target:06X}")));
+            }
+            item
+        })
+        .collect()
 }
 
 fn space_named<'a>(spaces: &'a [Value], candidates: &[&str]) -> Option<&'a str> {
@@ -490,20 +657,31 @@ pub fn labels_json() -> Value {
         ("spritesHeading", "Sprites / OAM"),
         ("palettesHeading", "Palettes"),
         ("tilemapHeading", "Tilemap Probe"),
+        ("gfxHeading", "VRAM / Graphics Output"),
         ("audioHeading", "Audio Channels"),
         ("dmaHeading", "DMA Channels"),
         ("vectorsHeading", "Interrupt Vectors"),
         ("bpHeading", "Breakpoints"),
         ("watchHeading", "Data Watches"),
-        ("addBpBtn", "+ BP at Cursor"),
+        ("addBpBtn", "+ BP at Addr"),
+        ("bpPlaceholder", "BP hex address (e.g. 8000)"),
+        ("toggleBpBtn", "Toggle BP"),
+        ("watchSpacePlaceholder", "Space (e.g. WRAM)"),
+        ("watchAddrPlaceholder", "Watch hex address"),
+        ("addWatchBtn", "+ Watch"),
+        ("regNamePlaceholder", "Reg"),
+        ("regValPlaceholder", "Hex value"),
+        ("setRegBtn", "Set Reg"),
         ("cliPlaceholder", "Enter DianaSh command (e.g. spaces, regs, mem WRAM 0 32, sysinfo)..."),
         ("cliRunBtn", "Run"),
         ("muteOn", "Muted"),
         ("muteOff", "Active"),
         ("removeBtn", "Remove"),
+        ("dismissBtn", "Dismiss"),
         ("tileBppLabel", "BPP"),
         ("colLabel", "Col"),
         ("rowLabel", "Row"),
+        ("noDataLabel", "No entries exposed for this view."),
     ];
     let map: serde_json::Map<String, Value> = entries.into_iter().map(|(k, v)| (k.to_owned(), Value::String(v.to_owned()))).collect();
     Value::Object(map)
@@ -601,6 +779,9 @@ pub fn collect_view(
             state.tilemap_space = sp.to_owned();
         }
     }
+    state.sprite_space = space_named(&spaces, &["OAM", "SPRAM", "SPRITES"]).unwrap_or("").to_owned();
+    state.palette_space = space_named(&spaces, &["CGRAM", "PALETTE", "CRAM", "PAL"]).unwrap_or("").to_owned();
+    state.gfx_space = space_named(&spaces, &["VRAM", "TMEM", "FRAMEBUFFER", "RDRAM"]).unwrap_or("").to_owned();
 
     let mut synth_tile_atlas = None;
     let mut tile_bytes_per_tile = match state.tile_bpp {
@@ -610,11 +791,21 @@ pub fn collect_view(
         8 => 64u32,
         _ => 32u32,
     };
+    let mut tile_rows = 8u32;
+    if has_tile_sheet {
+        if let Some(buf) = packed_tile_sheet.as_ref() {
+            if let Some(b) = buf.get(4..8) {
+                let h = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                tile_rows = ((h / 8).max(1)) as u32;
+            }
+        }
+    }
     let mut has_tile_pixels = false;
     if !has_tile_sheet && !state.tile_space.is_empty() {
         if let Some((rgba, w, h, bpt)) = synthesize_tile_atlas(src, &state.tile_space, state.tile_bpp, state.tile_cols, 128, &palettes) {
             has_tile_pixels = true;
             tile_bytes_per_tile = bpt;
+            tile_rows = ((h / 8).max(1)) as u32;
             synth_tile_atlas = Some((rgba, w, h));
         }
     } else if !state.tile_space.is_empty() {
@@ -698,47 +889,71 @@ pub fn collect_view(
     let pc = active_cpu_obj.and_then(|p| p.get("pc").and_then(Value::as_u64)).map(|v| v as u32);
     let code_space = active_cpu_obj.and_then(|p| p.get("code_space").and_then(Value::as_str));
     let registers = if !processors.is_empty() {
-        src.registers(state.selected_cpu).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+        format_register_entries(src.registers(state.selected_cpu).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
     } else {
         Vec::new()
     };
     let disasm_start = state.disasm_addr.or(pc).unwrap_or(0);
     let disasm = if !processors.is_empty() {
-        src.disassemble(state.selected_cpu, code_space, disasm_start, 24).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+        format_disasm_entries(src.disassemble(state.selected_cpu, code_space, disasm_start, 24).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
     } else {
         Vec::new()
     };
     let call_stack = if !processors.is_empty() {
-        src.call_stack(state.selected_cpu, 16).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+        format_stack_entries(src.call_stack(state.selected_cpu, 16).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
     } else {
         Vec::new()
     };
-    let breakpoints = if !processors.is_empty() {
+    let mut breakpoints = if !processors.is_empty() {
         src.bp_list(state.selected_cpu).unwrap_or_else(|_| json!({ "code": [], "data": [] }))
     } else {
         json!({ "code": [], "data": [] })
     };
-    let watches = src.watch_list().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    if let Some(obj) = breakpoints.as_object_mut() {
+        let code_bps = obj.get("code").and_then(Value::as_array).cloned().unwrap_or_default();
+        obj.insert("code".into(), Value::Array(format_bp_entries(code_bps)));
+        let data_bps = obj.get("data").and_then(Value::as_array).cloned().unwrap_or_default();
+        obj.insert("data".into(), Value::Array(format_bp_entries(data_bps)));
+    }
+    let watches = format_watch_entries(src.watch_list().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default());
+    let sprites_fmt = format_sprite_entries(sprites);
+    let palettes_fmt = format_palette_entries(palettes);
+    let dma_fmt = format_dma_entries(dma_channels);
+    let vectors_fmt = format_vector_entries(vectors);
 
-    // Tilemap cell probe around cursor
+    // Tilemap cell probe around cursor plus sampled window cells.
     let tilemap_probe = if tilemap_stride > 0 && !state.tilemap_space.is_empty() {
-        let cell_offset = (state.tilemap_cursor.1 * state.tilemap_cols + state.tilemap_cursor.0) * (tilemap_stride as u32);
+        let s = tilemap_stride as u32;
+        let cell_offset = (state.tilemap_cursor.1 * state.tilemap_cols + state.tilemap_cursor.0) * s;
         let cell_addr = state.tilemap_base.wrapping_add(cell_offset);
         let decoded = src.tilemap_entry(&state.tilemap_space, cell_addr).ok();
+        let mut cells = Vec::new();
+        for row in 0..8u32 {
+            for col in 0..8u32 {
+                let addr = state.tilemap_base.wrapping_add((row * state.tilemap_cols + col) * s);
+                let text = src
+                    .tilemap_entry(&state.tilemap_space, addr)
+                    .ok()
+                    .and_then(|d| d.get("text").and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_else(|| format!("({col},{row})"));
+                cells.push(json!({ "col": col, "row": row, "addrHex": format!("0x{addr:06X}"), "text": text }));
+            }
+        }
         json!({
             "space": state.tilemap_space,
-            "baseHex": format!("{:06X}", state.tilemap_base),
+            "baseHex": format!("0x{:06X}", state.tilemap_base),
             "cols": state.tilemap_cols,
             "rows": state.tilemap_rows,
             "stride": tilemap_stride,
             "cursorCol": state.tilemap_cursor.0,
             "cursorRow": state.tilemap_cursor.1,
             "cellAddr": cell_addr,
-            "cellAddrHex": format!("{cell_addr:06X}"),
+            "cellAddrHex": format!("0x{cell_addr:06X}"),
             "text": decoded.as_ref().and_then(|d| d.get("text").and_then(Value::as_str)).unwrap_or(""),
+            "cells": cells,
         })
     } else {
-        json!({ "stride": 0, "text": "" })
+        json!({ "stride": 0, "text": "", "cells": [] })
     };
 
     let active_tab_entry = tabs.iter().find(|t| t.id == state.active_tab);
@@ -782,14 +997,14 @@ pub fn collect_view(
     doc.insert("memoryCursor".into(), json!(memory_cursor));
     doc.insert("processors".into(), json!(processors));
     doc.insert("selectedCpu".into(), json!(state.selected_cpu));
-    doc.insert("pcHex".into(), json!(pc.map(|v| format!("{v:06X}")).unwrap_or_default()));
+    doc.insert("pcHex".into(), json!(pc.map(|v| format!("0x{v:06X}")).unwrap_or_default()));
     doc.insert("registers".into(), json!(registers));
     doc.insert("disasm".into(), json!(disasm));
     doc.insert("callStack".into(), json!(call_stack));
-    doc.insert("sprites".into(), json!(sprites));
+    doc.insert("sprites".into(), json!(sprites_fmt));
     doc.insert("maxSprites".into(), json!(max_sprites));
     doc.insert("spriteCursor".into(), json!(state.sprite_cursor));
-    doc.insert("palettes".into(), json!(palettes));
+    doc.insert("palettes".into(), json!(palettes_fmt));
     doc.insert("paletteCursor".into(), json!(state.palette_cursor));
     doc.insert(
         "tileConfig".into(),
@@ -797,6 +1012,7 @@ pub fn collect_view(
             "space": state.tile_space,
             "bpp": state.tile_bpp,
             "cols": state.tile_cols,
+            "rows": tile_rows,
             "bytesPerTile": tile_bytes_per_tile,
             "cursorCol": state.tile_cursor.0,
             "cursorRow": state.tile_cursor.1,
@@ -805,10 +1021,11 @@ pub fn collect_view(
     doc.insert("tilemap".into(), json!(tilemap_probe));
     doc.insert("audioChannels".into(), json!(audio_channels));
     doc.insert("audioCursor".into(), json!(state.audio_cursor));
-    doc.insert("dmaChannels".into(), json!(dma_channels));
-    doc.insert("vectors".into(), json!(vectors));
+    doc.insert("dmaChannels".into(), json!(dma_fmt));
+    doc.insert("vectors".into(), json!(vectors_fmt));
     doc.insert("breakpoints".into(), json!(breakpoints));
     doc.insert("watches".into(), json!(watches));
+    doc.insert("gfxMeta".into(), json!({ "space": state.gfx_space, "frameText": format!("Frame #{frame}") }));
     doc.insert("inspector".into(), json!(state.probe));
     doc.insert("tileImageUrl".into(), json!(tile_image_url));
     doc.insert("paletteImageUrl".into(), json!(palette_image_url));
@@ -835,14 +1052,14 @@ pub fn probe_tile_at(source: Option<&dyn DebugSource>, state: &mut WorkbenchStat
     };
     let idx = row.saturating_mul(state.tile_cols.max(1)).saturating_add(col);
     let addr = idx.saturating_mul(bpt);
-    let space = if state.tile_space.is_empty() { "VRAM".to_owned() } else { state.tile_space.clone() };
+    let space = state.tile_space.clone();
     let phys = resolve_physical_text(source, addr);
     state.probe = Some(ObjectProbe {
         kind: "tile".into(),
         title: format!("Tile #{idx}"),
         space,
         addr,
-        addr_hex: format!("{addr:06X}"),
+        addr_hex: format!("0x{addr:06X}"),
         physical_text: phys,
         byte_len: bpt,
         summary: format!("{}bpp · {bpt} bytes · ({col}, {row})", state.tile_bpp),
@@ -860,8 +1077,8 @@ pub fn probe_tilemap_at(source: Option<&dyn DebugSource>, state: &mut WorkbenchS
     state.tilemap_cursor = (col, row);
     let s = stride.max(1);
     let addr = state.tilemap_base.wrapping_add(row.saturating_mul(state.tilemap_cols).saturating_add(col).saturating_mul(s));
-    let space = if state.tilemap_space.is_empty() { "VRAM".to_owned() } else { state.tilemap_space.clone() };
-    let decoded = source.and_then(|src| src.tilemap_entry(&space, addr).ok());
+    let space = state.tilemap_space.clone();
+    let decoded = if space.is_empty() { None } else { source.and_then(|src| src.tilemap_entry(&space, addr).ok()) };
     let text = decoded.as_ref().and_then(|v| v.get("text").and_then(Value::as_str)).unwrap_or("").to_owned();
     let phys = resolve_physical_text(source, addr);
     state.probe = Some(ObjectProbe {
@@ -869,7 +1086,7 @@ pub fn probe_tilemap_at(source: Option<&dyn DebugSource>, state: &mut WorkbenchS
         title: format!("Map Cell ({col}, {row})"),
         space,
         addr,
-        addr_hex: format!("{addr:06X}"),
+        addr_hex: format!("0x{addr:06X}"),
         physical_text: phys,
         byte_len: s,
         summary: if text.is_empty() { format!("Stride {s}B") } else { text.clone() },
@@ -897,9 +1114,9 @@ pub fn probe_sprite(state: &mut WorkbenchState, sprites: &[Value], idx: usize) {
     state.probe = Some(ObjectProbe {
         kind: "sprite".into(),
         title: format!("Sprite #{index}"),
-        space: "OAM".into(),
+        space: state.sprite_space.clone(),
         addr: oam_addr,
-        addr_hex: format!("{oam_addr:04X}"),
+        addr_hex: format!("0x{oam_addr:04X}"),
         physical_text: String::new(),
         byte_len: 4,
         summary: format!("({x}, {y}) · {w}×{h} · Tile 0x{tile:03X} · Pal {pal}"),
@@ -922,9 +1139,9 @@ pub fn probe_palette(state: &mut WorkbenchState, palettes: &[Value], idx: usize)
     state.probe = Some(ObjectProbe {
         kind: "palette".into(),
         title: format!("Palette #{pal_idx}"),
-        space: "CGRAM".into(),
+        space: state.palette_space.clone(),
         addr,
-        addr_hex: format!("{addr:04X}"),
+        addr_hex: format!("0x{addr:04X}"),
         physical_text: String::new(),
         byte_len: ((colors as u32).max(1)) * 2,
         summary: format!("{colors} colors"),
@@ -945,7 +1162,7 @@ fn resolve_physical_text(source: Option<&dyn DebugSource>, addr: u32) -> String 
 
 /// Executes a step/run control op (`step`, `stepOver`, `stepOut`, `stepFrame`) via `SessionService`.
 pub fn dispatch_run_op(rt: &Runtime, sid: SessionId, op: &str, cpu: u32) -> Result<(), String> {
-    let svc = rt.session_service(sid, READ_ONLY).map_err(|e| e.to_string())?;
+    let svc = rt.session_service(sid, 0).map_err(|e| e.to_string())?;
     let code = match op {
         "step" => RUN_STEP,
         "stepOver" => RUN_STEP_OVER,
@@ -953,19 +1170,20 @@ pub fn dispatch_run_op(rt: &Runtime, sid: SessionId, op: &str, cpu: u32) -> Resu
         "stepFrame" => RUN_TO_FRAME,
         _ => return Err(format!("Unknown run control op: {op}")),
     };
-    let arg = if code == RUN_STEP { 1 } else { 0 };
+    let arg: i64 = match code {
+        RUN_STEP => 1,
+        RUN_TO_FRAME => svc.info_json(sid).ok().and_then(|v| v["frame"].as_u64()).unwrap_or(0).saturating_add(1) as i64,
+        _ => 0,
+    };
     svc.run_control(sid, code, cpu, arg).map(drop).map_err(|e| e.to_string())
 }
 
-/// Installs a write watch on `probe` or falls back to `bp_add_data`.
-pub fn watch_probe(src: &dyn DebugSource, probe: &ObjectProbe, cpu: u32) -> Result<i64, String> {
-    match src.watch_add(&probe.space, probe.addr, probe.byte_len.max(1), WATCH_WRITE) {
-        Ok(id) => Ok(id),
-        Err(_) => {
-            let _ = cpu;
-            Err("Not exposed by active core".to_owned())
-        }
+/// Installs a write watch on `probe`.
+pub fn watch_probe(src: &dyn DebugSource, probe: &ObjectProbe, _cpu: u32) -> Result<i64, String> {
+    if probe.space.is_empty() {
+        return Err("No addressable memory space exposed for this object.".to_owned());
     }
+    src.watch_add(&probe.space, probe.addr, probe.byte_len.max(1), WATCH_WRITE)
 }
 
 #[cfg(test)]

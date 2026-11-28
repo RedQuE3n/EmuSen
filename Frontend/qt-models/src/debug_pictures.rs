@@ -1,7 +1,7 @@
 //! Debug graphics buffers served by address (`image://debug/<serial>/<kind>`) via `QQuickImageProvider`.
 
-use crate::pictures::{self, Shown};
-use cxx_qt_lib::{QImage, QImageFormat, QString};
+use crate::pictures::{self, rgba_to_qimage, unpack_rgba, Shown};
+use cxx_qt_lib::{QImage, QString};
 use emusen_crystal_client::service_flags::READ_ONLY;
 use emusen_crystal_client::shapes::SessionId;
 use emusen_crystal_client::Runtime;
@@ -20,7 +20,10 @@ pub mod ffi {
         include!("debug_pictures.h");
 
         #[cxx_name = "debugPicturesServe"]
-        fn serve(object: &QObject, name: &QString, source: Box<DebugImageSource>) -> bool;
+        fn debug_serve(object: &QObject, name: &QString, source: Box<DebugImageSource>) -> bool;
+
+        #[cxx_name = "debugWatchPeer"]
+        fn watch_peer(owner: &QObject, target: &QObject, is_session: bool);
     }
 
     extern "Rust" {
@@ -49,18 +52,6 @@ impl DebugImageSource {
     }
 }
 
-/// Unpacks `[w_le, h_le, rgba...]` returned by `tile_sheet` / `palette_swatch`.
-pub fn unpack_rgba(mut packed: Vec<u8>) -> Option<(Vec<u8>, i32, i32)> {
-    let word = |at: usize| packed.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i32);
-    let (width, height) = (word(0)?, word(4)?);
-    if width <= 0 || height <= 0 || packed.len() < 8 + (width as usize) * (height as usize) * 4 {
-        return None;
-    }
-    packed.drain(..8);
-    packed.truncate((width as usize) * (height as usize) * 4);
-    Some((packed, width, height))
-}
-
 /// Resolves a debug picture by `<kind>` from cached buffers or live `SessionService` calls.
 pub fn debug_picture(buffers: &Buffers, runtime: Option<&Runtime>, session: Option<SessionId>, what: &str) -> Option<(Vec<u8>, i32, i32)> {
     if let Some(hit) = buffers.lock().unwrap_or_else(PoisonError::into_inner).get(what).cloned() {
@@ -85,8 +76,24 @@ fn debug_image_of(source: &DebugImageSource, id: &QString) -> QImage {
         None => (None, None),
     };
     match debug_picture(&source.buffers, rt.as_ref(), sid, what) {
-        // SAFETY: bytes are width * height * 4 RGBA8888 rows owned by QImage after transfer.
-        Some((rgba, width, height)) => unsafe { QImage::from_raw_bytes(rgba, width, height, QImageFormat::Format_RGBA8888) },
+        Some((rgba, width, height)) => rgba_to_qimage(rgba, width, height),
         None => QImage::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpack_and_qimage_reject_overflow_and_short_buffers() {
+        assert!(unpack_rgba(vec![0, 0, 0, 0, 1, 0, 0, 0]).is_none());
+        let mut huge_w = (i32::MAX / 4 + 1).to_le_bytes().to_vec();
+        huge_w.extend_from_slice(&1i32.to_le_bytes());
+        huge_w.extend_from_slice(&[0u8; 64]);
+        assert!(unpack_rgba(huge_w).is_none());
+        assert!(rgba_to_qimage(vec![0u8; 4], 2, 2).is_null());
+        assert!(rgba_to_qimage(vec![0u8; 16], i32::MAX / 4 + 1, 1).is_null());
+        assert!(!rgba_to_qimage(vec![255u8; 16], 2, 2).is_null());
     }
 }

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import EmuSen.Kit as Kit
@@ -31,6 +32,7 @@ Kit.NormalizedCanvas {
     readonly property string activeTab: canvas.view.activeTab ?? ""
     readonly property bool hasSession: canvas.view.hasSession ?? false
     readonly property string panelNotice: canvas.view.panelNotice ?? ""
+    readonly property string problemText: canvas.debugModel.problem.length > 0 ? canvas.debugModel.problem : canvas.telemetry.problem
     readonly property real stageWidth: canvas.width - 192 * canvas.boardUnit
 
     signal backRequested()
@@ -87,18 +89,18 @@ Kit.NormalizedCanvas {
                 pixelScale: canvas.unit
                 fields: [
                     Kit.BackdropField {
-                        x: 1120 * canvas.boardUnit
-                        y: -260 * canvas.boardUnit
-                        width: 1080 * canvas.boardUnit
-                        height: 860 * canvas.boardUnit
+                        x: canvas.width * 0.583
+                        y: -canvas.height * 0.216
+                        width: canvas.width * 0.5625
+                        height: canvas.height * 0.716
                         color: ThemeInk.backdropGlow
                         blur: 160 * canvas.boardUnit
                         opacity: 0.34
                     },
                     Kit.BackdropField {
-                        x: -260 * canvas.boardUnit
-                        y: 720 * canvas.boardUnit
-                        width: 900 * canvas.boardUnit
+                        x: -canvas.width * 0.135
+                        y: canvas.height * 0.6
+                        width: canvas.width * 0.468
                         height: Kit.CanvasUnits.designHeight * canvas.boardUnit
                         color: ThemeInk.backdropHalo
                         blur: 170 * canvas.boardUnit
@@ -209,7 +211,7 @@ Kit.NormalizedCanvas {
                 y: 126 * canvas.boardUnit
                 width: canvas.stageWidth
                 height: 46 * canvas.boardUnit
-                spacing: 12 * canvas.boardUnit
+                spacing: 10 * canvas.boardUnit
 
                 Repeater {
                     model: canvas.view.tabs ?? []
@@ -219,7 +221,7 @@ Kit.NormalizedCanvas {
                         readonly property bool active: canvas.activeTab === (tabItem.modelData.id ?? "")
                         readonly property bool supported: tabItem.modelData.supported ?? true
                         objectName: "debugEclipseTab." + (tabItem.modelData.id ?? "")
-                        width: tabText.width + 36 * canvas.boardUnit
+                        width: tabText.width + 28 * canvas.boardUnit
                         height: 44 * canvas.boardUnit
                         opacity: tabItem.supported ? 1.0 : 0.45
 
@@ -249,7 +251,7 @@ Kit.NormalizedCanvas {
                             unit: canvas.boardUnit
                             boardLine: true
                             text: tabItem.modelData.label ?? ""
-                            size: 18
+                            size: 16
                             weight: tabItem.active ? Font.Bold : Font.Normal
                             color: tabItem.active ? Kit.Tokens.overAccent : Kit.Tokens.text
                         }
@@ -261,13 +263,59 @@ Kit.NormalizedCanvas {
                 }
             }
 
+            // Error banner for failed session/telemetry/debug commands.
+            Rectangle {
+                id: problemBanner
+                objectName: "debugEclipseProblemBanner"
+                visible: canvas.problemText.length > 0
+                x: 96 * canvas.boardUnit
+                y: 180 * canvas.boardUnit
+                width: canvas.stageWidth
+                height: 44 * canvas.boardUnit
+                radius: 12 * canvas.boardUnit
+                color: Qt.alpha(ThemeInk.error, 0.16)
+                border.width: 1 * canvas.boardUnit
+                border.color: ThemeInk.error
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 18 * canvas.boardUnit
+                    anchors.rightMargin: 18 * canvas.boardUnit
+                    CardLine {
+                        Layout.fillWidth: true
+                        unit: canvas.boardUnit
+                        text: canvas.problemText
+                        size: 17
+                        color: ThemeInk.error
+                        elide: Text.ElideRight
+                    }
+                    Rectangle {
+                        Layout.preferredWidth: bpDismissTxt.width + 20 * canvas.boardUnit
+                        Layout.preferredHeight: 30 * canvas.boardUnit
+                        radius: 8 * canvas.boardUnit
+                        color: Kit.Tokens.inputSurface
+                        CardLine {
+                            id: bpDismissTxt
+                            anchors.centerIn: parent
+                            unit: canvas.boardUnit
+                            text: canvas.labels.dismissBtn ?? ""
+                            size: 14
+                            color: Kit.Tokens.text
+                        }
+                        TapHandler {
+                            onTapped: canvas.debugModel.clearProblem()
+                        }
+                    }
+                }
+            }
+
             // Main Stage Area.
             Item {
                 id: stageArea
                 x: 96 * canvas.boardUnit
-                y: 192 * canvas.boardUnit
+                y: (canvas.problemText.length > 0 ? 236 : 192) * canvas.boardUnit
                 width: canvas.stageWidth
-                height: canvas.height - 292 * canvas.boardUnit
+                height: canvas.height - (canvas.problemText.length > 0 ? 336 : 292) * canvas.boardUnit
 
                 // Notice Card when active tab is unexposed or no session is running.
                 Item {
@@ -319,104 +367,199 @@ Kit.NormalizedCanvas {
                             border.color: ThemeInk.hairline
                         }
 
-                        ColumnLayout {
+                        Flickable {
                             anchors.fill: parent
-                            anchors.margins: 32 * canvas.boardUnit
-                            spacing: 16 * canvas.boardUnit
+                            anchors.margins: 28 * canvas.boardUnit
+                            contentHeight: bpHostCol.implicitHeight
+                            clip: true
 
-                            CardLine {
-                                unit: canvas.boardUnit
-                                boardLine: true
-                                text: canvas.telLabels.hostHeading ?? ""
-                                size: 28
-                                weight: Font.DemiBold
-                                color: ThemeInk.corona
-                            }
+                            ColumnLayout {
+                                id: bpHostCol
+                                width: parent.width
+                                spacing: 12 * canvas.boardUnit
 
-                            CardLine {
-                                Layout.fillWidth: true
-                                unit: canvas.boardUnit
-                                boardLine: true
-                                text: canvas.hostTel.cpuModel ?? ""
-                                size: 22
-                                weight: Font.DemiBold
-                                color: Kit.Tokens.text
-                                elide: Text.ElideRight
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
                                 CardLine {
                                     unit: canvas.boardUnit
                                     boardLine: true
-                                    text: canvas.hostTel.topology ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.muted
+                                    text: canvas.telLabels.hostHeading ?? ""
+                                    size: 26
+                                    weight: Font.DemiBold
+                                    color: ThemeInk.corona
                                 }
-                                Item { Layout.fillWidth: true }
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.hostTel.cpuPctText ?? ""
-                                    size: 20
-                                    weight: Font.Bold
-                                    color: Kit.Tokens.text
-                                }
-                            }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 10 * canvas.boardUnit
-                                radius: 5 * canvas.boardUnit
-                                color: ThemeInk.track
-                                Rectangle {
-                                    width: parent.width * (canvas.hostTel.cpuRatio ?? 0)
-                                    height: parent.height
-                                    radius: 5 * canvas.boardUnit
-                                    color: Kit.Tokens.accent
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.telLabels.memLabel ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.muted
-                                }
-                                Item { Layout.fillWidth: true }
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.hostTel.memText ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.text
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
                                 CardLine {
                                     Layout.fillWidth: true
                                     unit: canvas.boardUnit
                                     boardLine: true
-                                    text: canvas.hostTel.gpuName ?? ""
-                                    size: 19
+                                    text: canvas.hostTel.cpuModel ?? ""
+                                    size: 20
+                                    weight: Font.DemiBold
                                     color: Kit.Tokens.text
                                     elide: Text.ElideRight
                                 }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.topology ?? ""
+                                        size: 17
+                                        color: Kit.Tokens.muted
+                                    }
+                                    CardLine {
+                                        Layout.fillWidth: true
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.clockText ?? ""
+                                        size: 17
+                                        color: ThemeInk.dim
+                                        elide: Text.ElideRight
+                                    }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.cpuPctText ?? ""
+                                        size: 18
+                                        weight: Font.Bold
+                                        color: Kit.Tokens.text
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 8 * canvas.boardUnit
+                                    radius: 4 * canvas.boardUnit
+                                    color: ThemeInk.track
+                                    Rectangle {
+                                        width: parent.width * (canvas.hostTel.cpuRatio ?? 0)
+                                        height: parent.height
+                                        radius: 4 * canvas.boardUnit
+                                        color: Kit.Tokens.accent
+                                    }
+                                }
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8 * canvas.boardUnit
+                                    Repeater {
+                                        model: canvas.hostTel.perCore ?? []
+                                        delegate: Rectangle {
+                                            id: bpCoreChip
+                                            required property var modelData
+                                            width: bpCoreTxt.width + 14 * canvas.boardUnit
+                                            height: 26 * canvas.boardUnit
+                                            radius: 6 * canvas.boardUnit
+                                            color: ThemeInk.surfaceRaised
+                                            Text {
+                                                id: bpCoreTxt
+                                                anchors.centerIn: parent
+                                                text: bpCoreChip.modelData.summary ?? ""
+                                                color: Kit.Tokens.muted
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: 13 * canvas.boardUnit
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.telLabels.memLabel ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.muted
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.memText ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.text
+                                    }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.swapText ?? ""
+                                        size: 15
+                                        color: ThemeInk.dim
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        Layout.fillWidth: true
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.gpuName ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.text
+                                        elide: Text.ElideRight
+                                    }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.gpuBusyText ?? ""
+                                        size: 18
+                                        color: ThemeInk.corona
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.gpuVramText ?? ""
+                                        size: 16
+                                        color: Kit.Tokens.muted
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.hostTel.gpuTempText ?? ""
+                                        size: 16
+                                        color: ThemeInk.dim
+                                    }
+                                }
+
                                 CardLine {
                                     unit: canvas.boardUnit
                                     boardLine: true
-                                    text: canvas.hostTel.gpuBusyText ?? ""
-                                    size: 19
-                                    color: ThemeInk.corona
+                                    text: canvas.telLabels.storageLabel ?? ""
+                                    size: 18
+                                    weight: Font.DemiBold
+                                    color: Kit.Tokens.muted
+                                }
+
+                                Repeater {
+                                    model: canvas.hostTel.mounts ?? []
+                                    delegate: RowLayout {
+                                        id: bpMntRow
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Text {
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            text: bpMntRow.modelData.mountpoint ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 15 * canvas.boardUnit
+                                        }
+                                        Text {
+                                            text: bpMntRow.modelData.summary ?? ""
+                                            color: Kit.Tokens.muted
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 15 * canvas.boardUnit
+                                        }
+                                    }
                                 }
                             }
-
-                            Item { Layout.fillHeight: true }
                         }
                     }
 
@@ -433,133 +576,324 @@ Kit.NormalizedCanvas {
                             border.color: ThemeInk.hairline
                         }
 
-                        ColumnLayout {
+                        Flickable {
                             anchors.fill: parent
-                            anchors.margins: 32 * canvas.boardUnit
-                            spacing: 16 * canvas.boardUnit
+                            anchors.margins: 28 * canvas.boardUnit
+                            contentHeight: bpProcCol.implicitHeight
+                            clip: true
 
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CardLine {
+                            ColumnLayout {
+                                id: bpProcCol
+                                width: parent.width
+                                spacing: 12 * canvas.boardUnit
+
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.telLabels.processHeading ?? ""
-                                    size: 28
-                                    weight: Font.DemiBold
-                                    color: ThemeInk.corona
-                                }
-                                Rectangle {
-                                    visible: canvas.procTel.singleCoreBound ?? false
-                                    Layout.preferredWidth: bpScbTxt.width + 24 * canvas.boardUnit
-                                    Layout.preferredHeight: 32 * canvas.boardUnit
-                                    radius: 16 * canvas.boardUnit
-                                    color: ThemeInk.attentionFill
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.attention
                                     CardLine {
-                                        id: bpScbTxt
-                                        anchors.centerIn: parent
+                                        Layout.fillWidth: true
                                         unit: canvas.boardUnit
                                         boardLine: true
-                                        text: canvas.telLabels.singleCoreBadge ?? ""
-                                        size: 15
+                                        text: canvas.telLabels.processHeading ?? ""
+                                        size: 26
+                                        weight: Font.DemiBold
+                                        color: ThemeInk.corona
+                                    }
+                                    Rectangle {
+                                        visible: canvas.procTel.singleCoreBound ?? false
+                                        Layout.preferredWidth: bpScbTxt.width + 24 * canvas.boardUnit
+                                        Layout.preferredHeight: 30 * canvas.boardUnit
+                                        radius: 15 * canvas.boardUnit
+                                        color: ThemeInk.attentionFill
+                                        border.width: 1 * canvas.boardUnit
+                                        border.color: ThemeInk.attention
+                                        CardLine {
+                                            id: bpScbTxt
+                                            anchors.centerIn: parent
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: canvas.telLabels.singleCoreBadge ?? ""
+                                            size: 14
+                                            weight: Font.Bold
+                                            color: ThemeInk.attention
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.telLabels.procCpuLabel ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.muted
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.cpuOneCoreText ?? ""
+                                        size: 18
                                         weight: Font.Bold
-                                        color: ThemeInk.attention
+                                        color: Kit.Tokens.text
+                                    }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.cpuHostText ?? ""
+                                        size: 16
+                                        color: ThemeInk.dim
+                                    }
+                                }
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8 * canvas.boardUnit
+                                    Repeater {
+                                        model: canvas.procTel.threadGroups ?? []
+                                        delegate: Rectangle {
+                                            id: bpTgChip
+                                            required property var modelData
+                                            width: bpTgTxt.width + 14 * canvas.boardUnit
+                                            height: 26 * canvas.boardUnit
+                                            radius: 6 * canvas.boardUnit
+                                            color: ThemeInk.surfaceRaised
+                                            Text {
+                                                id: bpTgTxt
+                                                anchors.centerIn: parent
+                                                text: bpTgChip.modelData.summary ?? ""
+                                                color: Kit.Tokens.muted
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: 13 * canvas.boardUnit
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.telLabels.procMemLabel ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.muted
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.rssText ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.text
+                                    }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.pssText ?? ""
+                                        size: 15
+                                        color: ThemeInk.dim
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.telLabels.procGpuLabel ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.muted
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.gpuGfxText ?? ""
+                                        size: 17
+                                        color: Kit.Tokens.text
+                                    }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.gpuVramText ?? ""
+                                        size: 15
+                                        color: ThemeInk.dim
+                                    }
+                                }
+
+                                CardLine {
+                                    unit: canvas.boardUnit
+                                    boardLine: true
+                                    text: canvas.telLabels.diskLabel ?? ""
+                                    size: 18
+                                    weight: Font.DemiBold
+                                    color: Kit.Tokens.muted
+                                }
+
+                                Repeater {
+                                    model: canvas.procTel.storageRows ?? []
+                                    delegate: RowLayout {
+                                        id: bpStorRow
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        CardLine {
+                                            Layout.fillWidth: true
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: bpStorRow.modelData.label ?? ""
+                                            size: 16
+                                            color: Kit.Tokens.text
+                                        }
+                                        Text {
+                                            text: bpStorRow.modelData.sizeText ?? ""
+                                            color: Kit.Tokens.muted
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 16 * canvas.boardUnit
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.telLabels.writableTotalLabel ?? ""
+                                        size: 18
+                                        color: Kit.Tokens.text
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.writableTotalText ?? ""
+                                        size: 18
+                                        weight: Font.Bold
+                                        color: ThemeInk.corona
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.telLabels.gamesRefLabel ?? ""
+                                        size: 16
+                                        color: ThemeInk.dim
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    CardLine {
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.procTel.gamesRefText ?? ""
+                                        size: 16
+                                        color: Kit.Tokens.muted
                                     }
                                 }
                             }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.telLabels.procCpuLabel ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.muted
-                                }
-                                Item { Layout.fillWidth: true }
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.procTel.cpuOneCoreText ?? ""
-                                    size: 20
-                                    weight: Font.Bold
-                                    color: Kit.Tokens.text
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.telLabels.procMemLabel ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.muted
-                                }
-                                Item { Layout.fillWidth: true }
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.procTel.rssText ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.text
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.telLabels.writableTotalLabel ?? ""
-                                    size: 19
-                                    color: Kit.Tokens.muted
-                                }
-                                Item { Layout.fillWidth: true }
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.procTel.writableTotalText ?? ""
-                                    size: 19
-                                    weight: Font.Bold
-                                    color: ThemeInk.corona
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.telLabels.gamesRefLabel ?? ""
-                                    size: 18
-                                    color: ThemeInk.dim
-                                }
-                                Item { Layout.fillWidth: true }
-                                CardLine {
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.procTel.gamesRefText ?? ""
-                                    size: 18
-                                    color: Kit.Tokens.muted
-                                }
-                            }
-
-                            Item { Layout.fillHeight: true }
                         }
                     }
                 }
 
-                // Hardware Inspector Stage (Tiles / Sprites / Tilemaps / Palettes / Memory / CPU).
+                // DianaSh CLI Tab (also usable when idle).
+                ColumnLayout {
+                    objectName: "debugEclipseCli"
+                    visible: canvas.activeTab === (canvas.keys.cli ?? "")
+                    anchors.fill: parent
+                    spacing: 14 * canvas.boardUnit
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 24 * canvas.boardUnit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * canvas.boardUnit
+                        border.color: ThemeInk.hairline
+
+                        ListView {
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            clip: true
+                            spacing: 10 * canvas.boardUnit
+                            model: canvas.view.cliHistory ?? []
+                            delegate: ColumnLayout {
+                                id: bpCliItem
+                                required property var modelData
+                                width: ListView.view.width
+                                spacing: 4 * canvas.boardUnit
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: bpCliItem.modelData.command ?? ""
+                                    color: ThemeInk.corona
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 18 * canvas.boardUnit
+                                    font.weight: Font.Bold
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WrapAnywhere
+                                    text: bpCliItem.modelData.output ?? ""
+                                    color: (bpCliItem.modelData.ok ?? true) ? Kit.Tokens.text : ThemeInk.error
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 16 * canvas.boardUnit
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12 * canvas.boardUnit
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 48 * canvas.boardUnit
+                            radius: 12 * canvas.boardUnit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * canvas.boardUnit
+                            border.color: bpCliInput.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                            TextField {
+                                id: bpCliInput
+                                anchors.fill: parent
+                                leftPadding: 14 * canvas.boardUnit
+                                color: Kit.Tokens.text
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: canvas.labels.cliPlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: 17 * canvas.boardUnit
+                                background: Item {}
+                                onAccepted: canvas.debugModel.runCli(bpCliInput.text)
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: bpCliRunTxt.width + 32 * canvas.boardUnit
+                            Layout.preferredHeight: 48 * canvas.boardUnit
+                            radius: 12 * canvas.boardUnit
+                            color: Kit.Tokens.accent
+                            CardLine {
+                                id: bpCliRunTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                text: canvas.labels.cliRunBtn ?? ""
+                                size: 18
+                                weight: Font.Bold
+                                color: Kit.Tokens.overAccent
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.runCli(bpCliInput.text)
+                            }
+                        }
+                    }
+                }
+
+                // Hardware Inspector Stage (all core debug panels + right Object Inspector card).
                 Row {
                     visible: canvas.panelNotice.length === 0 && canvas.activeTab !== (canvas.keys.telemetry ?? "") && canvas.activeTab !== (canvas.keys.cli ?? "")
                     anchors.fill: parent
                     spacing: 28 * canvas.boardUnit
 
-                    // Left crisp canvas / listing.
+                    // Left Panel Area.
                     Item {
                         width: stageArea.width - 480 * canvas.boardUnit - 28 * canvas.boardUnit
                         height: stageArea.height
@@ -572,6 +906,7 @@ Kit.NormalizedCanvas {
                             border.color: ThemeInk.hairline
                         }
 
+                        // Tiles Panel.
                         Image {
                             visible: canvas.activeTab === (canvas.keys.tiles ?? "")
                             anchors.centerIn: parent
@@ -583,6 +918,153 @@ Kit.NormalizedCanvas {
                             source: canvas.view.tileImageUrl ?? ""
                         }
 
+                        // Sprites Panel.
+                        ListView {
+                            visible: canvas.activeTab === (canvas.keys.sprites ?? "")
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            clip: true
+                            spacing: 6 * canvas.boardUnit
+                            model: canvas.view.sprites ?? []
+                            delegate: Rectangle {
+                                id: bpSprRow
+                                required property int index
+                                required property var modelData
+                                readonly property bool selected: (canvas.view.spriteCursor ?? 0) === bpSprRow.index
+                                width: ListView.view.width
+                                height: 38 * canvas.boardUnit
+                                radius: 10 * canvas.boardUnit
+                                color: bpSprRow.selected ? ThemeInk.glowWeak : ThemeInk.surfaceRaised
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 14 * canvas.boardUnit
+                                    text: bpSprRow.modelData.summary ?? ""
+                                    color: Kit.Tokens.text
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 17 * canvas.boardUnit
+                                }
+                                TapHandler {
+                                    onTapped: canvas.debugModel.selectSprite(bpSprRow.index)
+                                }
+                            }
+                        }
+
+                        // Tilemaps Panel.
+                        Grid {
+                            visible: canvas.activeTab === (canvas.keys.tilemaps ?? "")
+                            anchors.centerIn: parent
+                            columns: 8
+                            spacing: 8 * canvas.boardUnit
+                            Repeater {
+                                model: canvas.view.tilemap?.cells ?? []
+                                delegate: Rectangle {
+                                    id: bpTmCell
+                                    required property var modelData
+                                    width: 112 * canvas.boardUnit
+                                    height: 62 * canvas.boardUnit
+                                    radius: 8 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+                                    ColumnLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 2 * canvas.boardUnit
+                                        Text {
+                                            text: bpTmCell.modelData.addrHex ?? ""
+                                            color: ThemeInk.corona
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 13 * canvas.boardUnit
+                                        }
+                                        Text {
+                                            text: bpTmCell.modelData.text ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 13 * canvas.boardUnit
+                                        }
+                                    }
+                                    TapHandler {
+                                        onTapped: canvas.debugModel.probeTilemap(bpTmCell.modelData.col ?? 0, bpTmCell.modelData.row ?? 0)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Palettes Panel.
+                        ListView {
+                            visible: canvas.activeTab === (canvas.keys.palettes ?? "")
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            clip: true
+                            spacing: 10 * canvas.boardUnit
+                            model: canvas.view.palettes ?? []
+                            delegate: Rectangle {
+                                id: bpPalRow
+                                required property int index
+                                required property var modelData
+                                readonly property bool selected: (canvas.view.paletteCursor ?? 0) === bpPalRow.index
+                                width: ListView.view.width
+                                height: 54 * canvas.boardUnit
+                                radius: 10 * canvas.boardUnit
+                                color: bpPalRow.selected ? ThemeInk.glowWeak : ThemeInk.surfaceRaised
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 14 * canvas.boardUnit
+                                    anchors.rightMargin: 14 * canvas.boardUnit
+                                    spacing: 12 * canvas.boardUnit
+                                    Text {
+                                        text: bpPalRow.modelData.title ?? ""
+                                        color: ThemeInk.corona
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 16 * canvas.boardUnit
+                                    }
+                                    Row {
+                                        spacing: 4 * canvas.boardUnit
+                                        Repeater {
+                                            model: bpPalRow.modelData.swatches ?? []
+                                            delegate: Rectangle {
+                                                id: bpSwatch
+                                                required property var modelData
+                                                width: 24 * canvas.boardUnit
+                                                height: 24 * canvas.boardUnit
+                                                radius: 4 * canvas.boardUnit
+                                                color: bpSwatch.modelData.css ?? ThemeInk.surfaceRaised
+                                            }
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                TapHandler {
+                                    onTapped: canvas.debugModel.selectPalette(bpPalRow.index)
+                                }
+                            }
+                        }
+
+                        // VRAM / GFX Frame Panel.
+                        Item {
+                            visible: canvas.activeTab === (canvas.keys.gfx ?? "")
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            Image {
+                                anchors.centerIn: parent
+                                width: parent.width
+                                height: parent.height - 40 * canvas.boardUnit
+                                fillMode: Image.PreserveAspectFit
+                                smooth: false
+                                asynchronous: false
+                                source: canvas.view.frameImageUrl ?? ""
+                            }
+                            CardLine {
+                                anchors.bottom: parent.bottom
+                                anchors.left: parent.left
+                                unit: canvas.boardUnit
+                                text: canvas.view.gfxMeta?.frameText ?? ""
+                                size: 17
+                                color: ThemeInk.corona
+                            }
+                        }
+
+                        // Memory Panel.
                         ListView {
                             visible: canvas.activeTab === (canvas.keys.memory ?? "")
                             anchors.fill: parent
@@ -592,52 +1074,250 @@ Kit.NormalizedCanvas {
                             model: canvas.view.memoryRows ?? []
                             delegate: Row {
                                 id: bpHexRow
+                                required property int index
                                 required property var modelData
-                                spacing: 18 * canvas.boardUnit
+                                spacing: 14 * canvas.boardUnit
                                 Text {
                                     text: bpHexRow.modelData.addr_hex ?? ""
                                     color: ThemeInk.corona
                                     font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 18 * canvas.boardUnit
+                                    font.pixelSize: 17 * canvas.boardUnit
+                                }
+                                Row {
+                                    spacing: 6 * canvas.boardUnit
+                                    Repeater {
+                                        model: bpHexRow.modelData.hex_cells ?? []
+                                        delegate: Text {
+                                            id: bpHexCell
+                                            required property int index
+                                            required property string modelData
+                                            text: bpHexCell.modelData
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 17 * canvas.boardUnit
+                                            TapHandler {
+                                                onTapped: canvas.debugModel.selectMemoryCursor(bpHexRow.index * 16 + bpHexCell.index)
+                                            }
+                                        }
+                                    }
                                 }
                                 Text {
                                     text: bpHexRow.modelData.ascii ?? ""
-                                    color: Kit.Tokens.text
+                                    color: Kit.Tokens.muted
                                     font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 18 * canvas.boardUnit
+                                    font.pixelSize: 17 * canvas.boardUnit
                                 }
                             }
                         }
 
-                        ListView {
+                        // CPU & Registers + Call Stack Panel.
+                        RowLayout {
                             visible: canvas.activeTab === (canvas.keys.cpu ?? "")
                             anchors.fill: parent
                             anchors.margins: 24 * canvas.boardUnit
-                            clip: true
-                            spacing: 6 * canvas.boardUnit
-                            model: canvas.view.disasm ?? []
-                            delegate: Row {
-                                id: bpDisRow
-                                required property var modelData
-                                spacing: 18 * canvas.boardUnit
-                                Text {
-                                    text: String(bpDisRow.modelData.address ?? 0)
-                                    color: ThemeInk.corona
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 18 * canvas.boardUnit
+                            spacing: 20 * canvas.boardUnit
+
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 6 * canvas.boardUnit
+                                model: canvas.view.disasm ?? []
+                                delegate: Row {
+                                    id: bpDisRow
+                                    required property var modelData
+                                    spacing: 14 * canvas.boardUnit
+                                    Text {
+                                        text: bpDisRow.modelData.addrHex ?? ""
+                                        color: ThemeInk.corona
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 17 * canvas.boardUnit
+                                    }
+                                    Text {
+                                        text: bpDisRow.modelData.mnemonic ?? ""
+                                        color: Kit.Tokens.textStrong
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 17 * canvas.boardUnit
+                                        font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        text: bpDisRow.modelData.operands ?? ""
+                                        color: Kit.Tokens.text
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 17 * canvas.boardUnit
+                                    }
                                 }
-                                Text {
-                                    text: bpDisRow.modelData.mnemonic ?? ""
-                                    color: Kit.Tokens.textStrong
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 18 * canvas.boardUnit
-                                    font.weight: Font.Bold
+                            }
+
+                            ColumnLayout {
+                                Layout.preferredWidth: 320 * canvas.boardUnit
+                                Layout.fillHeight: true
+                                spacing: 10 * canvas.boardUnit
+                                ListView {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    clip: true
+                                    spacing: 6 * canvas.boardUnit
+                                    model: canvas.view.registers ?? []
+                                    delegate: RowLayout {
+                                        id: bpRegRow
+                                        required property var modelData
+                                        width: ListView.view.width
+                                        Text {
+                                            text: bpRegRow.modelData.name ?? ""
+                                            color: Kit.Tokens.muted
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 16 * canvas.boardUnit
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text {
+                                            text: bpRegRow.modelData.valueHex ?? ""
+                                            color: ThemeInk.corona
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 16 * canvas.boardUnit
+                                        }
+                                    }
                                 }
-                                Text {
-                                    text: bpDisRow.modelData.operands ?? ""
+                                ListView {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 160 * canvas.boardUnit
+                                    clip: true
+                                    spacing: 4 * canvas.boardUnit
+                                    model: canvas.view.callStack ?? []
+                                    delegate: Text {
+                                        id: bpStkRow
+                                        required property var modelData
+                                        text: bpStkRow.modelData.summary ?? ""
+                                        color: Kit.Tokens.muted
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 14 * canvas.boardUnit
+                                    }
+                                }
+                            }
+                        }
+
+                        // Audio, DMA & Vectors Panel.
+                        ColumnLayout {
+                            visible: canvas.activeTab === (canvas.keys.audio ?? "")
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            spacing: 12 * canvas.boardUnit
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 6 * canvas.boardUnit
+                                model: canvas.view.audioChannels ?? []
+                                delegate: Rectangle {
+                                    id: bpAudRow
+                                    required property var modelData
+                                    width: ListView.view.width
+                                    height: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14 * canvas.boardUnit
+                                        anchors.rightMargin: 14 * canvas.boardUnit
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: bpAudRow.modelData.name ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 17 * canvas.boardUnit
+                                        }
+                                        Text {
+                                            text: (bpAudRow.modelData.muted ?? false) ? (canvas.labels.muteOn ?? "") : (canvas.labels.muteOff ?? "")
+                                            color: (bpAudRow.modelData.muted ?? false) ? ThemeInk.error : ThemeInk.success
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 16 * canvas.boardUnit
+                                        }
+                                    }
+                                    TapHandler {
+                                        onTapped: canvas.debugModel.toggleChannelMute(bpAudRow.modelData.index ?? 0)
+                                    }
+                                }
+                            }
+                            ListView {
+                                visible: (canvas.view.dmaChannels ?? []).length > 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 140 * canvas.boardUnit
+                                clip: true
+                                model: canvas.view.dmaChannels ?? []
+                                delegate: Text {
+                                    id: bpDmaRow
+                                    required property var modelData
+                                    text: bpDmaRow.modelData.summary ?? ""
+                                    color: Kit.Tokens.muted
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 15 * canvas.boardUnit
+                                }
+                            }
+                            ListView {
+                                visible: (canvas.view.vectors ?? []).length > 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 140 * canvas.boardUnit
+                                clip: true
+                                model: canvas.view.vectors ?? []
+                                delegate: Text {
+                                    id: bpVecRow
+                                    required property var modelData
+                                    text: bpVecRow.modelData.summary ?? ""
+                                    color: Kit.Tokens.muted
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 15 * canvas.boardUnit
+                                }
+                            }
+                        }
+
+                        // Breakpoints & Data Watches Panel.
+                        ColumnLayout {
+                            visible: canvas.activeTab === (canvas.keys.breakpoints ?? "")
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            spacing: 12 * canvas.boardUnit
+                            CardLine {
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.labels.bpHeading ?? ""
+                                size: 22
+                                color: ThemeInk.corona
+                            }
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 6 * canvas.boardUnit
+                                model: canvas.view.breakpoints?.code ?? []
+                                delegate: Text {
+                                    id: bpCodeRow
+                                    required property var modelData
+                                    text: bpCodeRow.modelData.summary ?? ""
                                     color: Kit.Tokens.text
                                     font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 18 * canvas.boardUnit
+                                    font.pixelSize: 17 * canvas.boardUnit
+                                }
+                            }
+                            CardLine {
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.labels.watchHeading ?? ""
+                                size: 22
+                                color: ThemeInk.corona
+                            }
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 6 * canvas.boardUnit
+                                model: canvas.view.watches ?? []
+                                delegate: Text {
+                                    id: bpWchRow
+                                    required property var modelData
+                                    text: bpWchRow.modelData.summary ?? ""
+                                    color: Kit.Tokens.text
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: 17 * canvas.boardUnit
                                 }
                             }
                         }

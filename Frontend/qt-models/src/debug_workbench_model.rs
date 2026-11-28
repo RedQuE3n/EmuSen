@@ -168,6 +168,18 @@ pub mod qobject {
         #[cxx_name = "handleAction"]
         fn handle_action(self: Pin<&mut DebugWorkbenchModel>, key: &QString);
 
+        #[qinvokable]
+        #[cxx_name = "clearProblem"]
+        fn clear_problem(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "clearSessionIf"]
+        fn clear_session_if(self: Pin<&mut DebugWorkbenchModel>, ptr_hex: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "clearTelemetryIf"]
+        fn clear_telemetry_if(self: Pin<&mut DebugWorkbenchModel>, ptr_hex: &QString);
+
         #[qsignal]
         #[cxx_name = "backRequested"]
         fn back_requested(self: Pin<&mut DebugWorkbenchModel>);
@@ -264,16 +276,53 @@ impl Default for DebugWorkbenchRust {
 
 impl cxx_qt::Initialize for qobject::DebugWorkbenchModel {
     fn initialize(mut self: Pin<&mut Self>) {
-        self.as_mut().on_session_changed(|m| m.refresh()).release();
-        self.as_mut().on_open_changed(|m| {
-            if *m.open() {
+        self.as_mut().attach_peer_guards(true);
+        self.as_mut().attach_peer_guards(false);
+        self.as_mut()
+            .on_session_changed(|mut m| {
+                m.as_mut().attach_peer_guards(true);
                 m.refresh();
-            }
-        }).release();
+            })
+            .release();
+        self.as_mut().on_telemetry_changed(|m| m.attach_peer_guards(false)).release();
+        self.as_mut()
+            .on_open_changed(|m| {
+                if *m.open() {
+                    m.refresh();
+                }
+            })
+            .release();
     }
 }
 
 impl qobject::DebugWorkbenchModel {
+    fn attach_peer_guards(self: Pin<&mut Self>, is_session: bool) {
+        if is_session {
+            if let Some(sess) = unsafe { self.session.as_ref() } {
+                debug_pictures::ffi::watch_peer(self.as_ref().get_ref().upcast(), sess.upcast(), true);
+            }
+        } else if let Some(tel) = unsafe { self.telemetry.as_ref() } {
+            debug_pictures::ffi::watch_peer(self.as_ref().get_ref().upcast(), tel.upcast(), false);
+        }
+    }
+
+    pub fn clear_session_if(mut self: Pin<&mut Self>, ptr_hex: &QString) {
+        if u64::from_str_radix(&ptr_hex.to_string(), 16).ok() == Some((self.session as usize) as u64) {
+            let mut r = self.as_mut().rust_mut();
+            r.session = std::ptr::null_mut();
+            *r.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+
+    pub fn clear_telemetry_if(mut self: Pin<&mut Self>, ptr_hex: &QString) {
+        if u64::from_str_radix(&ptr_hex.to_string(), 16).ok() == Some((self.telemetry as usize) as u64) {
+            self.as_mut().rust_mut().telemetry = std::ptr::null_mut();
+        }
+    }
+
+    pub fn clear_problem(mut self: Pin<&mut Self>) {
+        self.as_mut().set_problem_text("");
+    }
     fn active_runtime_session(&self) -> (Option<(Runtime, SessionId)>, bool) {
         let Some(sess_ptr) = (unsafe { self.session.as_ref() }) else { return (None, false) };
         let shown = sess_ptr.shown_handle();
@@ -289,7 +338,7 @@ impl qobject::DebugWorkbenchModel {
 
     fn ensure_pictures_served(mut self: Pin<&mut Self>) {
         if !self.served {
-            let served = debug_pictures::ffi::serve(
+            let served = debug_pictures::ffi::debug_serve(
                 self.as_ref().get_ref().upcast(),
                 &QString::from(debug_pictures::NAME),
                 DebugImageSource::new(self.shown.clone(), self.buffers.clone()),
@@ -299,7 +348,7 @@ impl qobject::DebugWorkbenchModel {
     }
 
     pub fn serve_pictures_on(&self, object: &cxx_qt::QObject) -> bool {
-        debug_pictures::ffi::serve(
+        debug_pictures::ffi::debug_serve(
             object,
             &QString::from(debug_pictures::NAME),
             DebugImageSource::new(self.shown.clone(), self.buffers.clone()),
@@ -317,12 +366,19 @@ impl qobject::DebugWorkbenchModel {
     fn ensure_shell(mut self: Pin<&mut Self>) -> bool {
         let path = self.platform_library.to_string();
         if path.is_empty() {
+            self.as_mut().set_problem_text("DianaSh shell unavailable (no platformLibrary).");
             return false;
         }
         if self.shell.is_some() && self.shell_path == path {
             return true;
         }
-        let Ok(platform) = Platform::load(&path) else { return false };
+        let platform = match Platform::load(&path) {
+            Ok(p) => p,
+            Err(err) => {
+                self.as_mut().set_problem_text(&err.to_string());
+                return false;
+            }
+        };
         let cfg = DianashConfig { sessions: false, interactive: false, root: None, budget_ms: 500 };
         match DianashShell::new(platform, Some(cfg)) {
             Ok(sh) => {
@@ -362,7 +418,7 @@ impl qobject::DebugWorkbenchModel {
         }
     }
 
-    fn set_active_tab(mut self: Pin<&mut Self>, tab: QString) {
+    fn set_active_tab(self: Pin<&mut Self>, tab: QString) {
         self.select_tab(&tab);
     }
 
@@ -380,7 +436,8 @@ impl qobject::DebugWorkbenchModel {
                     self.as_mut().rust_mut().state = st;
                     res
                 }
-                Err(_) => {
+                Err(err) => {
+                    self.as_mut().set_problem_text(&err.to_string());
                     let mut st = self.state.clone();
                     let res = collect_view(None, &mut st, paused, auto);
                     self.as_mut().rust_mut().state = st;
@@ -497,25 +554,44 @@ impl qobject::DebugWorkbenchModel {
         self.refresh();
     }
 
+    fn apply_service_op<F>(mut self: Pin<&mut Self>, op: F)
+    where
+        F: FnOnce(&emusen_crystal_client::SessionService, SessionId) -> Result<(), String>,
+    {
+        let res = match self.active_runtime_session().0 {
+            Some((rt, sid)) => match rt.session_service(sid, 0) {
+                Ok(svc) => op(&svc, sid),
+                Err(err) => Err(err.to_string()),
+            },
+            None => Err("No active emulation session.".to_owned()),
+        };
+        match res {
+            Ok(()) => self.as_mut().set_problem_text(""),
+            Err(err) => self.as_mut().set_problem_text(&err),
+        }
+        self.refresh();
+    }
+
     pub fn write_memory(mut self: Pin<&mut Self>, addr_hex: &QString, value_hex: &QString, width: i32) {
-        let Some(addr) = parse_addr(&addr_hex.to_string()) else { return };
-        let Some(val) = parse_addr(&value_hex.to_string()) else { return };
+        let Some(addr) = parse_addr(&addr_hex.to_string()) else {
+            self.as_mut().set_problem_text("Invalid hex address.");
+            return;
+        };
+        let Some(val) = parse_addr(&value_hex.to_string()) else {
+            self.as_mut().set_problem_text("Invalid hex value.");
+            return;
+        };
+        let space = self.state.selected_space.clone();
+        if space.is_empty() {
+            self.as_mut().set_problem_text("No memory space selected.");
+            return;
+        }
         let w = match width {
             2 | 4 => width as usize,
             _ => 1,
         };
         let bytes = val.to_le_bytes();
-        let space = self.state.selected_space.clone();
-        if let (Some((rt, sid)), false) = (self.active_runtime_session().0, space.is_empty()) {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                if let Err(err) = svc.space_write(sid, &space, addr, &bytes[..w]) {
-                    self.as_mut().set_problem_text(&err.to_string());
-                } else {
-                    self.as_mut().set_problem_text("");
-                }
-            }
-        }
-        self.refresh();
+        self.apply_service_op(|svc, sid| svc.space_write(sid, &space, addr, &bytes[..w]).map_err(|e| e.to_string()));
     }
 
     pub fn select_cpu(mut self: Pin<&mut Self>, cpu: i32) {
@@ -535,17 +611,16 @@ impl qobject::DebugWorkbenchModel {
 
     pub fn set_register(mut self: Pin<&mut Self>, name: &QString, value_hex: &QString) {
         let reg = name.to_string();
-        let Some(val) = parse_addr(&value_hex.to_string()) else { return };
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                if let Err(err) = svc.set_register(sid, self.state.selected_cpu, &reg, u64::from(val)) {
-                    self.as_mut().set_problem_text(&err.to_string());
-                } else {
-                    self.as_mut().set_problem_text("");
-                }
-            }
+        if reg.trim().is_empty() {
+            self.as_mut().set_problem_text("Register name required.");
+            return;
         }
-        self.refresh();
+        let Some(val) = parse_addr(&value_hex.to_string()) else {
+            self.as_mut().set_problem_text("Invalid hex register value.");
+            return;
+        };
+        let cpu = self.state.selected_cpu;
+        self.apply_service_op(|svc, sid| svc.set_register(sid, cpu, &reg, u64::from(val)).map_err(|e| e.to_string()));
     }
 
     pub fn run_control(mut self: Pin<&mut Self>, op: &QString) {
@@ -564,68 +639,65 @@ impl qobject::DebugWorkbenchModel {
             self.refresh();
             return;
         }
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Err(err) = dispatch_run_op(&rt, sid, &op_str, self.state.selected_cpu) {
-                self.as_mut().set_problem_text(&err);
-            } else {
-                self.as_mut().set_problem_text("");
+        match self.active_runtime_session().0 {
+            Some((rt, sid)) => {
+                if let Err(err) = dispatch_run_op(&rt, sid, &op_str, self.state.selected_cpu) {
+                    self.as_mut().set_problem_text(&err);
+                } else {
+                    self.as_mut().set_problem_text("");
+                }
             }
+            None => self.as_mut().set_problem_text("No active emulation session."),
         }
         self.refresh();
     }
 
     pub fn toggle_breakpoint(mut self: Pin<&mut Self>, addr_hex: &QString) {
-        let Some(addr) = parse_addr(&addr_hex.to_string()) else { return };
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                let existing = svc
-                    .bp_list(sid, self.state.selected_cpu)
-                    .ok()
-                    .and_then(|v| v["code"].as_array().cloned())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|bp| bp["address"].as_u64() == Some(u64::from(addr)))
-                    .and_then(|bp| bp["id"].as_u64());
-                let res = if let Some(id) = existing {
-                    svc.bp_remove(sid, self.state.selected_cpu, id as u32)
-                } else {
-                    svc.bp_add(sid, self.state.selected_cpu, &json!({ "address": addr, "end": addr })).map(drop)
-                };
-                if let Err(err) = res {
-                    self.as_mut().set_problem_text(&err.to_string());
-                } else {
-                    self.as_mut().set_problem_text("");
-                }
+        let Some(addr) = parse_addr(&addr_hex.to_string()) else {
+            self.as_mut().set_problem_text("Invalid breakpoint hex address.");
+            return;
+        };
+        let cpu = self.state.selected_cpu;
+        self.apply_service_op(|svc, sid| {
+            let list = svc.bp_list(sid, cpu).map_err(|e| e.to_string())?;
+            let existing = list["code"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|bp| bp["address"].as_u64() == Some(u64::from(addr)))
+                .and_then(|bp| bp["id"].as_u64());
+            if let Some(id) = existing {
+                svc.bp_remove(sid, cpu, id as u32).map_err(|e| e.to_string())
+            } else {
+                svc.bp_add(sid, cpu, &json!({ "address": addr, "end": addr })).map(drop).map_err(|e| e.to_string())
             }
-        }
-        self.refresh();
+        });
     }
 
     pub fn add_watch(mut self: Pin<&mut Self>, space: &QString, addr_hex: &QString, length: i32) {
-        let Some(addr) = parse_addr(&addr_hex.to_string()) else { return };
+        let Some(addr) = parse_addr(&addr_hex.to_string()) else {
+            self.as_mut().set_problem_text("Invalid watch hex address.");
+            return;
+        };
         let sp = space.to_string();
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                if let Err(err) = svc.watch_add(sid, &sp, addr, length.max(1) as u32, emusen_crystal_client::consts::WATCH_WRITE) {
-                    self.as_mut().set_problem_text(&err.to_string());
-                } else {
-                    self.as_mut().set_problem_text("");
-                }
-            }
+        let target_space = if sp.trim().is_empty() { self.state.selected_space.clone() } else { sp };
+        if target_space.is_empty() {
+            self.as_mut().set_problem_text("No addressable memory space selected.");
+            return;
         }
-        self.refresh();
+        self.apply_service_op(|svc, sid| {
+            svc.watch_add(sid, &target_space, addr, length.max(1) as u32, emusen_crystal_client::consts::WATCH_WRITE)
+                .map(drop)
+                .map_err(|e| e.to_string())
+        });
     }
 
     pub fn remove_watch(mut self: Pin<&mut Self>, id: i32) {
         if id < 0 {
+            self.as_mut().set_problem_text("Invalid watch id.");
             return;
         }
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                let _ = svc.watch_remove(sid, id as u32);
-            }
-        }
-        self.refresh();
+        self.apply_service_op(|svc, sid| svc.watch_remove(sid, id as u32).map_err(|e| e.to_string()));
     }
 
     pub fn set_tile_bpp(mut self: Pin<&mut Self>, bpp: i32) {
@@ -698,26 +770,25 @@ impl qobject::DebugWorkbenchModel {
 
     pub fn jump_to_object_memory(mut self: Pin<&mut Self>) {
         let Some(probe) = self.state.probe.clone() else { return };
+        if probe.space.is_empty() {
+            self.as_mut().set_problem_text("No addressable memory space exposed for this object.");
+            return;
+        }
         self.as_mut().rust_mut().state.selected_space = probe.space;
         self.as_mut().rust_mut().state.memory_addr = probe.addr & !0xF;
         self.as_mut().rust_mut().state.memory_cursor = (probe.addr & 0xF) as usize;
         self.as_mut().rust_mut().state.active_tab = "memory".to_owned();
+        self.as_mut().set_problem_text("");
         self.refresh();
     }
 
     pub fn watch_object_address(mut self: Pin<&mut Self>) {
         let Some(probe) = self.state.probe.clone() else { return };
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                let src = LiveDebugSource { service: &svc, session: sid };
-                if let Err(err) = watch_probe(&src, &probe, self.state.selected_cpu) {
-                    self.as_mut().set_problem_text(&err);
-                } else {
-                    self.as_mut().set_problem_text("");
-                }
-            }
-        }
-        self.refresh();
+        let cpu = self.state.selected_cpu;
+        self.apply_service_op(|svc, sid| {
+            let src = LiveDebugSource { service: svc, session: sid };
+            watch_probe(&src, &probe, cpu).map(drop)
+        });
     }
 
     pub fn toggle_channel_mute(mut self: Pin<&mut Self>, channel: i32) {
@@ -730,12 +801,7 @@ impl qobject::DebugWorkbenchModel {
             .find(|c| c["index"].as_i64() == Some(i64::from(channel)))
             .and_then(|c| c["muted"].as_bool())
             .unwrap_or(false);
-        if let Some((rt, sid)) = self.active_runtime_session().0 {
-            if let Ok(svc) = rt.session_service(sid, 0) {
-                let _ = svc.set_channel_muted(sid, channel as u32, !cur_muted);
-            }
-        }
-        self.refresh();
+        self.apply_service_op(|svc, sid| svc.set_channel_muted(sid, channel as u32, !cur_muted).map_err(|e| e.to_string()));
     }
 
     pub fn run_cli(mut self: Pin<&mut Self>, line: &QString) {
@@ -745,27 +811,43 @@ impl qobject::DebugWorkbenchModel {
             return;
         }
         if !self.as_mut().ensure_shell() {
-            self.as_mut().rust_mut().state.cli_history.push(CliEntry {
-                command: trimmed.to_owned(),
-                output: "DianaSh shell unavailable (no platformLibrary).".to_owned(),
-                ok: false,
-            });
+            let msg = if self.problem.is_empty() { "DianaSh shell unavailable.".to_owned() } else { self.problem.to_string() };
+            self.as_mut().rust_mut().state.cli_history.push(CliEntry { command: trimmed.to_owned(), output: msg, ok: false });
             self.refresh();
             return;
         }
-        let svc = self.active_runtime_session().0.and_then(|(rt, sid)| rt.session_service(sid, 0).ok());
+        let svc = match self.active_runtime_session().0 {
+            Some((rt, sid)) => match rt.session_service(sid, 0) {
+                Ok(s) => Some(s),
+                Err(err) => {
+                    self.as_mut().set_problem_text(&err.to_string());
+                    None
+                }
+            },
+            None => None,
+        };
         let (ok, output) = {
             let Some(shell) = self.shell.as_ref() else { return };
-            if let Some(ref s) = svc {
-                let _ = unsafe { shell.attach_session(0, s.raw_session_services().cast()) };
-            }
-            let res = shell.run(0, trimmed);
-            if svc.is_some() {
-                let _ = unsafe { shell.attach_session(0, std::ptr::null()) };
-            }
-            match res {
-                Ok((_, code, out)) => (code == 0, out.trim_end().to_owned()),
-                Err(e) => (false, e.to_string()),
+            let attached = if let Some(ref s) = svc {
+                match unsafe { shell.attach_session(0, s.raw_session_services().cast()) } {
+                    Ok(()) => Ok(()),
+                    Err(err) => Err(err.to_string()),
+                }
+            } else {
+                Ok(())
+            };
+            match attached {
+                Err(err) => (false, err),
+                Ok(()) => {
+                    let res = shell.run(0, trimmed);
+                    if svc.is_some() {
+                        let _ = unsafe { shell.attach_session(0, std::ptr::null()) };
+                    }
+                    match res {
+                        Ok((_, code, out)) => (code == 0, out.trim_end().to_owned()),
+                        Err(e) => (false, e.to_string()),
+                    }
+                }
             }
         };
         let entry = CliEntry { command: trimmed.to_owned(), output: output.clone(), ok };

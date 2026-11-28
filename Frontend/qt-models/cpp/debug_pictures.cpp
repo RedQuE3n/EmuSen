@@ -1,6 +1,8 @@
 // Debug graphics buffers served to QML's Image by address (image://debug/<serial>/<kind>).
 #include "debug_pictures.h"
 
+#include <QtCore/QMetaMethod>
+#include <QtCore/QMetaObject>
 #include <QtQml/QQmlEngine>
 
 #include "emusen-qt-models/src/debug_pictures.cxxqt.h"
@@ -33,4 +35,24 @@ bool debugPicturesServe(const QObject &object, const QString &name, rust::Box<De
     engine->removeImageProvider(name);
     engine->addImageProvider(name, new DebugPictures(std::move(source)));
     return true;
+}
+
+void debugWatchPeer(const QObject &owner, const QObject &target, bool isSession)
+{
+    QObject *mutableOwner = const_cast<QObject *>(&owner);
+    const QString ptrKey = QString::number(static_cast<quint64>(reinterpret_cast<quintptr>(&target)), 16);
+    QObject::connect(&target, &QObject::destroyed, mutableOwner, [mutableOwner, ptrKey, isSession]() {
+        QMetaObject::invokeMethod(mutableOwner, isSession ? "clearSessionIf" : "clearTelemetryIf", Q_ARG(QString, ptrKey));
+    });
+    if (isSession) {
+        const QMetaObject *tmo = target.metaObject();
+        const QMetaObject *omo = mutableOwner->metaObject();
+        int runIdx = tmo->indexOfSignal("runningChanged()");
+        int pauseIdx = tmo->indexOfSignal("pausedChanged()");
+        int refIdx = omo->indexOfMethod("refresh()");
+        if (runIdx >= 0 && refIdx >= 0)
+            QObject::connect(&target, tmo->method(runIdx), mutableOwner, omo->method(refIdx), Qt::UniqueConnection);
+        if (pauseIdx >= 0 && refIdx >= 0)
+            QObject::connect(&target, tmo->method(pauseIdx), mutableOwner, omo->method(refIdx), Qt::UniqueConnection);
+    }
 }

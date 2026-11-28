@@ -573,7 +573,7 @@ Window {
             id: sysTelemetry
             objectName: "sysTelemetry"
             platformLibrary: program.platformLibrary
-            active: !program.splashShown
+            active: !program.splashShown && (program.debugOpen || (!program.bigScreen && (desktopModel.view === 3 || desktopModel.debugDocked)))
         }
         DebugWorkbenchModel {
             id: debugWorkbench
@@ -582,6 +582,12 @@ Window {
             session: player.session
             telemetry: sysTelemetry
             open: program.debugOpen || (!program.bigScreen && (desktopModel.view === 3 || desktopModel.debugDocked))
+        }
+        Connections {
+            target: player.session
+            enabled: debugWorkbench.open
+            function onRunningChanged() { debugWorkbench.refresh() }
+            function onPausedChanged() { debugWorkbench.refresh() }
         }
         Timer {
             interval: 1000

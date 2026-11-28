@@ -23,4 +23,5 @@ private:
 };
 
 bool debugPicturesServe(const QObject &object, const QString &name, rust::Box<DebugImageSource> source);
+void debugWatchPeer(const QObject &owner, const QObject &target, bool isSession);
 #endif

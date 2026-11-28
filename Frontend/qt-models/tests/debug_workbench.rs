@@ -1,11 +1,15 @@
-//! Integration tests for `DebugWorkbenchModel`, `DianashShell`, and `image://debug/` provider.
+//! Integration tests for `DebugWorkbenchModel`, `DianashShell`, `run_control`, memory writes, and `image://debug/`.
 
 use core::pin::Pin;
+use cxx_qt_lib::QString;
 use emusen_client_fixture::{library, World};
 use emusen_crystal_client::{Api, Config, Open, Runtime};
+use emusen_qt_models::debug_pictures::{debug_picture, Buffers};
 use emusen_qt_models::debug_workbench_model::qobject::DebugWorkbenchModel;
 use emusen_qt_models::session_model::qobject::SessionModel;
 use emusen_qt_test::Harness;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 #[test]
 fn debug_workbench_model_handles_idle_session_cli_memory_and_image_provider() {
@@ -55,10 +59,16 @@ Window {
     assert_eq!(idle["hasSession"], false);
     assert!(idle["panelNotice"].as_str().unwrap().contains("No active emulation session"));
 
+    // Run `sysinfo` CLI cleanly while idle.
+    let dbg_ptr = scene.object("debugModel") as *mut DebugWorkbenchModel;
+    assert!(!dbg_ptr.is_null());
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_cli(&QString::from("sysinfo"));
+    let sys_out = scene.property("debugModel", "cliOutput");
+    assert!(!sys_out.is_empty());
+
     // Attach active session handle into SessionModel's shown handle and refresh workbench.
     let sess_ptr = scene.object("session") as *mut SessionModel;
-    let dbg_ptr = scene.object("debugModel") as *mut DebugWorkbenchModel;
-    assert!(!sess_ptr.is_null() && !dbg_ptr.is_null());
+    assert!(!sess_ptr.is_null());
     {
         let sess_ref = unsafe { &*sess_ptr };
         *sess_ref.shown_handle().lock().unwrap() = Some((runtime.clone(), sid));
@@ -68,12 +78,41 @@ Window {
 
     let active: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
     assert_eq!(active["hasSession"], true);
-    assert!(!active["spaces"].as_array().unwrap().is_empty());
+    let spaces = active["spaces"].as_array().unwrap();
+    assert!(!spaces.is_empty());
 
-    // Execute DianaSh command against the attached session.
-    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_cli(&cxx_qt_lib::QString::from("spaces"));
-    let cli_out = scene.property("debugModel", "cliOutput");
-    assert!(cli_out.contains("memory spaces") || cli_out.contains("WRAM") || !cli_out.is_empty(), "cliOutput={cli_out}");
+    // Exercise `mem` CLI and `writeMemory` / `problem` surfacing.
+    let space_name = spaces[0]["name"].as_str().unwrap();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_cli(&QString::from(format!("mem {space_name} 0 16").as_str()));
+    assert!(!scene.property("debugModel", "cliOutput").is_empty());
+
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.write_memory(&QString::from("ZZ"), &QString::from("AA"), 1);
+    assert!(!scene.property("debugModel", "problem").is_empty());
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.clear_problem();
+    assert!(scene.property("debugModel", "problem").is_empty());
+
+    // Exercise live `runControl("stepFrame")` and verify no `READ_ONLY` rejection and frame advances.
+    let f0 = active["frame"].as_u64().unwrap_or(0);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_control(&QString::from("stepFrame"));
+    assert!(scene.property("debugModel", "problem").is_empty(), "problem={}", scene.property("debugModel", "problem"));
+    let mut fi = emusen_crystal_client::frame_info();
+    for _ in 0..40 {
+        let _ = runtime.frame(sid, &mut fi);
+        unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.refresh();
+        let after: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+        if after["frame"].as_u64().unwrap_or(0) > f0 {
+            break;
+        }
+        scene.wait(15);
+    }
+    let after: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    assert!(after["frame"].as_u64().unwrap_or(0) > f0);
+
+    // Verify `image://debug/` provider resolves cached atlas and live `frame`, and rejects unknown kind.
+    let bufs: Buffers = Arc::new(Mutex::new(HashMap::new()));
+    bufs.lock().unwrap().insert("tile_atlas".into(), (vec![255u8; 64 * 4], 8, 8));
+    assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "tile_atlas").is_some());
+    assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "unknown_kind").is_none());
 
     // Step tabs and verify activeTab changes cleanly.
     let start_tab = scene.property("debugModel", "activeTab");

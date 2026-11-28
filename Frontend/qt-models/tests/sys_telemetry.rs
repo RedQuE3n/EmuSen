@@ -1,4 +1,4 @@
-//! Integration tests for `SysTelemetryModel` QObject: 1000 ms background polling, Galaxia paths, and clean Drop.
+//! Integration tests for `SysTelemetryModel` QObject: 1000 ms background polling, `active` gating, error propagation, and clean Drop.
 
 use emusen_client_fixture::{library, World};
 use emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS;
@@ -32,6 +32,7 @@ Window {
     SysTelemetryModel {
         id: tel
         objectName: "telemetry"
+        active: false
     }
 }
 "#,
@@ -43,14 +44,33 @@ Window {
     assert_eq!(scene.property("telemetry", "every"), "1000");
     assert_eq!(scene.property("telemetry", "ready"), "false");
 
+    // Verify `active: false` suppresses background polling even once `platformLibrary` is set.
+    assert!(scene.set_property("telemetry", "platformLibrary", library().to_str().unwrap()));
+    scene.wait(200);
+    assert_eq!(scene.property("telemetry", "ready"), "false");
+
+    // Verify invalid library path surfaces an error in `problem` when activated.
+    let bad_lib = world.root.join("missing_platform.so");
+    assert!(scene.set_property("telemetry", "active", "true"));
+    assert!(scene.set_property("telemetry", "platformLibrary", bad_lib.to_str().unwrap()));
+    for _ in 0..40 {
+        if !scene.property("telemetry", "problem").is_empty() {
+            break;
+        }
+        scene.wait(50);
+    }
+    assert!(!scene.property("telemetry", "problem").is_empty());
+
+    // Restore valid library and confirm live snapshot clears `problem` and populates all sections.
     assert!(scene.set_property("telemetry", "platformLibrary", library().to_str().unwrap()));
     for _ in 0..80 {
-        if scene.property("telemetry", "ready") == "true" {
+        if scene.property("telemetry", "ready") == "true" && scene.property("telemetry", "problem").is_empty() {
             break;
         }
         scene.wait(50);
     }
     assert_eq!(scene.property("telemetry", "ready"), "true");
+    assert!(scene.property("telemetry", "problem").is_empty());
     assert!(scene.property("telemetry", "logicalCores").parse::<i32>().unwrap_or(0) >= 1);
     assert!(scene.property("telemetry", "procPid").parse::<i32>().unwrap_or(0) > 0);
     assert!(scene.property("telemetry", "ramTotalBytes").parse::<i64>().unwrap_or(0) > 0);
@@ -60,4 +80,6 @@ Window {
     assert_eq!(snap["labels"]["hostHeading"], "This Machine");
     assert_eq!(snap["labels"]["processHeading"], "EmuSen Usage");
     assert!(snap["host"]["mounts"].is_array());
+    assert!(snap["host"]["perCore"].is_array());
+    assert!(snap["process"]["storageRows"].is_array());
 }

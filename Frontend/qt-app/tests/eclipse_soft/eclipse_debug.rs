@@ -1,10 +1,13 @@
 //! Soft integration tests for Eclipse 2.0 Core Debug (`DebugEclipse.qml` and `DesktopDebug.qml`).
 
 use crate::common::{sandbox, wait_for};
+use core::pin::Pin;
+use cxx_qt_lib::QString;
 use emusen_client_fixture::library;
 use emusen_crystal_client::{Api, Config, Open, Runtime};
 use emusen_kit_core::input::UiButton;
 use emusen_qt::MAIN_URL;
+use emusen_qt_models::debug_workbench_model::qobject::DebugWorkbenchModel;
 use emusen_qt_models::session_model::qobject::SessionModel;
 use emusen_qt_models::themes;
 
@@ -38,11 +41,30 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
 
     // Inject active session into SessionModel and refresh workbench.
     let sess_ptr = scene.object("session") as *mut SessionModel;
-    assert!(!sess_ptr.is_null());
+    let dbg_ptr = scene.object("debugWorkbench") as *mut DebugWorkbenchModel;
+    assert!(!sess_ptr.is_null() && !dbg_ptr.is_null());
     *unsafe { &*sess_ptr }.shown_handle().lock().unwrap() = Some((runtime.clone(), sid));
     assert!(scene.set_property("debugWorkbench", "open", "false"));
     assert!(scene.set_property("debugWorkbench", "open", "true"));
     wait_for(&mut scene, "debugWorkbench", "hasSession", "true", 2000);
+
+    // Live runControl("stepFrame") uses writable SessionService without READ_ONLY failure and steps frame.
+    let before: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
+    let f0 = before["frame"].as_u64().unwrap_or(0);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_control(&QString::from("stepFrame"));
+    assert!(scene.property("debugWorkbench", "problem").is_empty());
+    let mut fi = emusen_crystal_client::frame_info();
+    for _ in 0..40 {
+        let _ = runtime.frame(sid, &mut fi);
+        unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.refresh();
+        let after: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
+        if after["frame"].as_u64().unwrap_or(0) > f0 {
+            break;
+        }
+        scene.wait(15);
+    }
+    let after: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
+    assert!(after["frame"].as_u64().unwrap_or(0) > f0);
 
     // RB steps dynamic tab bar cleanly; Back closes DebugEclipse.
     scene.pad(UiButton::PageDown);

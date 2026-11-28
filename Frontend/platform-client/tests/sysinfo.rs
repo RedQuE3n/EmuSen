@@ -10,10 +10,10 @@ fn sys_telemetry_snapshot_parses_host_process_and_storage_paths() {
     let platform = Platform::load(library()).unwrap();
 
     let base = platform.sys_telemetry_snapshot(None).unwrap();
-    assert_eq!(base.schema, 1);
-    assert!(base.host.cpu.logical_cores >= 1);
-    assert!(base.process.pid > 0);
-    assert!(base.process.storage.games_library_bytes.is_none());
+    assert_eq!(base.schema(), 1);
+    assert!(base.cpu()["logical_cores"].as_u64().unwrap_or(0) >= 1);
+    assert!(base.pid() > 0);
+    assert!(base.games_library_bytes().is_none());
 
     let ds = world.root.join("DataStore");
     let games = world.root.join("Games");
@@ -23,19 +23,18 @@ fn sys_telemetry_snapshot_parses_host_process_and_storage_paths() {
     std::fs::write(ds.join("Saves/Save States/slot.state"), vec![0u8; 160]).unwrap();
     std::fs::write(games.join("sample.sfc"), vec![0u8; 1024]).unwrap();
 
-    let paths = TelemetryPaths {
-        data_store: Some(ds.to_string_lossy().into_owned()),
-        games: Some(games.to_string_lossy().into_owned()),
-        refresh_storage: true,
-        ..TelemetryPaths::default()
-    };
+    let mut paths = TelemetryPaths::default();
+    paths.set_dir("data_store", &ds.to_string_lossy());
+    paths.set_dir("games", &games.to_string_lossy());
+    paths.set_storage_flags(true, false);
+
     let snap = platform.sys_telemetry_snapshot(Some(&paths)).unwrap();
-    assert_eq!(snap.schema, 1);
-    assert_eq!(snap.process.storage.categories.saves, 96);
-    assert_eq!(snap.process.storage.categories.save_states, 160);
-    assert_eq!(snap.process.storage.writable_total_bytes, 256);
-    assert_eq!(snap.process.storage.games_library_bytes, Some(1024));
-    assert!(!snap.host.mounts.is_empty());
+    assert_eq!(snap.schema(), 1);
+    assert_eq!(snap.storage_category("saves"), 96);
+    assert_eq!(snap.storage_category("save_states"), 160);
+    assert_eq!(snap.storage()["writable_total_bytes"].as_u64(), Some(256));
+    assert_eq!(snap.games_library_bytes(), Some(1024));
+    assert!(!snap.mounts().is_empty());
 }
 
 #[test]

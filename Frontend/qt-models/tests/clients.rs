@@ -196,3 +196,30 @@ fn a_games_facts_are_its_scraped_genre_players_and_description_its_time_played_a
     assert_eq!(facts_of(&source, &facts, seconds_played(&read.catalog, &facts.path)).unwrap(), want);
     assert_eq!(source.state_count(&bare).unwrap(), 0);
 }
+
+#[test]
+fn dropping_a_second_client_source_keeps_the_first_source_s_scraper_open() {
+    let world = World::new("models-clients-shared-scraper");
+    let path = library().to_str().unwrap();
+    let platform = Platform::load(path).unwrap();
+    let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
+    settings["RomDirectory"] = serde_json::json!(world.dir("Roms").to_str().unwrap());
+    platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
+    let none = Config { development: false, cores: Some(Vec::new()), player_cores: Some(Vec::new()) };
+
+    let first = ClientSource::open(path, &none).unwrap();
+    let second = ClientSource::open(path, &none).unwrap();
+    drop(second);
+    assert!(refresh(&first).is_ok(), "library refresh keeps reading after a tool drops its ClientSource");
+    assert!(first.scraper().unwrap().get(&serde_json::json!({ "what": "kinds" })).is_ok());
+
+    first.scrape_open_store(None).unwrap();
+    let third = ClientSource::open(path, &none).unwrap();
+    assert!(third.scrape_open_store(None).is_ok(), "live third source can claim the open store");
+    drop(first);
+    let err = third.scrape_start_open(&serde_json::json!({ "games": [], "one": false, "enabled": false, "choices": { "kinds": [] } })).unwrap_err();
+    assert_eq!(err, "the scraper queued nothing", "dropping non-owner keeps third's open store active");
+    assert!(third.scrape_end().is_ok());
+    drop(third);
+    assert!(platform.scrape_service().unwrap().get(&serde_json::json!({ "what": "kinds" })).is_err(), "last drop closes the scraper");
+}

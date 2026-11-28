@@ -914,7 +914,7 @@ impl qobject::Screens {
         // Safety: settings_model is the window's SettingsModel when wired in Main.qml.
         let Some(mut settings) = unsafe { self.settings_model.as_mut() }.map(|p| unsafe { Pin::new_unchecked(p) }) else { return };
         if self.settings_tool.to_string() == "shaders" {
-            if !*settings.shaders_shown() {
+            if !*settings.shaders_shown() && settings.view().trail().len() < depth {
                 self.as_mut().rust_mut().tool_trail_depth = 0;
                 settings.as_mut().set_section(0);
                 self.as_mut().back();

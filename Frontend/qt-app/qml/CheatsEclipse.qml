@@ -24,8 +24,24 @@ FocusScope {
     readonly property var addCard: root.view?.addCard ?? null
     readonly property bool overlayOpen: root.view?.overlayOpen === true
     readonly property bool browseOpen: root.view?.browseOpen === true
+    readonly property bool browseTyping: root.view?.browseTyping === true
+    readonly property int browseZone: root.view?.browseZone ?? 6
+    readonly property int browseModeCursor: root.view?.browseModeCursor ?? 0
     readonly property bool editorOpen: root.view?.editorOpen === true
     readonly property bool editorTyping: root.view?.editorTyping === true
+    onBrowseOpenChanged: {
+        if (root.browseOpen) {
+            browseSearchInput.text = root.view?.browseQuery ?? ""
+            browseSearchTypist.setText(browseSearchInput.text, browseSearchInput.text.length)
+        } else if (!root.editorOpen && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) {
+            cheatsNavScope.forceActiveFocus()
+        }
+    }
+    onBrowseTypingChanged: {
+        browseSearchTypist.setText(browseSearchInput.text, browseSearchInput.text.length)
+        if (root.browseOpen && root.browseTyping) browseKeyboard.forceActiveFocus()
+        else if (!root.browseTyping && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) cheatsNavScope.forceActiveFocus()
+    }
     onEditorOpenChanged: {
         if (root.editorOpen && root.editorTyping) cheatKeyboard.forceActiveFocus()
         else if (!root.editorOpen && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) cheatsNavScope.forceActiveFocus()
@@ -106,7 +122,7 @@ FocusScope {
         FocusScope {
             id: cheatsNavScope
             anchors.fill: parent
-            focus: !root.editorTyping
+            focus: !root.editorTyping && !root.browseTyping
             Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_Up) { root.tool.eclipseNav(0); event.accepted = true }
                 else if (event.key === Qt.Key_Down) { root.tool.eclipseNav(1); event.accepted = true }
@@ -1398,6 +1414,17 @@ FocusScope {
     }
 
     // Browse .cht file overlay modal.
+    Kit.KeyboardModel {
+        id: browseSearchTypist
+        onTextChanged: {
+            if (root.browseTyping && browseSearchInput.text !== browseSearchTypist.text) {
+                browseSearchInput.text = browseSearchTypist.text
+                root.tool.eclipseActCode(16, browseSearchTypist.text)
+            }
+        }
+        onClosed: root.tool.eclipseActCode(11, "")
+    }
+
     Item {
         objectName: "cheatsBrowseOverlay"
         visible: root.browseOpen
@@ -1474,6 +1501,8 @@ FocusScope {
                                     height: parent.height
                                     radius: 16 * root.unit
                                     color: (root.view?.browseMatchedOnly === true) ? Kit.Tokens.accent : "transparent"
+                                    border.width: (root.browseZone === 2 && root.browseModeCursor === 0) ? 1.5 * root.unit : 0
+                                    border.color: root.coronaColor
                                     CardLine {
                                         anchors.centerIn: parent
                                         unit: root.unit
@@ -1495,6 +1524,8 @@ FocusScope {
                                     height: parent.height
                                     radius: 16 * root.unit
                                     color: !(root.view?.browseMatchedOnly === true) ? Kit.Tokens.accent : "transparent"
+                                    border.width: (root.browseZone === 2 && root.browseModeCursor === 1) ? 1.5 * root.unit : 0
+                                    border.color: root.coronaColor
                                     CardLine {
                                         anchors.centerIn: parent
                                         unit: root.unit
@@ -1518,8 +1549,8 @@ FocusScope {
                             height: 40 * root.unit
                             radius: 20 * root.unit
                             color: root.groundColor
-                            border.width: 1 * root.unit
-                            border.color: browseSearchInput.activeFocus ? root.coronaColor : root.outlineColor
+                            border.width: (browseSearchInput.activeFocus || root.browseZone === 3) ? 1.5 * root.unit : 1 * root.unit
+                            border.color: (browseSearchInput.activeFocus || root.browseZone === 3) ? root.coronaColor : root.outlineColor
                             TextInput {
                                 id: browseSearchInput
                                 objectName: "browseSearchInput"
@@ -1604,7 +1635,9 @@ FocusScope {
                                 width: browseSysList.width
                                 height: 40 * root.unit
                                 radius: 10 * root.unit
-                                color: (sysPill.modelData.active === true) ? Kit.Tokens.accent : "transparent"
+                                color: (sysPill.modelData.active === true) ? Kit.Tokens.accent : (sysPill.modelData.focused === true ? root.raisedColor : "transparent")
+                                border.width: (sysPill.modelData.focused === true) ? 1.5 * root.unit : 0
+                                border.color: root.coronaColor
                                 CardLine {
                                     x: 12 * root.unit
                                     y: (parent.height - height) / 2
@@ -1658,12 +1691,13 @@ FocusScope {
                                 id: fileRow
                                 required property var modelData
                                 readonly property bool isSel: fileRow.modelData.selected === true
+                                readonly property bool isFoc: fileRow.modelData.focused === true
                                 width: browseFilesList.width
                                 height: 62 * root.unit
                                 radius: 12 * root.unit
-                                color: fileRow.isSel ? root.raisedColor : root.cardColor
-                                border.width: 1 * root.unit
-                                border.color: fileRow.isSel ? root.coronaColor : root.hairlineColor
+                                color: (fileRow.isSel || fileRow.isFoc) ? root.raisedColor : root.cardColor
+                                border.width: (fileRow.isSel || fileRow.isFoc) ? 1.5 * root.unit : 1 * root.unit
+                                border.color: (fileRow.isSel || fileRow.isFoc) ? root.coronaColor : root.hairlineColor
                                 Column {
                                     x: 14 * root.unit
                                     y: (parent.height - height) / 2
@@ -1737,9 +1771,12 @@ FocusScope {
                                 Row {
                                     anchors.left: parent.left
                                     anchors.leftMargin: 14 * root.unit
+                                    anchors.right: targetActionRow.left
+                                    anchors.rightMargin: 12 * root.unit
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 10 * root.unit
                                     CardLine {
+                                        id: targetPrefixLine
                                         unit: root.unit
                                         boardLine: true
                                         text: root.view?.browseTargetLabel ?? ""
@@ -1748,15 +1785,18 @@ FocusScope {
                                     }
                                     CardLine {
                                         objectName: "browseTargetTitle"
+                                        width: Math.max(80 * root.unit, parent.width - targetPrefixLine.width - 10 * root.unit)
                                         unit: root.unit
                                         boardLine: true
                                         text: root.view?.browseTargetSummary ?? ""
                                         size: 15
                                         weight: Font.DemiBold
                                         color: root.inkColor
+                                        elide: Text.ElideRight
                                     }
                                 }
                                 Row {
+                                    id: targetActionRow
                                     anchors.right: parent.right
                                     anchors.rightMargin: 12 * root.unit
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1767,8 +1807,8 @@ FocusScope {
                                         height: 32 * root.unit
                                         radius: 16 * root.unit
                                         color: root.raisedColor
-                                        border.width: 1 * root.unit
-                                        border.color: root.outlineColor
+                                        border.width: (root.browseZone === 4) ? 1.5 * root.unit : 1 * root.unit
+                                        border.color: (root.browseZone === 4) ? root.coronaColor : root.outlineColor
                                         CardLine {
                                             id: switchTargetTxt
                                             anchors.centerIn: parent
@@ -1789,8 +1829,8 @@ FocusScope {
                                         height: 32 * root.unit
                                         radius: 16 * root.unit
                                         color: root.raisedColor
-                                        border.width: 1 * root.unit
-                                        border.color: root.outlineColor
+                                        border.width: (root.browseZone === 5) ? 1.5 * root.unit : 1 * root.unit
+                                        border.color: (root.browseZone === 5) ? root.coronaColor : root.outlineColor
                                         CardLine {
                                             id: selectAllTxt
                                             anchors.centerIn: parent
@@ -1960,7 +2000,7 @@ FocusScope {
                                     boardLine: true
                                     text: root.view?.browseImportNote ?? ""
                                     size: 14
-                                    color: Kit.Tokens.success
+                                    color: (root.view?.browseImportError === true) ? Kit.Tokens.error : Kit.Tokens.success
                                     elide: Text.ElideRight
                                 }
                                 Row {
@@ -1974,8 +2014,8 @@ FocusScope {
                                         height: 44 * root.unit
                                         radius: 22 * root.unit
                                         color: root.raisedColor
-                                        border.width: 1.5 * root.unit
-                                        border.color: root.outlineColor
+                                        border.width: (root.browseZone === 7) ? 2 * root.unit : 1.5 * root.unit
+                                        border.color: (root.browseZone === 7) ? root.coronaColor : root.outlineColor
                                         CardLine {
                                             id: importSelTxt
                                             anchors.centerIn: parent
@@ -1998,6 +2038,8 @@ FocusScope {
                                         height: 44 * root.unit
                                         radius: 22 * root.unit
                                         color: Kit.Tokens.accent
+                                        border.width: (root.browseZone === 8) ? 2 * root.unit : 0
+                                        border.color: root.coronaColor
                                         CardLine {
                                             id: importAllTxt
                                             anchors.centerIn: parent
@@ -2019,6 +2061,19 @@ FocusScope {
                         }
                     }
                 }
+            }
+            EclipseKeyboard {
+                id: browseKeyboard
+                visible: root.browseOpen && root.browseTyping
+                x: 28 * root.unit
+                y: parent.height - height - 24 * root.unit
+                width: parent.width - 56 * root.unit
+                unit: root.unit
+                pixelScale: root.pixelScale
+                typist: browseSearchTypist
+                focus: root.browseOpen && root.browseTyping
+                activeFocusOnKeys: root.browseOpen && root.browseTyping
+                eraseIcon: root.view?.eraseIcon ?? ""
             }
         }
     }

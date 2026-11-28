@@ -3,10 +3,9 @@
 
 use crate::common::{sandbox, wait_for};
 use crate::eclipse_board::{painted, read};
-use crate::eclipse_pad::{focused, press};
-use crate::eclipse_settings_oracle::{at, centre, settings, settle};
+use crate::eclipse_settings_oracle::centre;
 use emusen_client_fixture::library;
-use emusen_kit_core::input::{PadControl, UiButton};
+use emusen_kit_core::input::UiButton;
 use emusen_kit_core::tokens::Colour;
 use emusen_qt::MAIN_URL;
 use emusen_qt_test::virtual_pad::Sdl;
@@ -170,46 +169,14 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&tools_tree, "toolCardLine.0", "#FF39342D", "ToolsEclipse");
     assert_light_paint(&tools_tree, "toolsHelp", "#FF39342D", "ToolsEclipse");
 
-    // ShadersEclipse via Tools -> RB (Home) -> Menu (Home Card) -> Settings -> Display -> Shaders.
+    // ShadersEclipse opened directly from Tools -> Shaders under light Eclipse tokens.
     assert!(scene.set_property("settingsModel", "world", WORLD_JSON));
     wait_for(&mut scene, "settingsModel", "ready", "true", 5000);
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Home", 3000);
-    scene.wait(200);
-    scene.pad(UiButton::Menu);
-    wait_for(&mut scene, "screens", "shown", "HomeCard", 2000);
-    scene.wait(250);
-    for _ in 0..12 {
-        let tree = scene.tree();
-        let is_settings = scene.focus(&tree).is_some_and(|i| {
-            let row_id = &tree.nodes[i as usize].id;
-            tree.nodes.iter().any(|n| n.parent == *row_id && n.name == "label" && n.text.as_deref() == Some("Settings"))
-        });
-        if is_settings {
-            break;
-        }
-        scene.pad(UiButton::Down);
-        scene.wait(40);
-    }
-    scene.pad(UiButton::Accept);
-    scene.run_pad_clock();
-    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
-    for _ in 0..40 {
-        if scene.property("theme", "settings") == "true" && focused(&mut scene).starts_with("row.") {
-            break;
-        }
-        scene.wait(50);
-    }
-    press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
-    settle(&mut scene);
-    assert_eq!(at(&mut scene).1, "display");
-    let shaders_row = settings(&mut scene).shown_rows().iter().position(|r| r.id == "shaders").expect("shaders row");
-    while (at(&mut scene).0 as usize) < shaders_row {
-        press(&mut scene, &sdl, &pad, PadControl::Down);
-        settle(&mut scene);
-    }
-    press(&mut scene, &sdl, &pad, PadControl::South);
+    let (sx, sy) = centre(&mut scene, "toolCard.8");
+    scene.click(sx, sy);
     wait_for(&mut scene, "settingsModel", "shadersShown", "true", 3000);
+    assert_eq!(scene.property("screens", "settingsShadersTool"), "true");
+    assert_eq!(scene.property("settingsModel", "shadersShown"), "true");
     for _ in 0..40 {
         let t = scene.tree();
         if t.nodes.iter().any(|n| n.name == "shadersEclipseCanvas" && n.visible) {
@@ -223,6 +190,8 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "shadersMark", "#FFC85A32", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "crumbSettings", "#FF5A5248", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "crumbScreenFilter", "#FF181512", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "consoleSidebar", "#FFECE5D8", "ShadersEclipse");
+    assert_light_border(&shaders_tree, "consoleSidebar", "#619A8F82", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "sourceSwitch", "#FFECE5D8", "ShadersEclipse");
     assert_light_border(&shaders_tree, "sourceSwitch", "#619A8F82", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "packCard", "#FFECE5D8", "ShadersEclipse");
@@ -230,7 +199,8 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "packStatus", "#FF39342D", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "searchBar", "#FFECE5D8", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "searchText", "#FF5A5248", "ShadersEclipse");
-    assert_light_paint(&shaders_tree, "scopeSwitch", "#FFECE5D8", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "paramSearchBar", "#FFECE5D8", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "paramResetButton", "#FFE2D9C8", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "previewGlow", "#38C85A32", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "previewDivider", "#FFC85A32", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "previewHandle", "#FFF6F1E7", "ShadersEclipse");

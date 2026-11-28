@@ -29,7 +29,9 @@ FocusScope {
         tableShown: true
         screenCode: 2
         topSlot: liveMonitorSlot
-        topSlotHeight: (scaffold.view?.monitor?.shown === true) ? (((scaffold.view?.monitor?.workers?.length ?? 0) > 0) ? 168 : 108) : 0
+        topSlotHeight: (scaffold.view?.monitor?.shown === true)
+            ? (138 + ((scaffold.view?.monitor?.workers?.length ?? 0) > 0 ? 60 : 0) + ((scaffold.view?.monitor?.recentLines?.length ?? 0) > 0 ? 28 : 0) + ((scaffold.view?.monitor?.why ?? "").length > 0 ? 24 : 0))
+            : 0
         asideMediaSlot: mediaTiles
         markBarSlot: optionPills
         onBacked: root.backed()
@@ -58,8 +60,11 @@ FocusScope {
                     height: 36 * scaffold.unit
                     Row {
                         anchors.left: parent.left
+                        anchors.right: monActionsRow.left
+                        anchors.rightMargin: 14 * scaffold.unit
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 10 * scaffold.unit
+                        clip: true
                         Rectangle {
                             visible: monitorCard.isRunning && !monitorCard.isPaused
                             anchors.verticalCenter: parent.verticalCenter
@@ -135,7 +140,7 @@ FocusScope {
                             }
                         }
                         CardLine {
-                            objectName: "monitorCountsLine"
+                            objectName: "monitorQuotaLine"
                             anchors.verticalCenter: parent.verticalCenter
                             unit: scaffold.unit
                             boardLine: true
@@ -147,6 +152,7 @@ FocusScope {
                     }
 
                     Row {
+                        id: monActionsRow
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 8 * scaffold.unit
@@ -157,8 +163,8 @@ FocusScope {
                             height: 32 * scaffold.unit
                             radius: 16 * scaffold.unit
                             color: Kit.Tokens.inputSurface
-                            border.width: 1 * scaffold.unit
-                            border.color: ThemeInk.pillBorder
+                            border.width: (monitorCard.mon?.pauseFocused === true) ? 2 * scaffold.unit : 1 * scaffold.unit
+                            border.color: (monitorCard.mon?.pauseFocused === true) ? Kit.Tokens.coronaColor : ThemeInk.pillBorder
                             CardLine {
                                 id: pauseBtnTxt
                                 objectName: "monitorPauseWords"
@@ -182,8 +188,8 @@ FocusScope {
                             height: 32 * scaffold.unit
                             radius: 16 * scaffold.unit
                             color: monitorCard.isRunning ? ThemeInk.errorFill : Kit.Tokens.inputSurface
-                            border.width: 1 * scaffold.unit
-                            border.color: monitorCard.isRunning ? ThemeInk.rose : ThemeInk.pillBorder
+                            border.width: (monitorCard.mon?.cancelFocused === true) ? 2 * scaffold.unit : 1 * scaffold.unit
+                            border.color: (monitorCard.mon?.cancelFocused === true) ? Kit.Tokens.coronaColor : (monitorCard.isRunning ? ThemeInk.rose : ThemeInk.pillBorder)
                             CardLine {
                                 id: cancelBtnTxt
                                 objectName: "monitorCancelWords"
@@ -202,6 +208,48 @@ FocusScope {
                             }
                         }
                     }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 20 * scaffold.unit
+                    CardLine {
+                        objectName: "monitorCountsLine"
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - paceLineTxt.width - 16 * scaffold.unit
+                        unit: scaffold.unit
+                        boardLine: true
+                        text: monitorCard.mon?.countsLine ?? ""
+                        size: 13
+                        color: ThemeInk.body
+                        elide: Text.ElideRight
+                    }
+                    CardLine {
+                        id: paceLineTxt
+                        objectName: "monitorPaceLine"
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        unit: scaffold.unit
+                        boardLine: true
+                        text: monitorCard.mon?.paceLine ?? ""
+                        size: 13
+                        family: Kit.Tokens.faceCode
+                        color: Kit.Tokens.muted
+                    }
+                }
+
+                CardLine {
+                    objectName: "monitorWhyLine"
+                    visible: (monitorCard.mon?.why ?? "").length > 0
+                    width: parent.width
+                    unit: scaffold.unit
+                    boardLine: true
+                    text: monitorCard.mon?.why ?? ""
+                    size: 13
+                    weight: Font.DemiBold
+                    color: ThemeInk.rose
+                    elide: Text.ElideRight
                 }
 
                 Rectangle {
@@ -284,6 +332,35 @@ FocusScope {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: root.tool.eclipseActCode(6, wCard.modelData.path ?? "")
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    visible: (monitorCard.mon?.recentLines?.length ?? 0) > 0
+                    width: parent.width
+                    spacing: 12 * scaffold.unit
+                    clip: true
+                    Repeater {
+                        model: monitorCard.mon?.recentLines ?? []
+                        Rectangle {
+                            id: recChip
+                            required property string modelData
+                            height: 22 * scaffold.unit
+                            width: recLine.width + 16 * scaffold.unit
+                            radius: 11 * scaffold.unit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * scaffold.unit
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: recLine
+                                anchors.centerIn: parent
+                                unit: scaffold.unit
+                                boardLine: true
+                                text: recChip.modelData
+                                size: 12
+                                color: Kit.Tokens.muted
                             }
                         }
                     }

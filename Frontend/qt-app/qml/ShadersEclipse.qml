@@ -402,7 +402,7 @@ FocusScope {
                 x: 96 * root.px
                 y: 130 * root.px
                 width: 380 * root.px
-                height: 720 * root.px
+                height: packCard.y - consoleSidebar.y - 16 * root.px
                 radius: 18 * root.px
                 color: Kit.Tokens.inputSurface
                 border.width: 1 * root.px
@@ -426,7 +426,7 @@ FocusScope {
                             boardLine: true
                             size: 13
                             weight: Font.DemiBold
-                            spacing: 1.5
+                            spacing: 1.56
                             capitalization: Font.AllUppercase
                             color: Kit.Tokens.muted
                             text: root.labels?.tvHeading ?? ""
@@ -463,7 +463,7 @@ FocusScope {
                                         objectName: tvItem.visible ? (tvItem.modelData.nameName ?? "") : ""
                                         x: 12 * root.px
                                         y: (parent.height - tvName.height) / 2
-                                        width: 170 * root.px
+                                        width: 156 * root.px
                                         unit: root.px
                                         boardLine: true
                                         size: 16
@@ -474,7 +474,7 @@ FocusScope {
                                     }
                                     Rectangle {
                                         visible: tvItem.modelData.overridden === true
-                                        x: tvName.x + tvName.width + 6 * root.px
+                                        x: tvName.x + Math.min(tvName.implicitWidth, tvName.width) + 6 * root.px
                                         y: (parent.height - height) / 2
                                         width: 6 * root.px
                                         height: 6 * root.px
@@ -485,7 +485,7 @@ FocusScope {
                                         objectName: tvItem.visible ? (tvItem.modelData.shaderName ?? "") : ""
                                         x: parent.width - 12 * root.px - width
                                         y: (parent.height - height) / 2
-                                        width: 152 * root.px
+                                        width: 148 * root.px
                                         unit: root.px
                                         boardLine: true
                                         size: 13
@@ -512,7 +512,7 @@ FocusScope {
                             boardLine: true
                             size: 13
                             weight: Font.DemiBold
-                            spacing: 1.5
+                            spacing: 1.56
                             capitalization: Font.AllUppercase
                             color: Kit.Tokens.muted
                             text: root.labels?.hhHeading ?? ""
@@ -549,7 +549,7 @@ FocusScope {
                                         objectName: hhItem.visible ? (hhItem.modelData.nameName ?? "") : ""
                                         x: 12 * root.px
                                         y: (parent.height - hhName.height) / 2
-                                        width: 170 * root.px
+                                        width: 156 * root.px
                                         unit: root.px
                                         boardLine: true
                                         size: 16
@@ -560,7 +560,7 @@ FocusScope {
                                     }
                                     Rectangle {
                                         visible: hhItem.modelData.overridden === true
-                                        x: hhName.x + hhName.width + 6 * root.px
+                                        x: hhName.x + Math.min(hhName.implicitWidth, hhName.width) + 6 * root.px
                                         y: (parent.height - height) / 2
                                         width: 6 * root.px
                                         height: 6 * root.px
@@ -571,7 +571,7 @@ FocusScope {
                                         objectName: hhItem.visible ? (hhItem.modelData.shaderName ?? "") : ""
                                         x: parent.width - 12 * root.px - width
                                         y: (parent.height - height) / 2
-                                        width: 152 * root.px
+                                        width: 148 * root.px
                                         unit: root.px
                                         boardLine: true
                                         size: 13
@@ -1477,7 +1477,8 @@ FocusScope {
                         CardLine {
                             id: paramResetWord
                             objectName: "paramResetLabel"
-                            anchors.centerIn: parent
+                            x: 16 * root.px
+                            y: (paramResetBox.height - paramResetWord.height) / 2
                             unit: root.px
                             boardLine: true
                             size: 15

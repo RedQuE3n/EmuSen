@@ -90,6 +90,32 @@ fn shown(view: &SettingsView) -> Vec<(String, String, RowKind, bool)> {
 fn qt_7_7_shaders_lists_a_console_s_recent_built_in_and_pack_shaders_and_stores_the_one_chosen() {
     use emusen_qt_models::settings_shaders::ShadersBoard;
     let mut v = view(json!({"Consoles": {"NES": {"ScreenFilter": "CRT"}}, "RecentShaders": {"NES": ["slang:gone.slangp", "CRT"]}}));
+    // Reference ShaderConsoles/Shaders page flow (used by Reference UI Tools -> Shaders).
+    assert_eq!(v.open_shader_consoles(false), Outcome::Opened);
+    assert_eq!(v.trail(), ["Display", "Shaders"]);
+    assert_eq!(shown(&v), [("NES name".into(), "CRT".into(), RowKind::Opens, false), ("GB name".into(), "None".into(), RowKind::Opens, false)]);
+    assert_eq!(v.pane(0).sentence, "NES name · CRT");
+    assert_eq!(v.choose(0), Outcome::Opened);
+    assert_eq!(v.trail(), ["Display", "Shaders", "NES name"]);
+    assert_eq!(v.help(), emusen_qt_models::help::Screen::SettingsChoices);
+    let rows = shown(&v);
+    let labels: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(labels, ["Recently used", "CRT", "Built into EmuSen", "CRT", "None", "The shader pack", "tint", "crt", "crt glow", "handheld", "lcd grid"]);
+    assert_eq!(rows[1], ("CRT".into(), "Default".into(), RowKind::Choice, true));
+    assert!(rows[0].2 == RowKind::Action && v.rows()[0].held);
+    assert_eq!(v.pane(index(&v, "shader:slang:crt/crt_glow.slangp")).sentence, "crt/crt_glow.slangp");
+    assert_eq!(v.pane(index(&v, "shader:CRT")).sentence, "a credit");
+    let glow_row = index(&v, "shader:slang:crt/crt_glow.slangp");
+    let Outcome::All(outcomes) = v.choose(glow_row) else { panic!("a choice saves and reads again") };
+    assert_eq!(outcomes, [Outcome::Saved(Model::Graphics, v.read.graphics.clone()), Outcome::Reread]);
+    assert_eq!(v.read.graphics["Consoles"]["NES"]["ScreenFilter"], "slang:crt/crt_glow.slangp");
+    assert_eq!(v.read.graphics["RecentShaders"]["NES"], json!(["slang:crt/crt_glow.slangp", "slang:gone.slangp", "CRT"]));
+    let marked: Vec<String> = v.rows().into_iter().filter(|r| r.marked).map(|r| r.id).collect();
+    assert_eq!(marked, ["recent:slang:crt/crt_glow.slangp", "shader:slang:crt/crt_glow.slangp"]);
+    assert_eq!(v.choose(index(&v, "shader:None")), Outcome::Saved(Model::Graphics, v.read.graphics.clone()));
+    assert_eq!(v.read.graphics["Consoles"]["NES"]["ScreenFilter"], "None");
+    v.read.graphics = json!({"Consoles": {"NES": {"ScreenFilter": "CRT"}}, "RecentShaders": {"NES": ["slang:gone.slangp", "CRT"]}});
+
     let mut board = ShadersBoard::open_immediate(&v, 0);
     assert!(board.set_console_in_memory(&v, 0));
     board.set_source_in_memory(&v, 0);
@@ -370,4 +396,17 @@ fn favourites_toggled_while_loading_merge_with_disk_on_open() {
     assert!(board.favourites_loaded);
     assert_eq!(to_persist, vec!["Existing".to_owned(), first_stored.clone()]);
     assert_eq!(board.favourites, vec!["Existing".to_owned(), first_stored]);
+
+    // Zone 0/2/5 D-pad navigation has no traps: Zone 0 left enters console sidebar, Zone 2 right exits pack card, Zone 5 up returns above.
+    board.focus_zone = 0;
+    board.set_source_in_memory(&v, 0);
+    board.nav_in_memory(&v, -1, 0);
+    assert_eq!(board.focus_zone, 1);
+    board.focus_zone = 2;
+    board.pack_btn = 1;
+    board.nav_in_memory(&v, 1, 0);
+    assert_ne!(board.focus_zone, 2);
+    board.focus_zone = 5;
+    board.nav_in_memory(&v, 0, -1);
+    assert!(matches!(board.focus_zone, 3 | 8));
 }

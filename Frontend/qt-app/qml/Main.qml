@@ -841,7 +841,7 @@ Window {
             objectName: "settingsSlot"
             anchors.fill: parent
             // The chosen theme's Settings stands in its place where the theme draws one (EmuSen_Qt.md §3.2, `Settings`).
-            active: program.bigScreen && screens.shown === Screens.Settings && !(program.themeHost?.settings ?? false)
+            active: program.bigScreen && screens.shown === Screens.Settings && !(program.themeHost?.settings ?? false) && !(screens.eclipse && screens.settingsShadersTool)
             focus: active
             onActiveChanged: if (!active) program.settleFocus()
             // Opened again on the row it was left on, which the model holds, before the frame's own row is written back.
@@ -862,7 +862,7 @@ Window {
         // Settings.qml's answers to the model while the chosen theme's Settings is shown (EmuSen_Qt.md §3.2, `Settings`).
         Connections {
             target: settingsModel
-            enabled: program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : ((program.themeHost?.desktopSettings ?? false) && desktopModel.view === 2 && !desktopModel.gameShown)
+            enabled: program.bigScreen ? (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings) : ((program.themeHost?.desktopSettings ?? false) && desktopModel.view === 2 && !desktopModel.gameShown)
             function onLeft() { screens.back() }
             function onPassed(key) { screens.act(key) }
             function onRefocus(row) { settingsModel.setFocused(row) }
@@ -919,7 +919,7 @@ Window {
         Loader {
             id: settingsThemeTypingScope
             anchors.fill: parent
-            active: !program.splashShown && settingsModel.typing && (program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
+            active: !program.splashShown && settingsModel.typing && (program.bigScreen ? (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
             focus: active
             onFocusChanged: if (focus) program.settleFocus()
             onActiveChanged: if (!active) program.settleFocus()

@@ -278,21 +278,39 @@ pub fn tools_t4(backend: &str) {
         let v = view_json(s);
         v["monitor"]["shown"] == true && painted(&s.tree(), "scrapeMonitorCard").is_some()
     });
-    until(&mut scene, "live monitor progress and worker state", 30000, |s| {
+    until(&mut scene, "live monitor progress, pool wording, and recent results", 30000, |s| {
         let v = view_json(s);
-        v["monitor"]["done"].as_u64().unwrap_or(0) >= 1 && v["monitor"]["total"].as_u64().unwrap_or(0) > 0
+        v["monitor"]["done"].as_u64().unwrap_or(0) >= 1
+            && v["monitor"]["total"].as_u64().unwrap_or(0) > 0
+            && v["monitor"]["recentLines"].as_array().is_some_and(|r| !r.is_empty())
     });
     assert_eq!(scene.property("jobsModel", "eclipseScreen"), "2", "Scraper stays inline during active run");
     assert!(painted(&scene.tree(), "monitorHeading").is_some());
     assert!(painted(&scene.tree(), "monitorDoneBadge").is_some());
     assert!(painted(&scene.tree(), "monitorRemainingBadge").is_some());
     assert!(painted(&scene.tree(), "monitorWorkersBadge").is_some());
-    click_named(&mut scene, "monitorPauseBtn");
-    until(&mut scene, "Pause -> Resume", 4000, |s| read(&s.tree(), "monitorPauseWords", "text") == "Resume");
-    click_named(&mut scene, "monitorPauseBtn");
-    until(&mut scene, "Resume -> Pause", 4000, |s| read(&s.tree(), "monitorPauseWords", "text") == "Pause");
+    assert!(read(&scene.tree(), "monitorWorkersBadge", "text").contains("pool up to"));
+    assert!(painted(&scene.tree(), "monitorCountsLine").is_some());
+    assert!(painted(&scene.tree(), "monitorPaceLine").is_some());
+    // Controller Up reaches monitor Pause/Resume zone, toggles Pause -> Resume -> Pause, Down returns to filters.
+    for _ in 0..4 {
+        if scene.property("jobsModel", "eclipseFocusedZone") == "3" {
+            break;
+        }
+        scene.pad(UiButton::Up);
+        scene.wait(80);
+    }
+    assert_eq!(scene.property("jobsModel", "eclipseFocusedZone"), "3");
+    scene.pad(UiButton::Accept);
+    until(&mut scene, "Pause -> Resume via pad", 4000, |s| read(&s.tree(), "monitorPauseWords", "text") == "Resume");
+    scene.pad(UiButton::Accept);
+    until(&mut scene, "Resume -> Pause via pad", 4000, |s| read(&s.tree(), "monitorPauseWords", "text") == "Pause");
+    scene.pad(UiButton::Down);
     wait_for(&mut scene, "jobsModel", "busy", "false", 45000);
     until(&mut scene, "monitor offers Clear after completion", 4000, |s| read(&s.tree(), "monitorCancelWords", "text") == "Clear");
+    click_named(&mut scene, "monitorCancelBtn");
+    until(&mut scene, "Clear hides inline monitor", 2000, |s| view_json(s)["monitor"]["shown"] == false);
+    assert_eq!(painted(&scene.tree(), "scrapeMonitorCard"), None);
 
     // Return to Home before opening Library Manager (#68).
     scene.pad(UiButton::Back);

@@ -4,7 +4,8 @@
 //! reports it (a built-in filter's settings from Serenity's catalogue, a pack preset's as its passes declare them),
 //! stored in `ShaderParameters` and set on a running game's chain at once.
 
-use crate::display::{pack_preset, PACK_PREFIX};
+pub(crate) use crate::display::pack_preset;
+use crate::display::PACK_PREFIX;
 use crate::settings::{at, set_at, text_of, wrapped, Model, Outcome, Page, Pane, Preview, Row, SettingsView};
 use crate::settings_controllers::Typed;
 use crate::settings_shown::{BoardAside, BoardRow, Form};
@@ -1192,12 +1193,20 @@ impl ShadersBoard {
         let has_remove = self.has_managed_pack(view);
         match self.focus_zone {
             0 => {
-                if dx != 0 {
-                    self.set_source_in_memory(view, 1 - self.source);
+                if dx < 0 {
+                    if self.source > 0 {
+                        self.set_source_in_memory(view, 0);
+                    } else {
+                        self.focus_zone = 1;
+                    }
                     return ShadersOutcome::Changed;
                 }
-                if dx < 0 {
-                    self.focus_zone = 1;
+                if dx > 0 {
+                    if self.source == 0 {
+                        self.set_source_in_memory(view, 1);
+                    } else {
+                        self.focus_zone = 5;
+                    }
                     return ShadersOutcome::Changed;
                 }
                 if dy > 0 {
@@ -1229,12 +1238,16 @@ impl ShadersBoard {
                     self.focus_zone = 1;
                     return ShadersOutcome::Changed;
                 }
-                if dx != 0 && has_remove {
-                    self.pack_btn = if dx > 0 { 1 } else { 0 };
+                if dx < 0 && has_remove && self.pack_btn == 1 {
+                    self.pack_btn = 0;
                     return ShadersOutcome::Changed;
                 }
                 if dx > 0 {
-                    self.focus_zone = if visible_len > 0 { 4 } else { 3 };
+                    if has_remove && self.pack_btn == 0 {
+                        self.pack_btn = 1;
+                    } else {
+                        self.focus_zone = if visible_len > 0 { 4 } else { 3 };
+                    }
                     return ShadersOutcome::Changed;
                 }
             }
@@ -1314,6 +1327,10 @@ impl ShadersBoard {
                 }
             }
             5 => {
+                if dy < 0 {
+                    self.focus_zone = if visible_len > 0 { 8 } else { 3 };
+                    return ShadersOutcome::Changed;
+                }
                 if dx < 0 {
                     if self.param_btn > 0 {
                         self.param_btn = 0;

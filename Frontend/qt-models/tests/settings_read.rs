@@ -173,6 +173,9 @@ fn qt_shaders_loading_favourites_delta_and_save_error_propagate() {
     assert!(scene.set_property("settings", "themedSettings", "true"));
     assert!(scene.set_property("scene", "open", "true"));
     wait_for(&mut scene, "ready", "true");
+    let display_sec = settings_model(&mut scene).view().sections().iter().position(|s| s == "Display").unwrap();
+    assert!(scene.set_property("scene", "section", &display_sec.to_string()));
+    assert!(settings_model(&mut scene).shown_rows().iter().all(|r| r.id != "shaders" && r.id != "levers"));
 
     assert_eq!(emusen_qt_models::tools_hub::open_tools_settings("shaders", settings_model(&mut scene)), Some(1));
     assert_eq!(scene.property("settings", "shadersShown"), "true");

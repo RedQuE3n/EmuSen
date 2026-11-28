@@ -100,8 +100,17 @@ pub fn open_tools_settings(tool: &str, mut settings: Pin<&mut crate::settings_mo
         return (depth >= 2).then_some(depth);
     }
     if tool == "shaders" {
-        settings.as_mut().open_shaders_door();
-        return Some(1);
+        if settings.view().themed_settings {
+            settings.as_mut().open_shaders_door();
+            return Some(1);
+        }
+        let disp_sec = settings.view().section_of("display") as i32;
+        if *settings.section() != disp_sec {
+            settings.as_mut().set_section(disp_sec);
+        }
+        settings.as_mut().open_shader_consoles(false);
+        let depth = settings.view().trail().len();
+        return (depth >= 1).then_some(depth);
     }
     None
 }

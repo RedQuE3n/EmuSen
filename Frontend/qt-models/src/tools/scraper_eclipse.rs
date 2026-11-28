@@ -45,9 +45,8 @@ pub(crate) struct GameRow {
 pub(crate) struct EclipseScraper {
     pub enabled: bool,
     pub initialized: bool,
-    pub status_open: bool,
     pub monitor_visible: bool,
-    pub status_focus: usize,
+    pub monitor_btn: usize,
     pub active_filter: String,
     pub focus_zone: usize,
     pub focused_filter_idx: usize,
@@ -308,28 +307,26 @@ impl EclipseScraper {
     }
 
     pub fn navigate(&mut self, source: &ClientSource, running: bool, dir: &str) -> Effect {
-        if self.status_open {
-            match dir {
-                "left" => self.status_focus = eclipse_step_filter(3, self.status_focus, -1),
-                "right" => self.status_focus = eclipse_step_filter(3, self.status_focus, 1),
-                "accept" => return self.activate_status(running),
-                "back" => self.status_open = false,
-                _ => {}
-            }
-            return Effect::Done;
-        }
+        let monitor_shown = self.monitor_visible || running;
         let filters_len = self.filter_keys().len();
         let vis_keys: Vec<String> = self.visible_games().into_iter().map(|g| g.path.clone()).collect();
         match dir {
             "up" => {
                 if self.focus_zone == 2 {
                     self.focus_zone = if vis_keys.is_empty() { 0 } else { 1 };
-                } else if self.focus_zone == 1 && eclipse_step_row_up(&vis_keys, &mut self.focused_row_key, &mut self.focus_zone) {
-                    self.sync_focused_media(source);
+                } else if self.focus_zone == 1 {
+                    if eclipse_step_row_up(&vis_keys, &mut self.focused_row_key, &mut self.focus_zone) {
+                        self.sync_focused_media(source);
+                    }
+                } else if self.focus_zone == 0 && monitor_shown {
+                    self.focus_zone = 3;
+                    self.monitor_btn = usize::from(!running);
                 }
             }
             "down" => {
-                if self.focus_zone == 0 {
+                if self.focus_zone == 3 {
+                    self.focus_zone = 0;
+                } else if self.focus_zone == 0 {
                     self.focus_zone = if vis_keys.is_empty() { 2 } else { 1 };
                 } else if self.focus_zone == 1 {
                     let idx = self.focused_row_key.as_ref().and_then(|k| vis_keys.iter().position(|x| x == k)).unwrap_or(0);
@@ -342,20 +339,33 @@ impl EclipseScraper {
                 }
             }
             "left" => {
-                if self.focus_zone == 0 {
+                if self.focus_zone == 3 && running {
+                    self.monitor_btn = 1 - self.monitor_btn.min(1);
+                } else if self.focus_zone == 0 {
                     self.focused_filter_idx = eclipse_step_filter(filters_len, self.focused_filter_idx, -1);
                 } else if self.focus_zone == 2 {
                     self.focused_toggle_idx = eclipse_step_filter(2, self.focused_toggle_idx, -1);
                 }
             }
             "right" => {
-                if self.focus_zone == 0 {
+                if self.focus_zone == 3 && running {
+                    self.monitor_btn = 1 - self.monitor_btn.min(1);
+                } else if self.focus_zone == 0 {
                     self.focused_filter_idx = eclipse_step_filter(filters_len, self.focused_filter_idx, 1);
                 } else if self.focus_zone == 2 {
                     self.focused_toggle_idx = eclipse_step_filter(2, self.focused_toggle_idx, 1);
                 }
             }
             "accept" => match self.focus_zone {
+                3 => {
+                    if running && self.monitor_btn == 1 {
+                        return Effect::Ask(scrape_run::stop_question(), super::scraper::STOP.to_owned());
+                    }
+                    if !running {
+                        self.monitor_visible = false;
+                        self.focus_zone = 0;
+                    }
+                }
                 0 => {
                     let keys = self.filter_keys();
                     if let Some(k) = keys.get(self.focused_filter_idx).cloned() {
@@ -382,18 +392,6 @@ impl EclipseScraper {
             _ => {}
         }
         Effect::Done
-    }
-
-    pub fn activate_status(&mut self, running: bool) -> Effect {
-        match self.status_focus {
-            0 if running => Effect::Done,
-            1 if running => Effect::Ask(scrape_run::stop_question(), super::scraper::STOP.to_owned()),
-            2 => {
-                self.status_open = false;
-                Effect::Done
-            }
-            _ => Effect::Done,
-        }
     }
 
     pub fn row_page(&self, key: &str, source: &ClientSource) -> Vec<CardRow> {
@@ -672,7 +670,7 @@ impl EclipseScraper {
                 };
                 workers.push(json!({
                     "slot": 1,
-                    "slotBadge": "T1",
+                    "slotBadge": "ACTIVE",
                     "path": path,
                     "title": game_stem(path),
                     "system": sys,
@@ -685,7 +683,7 @@ impl EclipseScraper {
             } else if workers_live {
                 workers.push(json!({
                     "slot": 1,
-                    "slotBadge": "T1",
+                    "slotBadge": "ACTIVE",
                     "path": "",
                     "title": "Opening ScreenScraper session",
                     "system": "",
@@ -738,6 +736,12 @@ impl EclipseScraper {
             })
             .collect();
 
+        let thread_words = if max_threads == 1 { "1 thread".to_owned() } else { format!("{max_threads} threads") };
+        let workers_label = if active_workers > 0 {
+            format!("{active_workers} active \u{00B7} pool up to {thread_words}")
+        } else {
+            format!("Idle \u{00B7} pool up to {thread_words}")
+        };
         json!({
             "shown": true,
             "running": running,
@@ -755,12 +759,16 @@ impl EclipseScraper {
             "fraction": fraction,
             "activeWorkers": active_workers,
             "maxThreads": max_threads,
-            "workersLabel": format!("{active_workers} / {max_threads} active"),
+            "workersLabel": workers_label,
             "workers": workers,
             "paceLine": pace_line,
             "countsLine": counts_line,
             "quotaLine": quota_line,
+            "why": why.unwrap_or_default(),
             "recentLines": recent,
+            "monitorBtnIdx": self.monitor_btn,
+            "pauseFocused": self.focus_zone == 3 && self.monitor_btn == 0,
+            "cancelFocused": self.focus_zone == 3 && (self.monitor_btn == 1 || !running),
             "pauseLabel": if paused { "Resume" } else { "Pause" },
             "cancelLabel": if running { "Cancel..." } else { "Clear" },
         })

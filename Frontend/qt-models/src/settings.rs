@@ -1068,7 +1068,10 @@ impl SettingsView {
         }
         if let Some(filter) = entry["while"].as_str() {
             let name = self.filter_name(&json!(filter));
-            return !self.consoles("this").iter().all(|c| at(&self.read.graphics, &format!("Consoles.{c}.ScreenFilter")).map(text_of).as_deref() == Some(name.as_str()));
+            return !self.consoles("this").iter().all(|c| {
+                let chosen = at(&self.read.graphics, &format!("Consoles.{c}.ScreenFilter")).map(text_of).unwrap_or_default();
+                chosen == name || (filter == "CRT" && crate::settings_shaders::pack_preset(&chosen).is_some())
+            });
         }
         if let Some(clear) = entry["clear"].as_str() {
             let (model, key) = clear.split_once(' ').unwrap_or((clear, ""));
@@ -1897,6 +1900,13 @@ impl SettingsView {
     pub fn open_shader_params(&mut self, console: &str) -> Outcome {
         let stored = self.shader_of(console);
         self.open_shader_settings_page(console, &stored, 0)
+    }
+
+    /// Opens `ShaderConsoles` under Display (used when Tools -> Shaders opens on Reference UI).
+    pub fn open_shader_consoles(&mut self, levers: bool) -> Outcome {
+        self.choose_section(self.section_of("display"));
+        let title = if levers { "Shader levers" } else { "Shaders" };
+        self.open(Page::ShaderConsoles { levers }, title.to_owned(), 0)
     }
 
     /// The consoles' row of the console that holds the system `system`, where an engine runs it.

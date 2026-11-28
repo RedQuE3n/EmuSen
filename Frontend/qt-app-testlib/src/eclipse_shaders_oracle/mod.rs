@@ -279,14 +279,21 @@ pub fn oracle_software() {
         let before_slider = read(&scene.tree(), "shaderSliderVal.0", "text");
         press(scene, sdl, pad, PadControl::Right);
         until(scene, "right steps slider live", |s| read(&s.tree(), "shaderSliderVal.0", "text") != before_slider);
-        let obj = scene.object("settingsModel") as *mut emusen_qt_models::settings_model::qobject::SettingsModel;
-        assert!(!obj.is_null());
-        let mut sm = unsafe { std::pin::Pin::new_unchecked(&mut *obj) };
-        sm.as_mut().shaders_set_param_search(&cxx_qt_lib::QString::from("nope"));
+        let (psx, psy) = centre(scene, "paramSearchBar");
+        scene.click(psx, psy);
+        wait_for(scene, "settingsModel", "typing", "true", 2000);
+        until(scene, "param search keyboard shown", |s| shown(s, "settingsKeyboard"));
+        scene.key(0x5A, 0);
+        press(scene, sdl, pad, PadControl::West);
         until(scene, "param search filters sliders", |s| s.property("settingsModel", "shadersBoard").contains("\"sliders\":[]"));
-        sm.as_mut().shaders_set_param_search(&cxx_qt_lib::QString::from(""));
+        scene.click(psx, psy);
+        wait_for(scene, "settingsModel", "typing", "true", 2000);
+        until(scene, "param search keyboard reopened", |s| shown(s, "settingsKeyboard"));
+        press(scene, sdl, pad, PadControl::East);
+        press(scene, sdl, pad, PadControl::West);
         until(scene, "param search cleared", |s| s.property("settingsModel", "shadersBoard").contains("glow"));
-        sm.as_mut().shaders_reset_params();
+        let (prx, pry) = centre(scene, "paramResetButton");
+        scene.click(prx, pry);
         until(scene, "reset restores default slider value", |s| read(&s.tree(), "shaderSliderVal.0", "text") == before_slider);
 
         // Remove the pack via #14 confirm dialog: Cancel leaves pack, Confirm clears DIR_SHADERS.

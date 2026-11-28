@@ -1,9 +1,4 @@
-//! Settings ▸ Display ▸ Shaders and Shader levers over a running console, end to end in the program (EmuSen_Qt.md §7.7,
-//! §1.8.10), on Vulkan in a compositor of the test's own: the client fixture's console core, a PlayStation started
-//! empty, suspended to Home. The pad opens Settings ▸ Display ▸ Shaders, chooses a preset of the shader pack for the
-//! PlayStation (one the test writes, a tint toward magenta by a lever of its own), and the resumed picture is read back
-//! tinted; Shader levers moves the tint to nothing and the picture is read back as it was; both are stored, and read
-//! again when Settings opens again. A GPU job.
+//! Tools ▸ Shaders and Settings ▸ Consoles ▸ <console> ▸ Shader levers over a running PlayStation core on Vulkan (EmuSen_Qt.md §7.7, §1.8.10). A GPU job.
 
 use crate::common;
 
@@ -61,19 +56,26 @@ fn mean(scene: &mut Scene<'_>) -> [f64; 3] {
     [seen.iter().map(|c| f64::from(c.r)).sum::<f64>() / n, seen.iter().map(|c| f64::from(c.g)).sum::<f64>() / n, seen.iter().map(|c| f64::from(c.b)).sum::<f64>() / n]
 }
 
-/// Settings from Home's Settings place, on Display.
-fn open_display(scene: &mut Scene<'_>) {
+/// Opens Tools ▸ Shaders from the Home card.
+fn open_tools_shaders(scene: &mut Scene<'_>) {
     until(scene, 5, "Home holding the focus", |s| s.property("screens", "shown") == "Home" && s.property("home", "activeFocus") == "true");
-    let tree = scene.tree();
-    let place = tree.find_named("place.5").expect("Home's Settings place");
-    assert!(scene.focus_item(&tree, place));
-    scene.pad(UiButton::Accept);
+    scene.pad(UiButton::Menu);
+    wait_for(scene, "screens", "shown", "HomeCard", 2000);
+    scene.wait(250);
+    for row in ["Tools", "Shaders"] {
+        for _ in 0..16 {
+            if common::console::focused_words(scene).starts_with(row) {
+                break;
+            }
+            scene.pad(UiButton::Down);
+            scene.wait(40);
+        }
+        assert!(common::console::focused_words(scene).starts_with(row), "no row {row}: {}", common::console::focused_words(scene));
+        scene.pad(UiButton::Accept);
+        scene.wait(250);
+    }
     wait_for(scene, "screens", "shown", "Settings", 2000);
     wait_for(scene, "settingsModel", "ready", "true", 5000);
-    while scene.property("settingsModel", "section") != "1" {
-        scene.pad(UiButton::PageDown);
-        scene.wait(30);
-    }
 }
 
 /// Down from the first row until the pane's sentence is `sentence`, then A.
@@ -90,23 +92,40 @@ fn choose_by_sentence(scene: &mut Scene<'_>, sentence: &str) {
     panic!("no row whose pane says {sentence}");
 }
 
-/// Display's row at `row` from the first, and A.
-fn open_door(scene: &mut Scene<'_>, row: i32) {
-    for _ in 0..12 {
-        scene.pad(UiButton::Up);
+/// Settings from Home's Settings place, into Consoles ▸ PlayStation ▸ Shader levers.
+fn open_console_levers(scene: &mut Scene<'_>) {
+    until(scene, 5, "Home holding the focus", |s| s.property("screens", "shown") == "Home" && s.property("home", "activeFocus") == "true");
+    let tree = scene.tree();
+    let place = tree.find_named("place.5").expect("Home's Settings place");
+    assert!(scene.focus_item(&tree, place));
+    scene.pad(UiButton::Accept);
+    wait_for(scene, "screens", "shown", "Settings", 2000);
+    wait_for(scene, "settingsModel", "ready", "true", 5000);
+    while scene.property("settingsModel", "section") != "3" {
+        scene.pad(UiButton::PageDown);
+        scene.wait(30);
     }
-    wait_for(scene, "settingsModel", "focused", "0", 1000);
-    for _ in 0..row {
+    for _ in 0..24 {
+        if common::console::focused_words(scene).starts_with("PlayStation") {
+            break;
+        }
         scene.pad(UiButton::Down);
+        scene.wait(40);
     }
-    wait_for(scene, "settingsModel", "focused", &row.to_string(), 1000);
+    assert!(common::console::focused_words(scene).starts_with("PlayStation"), "focused PlayStation: {}", common::console::focused_words(scene));
+    scene.pad(UiButton::Accept);
+    scene.wait(200);
+    for _ in 0..16 {
+        if common::console::focused_words(scene).starts_with("Shader levers") {
+            break;
+        }
+        scene.pad(UiButton::Down);
+        scene.wait(40);
+    }
+    assert!(common::console::focused_words(scene).starts_with("Shader levers"), "focused Shader levers: {}", common::console::focused_words(scene));
     scene.pad(UiButton::Accept);
     scene.wait(200);
 }
-
-/// Display's rows: Shader levers third, Shaders fourth (settings_screen.json).
-const LEVERS_ROW: i32 = 2;
-const SHADERS_ROW: i32 = 3;
 
 fn graphics(platform: &Platform) -> serde_json::Value {
     let file = platform.file(FILE_GRAPHICS).unwrap();
@@ -172,10 +191,9 @@ fn qt_7_7_shaders_and_levers_change_the_running_console_s_picture_and_are_kept()
     let plain = mean(&mut scene);
     eprintln!("plain: {plain:?}");
 
-    // Settings ▸ Display ▸ Shaders ▸ PlayStation, the pack's magenta tint chosen with the console suspended.
+    // Tools ▸ Shaders ▸ PlayStation, the pack's magenta tint chosen with the console suspended.
     back_to_library(&mut scene, &sdl, &pad, "PlayStation (no disc)", "Home");
-    open_display(&mut scene);
-    open_door(&mut scene, SHADERS_ROW);
+    open_tools_shaders(&mut scene);
     choose_by_sentence(&mut scene, "PlayStation · None");
     choose_by_sentence(&mut scene, "test/magenta_tint.slangp");
     until(&mut scene, 5, "the choice stored", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] == "slang:test/magenta_tint.slangp");
@@ -191,11 +209,9 @@ fn qt_7_7_shaders_and_levers_change_the_running_console_s_picture_and_are_kept()
     let tinted = mean(&mut scene);
     eprintln!("tinted: {tinted:?}");
 
-    // Shader levers ▸ PlayStation: the tint's lever, a slider, moved to nothing with Left.
+    // Consoles ▸ PlayStation ▸ Shader levers: the tint's lever, a slider, moved to nothing with Left.
     back_to_library(&mut scene, &sdl, &pad, "PlayStation (no disc)", "Home");
-    open_display(&mut scene);
-    open_door(&mut scene, LEVERS_ROW);
-    choose_by_sentence(&mut scene, "PlayStation · magenta tint");
+    open_console_levers(&mut scene);
     wait_for(&mut scene, "settingsModel", "focused", "0", 1000);
     assert_eq!(scene.property("settingsSentence", "text"), "1 is the shader's own value.");
     for _ in 0..20 {
@@ -209,19 +225,16 @@ fn qt_7_7_shaders_and_levers_change_the_running_console_s_picture_and_are_kept()
         (0..3).all(|i| (back[i] - plain[i]).abs() < 6.0)
     });
 
-    // Both kept: Settings opened again reads them back, the choice on the consoles' list and the lever on its page.
+    // Both kept: Settings and Tools opened again read them back, on the consoles' list and the lever's page.
     back_to_library(&mut scene, &sdl, &pad, "PlayStation (no disc)", "Home");
-    open_display(&mut scene);
-    open_door(&mut scene, SHADERS_ROW);
+    open_tools_shaders(&mut scene);
     choose_by_sentence(&mut scene, "PlayStation · magenta tint");
     assert!(scene.tree().nodes.iter().any(|n| n.visible && n.text.as_deref() == Some("Default")), "the tint marked as the one chosen");
     while scene.property("screens", "shown") == "Settings" {
         scene.pad(UiButton::Back);
         scene.wait(100);
     }
-    open_display(&mut scene);
-    open_door(&mut scene, LEVERS_ROW);
-    choose_by_sentence(&mut scene, "PlayStation · magenta tint");
+    open_console_levers(&mut scene);
     wait_for(&mut scene, "settingsModel", "focused", "0", 1000);
     assert_eq!(scene.property("settingsSentence", "text"), "1 is the shader's own value.");
     let tree = scene.tree();

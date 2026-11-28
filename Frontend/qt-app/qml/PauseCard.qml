@@ -21,6 +21,7 @@ MenuCard {
     signal cheatsToolAsked()
     signal rewindWindowAsked()
     signal cheatSearchAsked()
+    signal systemDebugAsked()
     // Quit Game answered Yes, and Quit EmuSen.
     signal quitGame()
     signal quitAll()
@@ -85,6 +86,7 @@ MenuCard {
         onCheatsToolAsked: root.cheatsToolAsked()
         onRewindWindowAsked: root.rewindWindowAsked()
         onCheatSearchAsked: root.cheatSearchAsked()
+        onSystemDebugAsked: root.systemDebugAsked()
         // Game Options ▸ Display and Sound: Settings' rows for the running console; a display setting stored redraws the paused picture.
         settings: root.settings ? root.settings.cardSettings : ""
         onSettingsPageAsked: (page, system) => root.settings?.cardOpen(page, system)

@@ -164,16 +164,30 @@ Kit.NormalizedCanvas {
                 }
             }
 
-            Grid {
-                objectName: "toolsGrid"
-                x: 96 * canvas.boardUnit
-                y: 292 * canvas.boardUnit
-                columns: 3
-                columnSpacing: 28 * canvas.boardUnit
-                rowSpacing: 22 * canvas.boardUnit
+            Flickable {
+                id: toolsFlick
+                x: 80 * canvas.boardUnit
+                y: 280 * canvas.boardUnit
+                width: canvas.gridWidth + 32 * canvas.boardUnit
+                height: 818 * canvas.boardUnit
+                clip: true
+                interactive: true
+                boundsBehavior: Flickable.StopAtBounds
+                contentWidth: toolsFlick.width
+                contentHeight: toolsGrid.height + 24 * canvas.boardUnit
+                contentY: toolsModel.focused >= 9 ? Math.max(0, toolsFlick.contentHeight - toolsFlick.height) : 0
 
-                Repeater {
-                    model: canvas.view.cards ?? []
+                Grid {
+                    id: toolsGrid
+                    objectName: "toolsGrid"
+                    x: 16 * canvas.boardUnit
+                    y: 12 * canvas.boardUnit
+                    columns: 3
+                    columnSpacing: 28 * canvas.boardUnit
+                    rowSpacing: 22 * canvas.boardUnit
+
+                    Repeater {
+                        model: canvas.view.cards ?? []
                     Item {
                         id: card
                         required property int index
@@ -317,6 +331,7 @@ Kit.NormalizedCanvas {
                         }
                     }
                 }
+            }
             }
 
             Item {

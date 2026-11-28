@@ -488,8 +488,8 @@ pub fn resume_stage_meta(width: i32, height: i32) -> String {
 }
 
 /// Desktop Mode workspace labels, one owner shared between DesktopModel and Words.
-pub const DESKTOP_NAV_TABS: [&str; 3] = ["Library", "Table", "Settings"];
-pub const DESKTOP_VIEW_MODES: [&str; 3] = ["Grid", "Table", "Settings"];
+pub const DESKTOP_NAV_TABS: [&str; 4] = ["Library", "Table", "Settings", "Debug"];
+pub const DESKTOP_VIEW_MODES: [&str; 4] = ["Grid", "Table", "Settings", "Debug"];
 pub const DESKTOP_SORT_LABELS: [&str; 7] = ["Title", "Console", "Core", "Year", "Genre", "Played", "States"];
 pub const DESKTOP_TABLE_COLUMNS: [&str; 9] = ["Title", "Console", "Core", "Year", "Genre", "Time Played", "States", "Format", "Status"];
 pub const DESKTOP_DRAWER_TABS: [&str; 4] = ["Shaders", "States", "Cheats", "Options"];
@@ -548,6 +548,7 @@ pub const DESKTOP_STRIP_REWIND: &str = "Rewind";
 pub const DESKTOP_STRIP_STATES: &str = "States";
 pub const DESKTOP_STRIP_SHADERS: &str = "Shaders";
 pub const DESKTOP_STRIP_CHEATS: &str = "Cheats";
+pub const DESKTOP_STRIP_DEBUG: &str = "Debug";
 pub const DESKTOP_STRIP_SHOT: &str = "Shot";
 pub const DESKTOP_STRIP_FULLSCREEN: &str = "Fullscreen";
 pub const DESKTOP_QUICK_SAVE_LABEL: &str = "Save Slot";
@@ -585,6 +586,7 @@ pub const DESKTOP_NONE_LABEL: &str = "None";
 pub const DESKTOP_LIBRARY_MANAGER_LABEL: &str = "Library Manager";
 pub const DESKTOP_RESUME_AUTO_LABEL: &str = "Resume (Auto)";
 pub const DESKTOP_SPEED_MAX_LABEL: &str = "Max";
+pub const DESKTOP_SYSTEM_DEBUG_LABEL: &str = "System & Debug";
 
 pub fn desktop_summary_line(filtered: usize, total: usize, narrowed: bool) -> String {
     if narrowed {

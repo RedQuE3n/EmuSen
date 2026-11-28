@@ -26,6 +26,8 @@ mod eclipse_cheats;
 mod eclipse_consoles;
 #[path = "eclipse_soft/eclipse_cores.rs"]
 mod eclipse_cores;
+#[path = "eclipse_soft/eclipse_debug.rs"]
+mod eclipse_debug;
 #[path = "eclipse_soft/eclipse_desktop.rs"]
 mod eclipse_desktop;
 #[path = "eclipse_soft/eclipse_faces.rs"]
@@ -118,6 +120,8 @@ mod eclipse_shaders;
 mod eclipse_sys1;
 #[path = "eclipse_soft/eclipse_sys2.rs"]
 mod eclipse_sys2;
+#[path = "eclipse_soft/eclipse_telemetry.rs"]
+mod eclipse_telemetry;
 #[path = "eclipse_soft/eclipse_tokens_agnostic.rs"]
 mod eclipse_tokens_agnostic;
 #[path = "eclipse_soft/eclipse_tools_t4.rs"]

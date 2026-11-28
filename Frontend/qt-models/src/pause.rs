@@ -354,6 +354,8 @@ pub const CHEAT: &str = "cheat";
 pub const CHEAT_SEARCH: &str = "cheatSearch";
 /// Eclipse's link from Pause Cheats to the Cheats tool.
 pub const MANAGE_CHEATS: &str = "manageCheats";
+/// Eclipse's System Telemetry & Dynamic Core Debug entry in Pause -> Game Options.
+pub const SYSTEM_DEBUG: &str = "systemDebug";
 /// A row of Display's or Sound's page, each found by its place on the page.
 pub const SETTING: &str = "setting";
 
@@ -458,6 +460,8 @@ pub enum Outcome {
     RewindWindow,
     /// Eclipse in-game Cheat Search workbench opened.
     CheatSearch,
+    /// Eclipse System & Debug workbench opened while paused.
+    SystemDebug,
     /// Display's or Sound's page turned to, for Settings to read its rows for the running console.
     SettingsPage { page: CardPage, console: String },
     /// A row of Display's or Sound's page stepped (`by` ±1) or chosen (`by` 0), for Settings to carry out.
@@ -688,6 +692,9 @@ impl Card {
                 ]);
                 if facts.discs.can_change {
                     rows.push(Row { opens: true, ..row(MEMORY_CARDS, "Memory Cards", String::new()) });
+                }
+                if self.eclipse {
+                    rows.push(Row { opens: true, ..row(SYSTEM_DEBUG, "System & Debug", String::new()) });
                 }
                 rows
             }
@@ -925,6 +932,7 @@ impl Card {
                 self.turn(Page::Cards, 0);
                 Outcome::Shown
             }
+            SYSTEM_DEBUG if self.eclipse && self.page == Page::Options => Outcome::SystemDebug,
             MEMORY_CARD if self.page == Page::Cards => self.open_drawer(self.current),
             CHANGE_DISC if self.facts.discs.can_change => {
                 self.turn(Page::Disc, 0);

@@ -391,5 +391,14 @@ pub fn sys2(backend: &str) {
     wait_for(&mut scene, "screens", "shown", "Tools", 3000);
     assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Shaders");
 
+    scene.pad(UiButton::Down);
+    wait_for(&mut scene, "toolsHubModel", "focused", "9", 1000);
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Debug", 3000);
+    wait_for(&mut scene, "debugEclipseCanvas", "visible", "true", 3000);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
+    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from System & Debug");
+
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
 }

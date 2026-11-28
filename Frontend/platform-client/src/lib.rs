@@ -26,6 +26,7 @@ pub mod scrape;
 pub mod seats;
 pub mod serenity;
 pub mod sounds;
+pub mod sysinfo;
 pub mod systems;
 pub mod tools;
 

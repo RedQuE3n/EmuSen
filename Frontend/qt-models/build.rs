@@ -57,9 +57,12 @@ fn main() {
             "src/desktop.rs",
             "src/eclipse_list_model.rs",
             "src/cheat_search_model.rs",
+            "src/sys_telemetry.rs",
+            "src/debug_pictures.rs",
+            "src/debug_workbench_model.rs",
         ])
         .include_dir("cpp")
-        .cpp_files(["cpp/session_pictures.cpp", "cpp/folders.cpp", "cpp/short_time.cpp", "cpp/json_variant.cpp"])
+        .cpp_files(["cpp/session_pictures.cpp", "cpp/debug_pictures.cpp", "cpp/folders.cpp", "cpp/short_time.cpp", "cpp/json_variant.cpp"])
         .qt_module("Quick")
         .qt_module("Qml")
         .build()

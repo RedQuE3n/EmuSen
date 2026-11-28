@@ -91,8 +91,8 @@ fn desktop_state_handles_view_switching_and_multi_select_marks() {
     assert!(state.set_view(1));
     assert_eq!(state.view, 1);
     assert!(!state.set_view(1), "unchanged view reports false");
-    assert!(state.set_view(9), "clamps upper bound to Settings (2)");
-    assert_eq!(state.view, 2);
+    assert!(state.set_view(9), "clamps upper bound to Debug (3)");
+    assert_eq!(state.view, 3);
     assert!(state.set_view(-3), "clamps lower bound to Library (0)");
     assert_eq!(state.view, 0);
 
@@ -182,6 +182,6 @@ fn desktop_projections_filter_sort_and_project_real_library_and_inspector_data()
     assert_eq!(search_proj.mode_badge, "DAWN");
 
     let chrome: Value = serde_json::from_str(&chrome_json()).unwrap();
-    assert_eq!(chrome["navTabs"].as_array().unwrap().len(), 3);
+    assert_eq!(chrome["navTabs"].as_array().unwrap().len(), 4);
     assert_eq!(chrome["bigPictureHint"], "F10");
 }

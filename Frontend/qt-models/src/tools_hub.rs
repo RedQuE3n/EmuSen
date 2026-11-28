@@ -1,4 +1,4 @@
-//! Eclipse Tools hub view model (#9) routing to all 9 tool suites.
+//! Eclipse Tools hub view model (#9) routing to all 10 tool suites.
 
 use crate::search_eclipse::{grid_step, handle_grid_key, help_entry, help_pair, nav_sections, step_section_action};
 use crate::words::{counted, games, grouped};
@@ -33,7 +33,7 @@ pub struct ToolsSnapshot {
     pub entries: Vec<ToolEntryData>,
 }
 
-const TOOL_SPECS: [(&str, &str, &str); 9] = [
+const TOOL_SPECS: [(&str, &str, &str); 10] = [
     ("cores", "Cores", "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"),
     ("scraper", "Scraper", "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M15 9.500h.01"),
     ("packages", "Packages", "M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"),
@@ -43,6 +43,7 @@ const TOOL_SPECS: [(&str, &str, &str); 9] = [
     ("compressed", "Compressed Discs", "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z"),
     ("cheats", "Cheats", "M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.9L6.6 20l1-6L3.2 9.4l6.1-.9z"),
     ("shaders", "Shaders", "M12 3a9 9 0 1 0 0 18V3zM12 7h5M12 12h7M12 17h4"),
+    ("debug", "System & Debug", "M4 5h16v14H4zM8 9l3 3-3 3M13 15h3"),
 ];
 
 fn summary_str<'a>(tools: &'a Value, key: &str, field: &str) -> Option<&'a str> {
@@ -447,6 +448,12 @@ impl qobject::ToolsHubModel {
                 });
                 (line, badge)
             }
+            "debug" => {
+                let line = explicit_line
+                    .or_else(|| summary_str(tools, key, "brief").map(str::to_owned))
+                    .unwrap_or_else(|| "Live hardware telemetry, PPU/CPU inspection, and DianaSh CLI.".to_owned());
+                (line, explicit_badge.unwrap_or_default())
+            }
             _ => {
                 let line = explicit_line.unwrap_or_else(|| {
                     let Some(s) = settings else { return "Manage console memory cards and game saves.".to_owned() };
@@ -464,5 +471,19 @@ impl qobject::ToolsHubModel {
                 (line, explicit_badge.unwrap_or_default())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_hub_includes_system_and_debug_as_tenth_card() {
+        assert_eq!(TOOL_SPECS.len(), 10);
+        assert_eq!(tool_key(9), Some("debug"));
+        assert_eq!(TOOL_SPECS[9].1, "System & Debug");
+        assert_eq!(grid_step(6, TOOL_SPECS.len(), 3, 0, 1), 9);
+        assert_eq!(grid_step(9, TOOL_SPECS.len(), 3, 0, -1), 6);
     }
 }

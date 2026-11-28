@@ -49,6 +49,7 @@ pub mod qobject {
         #[qproperty(bool, inspector_open, cxx_name = "inspectorOpen", READ, WRITE = set_inspector_open, NOTIFY)]
         #[qproperty(bool, drawer_open, cxx_name = "drawerOpen", READ, WRITE = set_drawer_open, NOTIFY)]
         #[qproperty(i32, drawer_tab, cxx_name = "drawerTab", READ, WRITE = set_drawer_tab, NOTIFY)]
+        #[qproperty(bool, debug_docked, cxx_name = "debugDocked", READ, WRITE = set_debug_docked, NOTIFY)]
         #[qproperty(QString, console_key, cxx_name = "consoleKey", READ, WRITE = set_console_key, NOTIFY)]
         #[qproperty(QString, filter_key, cxx_name = "filterKey", READ, WRITE = set_filter_key, NOTIFY)]
         #[qproperty(QString, search_query, cxx_name = "searchQuery", READ, WRITE = set_search_query, NOTIFY)]
@@ -90,6 +91,9 @@ pub mod qobject {
 
         #[cxx_name = "setDrawerTab"]
         fn set_drawer_tab(self: Pin<&mut DesktopModel>, tab: i32);
+
+        #[cxx_name = "setDebugDocked"]
+        fn set_debug_docked(self: Pin<&mut DesktopModel>, open: bool);
 
         #[cxx_name = "setConsoleKey"]
         fn set_console_key(self: Pin<&mut DesktopModel>, key: QString);
@@ -136,6 +140,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "openDrawerTab"]
         fn open_drawer_tab(self: Pin<&mut DesktopModel>, tab: i32);
+
+        #[qinvokable]
+        #[cxx_name = "toggleDebugDocked"]
+        fn toggle_debug_docked(self: Pin<&mut DesktopModel>);
 
         #[qinvokable]
         #[cxx_name = "selectConsole"]
@@ -218,6 +226,18 @@ pub mod qobject {
         fn handle_settings_door(self: Pin<&mut DesktopModel>, name: &QString);
 
         #[qinvokable]
+        #[cxx_name = "openDebug"]
+        fn open_debug(self: Pin<&mut DesktopModel>);
+
+        #[qinvokable]
+        #[cxx_name = "syncDebugScreen"]
+        fn sync_debug_screen(self: Pin<&mut DesktopModel>, active: bool);
+
+        #[qinvokable]
+        #[cxx_name = "closeDebug"]
+        fn close_debug(self: Pin<&mut DesktopModel>);
+
+        #[qinvokable]
         #[cxx_name = "clearFilters"]
         fn clear_filters(self: Pin<&mut DesktopModel>);
 
@@ -265,6 +285,7 @@ pub struct DesktopState {
     pub inspector_open: bool,
     pub drawer_open: bool,
     pub drawer_tab: i32,
+    pub debug_docked: bool,
     pub console_key: String,
     pub filter_key: String,
     pub search_query: String,
@@ -287,6 +308,7 @@ impl Default for DesktopState {
             inspector_open: true,
             drawer_open: false,
             drawer_tab: 0,
+            debug_docked: false,
             console_key: ALL.to_owned(),
             filter_key: ALL.to_owned(),
             search_query: String::new(),
@@ -305,7 +327,7 @@ impl Default for DesktopState {
 
 impl DesktopState {
     pub fn set_view(&mut self, view: i32) -> bool {
-        let clamped = view.clamp(0, 2);
+        let clamped = view.clamp(0, 3);
         if self.view != clamped {
             self.view = clamped;
             true
@@ -581,7 +603,7 @@ pub struct DesktopProjection {
 
 const SORT_LABELS: [&str; 7] = words::DESKTOP_SORT_LABELS;
 const SORT_KEYS: [&str; 7] = ["title", "console", "core", "year", "genre", "played", "states"];
-const TOOL_KEYS: [&str; 6] = ["cores", "shaders", "packages", "scraper", "library", "themes"];
+const TOOL_KEYS: [&str; 7] = ["cores", "shaders", "packages", "scraper", "library", "themes", "debug"];
 
 /// Static dictionary of every user-facing string and icon path in Reference Desktop Mode.
 pub fn chrome_json() -> String {
@@ -687,6 +709,7 @@ pub fn chrome_json() -> String {
             "stripStates": words::DESKTOP_STRIP_STATES,
             "stripShaders": words::DESKTOP_STRIP_SHADERS,
             "stripCheats": words::DESKTOP_STRIP_CHEATS,
+            "stripDebug": words::DESKTOP_STRIP_DEBUG,
             "stripControls": words::OPTIONS,
             "stripScreenshot": words::DESKTOP_STRIP_SHOT,
             "stripFullscreen": words::DESKTOP_STRIP_FULLSCREEN,
@@ -729,7 +752,7 @@ pub fn chrome_json() -> String {
             "dualFaceBadge": words::DESKTOP_DUAL_FACE_BADGE,
             "bigPictureBadge": words::DESKTOP_BIG_PICTURE_BADGE,
             "esdeBadge": words::DESKTOP_ESDE_BADGE,
-            "navObjectNames": ["desktopNavLibrary", "desktopNavTable", "desktopNavSettings"],
+            "navObjectNames": ["desktopNavLibrary", "desktopNavTable", "desktopNavSettings", "desktopNavDebug"],
             "allKey": "all",
             "sep": " · ",
             "percent": "%",
@@ -741,7 +764,8 @@ pub fn chrome_json() -> String {
                 { "key": "packages", "label": words::HOME_PLACES[2] },
                 { "key": "scraper", "label": words::HOME_PLACES[1] },
                 { "key": "library", "label": words::DESKTOP_LIBRARY_MANAGER_LABEL },
-                { "key": "themes", "label": words::DESKTOP_THEMES_HEADING }
+                { "key": "themes", "label": words::DESKTOP_THEMES_HEADING },
+                { "key": "debug", "label": words::DESKTOP_SYSTEM_DEBUG_LABEL }
             ],
             "aboutDetailHeading": words::DESKTOP_ABOUT_DETAIL_HEADING,
             "statusHints": words::DESKTOP_STATUS_HINTS,
@@ -1662,6 +1686,7 @@ pub struct DesktopModelRust {
     inspector_open: bool,
     drawer_open: bool,
     drawer_tab: i32,
+    debug_docked: bool,
     console_key: QString,
     filter_key: QString,
     search_query: QString,
@@ -1691,6 +1716,7 @@ pub struct DesktopModelRust {
     counts_sig: Option<(usize, bool, String, bool)>,
     cached: Option<CachedInspector>,
     asking_path: String,
+    debug_return_view: i32,
 }
 
 impl Default for DesktopModelRust {
@@ -1715,6 +1741,7 @@ impl Default for DesktopModelRust {
             inspector_open: state.inspector_open,
             drawer_open: state.drawer_open,
             drawer_tab: state.drawer_tab,
+            debug_docked: state.debug_docked,
             console_key: QString::from(state.console_key.as_str()),
             filter_key: QString::from(state.filter_key.as_str()),
             search_query: QString::default(),
@@ -1744,6 +1771,7 @@ impl Default for DesktopModelRust {
             counts_sig: None,
             cached: None,
             asking_path: String::new(),
+            debug_return_view: 0,
         }
     }
 }
@@ -1830,6 +1858,19 @@ impl qobject::DesktopModel {
             self.as_mut().rust_mut().drawer_tab = tab;
             self.as_mut().drawer_tab_changed();
         }
+    }
+
+    pub fn set_debug_docked(mut self: Pin<&mut Self>, open: bool) {
+        if self.debug_docked != open {
+            self.as_mut().rust_mut().state.debug_docked = open;
+            self.as_mut().rust_mut().debug_docked = open;
+            self.as_mut().debug_docked_changed();
+        }
+    }
+
+    pub fn toggle_debug_docked(mut self: Pin<&mut Self>) {
+        let next = !self.debug_docked;
+        self.as_mut().set_debug_docked(next);
     }
 
     pub fn set_console_key(mut self: Pin<&mut Self>, key: QString) {
@@ -2111,6 +2152,10 @@ impl qobject::DesktopModel {
         let Some(key) = TOOL_KEYS.get(usize::try_from(index).ok().unwrap_or(usize::MAX)).copied() else {
             return;
         };
+        if key == "debug" {
+            self.as_mut().open_debug();
+            return;
+        }
         if key == "themes" {
             self.as_mut().set_settings_tool(index);
             self.refresh();
@@ -2260,7 +2305,35 @@ impl qobject::DesktopModel {
                 self.as_mut().door_requested(QString::from(key));
                 true
             }
+            "debug" => {
+                self.as_mut().open_debug();
+                true
+            }
             _ => false,
+        }
+    }
+
+    pub fn open_debug(mut self: Pin<&mut Self>) {
+        if self.view != 3 {
+            let prev = self.view;
+            self.as_mut().rust_mut().debug_return_view = prev;
+        }
+        self.as_mut().set_settings_tool(-1);
+        self.as_mut().set_view(3);
+        self.refresh();
+    }
+
+    pub fn sync_debug_screen(self: Pin<&mut Self>, active: bool) {
+        if active {
+            self.open_debug();
+        }
+    }
+
+    pub fn close_debug(mut self: Pin<&mut Self>) {
+        if self.view == 3 {
+            let back = self.debug_return_view;
+            self.as_mut().set_view(back);
+            self.refresh();
         }
     }
 

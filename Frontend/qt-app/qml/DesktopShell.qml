@@ -16,6 +16,8 @@ Item {
     required property SessionModel session
     required property SettingsModel settings
     required property LibraryModel library
+    required property DebugWorkbenchModel debugModel
+    required property SysTelemetryModel telemetry
     required property string platformLibrary
     required property var builtInManifests
     property bool themedViewActive: false
@@ -26,6 +28,7 @@ Item {
     signal themeUsed(string folder)
     signal themeRestyled(bool esde)
     signal displaySettingsRequested()
+    signal fullDebugRequested()
 
     readonly property var chrome: JSON.parse(shellRoot.model.chromeJson)
     readonly property var consoles: JSON.parse(shellRoot.model.consolesJson)
@@ -403,6 +406,17 @@ Item {
                 onThemeUsed: (folder) => shellRoot.themeUsed(folder)
                 onThemeRestyled: (esde) => shellRoot.themeRestyled(esde)
             }
+
+            DesktopDebug {
+                anchors.fill: parent
+                visible: shellRoot.model.view === 3
+                debugModel: shellRoot.debugModel
+                telemetry: shellRoot.telemetry
+                session: shellRoot.session
+                model: shellRoot.model
+                px: shellRoot.px
+                onBackRequested: shellRoot.model.closeDebug()
+            }
         }
 
         // Bottom Desktop Status Bar.
@@ -470,6 +484,8 @@ Item {
         visible: !shellRoot.themedViewActive && shellRoot.model.gameShown
         model: shellRoot.model
         session: shellRoot.session
+        debugModel: shellRoot.debugModel
+        telemetry: shellRoot.telemetry
         chrome: shellRoot.chrome
         playing: shellRoot.playing
         px: shellRoot.px
@@ -485,6 +501,12 @@ Item {
             shellRoot.model.openSettingsTool(1)
             shellRoot.model.view = 2
             shellRoot.displaySettingsRequested()
+        }
+        onFullDebugRequested: {
+            shellRoot.session.pause()
+            shellRoot.model.debugDocked = false
+            shellRoot.model.view = 3
+            shellRoot.fullDebugRequested()
         }
     }
 

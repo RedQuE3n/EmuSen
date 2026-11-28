@@ -961,6 +961,11 @@ impl qobject::SessionModel {
         pictures::ffi::serve(object, &QString::from(pictures::NAME), PictureSource::new(self.shown.clone(), self.slot_pictures.clone()))
     }
 
+    /// Shared handle to the currently open `(Runtime, SessionId)` for debug providers and workbench models.
+    pub fn shown_handle(&self) -> Shown {
+        self.shown.clone()
+    }
+
     fn set_slot0_picture(&self, path: Option<String>) {
         let mut guard = self.slot_pictures.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.retain(|(n, _)| *n != 0);

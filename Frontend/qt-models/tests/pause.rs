@@ -413,11 +413,13 @@ fn eclipse_pause_card_breadcrumbs_dividers_subtitle_help_and_slot_when() {
     c.facts.slot_when.remove(&1);
     assert_eq!(c.pane().tiles[0].when, "Sun 8 Nov, 21:41");
 
-    // #35 Game Options: 5 rows with Cheats and Memory Cards, full breadcrumb.
+    // #35 Game Options: 6 rows with Cheats, Memory Cards, and Eclipse System & Debug.
     c.choose(at(&c, "Game Options"));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Paused · PlayStation · Tower Set");
-    assert_eq!(c.position_line(), "1 of 5");
+    assert_eq!(c.position_line(), "1 of 6");
     assert_eq!(c.help(), Screen::PausePage);
+    assert_eq!(c.rows().last().map(|r| r.key), Some(pause::SYSTEM_DEBUG));
+    assert_eq!(c.choose(c.rows().len() - 1), Outcome::SystemDebug);
     c.back();
 
     // #36 Leave and #37 Ask: divider after Back to Library, subtitle under heading on Ask.

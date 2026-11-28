@@ -1062,6 +1062,13 @@ Item {
                                 font.pixelSize: Math.max(10, Math.round(11 * root.px))
                             }
                             Text {
+                                visible: (sprRow.modelData.addrSummary ?? "").length > 0
+                                text: sprRow.modelData.addrSummary ?? ""
+                                color: ThemeInk.dim
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            Text {
                                 text: sprRow.modelData.tileHex ?? ""
                                 color: ThemeInk.muted
                                 font.family: Kit.Tokens.faceCode
@@ -1082,6 +1089,7 @@ Item {
                     spacing: Math.round(10 * root.px)
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: Math.round(8 * root.px)
                         Text {
                             text: root.labels.tilemapHeading ?? ""
                             color: ThemeInk.corona
@@ -1089,7 +1097,45 @@ Item {
                             font.pixelSize: Math.max(12, Math.round(13 * root.px))
                             font.weight: Kit.Tokens.weightTitle
                         }
-                        Item { Layout.fillWidth: true }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Math.round(6 * root.px)
+                            visible: (root.view.tilemapLayers ?? []).length > 0
+                            Repeater {
+                                model: root.view.tilemapLayers ?? []
+                                delegate: Rectangle {
+                                    id: deskLayerChip
+                                    required property int index
+                                    required property var modelData
+                                    readonly property bool selected: (root.view.selectedTilemapLayer ?? 0) === deskLayerChip.index
+                                    width: deskLayerTxt.implicitWidth + Math.round(16 * root.px)
+                                    height: Math.round(24 * root.px)
+                                    radius: Math.round(6 * root.px)
+                                    color: deskLayerChip.selected ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                    border.width: 1
+                                    border.color: deskLayerChip.selected ? Kit.Tokens.accent : ThemeInk.hairline
+                                    Text {
+                                        id: deskLayerTxt
+                                        anchors.centerIn: parent
+                                        text: deskLayerChip.modelData.label ?? ""
+                                        color: deskLayerChip.selected ? Kit.Tokens.overAccent : ThemeInk.text
+                                        font.family: Kit.Tokens.faceInterface
+                                        font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
+                                    TapHandler {
+                                        onTapped: root.debugModel.selectTilemapLayer(deskLayerChip.index)
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            visible: (root.view.tilemap?.scrollText ?? "").length > 0
+                            text: root.view.tilemap?.scrollText ?? ""
+                            color: ThemeInk.dim
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
                         Text {
                             text: root.view.tilemap?.space ?? ""
                             color: ThemeInk.muted
@@ -1111,7 +1157,7 @@ Item {
                         clip: true
                         Grid {
                             id: tmGrid
-                            columns: 8
+                            columns: Math.max(1, root.view.tilemap?.gridCols ?? 8)
                             spacing: Math.round(6 * root.px)
                             Repeater {
                                 model: root.view.tilemap?.cells ?? []
@@ -1229,6 +1275,7 @@ Item {
                     spacing: Math.round(8 * root.px)
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: Math.round(8 * root.px)
                         Text {
                             text: root.labels.gfxHeading ?? ""
                             color: ThemeInk.corona
@@ -1236,7 +1283,44 @@ Item {
                             font.pixelSize: Math.max(12, Math.round(13 * root.px))
                             font.weight: Kit.Tokens.weightTitle
                         }
-                        Item { Layout.fillWidth: true }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Math.round(6 * root.px)
+                            visible: (root.view.gfxViews ?? []).length > 0
+                            Repeater {
+                                model: root.view.gfxViews ?? []
+                                delegate: Rectangle {
+                                    id: deskGfxChip
+                                    required property var modelData
+                                    readonly property bool selected: (root.view.selectedGfxView ?? "") === (deskGfxChip.modelData.id ?? "")
+                                    width: deskGfxTxt.implicitWidth + Math.round(16 * root.px)
+                                    height: Math.round(24 * root.px)
+                                    radius: Math.round(6 * root.px)
+                                    color: deskGfxChip.selected ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                    border.width: 1
+                                    border.color: deskGfxChip.selected ? Kit.Tokens.accent : ThemeInk.hairline
+                                    Text {
+                                        id: deskGfxTxt
+                                        anchors.centerIn: parent
+                                        text: deskGfxChip.modelData.label ?? ""
+                                        color: deskGfxChip.selected ? Kit.Tokens.overAccent : ThemeInk.text
+                                        font.family: Kit.Tokens.faceInterface
+                                        font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
+                                    TapHandler {
+                                        onTapped: root.debugModel.selectGfxView(deskGfxChip.modelData.id ?? "")
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            visible: root.view.gfxView?.hasSummary ?? false
+                            text: root.view.gfxView?.summary ?? ""
+                            color: ThemeInk.dim
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
                         Text {
                             text: root.view.gfxMeta?.space ?? ""
                             color: ThemeInk.muted
@@ -1258,12 +1342,55 @@ Item {
                         border.width: 1
                         border.color: ThemeInk.hairline
                         Image {
+                            visible: !(root.view.gfxView?.isCommands ?? false)
                             anchors.fill: parent
                             anchors.margins: Math.round(8 * root.px)
                             fillMode: Image.PreserveAspectFit
                             smooth: false
                             asynchronous: false
-                            source: root.view.frameImageUrl ?? ""
+                            source: root.view.gfxView?.imageUrl ?? root.view.frameImageUrl ?? ""
+                        }
+                        ListView {
+                            visible: root.view.gfxView?.isCommands ?? false
+                            anchors.fill: parent
+                            anchors.margins: Math.round(8 * root.px)
+                            clip: true
+                            spacing: Math.round(4 * root.px)
+                            model: root.view.gfxView?.entries ?? []
+                            delegate: Rectangle {
+                                id: deskCmdRow
+                                required property int index
+                                required property var modelData
+                                width: ListView.view.width
+                                height: Math.round(28 * root.px)
+                                radius: Math.round(5 * root.px)
+                                color: ThemeInk.surface
+                                border.width: 1
+                                border.color: ThemeInk.hairline
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Math.round(8 * root.px)
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Math.round(8 * root.px)
+                                    elide: Text.ElideRight
+                                    text: deskCmdRow.modelData.summary ?? ""
+                                    color: ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                }
+                                TapHandler {
+                                    onTapped: root.debugModel.selectGfxCommand(deskCmdRow.index)
+                                }
+                            }
+                        }
+                        Text {
+                            visible: (root.view.gfxView?.isCommands ?? false) && (root.view.gfxView?.entries ?? []).length === 0
+                            anchors.centerIn: parent
+                            text: root.labels.noCommandsLabel ?? ""
+                            color: ThemeInk.muted
+                            font.family: Kit.Tokens.faceInterface
+                            font.pixelSize: Math.max(11, Math.round(12 * root.px))
                         }
                     }
                 }
@@ -2249,6 +2376,26 @@ Item {
                                 }
                                 TapHandler {
                                     onTapped: root.debugModel.jumpToObjectMemory()
+                                }
+                            }
+                            Rectangle {
+                                visible: (root.view.inspector?.alt_space ?? "").length > 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(30 * root.px)
+                                radius: Math.round(7 * root.px)
+                                color: ThemeInk.surfaceRaised
+                                border.width: 1
+                                border.color: ThemeInk.hairline
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.labels.tileJumpBtn ?? ""
+                                    color: ThemeInk.corona
+                                    font.family: Kit.Tokens.faceInterface
+                                    font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    font.weight: Kit.Tokens.weightTitle
+                                }
+                                TapHandler {
+                                    onTapped: root.debugModel.jumpToObjectAltMemory()
                                 }
                             }
                             Rectangle {

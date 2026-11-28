@@ -7,9 +7,26 @@ use crate::events::Event;
 use crate::out::{check, copy_out, copy_out_absent, json, string, text, to_json};
 use crate::raw;
 use crate::runtime::Runtime;
-use crate::shapes::{ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow};
+use crate::shapes::{DebugCaps, ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow};
 use serde_json::Value;
 use std::ptr::NonNull;
+
+/// Pure size/pointer check matching `EMUSEN_SESSION_HAS`.
+#[inline]
+fn table_has_slot(size: u32, end: usize, has_ptr: bool) -> bool {
+    (size as usize) >= end && has_ptr
+}
+
+/// True when the provider's table reaches `$f` and provides a non-null pointer (`EMUSEN_SESSION_HAS`).
+macro_rules! has_entry {
+    ($self:ident, $f:ident) => {{
+        let t = $self.table.as_ptr();
+        let end = std::mem::offset_of!(raw::emusen_session_v1, $f) + std::mem::size_of::<usize>();
+        let size = unsafe { std::ptr::addr_of!((*t).size).read() };
+        let has_ptr = unsafe { std::ptr::addr_of!((*t).$f).read() }.is_some();
+        table_has_slot(size, end, has_ptr)
+    }};
+}
 
 /// The table's entry `$f` when the provider's table reaches it and has it, as EMUSEN_SESSION_HAS asks.
 macro_rules! entry {
@@ -414,5 +431,65 @@ impl SessionService {
         let f = entry!(self, open_console);
         let (e, el) = text(engine);
         self.status(unsafe { f(self.ctx, session, console.as_ptr(), console.len(), e, el) }).map(|n| n as SessionId)
+    }
+
+    /// True when the provider implements `debug_caps` (session service 1.5+).
+    pub fn has_debug_caps(&self) -> bool {
+        has_entry!(self, debug_caps)
+    }
+
+    /// Architecture and dynamic debug capabilities as typed `DebugCaps`.
+    pub fn debug_caps(&self, session: SessionId) -> Result<DebugCaps> {
+        let f = entry!(self, debug_caps);
+        json("debug_caps", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Raw JSON returned by `debug_caps`.
+    pub fn debug_caps_json(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, debug_caps);
+        json("debug_caps", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// True when the provider implements `tilemap_layers` (session service 1.5+).
+    pub fn has_tilemap_layers(&self) -> bool {
+        has_entry!(self, tilemap_layers)
+    }
+
+    /// Bulk decoded tilemap layers as JSON array.
+    pub fn tilemap_layers(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, tilemap_layers);
+        json("tilemap_layers", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// True when the provider implements `gfx_view` (session service 1.5+).
+    pub fn has_gfx_view(&self) -> bool {
+        has_entry!(self, gfx_view)
+    }
+
+    /// Reads a hardware graphics image or pipeline command view by id; `None` when absent.
+    pub fn gfx_view(&self, session: SessionId, view: &str) -> Result<Option<Vec<u8>>> {
+        let f = entry!(self, gfx_view);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, view.as_ptr(), view.len(), o, l) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v15_tail_slots_respect_table_size_and_nullability() {
+        let v14_size = std::mem::offset_of!(raw::emusen_session_v1, debug_caps) as u32;
+        let v15_size = std::mem::size_of::<raw::emusen_session_v1>() as u32;
+        let end_caps = std::mem::offset_of!(raw::emusen_session_v1, debug_caps) + std::mem::size_of::<usize>();
+        let end_layers = std::mem::offset_of!(raw::emusen_session_v1, tilemap_layers) + std::mem::size_of::<usize>();
+        let end_gfx = std::mem::offset_of!(raw::emusen_session_v1, gfx_view) + std::mem::size_of::<usize>();
+        assert!(!table_has_slot(v14_size, end_caps, true));
+        assert!(!table_has_slot(v14_size, end_layers, true));
+        assert!(!table_has_slot(v14_size, end_gfx, true));
+        assert!(table_has_slot(v15_size, end_caps, true));
+        assert!(table_has_slot(v15_size, end_layers, true));
+        assert!(table_has_slot(v15_size, end_gfx, true));
+        assert!(!table_has_slot(v15_size, end_gfx, false));
     }
 }

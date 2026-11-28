@@ -80,6 +80,9 @@ Window {
     }
     readonly property bool gameShown: screens.shown === Screens.Game
     readonly property bool pauseShown: screens.shown === Screens.Pause
+    property bool rewindOverlayOpen: false
+    property bool cheatSearchOpen: false
+    onPauseShownChanged: if (!program.pauseShown) { program.rewindOverlayOpen = false; program.cheatSearchOpen = false; cheatSearchModel.close() }
     readonly property bool desktopOverlayShown: !program.bigScreen && (screens.shown === Screens.Page || screens.shown === Screens.Tool || screens.shown === Screens.Cores || screens.shown === Screens.Themes)
     // The chosen theme's host while one is made.
     readonly property ThemeHost themeHost: chosenTheme.item as ThemeHost
@@ -148,6 +151,10 @@ Window {
             settingsEclipseBindings.forceActiveFocus()
         } else if (settingsEclipseShaders.focus) {
             settingsEclipseShaders.forceActiveFocus()
+        } else if (rewindWindowLoader.active && rewindWindowLoader.focus) {
+            rewindWindowLoader.forceActiveFocus()
+        } else if (cheatSearchLoader.active && cheatSearchLoader.focus) {
+            cheatSearchLoader.forceActiveFocus()
         } else if (pauseScreen.visible && program.pauseShown) {
             pauseScreen.focusActive()
         } else if (homeCardScreen.visible && screens.shown === Screens.HomeCard) {
@@ -1180,6 +1187,25 @@ Window {
             battery: machineBattery.level
             bigScreen: program.bigScreen
         }
+        CheatSearchModel {
+            id: cheatSearchModel
+            objectName: "cheatSearch"
+            session: player.session
+            onCheatsSaved: {
+                player.session.reloadCheats()
+                player.session.refreshFacts()
+            }
+            onBackRequested: {
+                program.cheatSearchOpen = false
+                cheatSearchModel.close()
+                program.settleFocus()
+            }
+            onResumeRequested: {
+                program.cheatSearchOpen = false
+                cheatSearchModel.close()
+                screens.play()
+            }
+        }
         PauseScreen {
             id: pauseScreen
             screens: screens
@@ -1189,9 +1215,49 @@ Window {
             padFamily: program.padFamily
             pauseShown: program.pauseShown
             gameShown: program.gameShown
+            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen
+            cheatSearchHits: cheatSearchModel.hitCount
+            cheatSearchFrozen: cheatSearchModel.frozenCount
+            cheatSearchActive: cheatSearchModel.hasSearch
             clock: clock
             battery: machineBattery.level
             bigScreen: program.bigScreen
+            onRewindWindowAsked: {
+                program.rewindOverlayOpen = true
+                program.settleFocus()
+            }
+            onCheatSearchAsked: {
+                cheatSearchModel.open()
+                program.cheatSearchOpen = true
+                program.settleFocus()
+            }
+        }
+        Loader {
+            id: rewindWindowLoader
+            objectName: "rewindWindowLoader"
+            active: program.bigScreen && program.pauseShown && program.rewindOverlayOpen
+            focus: active
+            anchors.fill: parent
+            sourceComponent: RewindWindowEclipse {
+                pauseModel: pauseScreen.pauseModel
+                padFamily: program.padFamily
+                onClosed: {
+                    pauseScreen.pauseModel.closeRewindWindow()
+                    program.rewindOverlayOpen = false
+                    program.settleFocus()
+                }
+            }
+        }
+        Loader {
+            id: cheatSearchLoader
+            objectName: "cheatSearchLoader"
+            active: program.bigScreen && program.pauseShown && program.cheatSearchOpen
+            focus: active
+            anchors.fill: parent
+            sourceComponent: CheatSearchEclipse {
+                searchModel: cheatSearchModel
+                padFamily: program.padFamily
+            }
         }
         ResumeQuestion {
             id: resumeDialog

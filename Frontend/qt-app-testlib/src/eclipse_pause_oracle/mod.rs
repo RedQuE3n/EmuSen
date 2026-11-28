@@ -243,8 +243,8 @@ pub fn pause(backend: &str) {
     let tokens = kit_tokens(&mut scene);
     let mut differences = Vec::new();
 
-    // Board #6: Pause Card, in a game, Load State focused (4 of 8) with Save/Load slots detail card.
-    for _ in 0..3 {
+    // Board #6: Pause Card left-docked Quick Menu, Load State focused (3 of 9) with Save/Load slots detail card.
+    for _ in 0..2 {
         scene.pad(UiButton::Down);
     }
     scene.wait(200);
@@ -252,9 +252,10 @@ pub fn pause(backend: &str) {
         card_words(&mut scene),
         vec![
             ("Resume".into(), "".into()),
-            ("Rewind".into(), "42 s".into()),
             ("Save State".into(), "Slot 2".into()),
             ("Load State".into(), "Slot 2".into()),
+            ("Rewind".into(), "42 s".into()),
+            ("Cheat Search".into(), "Search".into()),
             ("Speed".into(), "100%".into()),
             ("Change Disc".into(), "".into()),
             ("Game Options".into(), "".into()),
@@ -282,7 +283,7 @@ pub fn pause(backend: &str) {
             ("PaneSlotOccupied", "2 of 8 slots occupied", false),
             ("cardBattery", "82%", false),
             ("cardClock", "9:41 PM", false),
-            ("cardPosition", "4 of 8", false),
+            ("cardPosition", "3 of 9", false),
         ],
         &["Select", "Resume", "Screenshot", "Resume"],
         &["A", "B", "X", "MENU"],
@@ -307,8 +308,9 @@ pub fn pause(backend: &str) {
     scene.pad(UiButton::Up);
     scene.wait(80);
     assert_eq!(read(&scene.tree(), "PaneSentence", "text"), "Press A to save to Slot 2, replacing it.");
-    scene.pad(UiButton::Down);
-    scene.pad(UiButton::Down);
+    for _ in 0..4 {
+        scene.pad(UiButton::Down);
+    }
     scene.wait(80);
     assert_eq!(scene.property("AdaptiveCardPane", "visible"), "false", "Speed shows no pane");
     scene.pad(UiButton::Right);

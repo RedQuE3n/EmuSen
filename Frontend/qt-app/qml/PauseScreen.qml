@@ -17,10 +17,17 @@ Kit.NormalizedCanvas {
     property bool bigScreen: true
     property Clock clock: null
     property int battery: -1
+    property bool overlayHidden: false
+    property int cheatSearchHits: 0
+    property int cheatSearchFrozen: 0
+    property bool cheatSearchActive: false
+    readonly property alias pauseModel: card.model
     readonly property alias slide: card.slide
-    visible: cardCanvas.bigScreen && (card.open || card.leaving)
+    visible: cardCanvas.bigScreen && !cardCanvas.overlayHidden && (card.open || card.leaving)
     signal focusActive()
-    onFocusActive: if (card.open) card.forceActiveFocus()
+    signal rewindWindowAsked()
+    signal cheatSearchAsked()
+    onFocusActive: if (card.open && !cardCanvas.overlayHidden) card.forceActiveFocus()
     PauseCard {
         id: card
         anchors.fill: parent
@@ -31,11 +38,16 @@ Kit.NormalizedCanvas {
         pixelScale: cardCanvas.unit
         battery: cardCanvas.battery
         clockText: cardCanvas.clock ? cardCanvas.clock.shortTime : ""
+        cheatSearchHits: cardCanvas.cheatSearchHits
+        cheatSearchFrozen: cardCanvas.cheatSearchFrozen
+        cheatSearchActive: cardCanvas.cheatSearchActive
         open: cardCanvas.bigScreen && cardCanvas.pauseShown
-        focus: cardCanvas.bigScreen && cardCanvas.pauseShown
+        focus: cardCanvas.bigScreen && !cardCanvas.overlayHidden && cardCanvas.pauseShown
         onResumed: cardCanvas.screens.play()
         onBackToLibrary: cardCanvas.screens.library()
         onCheatsToolAsked: cardCanvas.screens.openCheats()
+        onRewindWindowAsked: cardCanvas.rewindWindowAsked()
+        onCheatSearchAsked: cardCanvas.cheatSearchAsked()
         onQuitGame: cardCanvas.session.close()
         onQuitAll: cardCanvas.screens.quit()
         onGone: if (cardCanvas.gameShown) cardCanvas.session.resume()

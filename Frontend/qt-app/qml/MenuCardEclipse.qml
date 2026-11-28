@@ -28,6 +28,9 @@ FocusScope {
     property real paneHeight: 0
     property color scrimColor: Kit.Tokens.scrim
     property bool menu: false
+    property bool pauseDrawer: false
+    property var quickStrip: null
+    property var drawerLabels: null
     property bool hasContinue: false
     property string continueTitle
     property string continueSubtitle
@@ -48,6 +51,9 @@ FocusScope {
     signal stepped(int index, int by, bool held)
     signal focused(int index)
     signal keyed(int key)
+    signal quickStripStepped(int delta)
+    signal quickSlotSaved(int slot)
+    signal quickSlotLoaded(int slot)
     onCurrentChanged: if (list.currentIndex !== root.current) list.currentIndex = root.current
     Rectangle {
         objectName: "AdaptiveCardScrim"
@@ -62,6 +68,7 @@ FocusScope {
         Kit.CoronaDisc {
             id: disc
             objectName: "cardDisc"
+            visible: !root.pauseDrawer
             x: (root.menu ? -2440 : -2400) * root.unit
             y: -960 * root.unit
             width: 3120 * root.unit
@@ -69,13 +76,26 @@ FocusScope {
             fill: Kit.Tokens.surface
             pixelScale: root.pixelScale
         }
+        Rectangle {
+            id: drawerBackdrop
+            objectName: "pauseDrawerBg"
+            visible: root.pauseDrawer
+            x: 32 * root.unit
+            y: 28 * root.unit
+            width: 540 * root.unit
+            height: 1072 * root.unit
+            radius: 26 * root.unit
+            color: Qt.alpha(Kit.Tokens.surface, 0.94)
+            border.width: 1 * root.unit
+            border.color: ThemeInk.hairline
+        }
         Item {
             id: section
             objectName: "cardSection"
-            x: 72 * root.unit
-            y: (root.menu ? 72 : 64) * root.unit
-            width: (root.menu ? 520 : 560) * root.unit
-            height: root.height - (root.menu ? 144 : 174) * root.unit
+            x: (root.pauseDrawer ? 56 : 72) * root.unit
+            y: (root.pauseDrawer ? 52 : (root.menu ? 72 : 64)) * root.unit
+            width: (root.pauseDrawer ? 492 : (root.menu ? 520 : 560)) * root.unit
+            height: root.pauseDrawer ? 1024 * root.unit : root.height - (root.menu ? 144 : 174) * root.unit
             Item {
                 id: menuHeader
                 objectName: "menuHeader"
@@ -140,34 +160,63 @@ FocusScope {
                 x: 0
                 y: 0
                 width: section.width
-                spacing: 8 * root.unit
-                CardLine {
-                    objectName: "cardBreadcrumb"
-                    visible: !root.menu && root.breadcrumb.length > 0
-                    unit: root.unit
-                    boardLine: true
+                spacing: (root.pauseDrawer ? 6 : 8) * root.unit
+                Item {
                     width: parent.width
-                    text: root.breadcrumb
-                    capitalization: Font.AllUppercase
-                    color: ThemeInk.rose
-                    size: 18
-                    weight: Font.DemiBold
-                    spacing: 0.22 * 18
+                    height: breadcrumbLine.height
+                    visible: !root.menu && root.breadcrumb.length > 0
+                    CardLine {
+                        id: breadcrumbLine
+                        objectName: "cardBreadcrumb"
+                        visible: !root.menu && root.breadcrumb.length > 0
+                        unit: root.unit
+                        boardLine: true
+                        width: root.pauseDrawer ? parent.width - quickMenuPill.width - 12 * root.unit : parent.width
+                        text: root.breadcrumb
+                        capitalization: Font.AllUppercase
+                        color: ThemeInk.rose
+                        size: root.pauseDrawer ? 14 : 18
+                        weight: Font.DemiBold
+                        spacing: 0.22 * (root.pauseDrawer ? 14 : 18)
+                    }
+                    Rectangle {
+                        id: quickMenuPill
+                        objectName: "quickMenuTag"
+                        visible: root.pauseDrawer && (root.drawerLabels?.quickMenuTag ?? "").length > 0
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 26 * root.unit
+                        width: quickMenuWords.width + 20 * root.unit
+                        radius: 13 * root.unit
+                        color: Qt.alpha(Kit.Tokens.accent, 0.16)
+                        border.width: 1 * root.unit
+                        border.color: Qt.alpha(Kit.Tokens.accent, 0.4)
+                        CardLine {
+                            id: quickMenuWords
+                            unit: root.unit
+                            boardLine: true
+                            anchors.centerIn: parent
+                            text: root.drawerLabels?.quickMenuTag ?? ""
+                            color: Kit.Tokens.accent
+                            size: 13
+                            weight: Font.DemiBold
+                        }
+                    }
                 }
                 CardLine {
                     objectName: "cardTitle"
                     visible: !root.menu
                     unit: root.unit
                     boardLine: true
-                    boardLineHeight: 53
+                    boardLineHeight: root.pauseDrawer ? 38 : 53
                     width: parent.width
                     text: root.title
                     color: Kit.Tokens.textStrong
-                    size: 50
+                    size: root.pauseDrawer ? 34 : 50
                     weight: Font.DemiBold
-                    spacing: -0.01 * 50
+                    spacing: -0.01 * (root.pauseDrawer ? 34 : 50)
                     wrapMode: Text.WordWrap
-                    lineHeight: 53
+                    lineHeight: root.pauseDrawer ? 38 : 53
                     lineHeightMode: Text.FixedHeight
                 }
                 CardLine {
@@ -186,13 +235,220 @@ FocusScope {
                     lineHeightMode: Text.FixedHeight
                 }
             }
+            Column {
+                id: quickStateStrip
+                objectName: "quickStateStrip"
+                visible: root.pauseDrawer && (root.quickStrip?.visible ?? false)
+                x: 0
+                y: standardHeader.height + 14 * root.unit
+                width: section.width
+                spacing: 8 * root.unit
+                Rectangle {
+                    width: parent.width
+                    height: 1 * root.unit
+                    color: ThemeInk.hairline
+                }
+                Item {
+                    width: parent.width
+                    height: 26 * root.unit
+                    CardLine {
+                        objectName: "quickStripHeader"
+                        unit: root.unit
+                        boardLine: true
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.quickStrip?.header ?? ""
+                        color: ThemeInk.body
+                        size: 12
+                        weight: Font.DemiBold
+                        spacing: 0.14 * 12
+                    }
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6 * root.unit
+                        Rectangle {
+                            objectName: "quickStripPrev"
+                            width: 24 * root.unit
+                            height: 22 * root.unit
+                            radius: 6 * root.unit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * root.unit
+                            border.color: ThemeInk.hairline
+                            CardChevron {
+                                unit: root.unit
+                                back: true
+                                side: 12
+                                ink: Kit.Tokens.textStrong
+                                anchors.centerIn: parent
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.quickStripStepped(-1)
+                            }
+                        }
+                        CardLine {
+                            objectName: "quickStripRange"
+                            unit: root.unit
+                            boardLine: true
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.quickStrip?.rangeLabel ?? ""
+                            color: Kit.Tokens.muted
+                            size: 13
+                            weight: Font.DemiBold
+                        }
+                        Rectangle {
+                            objectName: "quickStripNext"
+                            width: 24 * root.unit
+                            height: 22 * root.unit
+                            radius: 6 * root.unit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * root.unit
+                            border.color: ThemeInk.hairline
+                            CardChevron {
+                                unit: root.unit
+                                side: 12
+                                ink: Kit.Tokens.textStrong
+                                anchors.centerIn: parent
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.quickStripStepped(1)
+                            }
+                        }
+                    }
+                }
+                Row {
+                    width: parent.width
+                    height: 122 * root.unit
+                    spacing: 10 * root.unit
+                    Repeater {
+                        model: root.quickStrip ? root.quickStrip.slots : null
+                        Rectangle {
+                            id: qSlot
+                            required property int index
+                            required property var modelData
+                            objectName: "quickSlot." + qSlot.modelData.slot
+                            width: (quickStateStrip.width - 20 * root.unit) / 3
+                            height: 122 * root.unit
+                            radius: 12 * root.unit
+                            color: Kit.Tokens.inputSurface
+                            border.width: (qSlot.modelData.selected ? 2 : 1) * root.unit
+                            border.color: qSlot.modelData.selected ? Kit.Tokens.accent : ThemeInk.hairline
+                            Rectangle {
+                                id: qThumb
+                                x: 6 * root.unit
+                                y: 6 * root.unit
+                                width: parent.width - 12 * root.unit
+                                height: 56 * root.unit
+                                radius: 8 * root.unit
+                                color: Kit.Tokens.surface
+                                clip: true
+                                Image {
+                                    anchors.fill: parent
+                                    visible: qSlot.modelData.exists && qSlot.modelData.picture.length > 0
+                                    source: qSlot.modelData.picture
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                }
+                                CardLine {
+                                    visible: !qSlot.modelData.exists || qSlot.modelData.picture.length === 0
+                                    unit: root.unit
+                                    boardLine: true
+                                    anchors.centerIn: parent
+                                    text: qSlot.modelData.label
+                                    color: Kit.Tokens.muted
+                                    size: 13
+                                }
+                            }
+                            CardLine {
+                                x: 8 * root.unit
+                                y: 66 * root.unit
+                                width: parent.width - 16 * root.unit
+                                unit: root.unit
+                                boardLine: true
+                                text: qSlot.modelData.label
+                                color: Kit.Tokens.textStrong
+                                size: 13
+                                weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            CardLine {
+                                x: 8 * root.unit
+                                y: 82 * root.unit
+                                width: parent.width - 16 * root.unit
+                                unit: root.unit
+                                boardLine: true
+                                text: qSlot.modelData.when
+                                color: Kit.Tokens.muted
+                                size: 11
+                                elide: Text.ElideRight
+                            }
+                            Row {
+                                x: 6 * root.unit
+                                y: 98 * root.unit
+                                width: parent.width - 12 * root.unit
+                                height: 18 * root.unit
+                                spacing: 4 * root.unit
+                                Rectangle {
+                                    objectName: "quickSlotSave." + qSlot.modelData.slot
+                                    width: (parent.width - 4 * root.unit) / 2
+                                    height: parent.height
+                                    radius: 5 * root.unit
+                                    color: Qt.alpha(Kit.Tokens.accent, 0.22)
+                                    CardLine {
+                                        unit: root.unit
+                                        boardLine: true
+                                        anchors.centerIn: parent
+                                        text: root.quickStrip?.saveLabel ?? ""
+                                        color: Kit.Tokens.textStrong
+                                        size: 11
+                                        weight: Font.DemiBold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: root.quickSlotSaved(qSlot.modelData.slot)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "quickSlotLoad." + qSlot.modelData.slot
+                                    width: (parent.width - 4 * root.unit) / 2
+                                    height: parent.height
+                                    radius: 5 * root.unit
+                                    opacity: qSlot.modelData.exists ? 1.0 : 0.4
+                                    color: ThemeInk.rowSurface
+                                    CardLine {
+                                        unit: root.unit
+                                        boardLine: true
+                                        anchors.centerIn: parent
+                                        text: root.quickStrip?.loadLabel ?? ""
+                                        color: Kit.Tokens.textStrong
+                                        size: 11
+                                        weight: Font.DemiBold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: qSlot.modelData.exists
+                                        onClicked: root.quickSlotLoaded(qSlot.modelData.slot)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    width: parent.width
+                    height: 1 * root.unit
+                    color: ThemeInk.hairline
+                }
+            }
             Item {
                 id: rowsArea
                 objectName: "AdaptiveCardRows"
                 x: 0
-                y: root.menu ? menuHeader.height + 34 * root.unit : standardHeader.height + 26 * root.unit
+                y: root.pauseDrawer ? (quickStateStrip.visible ? quickStateStrip.y + quickStateStrip.height + 10 * root.unit : standardHeader.height + 20 * root.unit) : (root.menu ? menuHeader.height + 34 * root.unit : standardHeader.height + 26 * root.unit)
                 width: section.width
-                height: section.height - y - (root.menu ? 56 * root.unit : 0)
+                height: section.height - y - (root.pauseDrawer ? 34 * root.unit : (root.menu ? 56 * root.unit : 0))
                 ListView {
                     id: list
                     objectName: "PadMenuList"
@@ -202,7 +458,7 @@ FocusScope {
                     interactive: false
                     cacheBuffer: 0
                     clip: list.contentHeight > list.height
-                    spacing: 6 * root.unit
+                    spacing: (root.pauseDrawer ? 4 : 6) * root.unit
                     keyNavigationEnabled: true
                     keyNavigationWraps: false
                     highlightMoveDuration: Kit.Tokens.instant
@@ -221,6 +477,7 @@ FocusScope {
                         padFamily: root.padFamily
                         controller: root.controller
                         menu: root.menu
+                        compactDrawer: root.pauseDrawer
                         continueCard: root.menu && root.hasContinue && row.index === 0
                         continueTitle: root.continueTitle
                         continueSubtitle: root.continueSubtitle
@@ -291,6 +548,40 @@ FocusScope {
                     }
                 }
             }
+            Item {
+                id: drawerFooter
+                objectName: "pauseDrawerFooter"
+                visible: root.pauseDrawer
+                x: 0
+                y: section.height - 26 * root.unit
+                width: section.width
+                height: 26 * root.unit
+                Rectangle {
+                    x: 0
+                    y: 0
+                    width: parent.width
+                    height: 1 * root.unit
+                    color: ThemeInk.hairline
+                }
+                CardLine {
+                    unit: root.unit
+                    boardLine: true
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    text: root.drawerLabels?.closeHint ?? ""
+                    color: Kit.Tokens.muted
+                    size: 13
+                }
+                CardLine {
+                    unit: root.unit
+                    boardLine: true
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    text: root.drawerLabels?.autoSaveLabel ?? ""
+                    color: Kit.Tokens.success
+                    size: 13
+                }
+            }
         }
     }
     Rectangle {
@@ -298,7 +589,7 @@ FocusScope {
         objectName: "AdaptiveCardPane"
         visible: root.paneShown
         opacity: 1 - root.slide
-        x: 800 * root.unit
+        x: (root.pauseDrawer ? 612 : 800) * root.unit
         y: 210 * root.unit
         width: 760 * root.unit
         height: root.paneDrawn && root.paneHeight > 0 ? root.paneHeight + 72 * root.unit : detailColumn.implicitHeight + 72 * root.unit

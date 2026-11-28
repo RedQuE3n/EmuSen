@@ -13,6 +13,7 @@ Kit.Walkable {
     required property int rowIndex
     required property int padFamily
     property bool menu: false
+    property bool compactDrawer: false
     property bool continueCard: false
     property string continueTitle
     property string continueSubtitle
@@ -25,9 +26,9 @@ Kit.Walkable {
     property bool dimmed: false
     property bool sectionEnd: false
     property bool current: false
-    readonly property real boxHeightPx: root.continueCard ? 118 : (root.menu ? 72 : (root.current ? 72 : 66))
+    readonly property real boxHeightPx: root.continueCard ? 118 : (root.menu ? 72 : (root.compactDrawer ? (root.current ? 56 : 50) : (root.current ? 72 : 66)))
     readonly property real boxH: root.boxHeightPx * root.unit
-    readonly property real pillRadius: (root.continueCard ? 22 : (root.menu ? 18 : (root.current ? 36 : 18))) * root.unit
+    readonly property real pillRadius: (root.continueCard ? 22 : (root.menu ? 18 : (root.current ? (root.compactDrawer ? 28 : 36) : 18))) * root.unit
     readonly property bool showPill: root.current || root.continueCard
     readonly property bool showGlow: root.current
     readonly property bool showGlyph: !root.menu && !root.continueCard && root.current && !root.dimmed
@@ -38,7 +39,7 @@ Kit.Walkable {
     readonly property real labelLeft: (root.menu ? 70 : (root.showGlyph ? 76 : 22)) * root.unit
     readonly property real valueRight: root.menu ? root.width - 20 * root.unit : (root.showSteps ? root.width - 58 * root.unit : (root.showChevron ? root.width - 60 * root.unit : root.width - 22 * root.unit))
     readonly property real rightEdge: root.showSteps ? stepPrev.x - 16 * root.unit : (root.value.length > 0 ? valueText.x - (root.menu ? 20 : 16) * root.unit : (root.showChevron ? chevronMark.x - 16 * root.unit : root.width - (root.menu ? 20 : 22) * root.unit))
-    implicitHeight: root.boxH + (root.continueCard ? 28 * root.unit : (root.sectionEnd ? 27 * root.unit : 0))
+    implicitHeight: root.boxH + (root.continueCard ? 28 * root.unit : (root.sectionEnd ? (root.compactDrawer ? 18 : 27) * root.unit : 0))
     Accessible.role: Accessible.ListItem
     Accessible.name: root.continueCard ? root.continueTitle : root.label
     Kit.Glow {
@@ -201,7 +202,7 @@ Kit.Walkable {
         text: root.label
         color: root.ink
         font.family: Kit.Tokens.faceText
-        font.pixelSize: root.menu ? 25 : 24
+        font.pixelSize: root.compactDrawer ? 21 : (root.menu ? 25 : 24)
         font.weight: !root.menu && root.current ? Font.DemiBold : Font.Normal
         elide: Text.ElideRight
         x: root.labelLeft
@@ -228,7 +229,7 @@ Kit.Walkable {
         text: root.value
         color: root.mutedInk
         font.family: Kit.Tokens.faceText
-        font.pixelSize: 19
+        font.pixelSize: root.compactDrawer ? 17 : 19
         font.weight: Font.Normal
         x: root.valueRight - valueText.implicitWidth * root.unit
         y: ((root.boxHeightPx - (Math.round(valueMetrics.ascent) + Math.round(valueMetrics.descent))) / 2 + Math.round(valueMetrics.ascent) - valueText.baselineOffset) * root.unit
@@ -259,7 +260,7 @@ Kit.Walkable {
         objectName: "rowDivider." + root.rowIndex
         visible: !root.continueCard && root.sectionEnd
         x: 22 * root.unit
-        y: root.boxH + 16 * root.unit
+        y: root.boxH + (root.compactDrawer ? 9 : 16) * root.unit
         width: root.width - 44 * root.unit
         height: 1 * root.unit
         color: ThemeInk.hairline

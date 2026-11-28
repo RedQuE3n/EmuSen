@@ -13,13 +13,21 @@ MenuCard {
     readonly property alias model: pause
     readonly property bool eclipseMode: Kit.Tokens.coronaRim > 0
     readonly property int coverRow: games.revision >= 0 ? games.rowOf(root.session.game) : -1
+    property int cheatSearchHits: 0
+    property int cheatSearchFrozen: 0
+    property bool cheatSearchActive: false
     signal resumed()
     signal backToLibrary()
     signal cheatsToolAsked()
+    signal rewindWindowAsked()
+    signal cheatSearchAsked()
     // Quit Game answered Yes, and Quit EmuSen.
     signal quitGame()
     signal quitAll()
     eclipse: root.eclipseMode
+    pauseDrawer: root.eclipseMode && pause.page === PauseModel.First
+    quickStrip: pause.quickStrip
+    drawerLabels: pause.drawerLabels
     scrimColor: root.eclipseMode ? Qt.alpha(Kit.Tokens.scrim, 0.58) : Kit.Tokens.scrim
     rows: pause
     title: pause.title
@@ -41,10 +49,16 @@ MenuCard {
     onBacked: pause.back()
     onActed: (key) => pause.act(key)
     onKeyed: (key) => pause.key(key)
+    onQuickStripStepped: (delta) => pause.stepQuickStrip(delta)
+    onQuickSlotSaved: (slot) => pause.quickSaveSlot(slot)
+    onQuickSlotLoaded: (slot) => pause.quickLoadSlot(slot)
     PauseModel {
         id: pause
         objectName: "pause"
         eclipse: root.eclipseMode
+        cheatSearchHits: root.cheatSearchHits
+        cheatSearchFrozen: root.cheatSearchFrozen
+        cheatSearchActive: root.cheatSearchActive
         game: root.library.titleOf(root.session.game)
         console: root.library.consoleOf(root.session.game)
         facts: root.session.cardFacts
@@ -69,6 +83,8 @@ MenuCard {
         onControllersAsked: (index, by) => root.settings?.cardAct(index, by)
         onCheatAsked: (index, on) => root.session.switchCheat(index, on)
         onCheatsToolAsked: root.cheatsToolAsked()
+        onRewindWindowAsked: root.rewindWindowAsked()
+        onCheatSearchAsked: root.cheatSearchAsked()
         // Game Options ▸ Display and Sound: Settings' rows for the running console; a display setting stored redraws the paused picture.
         settings: root.settings ? root.settings.cardSettings : ""
         onSettingsPageAsked: (page, system) => root.settings?.cardOpen(page, system)

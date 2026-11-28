@@ -43,6 +43,9 @@ FocusScope {
     property int padFamily: Kit.Families.Generic
     property bool open: false
     property bool eclipse: false
+    property bool pauseDrawer: false
+    property var quickStrip: null
+    property var drawerLabels: null
     property real slide: 1
     readonly property bool leaving: !root.open && root.slide < 1
     readonly property alias controller: frame.controller
@@ -55,6 +58,9 @@ FocusScope {
     signal acted(string key)
     signal keyed(int key)
     signal gone()
+    signal quickStripStepped(int delta)
+    signal quickSlotSaved(int slot)
+    signal quickSlotLoaded(int slot)
     Accessible.role: Accessible.Pane
     Accessible.name: root.title
     onOpenChanged: {
@@ -159,6 +165,9 @@ FocusScope {
                 paneHeight: root.paneHeight
                 scrimColor: root.scrimColor
                 menu: root.menu
+                pauseDrawer: root.pauseDrawer
+                quickStrip: root.quickStrip
+                drawerLabels: root.drawerLabels
                 hasContinue: root.hasContinue
                 continueTitle: root.continueTitle
                 continueSubtitle: root.continueSubtitle
@@ -174,6 +183,9 @@ FocusScope {
                 onStepped: (index, by, held) => root.stepped(index, by, held)
                 onFocused: (index) => root.focused(index)
                 onKeyed: (key) => root.keyed(key)
+                onQuickStripStepped: (delta) => root.quickStripStepped(delta)
+                onQuickSlotSaved: (slot) => root.quickSlotSaved(slot)
+                onQuickSlotLoaded: (slot) => root.quickSlotLoaded(slot)
             }
         }
         Loader {

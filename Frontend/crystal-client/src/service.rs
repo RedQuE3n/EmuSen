@@ -7,7 +7,7 @@ use crate::events::Event;
 use crate::out::{check, copy_out, json, string, text, to_json};
 use crate::raw;
 use crate::runtime::Runtime;
-use crate::shapes::{ServiceInfo, SessionCodecs, SessionId, SessionRow, SystemRow};
+use crate::shapes::{ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow};
 use serde_json::Value;
 use std::ptr::NonNull;
 
@@ -104,6 +104,12 @@ impl SessionService {
     pub fn info(&self, session: SessionId) -> Result<ServiceInfo> {
         let f = entry!(self, info);
         json("info", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Memory spaces exposed by the active session.
+    pub fn spaces(&self, session: SessionId) -> Result<Vec<SpaceInfo>> {
+        let f = entry!(self, spaces);
+        json("spaces", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
     }
 
     /// The core's own words for its session.

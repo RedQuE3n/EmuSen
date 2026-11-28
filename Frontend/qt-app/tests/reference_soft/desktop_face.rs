@@ -302,7 +302,7 @@ fn desktop_face_covers_host_reference_and_schema2() {
     assert_eq!(node_text(&mut scene, "desktopLibraryHeading"), "All Games");
     assert!(!node_text(&mut scene, "desktopInspectorTitle").is_empty(), "Inspector renders real game title");
 
-    // View 0 -> 1 (Table) -> 2 (Settings) -> 0 (Library).
+    // View 0 -> 1 (Table) -> 2 (Settings) -> 3 (Debug) -> 0 (Library).
     assert!(scene.set_property("desktopModel", "view", "1"));
     wait_for(&mut scene, "desktopTable", "visible", "true", 2000);
     scene.wait(100);
@@ -311,6 +311,11 @@ fn desktop_face_covers_host_reference_and_schema2() {
     wait_for(&mut scene, "desktopSettings", "visible", "true", 2000);
     scene.wait(100);
     assert!(is_visible(&mut scene, "desktopSettingsRows"), "Settings rows visible");
+    assert!(scene.set_property("desktopModel", "view", "3"));
+    wait_for(&mut scene, "desktopDebug", "visible", "true", 2000);
+    wait_for(&mut scene, "sysTelemetry", "ready", "true", 3000);
+    assert!(is_visible(&mut scene, "desktopDebugTelemetryView"), "Desktop Debug Telemetry visible");
+    assert!(is_visible(&mut scene, "desktopNavDebug"), "Desktop Nav Debug pill visible");
     assert!(scene.set_property("desktopModel", "view", "0"));
     wait_for(&mut scene, "desktopLibrary", "visible", "true", 2000);
 

@@ -4,7 +4,7 @@
 
 use crate::error::Result;
 use crate::events::Event;
-use crate::out::{check, copy_out, json, string, text, to_json};
+use crate::out::{check, copy_out, copy_out_absent, json, string, text, to_json};
 use crate::raw;
 use crate::runtime::Runtime;
 use crate::shapes::{ServiceInfo, SessionCodecs, SessionId, SessionRow, SystemRow};
@@ -84,6 +84,10 @@ impl SessionService {
         copy_out(call, || self.words())
     }
 
+    fn read_absent(&self, call: impl FnMut(*mut u8, usize) -> i64) -> Result<Option<Vec<u8>>> {
+        copy_out_absent(call, || self.words())
+    }
+
     /// The runtime the table belongs to.
     pub fn runtime(&self) -> &Runtime {
         &self.rt
@@ -106,16 +110,191 @@ impl SessionService {
         json("info", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
     }
 
+    /// The raw JSON object returned by `info` (including `system`, `byte_order`, and `capabilities`).
+    pub fn info_json(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, info);
+        json("info", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
     /// The core's own words for its session.
     pub fn summary(&self, session: SessionId) -> Result<String> {
         let f = entry!(self, summary);
         string("summary", self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
     }
 
+    /// The processor's halt state as JSON.
+    pub fn halt_state(&self, session: SessionId, processor: u32) -> Result<Value> {
+        let f = entry!(self, halt_state);
+        json("halt_state", &self.read(|o, l| unsafe { f(self.ctx, session, processor, o, l) })?)
+    }
+
+    /// Memory spaces exposed by the session as JSON.
+    pub fn spaces(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, spaces);
+        json("spaces", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
     /// `out.len()` bytes of a space by its name from `address`, as the space reads any address.
     pub fn space_read(&self, session: SessionId, space: &str, address: u32, out: &mut [u8]) -> Result<()> {
         let f = entry!(self, space_read);
         self.status(unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, out.as_mut_ptr(), out.len()) }).map(drop)
+    }
+
+    /// Writes `data` bytes into `space` starting at `address`.
+    pub fn space_write(&self, session: SessionId, space: &str, address: u32, data: &[u8]) -> Result<()> {
+        let f = entry!(self, space_write);
+        self.status(unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, data.as_ptr(), data.len()) }.into()).map(drop)
+    }
+
+    /// Decodes a main-bus address to physical space/offset; `None` when absent.
+    pub fn resolve_physical(&self, session: SessionId, address: u32) -> Result<Option<Value>> {
+        let f = entry!(self, resolve_physical);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, address, o, l) })?
+            .map(|b| json("resolve_physical", &b))
+            .transpose()
+    }
+
+    /// Processors exposed by the session as JSON.
+    pub fn processors(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, processors);
+        json("processors", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Registers for `processor` as JSON.
+    pub fn registers(&self, session: SessionId, processor: u32) -> Result<Value> {
+        let f = entry!(self, registers);
+        json("registers", &self.read(|o, l| unsafe { f(self.ctx, session, processor, o, l) })?)
+    }
+
+    /// Writes one register on `processor`.
+    pub fn set_register(&self, session: SessionId, processor: u32, name: &str, value: u64) -> Result<()> {
+        let f = entry!(self, set_register);
+        self.status(unsafe { f(self.ctx, session, processor, name.as_ptr(), name.len(), value) }.into()).map(drop)
+    }
+
+    /// Disassembles `count` instructions for `processor` starting at `address`.
+    pub fn disassemble(&self, session: SessionId, processor: u32, space: Option<&str>, address: u32, count: u32, hints: Option<&Value>) -> Result<Value> {
+        let f = entry!(self, disassemble);
+        let (sp, spl) = text(space);
+        let hints_json = hints.map(to_json);
+        let (hp, hpl) = hints_json.as_deref().map_or((std::ptr::null(), 0), |b| (b.as_ptr(), b.len()));
+        json("disassemble", &self.read(|o, l| unsafe { f(self.ctx, session, processor, sp, spl, address, count, hp, hpl, o, l) })?)
+    }
+
+    /// Adds a code breakpoint from a JSON spec; returns its id.
+    pub fn bp_add(&self, session: SessionId, processor: u32, spec: &Value) -> Result<i64> {
+        let f = entry!(self, bp_add);
+        let bytes = to_json(spec);
+        self.status(unsafe { f(self.ctx, session, processor, bytes.as_ptr(), bytes.len()) })
+    }
+
+    /// Adds a data breakpoint from a JSON spec; returns its id.
+    pub fn bp_add_data(&self, session: SessionId, processor: u32, spec: &Value) -> Result<i64> {
+        let f = entry!(self, bp_add_data);
+        let bytes = to_json(spec);
+        self.status(unsafe { f(self.ctx, session, processor, bytes.as_ptr(), bytes.len()) })
+    }
+
+    /// Enables or disables a breakpoint by id.
+    pub fn bp_set_enabled(&self, session: SessionId, processor: u32, id: u32, enabled: bool) -> Result<()> {
+        let f = entry!(self, bp_set_enabled);
+        self.status(unsafe { f(self.ctx, session, processor, id, enabled as u32) }.into()).map(drop)
+    }
+
+    /// Removes a breakpoint by id.
+    pub fn bp_remove(&self, session: SessionId, processor: u32, id: u32) -> Result<()> {
+        let f = entry!(self, bp_remove);
+        self.status(unsafe { f(self.ctx, session, processor, id) }.into()).map(drop)
+    }
+
+    /// Lists breakpoints for `processor` as JSON.
+    pub fn bp_list(&self, session: SessionId, processor: u32) -> Result<Value> {
+        let f = entry!(self, bp_list);
+        json("bp_list", &self.read(|o, l| unsafe { f(self.ctx, session, processor, o, l) })?)
+    }
+
+    /// Adds a memory watch; returns its id.
+    pub fn watch_add(&self, session: SessionId, space: &str, address: u32, length: u32, kind: u32) -> Result<i64> {
+        let f = entry!(self, watch_add);
+        self.status(unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, length, kind) })
+    }
+
+    /// Removes a memory watch by id.
+    pub fn watch_remove(&self, session: SessionId, id: u32) -> Result<()> {
+        let f = entry!(self, watch_remove);
+        self.status(unsafe { f(self.ctx, session, id) }.into()).map(drop)
+    }
+
+    /// Lists active memory watches as JSON.
+    pub fn watch_list(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, watch_list);
+        json("watch_list", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Call stack frames for `processor` as JSON.
+    pub fn call_stack(&self, session: SessionId, processor: u32, count: u32) -> Result<Value> {
+        let f = entry!(self, call_stack);
+        json("call_stack", &self.read(|o, l| unsafe { f(self.ctx, session, processor, count, o, l) })?)
+    }
+
+    /// DMA channels as JSON.
+    pub fn dma_channels(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, dma_channels);
+        json("dma_channels", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Interrupt vectors as JSON.
+    pub fn vectors(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, vectors);
+        json("vectors", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Decodes one tilemap entry at `address` in `space` as JSON.
+    pub fn tilemap_entry(&self, session: SessionId, space: &str, address: u32) -> Result<Value> {
+        let f = entry!(self, tilemap_entry);
+        json("tilemap_entry", &self.read(|o, l| unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, o, l) })?)
+    }
+
+    /// Decodes one 8x8 tile's 64 palette indices at `address` in `space`.
+    pub fn tile_pixels(&self, session: SessionId, space: &str, address: u32, bpp: u32) -> Result<Vec<u8>> {
+        let f = entry!(self, tile_pixels);
+        self.read(|o, l| unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, bpp, o, l) })
+    }
+
+    /// Active sprites table as JSON.
+    pub fn sprites(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, sprites);
+        json("sprites", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Active palettes as JSON.
+    pub fn palettes(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, palettes);
+        json("palettes", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Evaluates an expression against `processor` as JSON.
+    pub fn evaluate(&self, session: SessionId, processor: u32, expr: &str) -> Result<Value> {
+        let f = entry!(self, evaluate);
+        json("evaluate", &self.read(|o, l| unsafe { f(self.ctx, session, processor, expr.as_ptr(), expr.len(), o, l) })?)
+    }
+
+    /// Packed tile sheet `[w_le, h_le, rgba...]`; empty or 0x0 if unexposed.
+    pub fn tile_sheet(&self, session: SessionId) -> Result<Option<Vec<u8>>> {
+        let f = entry!(self, tile_sheet);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, o, l) })
+    }
+
+    /// Packed palette swatch `[w_le, h_le, rgba...]`; empty or 0x0 if unexposed.
+    pub fn palette_swatch(&self, session: SessionId) -> Result<Option<Vec<u8>>> {
+        let f = entry!(self, palette_swatch);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, o, l) })
+    }
+
+    /// Audio peek buffer: sample rate `u32` followed by `i16` samples.
+    pub fn audio_peek(&self, session: SessionId) -> Result<Option<Vec<u8>>> {
+        let f = entry!(self, audio_peek);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, o, l) })
     }
 
     /// Run control, EMUSEN_SESSION_RUN_*; 0, or RUN_TO_ADDRESS's breakpoint id.

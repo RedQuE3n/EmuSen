@@ -12,6 +12,8 @@ Item {
     objectName: "desktopPlaying"
     required property DesktopModel model
     required property SessionModel session
+    required property DebugWorkbenchModel debugModel
+    required property SysTelemetryModel telemetry
     required property var chrome
     required property var playing
     required property real px
@@ -20,6 +22,7 @@ Item {
     signal fullScreenRequested()
     signal bigPictureRequested()
     signal displaySettingsRequested()
+    signal fullDebugRequested()
     signal resumeRequested()
 
     // Compact top control strip matching desktop playing studio layout.
@@ -260,6 +263,27 @@ Item {
                 }
                 TapHandler {
                     onTapped: root.model.openDrawerTab(3)
+                }
+            }
+
+            Rectangle {
+                objectName: "desktopPlayingDebugBtn"
+                Layout.preferredHeight: Math.round(28 * root.px)
+                radius: Math.round(7 * root.px)
+                color: root.model.debugDocked ? Kit.Tokens.textStrong : ThemeInk.surfaceRaised
+                border.width: 1
+                border.color: root.model.debugDocked ? Kit.Tokens.textStrong : ThemeInk.hairline
+                implicitWidth: debugTabTxt.implicitWidth + Math.round(18 * root.px)
+                Text {
+                    id: debugTabTxt
+                    anchors.centerIn: parent
+                    text: root.chrome.stripDebug ?? ""
+                    color: root.model.debugDocked ? Kit.Tokens.voidFill : ThemeInk.textStrong
+                    font.family: Kit.Tokens.faceInterface
+                    font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                }
+                TapHandler {
+                    onTapped: root.model.toggleDebugDocked()
                 }
             }
 
@@ -870,5 +894,34 @@ Item {
                 }
             }
         }
+    }
+
+    // Docked side-by-side Core Debug Workbench over the right side of the game when toggled from topStrip.
+    Rectangle {
+        id: dockedDebugPane
+        objectName: "desktopPlayingDebugPane"
+        visible: root.model.debugDocked && !root.model.drawerOpen
+        anchors.top: topStrip.bottom
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: Math.max(Math.round(500 * root.px), Math.round(root.width * 0.48))
+        color: Kit.Tokens.voidFill
+        border.width: 1
+        border.color: ThemeInk.pillBorder
+
+        DesktopDebug {
+            anchors.fill: parent
+            debugModel: root.debugModel
+            telemetry: root.telemetry
+            session: root.session
+            model: root.model
+            px: root.px
+            dockedMode: true
+        }
+    }
+
+    Connections {
+        target: root.debugModel
+        function onFullViewRequested() { root.fullDebugRequested() }
     }
 }

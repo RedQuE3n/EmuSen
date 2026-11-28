@@ -80,6 +80,7 @@ Window {
     }
     readonly property bool gameShown: screens.shown === Screens.Game
     readonly property bool pauseShown: screens.shown === Screens.Pause
+    property bool debugOpen: false
     readonly property bool desktopOverlayShown: !program.bigScreen && (screens.shown === Screens.Page || screens.shown === Screens.Tool || screens.shown === Screens.Cores || screens.shown === Screens.Themes)
     // The chosen theme's host while one is made.
     readonly property ThemeHost themeHost: chosenTheme.item as ThemeHost
@@ -142,6 +143,8 @@ Window {
                 player.forceActiveFocus()
             else
                 shell.forceActiveFocus()
+        } else if (debugLoader.active && debugLoader.focus) {
+            debugLoader.forceActiveFocus()
         } else if (player.focus) {
             player.forceActiveFocus()
         } else if (settingsEclipseBindings.focus) {
@@ -374,7 +377,7 @@ Window {
             showStatusText: settingsModel.showStatusText
             showFps: settingsModel.showFps
             showStatusBar: settingsModel.showStatusBar
-            focus: (program.gameShown || (!program.bigScreen && program.pauseShown)) && !player.session.resumeAsked && !resumeDialog.sheetOpen && !program.desktopOverlayShown && (program.bigScreen || !desktopModel.drawerOpen)
+            focus: (program.gameShown || (!program.bigScreen && program.pauseShown)) && !player.session.resumeAsked && !resumeDialog.sheetOpen && !program.desktopOverlayShown && !program.debugOpen && (program.bigScreen || (!desktopModel.drawerOpen && !desktopModel.debugDocked))
             onFocusChanged: program.settleFocus()
             feed: program.feed
             platformLibrary: program.platformLibrary
@@ -424,7 +427,7 @@ Window {
             id: referenceHost
             objectName: "reference"
             anchors.fill: parent
-            visible: program.bigScreen && !program.gameShown
+            visible: program.bigScreen && !program.gameShown && !program.debugOpen
             folder: (!program.esdeLook && !(chosenTheme.active && (!program.themeHost || (!program.themeHost.host.ready && !program.themeHost.failed) || ((program.themeHost.home ?? false) && (program.themeHost.consoles ?? false) && (program.themeHost.games ?? false))))) ? BuiltInThemes.reference : ""
             coverStores: program.coverStores
             screens: screens
@@ -566,13 +569,61 @@ Window {
             function onSpeedChanged() { desktopModel.refresh() }
             function onMasterCheatsChanged() { desktopModel.refresh() }
         }
+        SysTelemetryModel {
+            id: sysTelemetry
+            objectName: "sysTelemetry"
+            platformLibrary: program.platformLibrary
+            active: !program.splashShown
+        }
+        DebugWorkbenchModel {
+            id: debugWorkbench
+            objectName: "debugWorkbench"
+            platformLibrary: program.platformLibrary
+            session: player.session
+            telemetry: sysTelemetry
+            open: program.debugOpen || (!program.bigScreen && (desktopModel.view === 3 || desktopModel.debugDocked))
+        }
+        Timer {
+            interval: 1000
+            repeat: true
+            running: debugWorkbench.open && debugWorkbench.autoRefresh
+            onTriggered: debugWorkbench.refresh()
+        }
+        Connections {
+            target: desktopModel
+            enabled: !program.bigScreen && (desktopModel.view === 3 || desktopModel.debugDocked)
+            function onViewChanged() { debugWorkbench.refresh() }
+            function onDebugDockedChanged() { debugWorkbench.refresh() }
+        }
+        Loader {
+            id: debugLoader
+            objectName: "debugLoader"
+            anchors.fill: parent
+            z: 1
+            active: program.bigScreen && program.debugOpen && !program.splashShown
+            visible: active
+            focus: active
+            onFocusChanged: program.settleFocus()
+            onLoaded: program.settleFocus()
+            onActiveChanged: if (!active) program.settleFocus()
+            sourceComponent: DebugEclipse {
+                debugModel: debugWorkbench
+                telemetry: sysTelemetry
+                clock: clock
+                battery: machineBattery.level
+                padFamily: program.padFamily
+                splashShown: program.splashShown
+                bigScreen: program.bigScreen
+                onBackRequested: program.debugOpen = false
+            }
+        }
         Loader {
             id: desktopShell
             objectName: "desktopShellLoader"
             anchors.fill: parent
             active: !program.bigScreen && !program.splashShown
             visible: active
-            focus: active && !(program.themeHost?.takesFocus ?? false) && !(desktopModel.gameShown && !desktopModel.drawerOpen) && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.typing && !settingsModel.listening && !program.desktopOverlayShown
+            focus: active && !(program.themeHost?.takesFocus ?? false) && !(desktopModel.gameShown && !desktopModel.drawerOpen && !desktopModel.debugDocked) && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.typing && !settingsModel.listening && !program.desktopOverlayShown
             onFocusChanged: program.settleFocus()
             onLoaded: {
                 desktopModel.refresh()
@@ -584,9 +635,11 @@ Window {
                 session: player.session
                 settings: settingsModel
                 library: library
+                debugModel: debugWorkbench
+                telemetry: sysTelemetry
                 platformLibrary: program.platformLibrary
                 builtInManifests: BuiltInThemes.manifests
-                themedViewActive: !program.bigScreen && (desktopModel.gameShown ? (program.themeHost?.desktopPlaying ?? false) : desktopModel.view === 0 ? (program.themeHost?.desktopLibrary ?? false) : desktopModel.view === 1 ? (program.themeHost?.desktopTable ?? false) : (program.themeHost?.desktopSettings ?? false))
+                themedViewActive: !program.bigScreen && (desktopModel.gameShown ? (program.themeHost?.desktopPlaying ?? false) : desktopModel.view === 0 ? (program.themeHost?.desktopLibrary ?? false) : desktopModel.view === 1 ? (program.themeHost?.desktopTable ?? false) : desktopModel.view === 2 ? (program.themeHost?.desktopSettings ?? false) : false)
                 onBigPictureRequested: program.bigScreen = true
                 onFullScreenRequested: {
                     program.fullScreenAsked = program.visibility !== Window.FullScreen
@@ -597,6 +650,10 @@ Window {
                     screens.library()
                 }
                 onDisplaySettingsRequested: {
+                    player.session.pause()
+                    screens.library()
+                }
+                onFullDebugRequested: {
                     player.session.pause()
                     screens.library()
                 }
@@ -617,7 +674,7 @@ Window {
             onActiveChanged: if (!active) program.settleFocus()
             sourceComponent: ThemeHost {
                 objectName: "theme"
-                visible: ((!program.gameShown && !( !program.bigScreen && program.pauseShown )) || (!program.bigScreen && (program.themeHost?.desktopPlaying ?? false))) && !program.desktopOverlayShown
+                visible: (((!program.gameShown && !( !program.bigScreen && program.pauseShown )) || (!program.bigScreen && (program.themeHost?.desktopPlaying ?? false))) && !program.desktopOverlayShown) && !(program.bigScreen && program.debugOpen)
                 bigScreen: program.bigScreen
                 desktopView: desktopModel.view
                 desktopGameShown: program.gameShown || program.pauseShown

@@ -341,28 +341,37 @@ fn format_sprite_entries(raw: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+fn parse_palette_rgba(palette: &Value) -> Vec<[u8; 4]> {
+    palette
+        .get("colors")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|c| {
+                    let ch = c.as_array();
+                    let r = ch.and_then(|a| a.first()).and_then(Value::as_u64).unwrap_or(0) as u8;
+                    let g = ch.and_then(|a| a.get(1)).and_then(Value::as_u64).unwrap_or(0) as u8;
+                    let b = ch.and_then(|a| a.get(2)).and_then(Value::as_u64).unwrap_or(0) as u8;
+                    [r, g, b, 255]
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn format_palette_entries(raw: Vec<Value>) -> Vec<Value> {
     raw.into_iter()
         .enumerate()
         .map(|(i, mut item)| {
             let idx = item.get("index").and_then(Value::as_u64).unwrap_or(i as u64);
-            let swatches: Vec<Value> = item
-                .get("colors")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .enumerate()
-                        .map(|(ci, c)| {
-                            let ch = c.as_array();
-                            let r = ch.and_then(|a| a.first()).and_then(Value::as_u64).unwrap_or(0) as u8;
-                            let g = ch.and_then(|a| a.get(1)).and_then(Value::as_u64).unwrap_or(0) as u8;
-                            let b = ch.and_then(|a| a.get(2)).and_then(Value::as_u64).unwrap_or(0) as u8;
-                            let css = format!("#{r:02X}{g:02X}{b:02X}");
-                            json!({ "index": ci, "css": css, "hexText": css })
-                        })
-                        .collect()
+            let swatches: Vec<Value> = parse_palette_rgba(&item)
+                .into_iter()
+                .enumerate()
+                .map(|(ci, [r, g, b, _])| {
+                    let css = format!("#{r:02X}{g:02X}{b:02X}");
+                    json!({ "index": ci, "css": css, "hexText": css })
                 })
-                .unwrap_or_default();
+                .collect();
             let count = swatches.len();
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("title".into(), json!(format!("Palette #{idx}")));
@@ -531,22 +540,7 @@ pub fn synthesize_tile_atlas(
         8 => 64u32,
         _ => 32u32,
     };
-    let pal_colors: Vec<[u8; 4]> = palettes
-        .first()
-        .and_then(|p| p.get("colors"))
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|c| {
-                    let ch = c.as_array();
-                    let r = ch.and_then(|a| a.first()).and_then(Value::as_u64).unwrap_or(0) as u8;
-                    let g = ch.and_then(|a| a.get(1)).and_then(Value::as_u64).unwrap_or(0) as u8;
-                    let b = ch.and_then(|a| a.get(2)).and_then(Value::as_u64).unwrap_or(0) as u8;
-                    [r, g, b, 255]
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let pal_colors = palettes.first().map(parse_palette_rgba).unwrap_or_default();
 
     let mut tiles: Vec<Vec<u8>> = Vec::new();
     for i in 0..max_tiles {

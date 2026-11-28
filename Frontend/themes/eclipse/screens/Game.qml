@@ -497,6 +497,27 @@ ThemeScreen {
                                 lineHeight: 25
                                 elide: Text.ElideRight
                             }
+                            Rectangle {
+                                id: heroStatesPill
+                                objectName: "gameHeroStates"
+                                visible: Page.note.length === 0 && cards.count > 0
+                                width: heroStatesWords.implicitWidth + 20 * root.px
+                                height: 28 * root.px
+                                radius: height / 2
+                                color: ink.glass
+                                border.width: 1 * root.px
+                                border.color: ink.plateEdge
+                                Line {
+                                    id: heroStatesWords
+                                    unit: root.px
+                                    x: 10 * root.px
+                                    y: (parent.height - height) / 2
+                                    text: Words.line([Words.count(cards.count), Words.desktopStripStates])
+                                    color: Tokens.text
+                                    size: 14
+                                    weight: Font.DemiBold
+                                }
+                            }
                         }
                     }
                     Tabs {
@@ -1118,7 +1139,7 @@ ThemeScreen {
                                 controller: frame.controller
                                 model: Help.entries(Help.PageSections)
                                 color: ink.glass
-                                borderColor: "#38F6E7D8"
+                                borderColor: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 56 / 255)
                                 borderWidth: 1
                                 pad: 18
                                 tall: 46
@@ -1186,7 +1207,7 @@ ThemeScreen {
                     playMark: !lead.activeFocus
                     fill: Tokens.surfaceRaised
                     borderWidth: 1.5 * root.px
-                    outline: "#8CF6E7D8"
+                    outline: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 140 / 255)
                     leadGlyph: lead.activeFocus
                     labelWeight: Font.DemiBold
                     glyphSide: 46
@@ -1199,7 +1220,11 @@ ThemeScreen {
                     onActivated: Actions.pageAct(slot.act)
                     onActiveFocusChanged: if (lead.activeFocus) Actions.pageFocus(slot.act, 0)
                     Keys.onLeftPressed: (event) => { (pills.itemAt(slot.index - 1) as PillSlot)?.walk?.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
-                    Keys.onRightPressed: (event) => { (pills.itemAt(slot.index + 1) as PillSlot)?.walk?.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
+                    Keys.onRightPressed: (event) => {
+                        const next = (pills.itemAt(slot.index + 1) as PillSlot)?.walk ?? null
+                        next?.forceActiveFocus(Qt.TabFocusReason)
+                        event.accepted = true
+                    }
                     Keys.onUpPressed: (event) => { (trail.links.itemAt(trail.links.count - 2) as Row)?.children[0]?.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
                     Keys.onDownPressed: (event) => {
                         if (Page.tab === Page.States && cards.count > 0) {
@@ -1238,7 +1263,11 @@ ThemeScreen {
                     onActivated: Actions.pageAct(slot.act)
                     onActiveFocusChanged: if (word.activeFocus) Actions.pageFocus(slot.act, 0)
                     Keys.onLeftPressed: (event) => { (pills.itemAt(slot.index - 1) as PillSlot)?.walk?.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
-                    Keys.onRightPressed: (event) => { (pills.itemAt(slot.index + 1) as PillSlot)?.walk?.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
+                    Keys.onRightPressed: (event) => {
+                        const next = (pills.itemAt(slot.index + 1) as PillSlot)?.walk ?? null
+                        next?.forceActiveFocus(Qt.TabFocusReason)
+                        event.accepted = true
+                    }
                     Keys.onUpPressed: (event) => { (trail.links.itemAt(trail.links.count - 2) as Row)?.children[0]?.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
                     Keys.onDownPressed: (event) => {
                         if (Page.tab === Page.States && cards.count > 0) {

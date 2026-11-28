@@ -493,7 +493,15 @@ pub fn controls_and_navigation() {
         press(scene, sdl, pad, PadControl::Right);
         press(scene, sdl, pad, PadControl::Right);
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesSort", "past the last chip, the sort");
+        assert_eq!(focused(scene), "gamesGenre", "past the last chip, the genre filter");
+        press(scene, sdl, pad, PadControl::Right);
+        assert_eq!(focused(scene), "gamesViewMode", "past the genre filter, the view mode");
+        press(scene, sdl, pad, PadControl::Right);
+        assert_eq!(focused(scene), "gamesSort", "past the view mode, the sort");
+        press(scene, sdl, pad, PadControl::Left);
+        assert_eq!(focused(scene), "gamesViewMode");
+        press(scene, sdl, pad, PadControl::Left);
+        assert_eq!(focused(scene), "gamesGenre");
         press(scene, sdl, pad, PadControl::Left);
         assert_eq!(focused(scene), "gamesFilter.2");
         press(scene, sdl, pad, PadControl::Up);

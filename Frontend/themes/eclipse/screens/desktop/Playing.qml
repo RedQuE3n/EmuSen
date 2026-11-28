@@ -5,7 +5,7 @@ import EmuSen.Theme
 import "../../parts"
 import "../../parts/desktop"
 
-// Eclipse Schema 2 Desktop Playing HUD: pointer-clickable top strip and slide-over utility drawer over pure #000000 viewport.
+// Eclipse Schema 2 Desktop Playing HUD: pointer-clickable top strip and slide-over utility drawer over pure black viewport.
 ThemeScreen {
     id: screen
     objectName: "eclipseDesktopPlayingScreen"
@@ -258,6 +258,40 @@ ThemeScreen {
                         TapHandler {
                             onTapped: if (Workspace.drawerOpen && Workspace.drawerTab === stripTabBtn.index) Actions.workspaceSetDrawer(false); else { Actions.workspaceSetDrawerTab(stripTabBtn.index); Actions.workspaceSetDrawer(true) }
                         }
+                    }
+                }
+
+                Rectangle {
+                    id: debugStripBtn
+                    objectName: "eclipsePlayingDebugBtn"
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: Words.desktopStripDebug
+                    Layout.preferredHeight: Math.round(28 * root.px)
+                    radius: Math.round(7 * root.px)
+                    color: ink.surfaceRaised
+                    border.width: debugStripBtn.activeFocus ? Math.max(1.5, Tokens.ringThickness) : 1
+                    border.color: debugStripBtn.activeFocus ? ink.corona : ink.hairline
+                    implicitWidth: debugStripTxt.implicitWidth + Math.round(14 * root.px)
+
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                            Actions.workspaceDebug()
+                            event.accepted = true
+                        }
+                    }
+
+                    Text {
+                        id: debugStripTxt
+                        anchors.centerIn: parent
+                        text: Words.desktopStripDebug
+                        color: ink.text
+                        font.family: Tokens.faceInterface
+                        font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                    }
+
+                    TapHandler {
+                        onTapped: Actions.workspaceDebug()
                     }
                 }
 

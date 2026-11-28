@@ -175,6 +175,17 @@ fn qt_eclipse_desktop_face_slots_tokens_and_flows_hold() {
     assert_eq!(scene.property("desktopModel", "drawerOpen"), "false", "< Library closes drawer");
     assert_eq!(scene.property("desktopModel", "gameShown"), "false", "< Library exits Playing view");
 
+    // Top-strip Debug button pauses Playing view and opens Desktop Debug workbench.
+    unsafe { Pin::new_unchecked(&mut *screens_obj) }.play();
+    wait_for(&mut scene, "eclipseDesktopPlaying", "visible", "true", 2000);
+    assert!(is_visible(&mut scene, "eclipsePlayingDebugBtn"));
+    click_named(&mut scene, "eclipsePlayingDebugBtn");
+    wait_for(&mut scene, "screens", "shown", "Home", 2000);
+    wait_for(&mut scene, "desktopModel", "view", "3", 2000);
+    assert_eq!(scene.property("desktopModel", "gameShown"), "false");
+    assert!(scene.set_property("desktopModel", "view", "0"));
+    wait_for(&mut scene, "eclipseDesktopLibrary", "visible", "true", 2000);
+
     // Shaders quick-door directly from Library opens #20 Shaders inside Settings.
     click_named(&mut scene, "eclipseDesktopNavShaders");
     wait_for(&mut scene, "settingsModel", "shadersShown", "true", 2000);

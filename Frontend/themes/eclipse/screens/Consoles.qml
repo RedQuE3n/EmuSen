@@ -137,12 +137,12 @@ ThemeScreen {
             // The two colour fields behind, the board's lines 19 and 20 in the focused console's hue (R-20261115-28).
             FieldInk {
                 id: field0
-                board: "#5B3FD6"
+                board: Qt.rgba(0x5B / 255, 0x3F / 255, 0xD6 / 255, 1)
                 hue: root.shown ? Qt.color(root.shown.glow).hslHue * 360 : NaN
             }
             FieldInk {
                 id: field1
-                board: "#C0486F"
+                board: Qt.rgba(0xC0 / 255, 0x48 / 255, 0x6F / 255, 1)
                 hue: root.shown ? Qt.color(root.shown.glow).hslHue * 360 : NaN
             }
             Backdrop {
@@ -777,7 +777,28 @@ ThemeScreen {
                                     gap: 12
                                     place: 1
                                     KeyNavigation.left: openButton
+                                    KeyNavigation.right: startButton.visible ? startButton : null
                                     onActivated: root.invoked(root.optionsAction)
+                                }
+                                Pill {
+                                    id: startButton
+                                    objectName: "consoleStart"
+                                    controller: frame.controller
+                                    unit: root.px
+                                    visible: root.shown !== null && root.shown.count === 0 && root.shown.engineName.length > 0
+                                    button: PadGlyph.Menu
+                                    label: Words.desktopPlayLabel
+                                    outline: ink.pillLine
+                                    tall: 64
+                                    glyphSide: 40
+                                    letterSize: 18
+                                    labelSize: 23
+                                    lead: 12
+                                    trail: 26
+                                    gap: 12
+                                    place: 2
+                                    KeyNavigation.left: optionsButton
+                                    onActivated: Actions.startConsole(root.shown?.key ?? "")
                                 }
                             }
                             // The A and X entries' words, read from the help's own lists.
@@ -846,6 +867,46 @@ ThemeScreen {
                             weight: Font.Light
                             lineHeightMode: Text.FixedHeight
                             lineHeight: 1.45 * 25
+                        }
+                    }
+                    Row {
+                        id: pinnedCollections
+                        objectName: "pinnedCollections"
+                        x: root.margin
+                        y: 1054 * root.px
+                        spacing: 10 * root.px
+                        visible: Library.collections.count > 0
+                        Repeater {
+                            model: Library.collections
+                            Rectangle {
+                                id: colChip
+                                required property int index
+                                required property string key
+                                required property string name
+                                required property int count
+                                required property bool pinned
+                                objectName: "pinnedCollection." + colChip.index
+                                visible: colChip.pinned && colChip.index < 6
+                                width: visible ? (colWords.implicitWidth + 24 * root.px) : 0
+                                height: 36 * root.px
+                                radius: height / 2
+                                color: ink.glass
+                                border.width: 1 * root.px
+                                border.color: ink.plateEdge
+                                Line {
+                                    id: colWords
+                                    unit: root.px
+                                    x: 12 * root.px
+                                    y: (parent.height - height) / 2
+                                    text: Words.line([colChip.name, Words.count(colChip.count)])
+                                    color: Tokens.text
+                                    size: 14
+                                    weight: Font.Medium
+                                }
+                                TapHandler {
+                                    onTapped: Actions.openPlace(colChip.key)
+                                }
+                            }
                         }
                     }
                 }

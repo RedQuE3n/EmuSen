@@ -1360,7 +1360,7 @@ impl State {
                 return Effect::Done;
             }
             let sys_len = self.read.as_ref().map_or(1, |r| r.db_systems.len() + 1);
-            let files_len = self.browse_visible_indices().len().min(150);
+            let files_len = self.browse_visible_indices().len();
             let entries_len = self.browse_entries.len();
             match dir {
                 "up" => match self.browse_zone {
@@ -1393,7 +1393,18 @@ impl State {
                 },
                 "down" => match self.browse_zone {
                     BrowseZone::Mode => self.browse_zone = BrowseZone::Systems,
-                    BrowseZone::Search => self.browse_zone = if files_len > 0 { BrowseZone::Files } else { BrowseZone::Target },
+                    BrowseZone::Search => {
+                        let multi_games = self.read.as_ref().is_some_and(|r| r.games.len() > 1);
+                        self.browse_zone = if files_len > 0 {
+                            BrowseZone::Files
+                        } else if multi_games {
+                            BrowseZone::Target
+                        } else if entries_len > 0 {
+                            BrowseZone::SelectAll
+                        } else {
+                            BrowseZone::Systems
+                        };
+                    }
                     BrowseZone::Systems => {
                         if self.browse_sys_cursor + 1 < sys_len {
                             self.browse_sys_cursor += 1;
@@ -2298,13 +2309,20 @@ impl State {
             Vec::new()
         };
         let browse_visible = if self.browse_open { self.browse_visible_indices() } else { Vec::new() };
-        let shown_files = browse_visible.len().min(150);
+        let (win_start, win_end) = browse_file_window(browse_visible.len(), self.browse_file_cursor);
+        let shown_files = win_end - win_start;
+        let browse_file_cursor = if browse_visible.is_empty() {
+            -1
+        } else {
+            (self.browse_file_cursor.min(browse_visible.len() - 1) - win_start) as i32
+        };
+        let browse_sys_cursor = if self.browse_open { self.browse_sys_cursor.min(read.db_systems.len()) as i32 } else { -1 };
         let browse_files: Vec<Value> = if self.browse_open {
-            browse_visible
+            browse_visible[win_start..win_end]
                 .iter()
-                .take(150)
                 .enumerate()
-                .map(|(vis_i, &db_idx)| {
+                .map(|(offset, &db_idx)| {
+                    let vis_i = win_start + offset;
                     let (sys_folder, game_name, _) = &read.db_entries[db_idx];
                     let matched_idx = read.db_game_matches.get(db_idx).copied().flatten();
                     json!({
@@ -2361,6 +2379,8 @@ impl State {
         };
         let obj = out.as_object_mut().expect("object");
         obj.insert("browseCursor".into(), Value::from(self.browse_cursor as i32));
+        obj.insert("browseSysCursor".into(), Value::from(browse_sys_cursor));
+        obj.insert("browseFileCursor".into(), Value::from(browse_file_cursor));
         obj.insert("browseZone".into(), Value::from(self.browse_zone as i32));
         obj.insert("browseModeCursor".into(), Value::from(self.browse_mode_cursor as i32));
         obj.insert("browseTyping".into(), Value::Bool(self.browse_typing));
@@ -2501,6 +2521,17 @@ mod test_counters {
     pub fn snapshot() -> (usize, Vec<String>) {
         (QUERIED_GAMES.load(Ordering::SeqCst), DECODED_CHTS.lock().unwrap().clone())
     }
+}
+
+const BROWSE_FILE_WINDOW: usize = 150;
+
+fn browse_file_window(total: usize, cursor: usize) -> (usize, usize) {
+    if total <= BROWSE_FILE_WINDOW {
+        return (0, total);
+    }
+    let half = BROWSE_FILE_WINDOW / 2;
+    let start = cursor.min(total - 1).saturating_sub(half).min(total - BROWSE_FILE_WINDOW);
+    (start, start + BROWSE_FILE_WINDOW)
 }
 
 #[cfg(test)]
@@ -2746,6 +2777,56 @@ mod tests {
         s.open_browse();
         assert!(s.browse_open);
         assert!(s.browse_target_game_idx.is_none());
+
+        // Search -> Down skips Target pill when files_len == 0 and games.len() <= 1.
+        s.browse_query = "zzzz-no-match".to_owned();
+        s.browse_entries.clear();
+        s.browse_zone = BrowseZone::Search;
+        s.navigate("down");
+        assert_eq!(s.browse_zone, BrowseZone::Systems);
         let _ = world;
+    }
+
+    #[test]
+    fn browse_windows_over_150_matches_keeping_cursor_and_selected_file_visible() {
+        let mut s = state_with_sample();
+        let mut entries = Vec::new();
+        let mut matches = Vec::new();
+        for i in 0..220 {
+            entries.push(("Nintendo - Super Nintendo Entertainment System".to_owned(), format!("Game {i:03}"), format!("/db/game_{i:03}.cht")));
+            matches.push((i == 175).then_some(0));
+        }
+        let read = s.read.as_mut().unwrap();
+        read.db_entries = entries;
+        read.db_game_matches = matches;
+        read.games[0].db_file = Some(("Nintendo - Super Nintendo Entertainment System".to_owned(), "Game 175".to_owned(), "/db/game_175.cht".to_owned()));
+        read.db_systems = vec![BrowseSystemInfo {
+            folder: "Nintendo - Super Nintendo Entertainment System".to_owned(),
+            console_id: "snes".to_owned(),
+            label: "Super Nintendo".to_owned(),
+            total_files: 220,
+            matched_files: 1,
+        }];
+
+        s.open_browse();
+        assert_eq!(s.browse_file_cursor, 175);
+        let proj = s.projection(false);
+        assert_eq!(proj["browseFilesTruncated"], true);
+        assert_eq!(proj["browseTotalFiles"], 220);
+        let files = proj["browseFiles"].as_array().unwrap();
+        assert_eq!(files.len(), 150);
+        let win_cur = proj["browseFileCursor"].as_i64().unwrap();
+        assert!((0..150).contains(&win_cur), "windowed browseFileCursor must sit inside 0..150, got {win_cur}");
+        assert_eq!(files[win_cur as usize]["index"], 175);
+        assert_eq!(files[win_cur as usize]["selected"], true);
+
+        s.browse_zone = BrowseZone::Files;
+        s.navigate("down");
+        assert_eq!(s.browse_file_cursor, 176);
+        let proj2 = s.projection(false);
+        let win_cur2 = proj2["browseFileCursor"].as_i64().unwrap();
+        let files2 = proj2["browseFiles"].as_array().unwrap();
+        assert_eq!(files2[win_cur2 as usize]["index"], 176);
+        assert_eq!(files2[win_cur2 as usize]["focused"], true);
     }
 }

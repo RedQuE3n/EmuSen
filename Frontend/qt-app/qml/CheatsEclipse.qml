@@ -27,20 +27,30 @@ FocusScope {
     readonly property bool browseTyping: root.view?.browseTyping === true
     readonly property int browseZone: root.view?.browseZone ?? 6
     readonly property int browseModeCursor: root.view?.browseModeCursor ?? 0
+    readonly property int browseSysCursor: root.view?.browseSysCursor ?? -1
+    readonly property int browseFileCursor: root.view?.browseFileCursor ?? -1
     readonly property bool editorOpen: root.view?.editorOpen === true
     readonly property bool editorTyping: root.view?.editorTyping === true
     onBrowseOpenChanged: {
         if (root.browseOpen) {
             browseSearchInput.text = root.view?.browseQuery ?? ""
             browseSearchTypist.setText(browseSearchInput.text, browseSearchInput.text.length)
-        } else if (!root.editorOpen && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) {
-            cheatsNavScope.forceActiveFocus()
+            if (!root.browseTyping) {
+                browseSearchInput.focus = false
+                cheatsNavScope.forceActiveFocus()
+            }
+        } else {
+            browseSearchInput.focus = false
+            if (!root.editorOpen && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) cheatsNavScope.forceActiveFocus()
         }
     }
     onBrowseTypingChanged: {
         browseSearchTypist.setText(browseSearchInput.text, browseSearchInput.text.length)
         if (root.browseOpen && root.browseTyping) browseKeyboard.forceActiveFocus()
-        else if (!root.browseTyping && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) cheatsNavScope.forceActiveFocus()
+        else {
+            browseSearchInput.focus = false
+            if (!root.browseTyping && !root.editorTyping && root.visible && !root.sheetOpen && !root.tool.cardOpen && !root.tool.asking) cheatsNavScope.forceActiveFocus()
+        }
     }
     onEditorOpenChanged: {
         if (root.editorOpen && root.editorTyping) cheatKeyboard.forceActiveFocus()
@@ -77,6 +87,14 @@ FocusScope {
     onBrowseCursorChanged: {
         if (root.browseCursor >= 0 && root.browseCursor < browseModel.count)
             browseListView.positionViewAtIndex(root.browseCursor, ListView.Contain)
+    }
+    onBrowseSysCursorChanged: {
+        if (root.browseSysCursor >= 0 && root.browseSysCursor < browseSysList.count)
+            browseSysList.positionViewAtIndex(root.browseSysCursor, ListView.Contain)
+    }
+    onBrowseFileCursorChanged: {
+        if (root.browseFileCursor >= 0 && root.browseFileCursor < browseFilesList.count)
+            browseFilesList.positionViewAtIndex(root.browseFileCursor, ListView.Contain)
     }
 
     readonly property color groundColor: Kit.Tokens.surface
@@ -1563,6 +1581,18 @@ FocusScope {
                                 font.pixelSize: 15 * root.unit
                                 clip: true
                                 onTextEdited: root.tool.eclipseActCode(16, browseSearchInput.text)
+                                Keys.onPressed: (event) => {
+                                    if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        browseSearchInput.focus = false
+                                        cheatsNavScope.forceActiveFocus()
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Down) {
+                                        browseSearchInput.focus = false
+                                        cheatsNavScope.forceActiveFocus()
+                                        root.tool.eclipseNav(1)
+                                        event.accepted = true
+                                    }
+                                }
                             }
                             CardLine {
                                 visible: browseSearchInput.text.length === 0
@@ -1628,7 +1658,21 @@ FocusScope {
                             spacing: 4 * root.unit
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
+                            readonly property int targetFocusIndex: root.browseSysCursor >= 0 && root.browseSysCursor < browseSysList.count ? root.browseSysCursor : -1
                             model: root.view?.browseSystems ?? []
+                            Binding {
+                                target: browseSysList
+                                property: "currentIndex"
+                                value: browseSysList.targetFocusIndex
+                            }
+                            onCountChanged: {
+                                if (browseSysList.currentIndex !== browseSysList.targetFocusIndex) browseSysList.currentIndex = browseSysList.targetFocusIndex
+                                if (browseSysList.targetFocusIndex >= 0) browseSysList.positionViewAtIndex(browseSysList.targetFocusIndex, ListView.Contain)
+                            }
+                            onCurrentIndexChanged: {
+                                if (browseSysList.currentIndex !== browseSysList.targetFocusIndex) browseSysList.currentIndex = browseSysList.targetFocusIndex
+                                if (browseSysList.currentIndex >= 0) browseSysList.positionViewAtIndex(browseSysList.currentIndex, ListView.Contain)
+                            }
                             delegate: Rectangle {
                                 id: sysPill
                                 required property var modelData
@@ -1686,7 +1730,21 @@ FocusScope {
                             spacing: 6 * root.unit
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
+                            readonly property int targetFocusIndex: root.browseFileCursor >= 0 && root.browseFileCursor < browseFilesList.count ? root.browseFileCursor : -1
                             model: root.view?.browseFiles ?? []
+                            Binding {
+                                target: browseFilesList
+                                property: "currentIndex"
+                                value: browseFilesList.targetFocusIndex
+                            }
+                            onCountChanged: {
+                                if (browseFilesList.currentIndex !== browseFilesList.targetFocusIndex) browseFilesList.currentIndex = browseFilesList.targetFocusIndex
+                                if (browseFilesList.targetFocusIndex >= 0) browseFilesList.positionViewAtIndex(browseFilesList.targetFocusIndex, ListView.Contain)
+                            }
+                            onCurrentIndexChanged: {
+                                if (browseFilesList.currentIndex !== browseFilesList.targetFocusIndex) browseFilesList.currentIndex = browseFilesList.targetFocusIndex
+                                if (browseFilesList.currentIndex >= 0) browseFilesList.positionViewAtIndex(browseFilesList.currentIndex, ListView.Contain)
+                            }
                             delegate: Rectangle {
                                 id: fileRow
                                 required property var modelData

@@ -55,6 +55,10 @@ FocusScope {
     signal quickSlotSaved(int slot)
     signal quickSlotLoaded(int slot)
     onCurrentChanged: if (list.currentIndex !== root.current) list.currentIndex = root.current
+    onQuickStripChanged: {
+        const n = (root.quickStrip?.slots ?? []).length
+        if (n > 0 && quickStateStrip.stripSlot >= n) quickStateStrip.stripSlot = n - 1
+    }
     onVisibleChanged: if (root.visible) list.focus = true
     onPauseDrawerChanged: if (!root.pauseDrawer && quickStripControl.activeFocus) {
         list.focus = true
@@ -267,12 +271,14 @@ FocusScope {
                         if (quickStateStrip.stripSlot > 0) {
                             quickStateStrip.stripSlot -= 1
                         } else {
-                            quickStateStrip.stripSlot = 2
                             root.quickStripStepped(-1)
+                            const n = (root.quickStrip?.slots ?? []).length
+                            quickStateStrip.stripSlot = n > 0 ? n - 1 : 0
                         }
                     }
                     Keys.onRightPressed: {
-                        if (quickStateStrip.stripSlot < 2) {
+                        const n = (root.quickStrip?.slots ?? []).length
+                        if (quickStateStrip.stripSlot + 1 < n) {
                             quickStateStrip.stripSlot += 1
                         } else {
                             quickStateStrip.stripSlot = 0
@@ -308,9 +314,9 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.quickStrip?.header ?? ""
                         color: ThemeInk.body
-                        size: 12
+                        size: 16
                         weight: Font.DemiBold
-                        spacing: 0.14 * 12
+                        spacing: 0.14 * 16
                     }
                     Row {
                         anchors.right: parent.right
@@ -318,8 +324,8 @@ FocusScope {
                         spacing: 6 * root.unit
                         Rectangle {
                             objectName: "quickStripPrev"
-                            width: 24 * root.unit
-                            height: 22 * root.unit
+                            width: 26 * root.unit
+                            height: 24 * root.unit
                             radius: 6 * root.unit
                             color: Kit.Tokens.inputSurface
                             border.width: 1 * root.unit
@@ -327,7 +333,7 @@ FocusScope {
                             CardChevron {
                                 unit: root.unit
                                 back: true
-                                side: 12
+                                side: 14
                                 ink: Kit.Tokens.textStrong
                                 anchors.centerIn: parent
                             }
@@ -343,20 +349,20 @@ FocusScope {
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.quickStrip?.rangeLabel ?? ""
                             color: Kit.Tokens.muted
-                            size: 13
+                            size: 16
                             weight: Font.DemiBold
                         }
                         Rectangle {
                             objectName: "quickStripNext"
-                            width: 24 * root.unit
-                            height: 22 * root.unit
+                            width: 26 * root.unit
+                            height: 24 * root.unit
                             radius: 6 * root.unit
                             color: Kit.Tokens.inputSurface
                             border.width: 1 * root.unit
                             border.color: ThemeInk.hairline
                             CardChevron {
                                 unit: root.unit
-                                side: 12
+                                side: 14
                                 ink: Kit.Tokens.textStrong
                                 anchors.centerIn: parent
                             }
@@ -387,9 +393,9 @@ FocusScope {
                             Rectangle {
                                 id: qThumb
                                 x: 6 * root.unit
-                                y: 6 * root.unit
+                                y: 4 * root.unit
                                 width: parent.width - 12 * root.unit
-                                height: 56 * root.unit
+                                height: 42 * root.unit
                                 radius: 8 * root.unit
                                 color: Kit.Tokens.surface
                                 clip: true
@@ -407,43 +413,43 @@ FocusScope {
                                     anchors.centerIn: parent
                                     text: qSlot.modelData.label
                                     color: Kit.Tokens.muted
-                                    size: 13
+                                    size: 18
                                 }
                             }
                             CardLine {
                                 x: 8 * root.unit
-                                y: 66 * root.unit
+                                y: 48 * root.unit
                                 width: parent.width - 16 * root.unit
                                 unit: root.unit
                                 boardLine: true
                                 text: qSlot.modelData.label
                                 color: Kit.Tokens.textStrong
-                                size: 13
+                                size: 18
                                 weight: Font.DemiBold
                                 elide: Text.ElideRight
                             }
                             CardLine {
                                 x: 8 * root.unit
-                                y: 82 * root.unit
+                                y: 70 * root.unit
                                 width: parent.width - 16 * root.unit
                                 unit: root.unit
                                 boardLine: true
                                 text: qSlot.modelData.when
                                 color: Kit.Tokens.muted
-                                size: 11
+                                size: 16
                                 elide: Text.ElideRight
                             }
                             Row {
                                 x: 6 * root.unit
-                                y: 98 * root.unit
+                                y: 94 * root.unit
                                 width: parent.width - 12 * root.unit
-                                height: 18 * root.unit
+                                height: 22 * root.unit
                                 spacing: 4 * root.unit
                                 Rectangle {
                                     objectName: "quickSlotSave." + qSlot.modelData.slot
                                     width: (parent.width - 4 * root.unit) / 2
                                     height: parent.height
-                                    radius: 5 * root.unit
+                                    radius: 6 * root.unit
                                     color: Qt.alpha(Kit.Tokens.accent, 0.22)
                                     border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 0 ? 2 : 0) * root.unit
                                     border.color: Kit.Tokens.accent
@@ -453,7 +459,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.quickStrip?.saveLabel ?? ""
                                         color: Kit.Tokens.textStrong
-                                        size: 11
+                                        size: 16
                                         weight: Font.DemiBold
                                     }
                                     MouseArea {
@@ -465,7 +471,7 @@ FocusScope {
                                     objectName: "quickSlotLoad." + qSlot.modelData.slot
                                     width: (parent.width - 4 * root.unit) / 2
                                     height: parent.height
-                                    radius: 5 * root.unit
+                                    radius: 6 * root.unit
                                     opacity: qSlot.modelData.exists ? 1.0 : 0.4
                                     color: ThemeInk.rowSurface
                                     border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 1 ? 2 : 0) * root.unit
@@ -476,7 +482,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.quickStrip?.loadLabel ?? ""
                                         color: Kit.Tokens.textStrong
-                                        size: 11
+                                        size: 16
                                         weight: Font.DemiBold
                                     }
                                     MouseArea {

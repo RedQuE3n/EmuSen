@@ -6,11 +6,13 @@ use crate::eclipse_board::{boxes, kit_tokens, object, painted, read, resize_sett
 use crate::eclipse_resume_oracle::{open_eclipse_program_with_cores, prepare_testcore_slot0};
 use cxx_qt_lib::QString;
 use emusen_crystal_client::frame_info;
-use emusen_kit_core::input::UiButton;
+use emusen_kit_core::audit::{self, fit, Rect};
+use emusen_kit_core::input::{ElementId, UiButton, WalkForm};
 use emusen_kit_core::tokens::Colour;
 use emusen_qt_models::pause::{DiscFacts, Facts, SlotFact};
 use emusen_qt_models::reel;
 use emusen_qt_models::session_model::qobject::SessionModel;
+use emusen_qt_test::harness::Measures;
 use emusen_qt_test::virtual_pad::Sdl;
 use emusen_qt_test::{Harness, Scene};
 use std::collections::BTreeMap;
@@ -40,6 +42,18 @@ fn assert_rewind_fit(scene: &mut Scene<'_>, w: i32, h: i32) {
             "{child} overflows rewindWindow at {w}x{h}: {c:?} vs {win:?}"
         );
     }
+    let subtree_id = ElementId(tree.find_named("rewindWindowCanvas").expect("rewindWindowCanvas node"));
+    let subtree = tree.root.find(subtree_id).expect("rewindWindowCanvas subtree");
+    let measures = Measures::of(WalkForm::BigScreen, f64::from(h));
+    let smallest = measures.floor * audit::DESKTOP_CAPS * measures.unit;
+    let faults: Vec<String> = fit(subtree, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), measures.slack, smallest)
+        .into_iter()
+        .map(|f| {
+            let who: Vec<String> = f.items().into_iter().map(|i| tree.nodes[i.0 as usize].name.clone()).collect();
+            format!("{f} ({})", who.join("; "))
+        })
+        .collect();
+    assert!(faults.is_empty(), "rewindWindowCanvas fit faults at {w}x{h}:\n{}", faults.join("\n"));
 }
 
 #[test]
@@ -173,6 +187,7 @@ fn eclipse_rewind_window_loads_real_session_reel_thumbnail() {
     wait_for(&mut scene, "pause", "rewindWindowOpen", "true", 3000);
     wait_for(&mut scene, "rewindMainPicture", "status", "Ready", 5000);
     assert_eq!(scene.property("rewindMainPicture", "visible"), "true");
+    assert_rewind_fit(&mut scene, 1920, 1200);
 
     scene.assert_quiet();
     sdl.detach(pad);

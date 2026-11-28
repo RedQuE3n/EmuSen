@@ -51,8 +51,8 @@ FocusScope {
                 id: stage
                 objectName: "cheatSearchStage"
                 anchors.centerIn: parent
-                width: 1740 * root.boardUnit
-                height: 1040 * root.boardUnit
+                width: 1840 * root.boardUnit
+                height: 1072 * root.boardUnit
                 radius: 24 * root.boardUnit
                 color: Kit.Tokens.surface
                 border.width: 1 * root.boardUnit
@@ -61,18 +61,19 @@ FocusScope {
                 Column {
                     id: rootCol
                     anchors.fill: parent
-                    anchors.margins: 24 * root.boardUnit
-                    spacing: 12 * root.boardUnit
+                    anchors.margins: 20 * root.boardUnit
+                    spacing: 10 * root.boardUnit
 
                     // Top bar: title/subtitle, mode tabs, Reset, Resume
                     Item {
                         id: topBar
                         width: parent.width
-                        height: 58 * root.boardUnit
+                        height: 68 * root.boardUnit
 
                         Column {
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
+                            width: 680 * root.boardUnit
                             spacing: 2 * root.boardUnit
                             CardLine {
                                 objectName: "csTitle"
@@ -80,21 +81,23 @@ FocusScope {
                                 boardLine: true
                                 text: root.v?.labels?.title ?? ""
                                 color: Kit.Tokens.textStrong
-                                size: 28
+                                size: 30
                                 weight: Font.DemiBold
                             }
                             CardLine {
                                 objectName: "csSubtitle"
                                 unit: root.boardUnit
                                 boardLine: true
+                                width: parent.width
                                 text: root.v?.labels?.subtitle ?? ""
                                 color: Kit.Tokens.muted
-                                size: 15
+                                size: 27
                             }
                         }
 
                         Row {
-                            anchors.centerIn: parent
+                            x: 696 * root.boardUnit
+                            anchors.verticalCenter: parent.verticalCenter
                             spacing: 8 * root.boardUnit
                             Kit.Walkable {
                                 id: csMode0
@@ -102,11 +105,11 @@ FocusScope {
                                 controller: frame.controller
                                 focus: true
                                 Component.onCompleted: forceActiveFocus()
-                                width: 146 * root.boardUnit
-                                height: 40 * root.boardUnit
+                                width: 174 * root.boardUnit
+                                height: 42 * root.boardUnit
                                 onActivated: root.searchModel.setModeKind(0)
                                 KeyNavigation.right: csMode1
-                                KeyNavigation.down: (root.v?.isModeValue ?? true) ? csOp0 : ((root.v?.isModeAob ?? false) ? csAobInput : csPtrTargetInput)
+                                KeyNavigation.down: (root.v?.isModeValue ?? true) ? (csOp0.enabled ? csOp0 : csOp1) : ((root.v?.isModeAob ?? false) ? csAobInput : csPtrTargetInput)
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.boardUnit
@@ -119,7 +122,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.v?.labels?.modeValue ?? ""
                                         color: (root.v?.isModeValue ?? true) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                        size: 15
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -128,8 +131,8 @@ FocusScope {
                                 id: csMode1
                                 objectName: "csModeAob"
                                 controller: frame.controller
-                                width: 156 * root.boardUnit
-                                height: 40 * root.boardUnit
+                                width: 198 * root.boardUnit
+                                height: 42 * root.boardUnit
                                 onActivated: root.searchModel.setModeKind(1)
                                 KeyNavigation.left: csMode0
                                 KeyNavigation.right: csMode2
@@ -146,7 +149,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.v?.labels?.modeAob ?? ""
                                         color: (root.v?.isModeAob ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                        size: 15
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -155,12 +158,12 @@ FocusScope {
                                 id: csMode2
                                 objectName: "csModePointer"
                                 controller: frame.controller
-                                width: 120 * root.boardUnit
-                                height: 40 * root.boardUnit
+                                width: 136 * root.boardUnit
+                                height: 42 * root.boardUnit
                                 onActivated: root.searchModel.setModeKind(2)
                                 KeyNavigation.left: csMode1
                                 KeyNavigation.right: csResetBtn
-                                KeyNavigation.down: (root.v?.isModeValue ?? true) ? csOp2 : ((root.v?.isModeAob ?? false) ? csRomScanBtn : csPtrTargetInput)
+                                KeyNavigation.down: (root.v?.isModeValue ?? true) ? csOp1 : ((root.v?.isModeAob ?? false) ? csRomScanBtn : csPtrTargetInput)
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.boardUnit
@@ -173,7 +176,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.v?.labels?.modePointer ?? ""
                                         color: (root.v?.isModePointer ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                        size: 15
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -188,15 +191,15 @@ FocusScope {
                                 id: csResetBtn
                                 objectName: "csResetBtn"
                                 controller: frame.controller
-                                width: 108 * root.boardUnit
-                                height: 40 * root.boardUnit
+                                width: 120 * root.boardUnit
+                                height: 42 * root.boardUnit
                                 onActivated: root.searchModel.resetScan()
                                 KeyNavigation.left: csMode2
                                 KeyNavigation.right: csBackBtn
                                 KeyNavigation.down: freezesList.count > 0 ? freezesList : csTabSave
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 20 * root.boardUnit
+                                    radius: 21 * root.boardUnit
                                     color: Kit.Tokens.inputSurface
                                     border.width: (csResetBtn.activeFocus ? 2 : 1) * root.boardUnit
                                     border.color: csResetBtn.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
@@ -206,7 +209,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.v?.labels?.resetBtn ?? ""
                                         color: Kit.Tokens.textStrong
-                                        size: 15
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -215,15 +218,15 @@ FocusScope {
                                 id: csBackBtn
                                 objectName: "csBackBtn"
                                 controller: frame.controller
-                                width: 100 * root.boardUnit
-                                height: 40 * root.boardUnit
+                                width: 112 * root.boardUnit
+                                height: 42 * root.boardUnit
                                 onActivated: root.searchModel.backRequested()
                                 KeyNavigation.left: csResetBtn
                                 KeyNavigation.right: csResumeBtn
                                 KeyNavigation.down: freezesList.count > 0 ? freezesList : csTabSave
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 20 * root.boardUnit
+                                    radius: 21 * root.boardUnit
                                     color: Kit.Tokens.inputSurface
                                     border.width: (csBackBtn.activeFocus ? 2 : 1) * root.boardUnit
                                     border.color: csBackBtn.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
@@ -233,7 +236,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.v?.labels?.backBtn ?? ""
                                         color: Kit.Tokens.textStrong
-                                        size: 15
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -242,14 +245,14 @@ FocusScope {
                                 id: csResumeBtn
                                 objectName: "csResumeBtn"
                                 controller: frame.controller
-                                width: 224 * root.boardUnit
-                                height: 40 * root.boardUnit
+                                width: 280 * root.boardUnit
+                                height: 42 * root.boardUnit
                                 onActivated: root.searchModel.resumeRequested()
                                 KeyNavigation.left: csBackBtn
                                 KeyNavigation.down: freezesList.count > 0 ? freezesList : csTabSave
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 20 * root.boardUnit
+                                    radius: 21 * root.boardUnit
                                     color: Kit.Tokens.accent
                                     border.width: (csResumeBtn.activeFocus ? 2 : 0) * root.boardUnit
                                     border.color: Kit.Tokens.textStrong
@@ -259,7 +262,7 @@ FocusScope {
                                         anchors.centerIn: parent
                                         text: root.v?.labels?.resumeBtn ?? ""
                                         color: Kit.Tokens.overAccent
-                                        size: 15
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -273,7 +276,7 @@ FocusScope {
                         objectName: "csBanner"
                         visible: (root.v?.errorText ?? "").length > 0 || (root.v?.noticeText ?? "").length > 0
                         width: parent.width
-                        height: 36 * root.boardUnit
+                        height: 40 * root.boardUnit
                         radius: 10 * root.boardUnit
                         color: (root.v?.errorText ?? "").length > 0 ? Qt.alpha(Kit.Tokens.error, 0.16) : Qt.alpha(Kit.Tokens.success, 0.14)
                         border.width: 1 * root.boardUnit
@@ -290,7 +293,7 @@ FocusScope {
                             anchors.verticalCenter: parent.verticalCenter
                             text: (root.v?.errorText ?? "").length > 0 ? (root.v?.errorText ?? "") : (root.v?.noticeText ?? "")
                             color: (root.v?.errorText ?? "").length > 0 ? Kit.Tokens.error : Kit.Tokens.textStrong
-                            size: 15
+                            size: 27
                             weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -302,12 +305,13 @@ FocusScope {
                         width: parent.width
                         height: rootCol.height - topBar.height - (bannerBox.visible ? bannerBox.height + rootCol.spacing : 0) - hintRow.height - 2 * rootCol.spacing
                         spacing: 16 * root.boardUnit
+                        readonly property var navCenterOrRight: hitsList.count > 0 ? hitsList : (romSection.visible && romHitsList.count > 0 ? romHitsList : (csPokeBtn.enabled ? csPokeBtn : (freezesList.count > 0 ? freezesList : csTabSave)))
 
                         // ZONE 1 (LEFT): Scan controls, keypad, Scan/Undo CTA
                         Rectangle {
                             id: leftPane
                             objectName: "csLeftPane"
-                            width: 446 * root.boardUnit
+                            width: 530 * root.boardUnit
                             height: parent.height
                             radius: 18 * root.boardUnit
                             color: ThemeInk.rowSurface
@@ -317,54 +321,54 @@ FocusScope {
                             Column {
                                 anchors.fill: parent
                                 anchors.margins: 16 * root.boardUnit
-                                spacing: 10 * root.boardUnit
+                                spacing: 8 * root.boardUnit
 
                                 // Value mode controls
                                 Column {
                                     visible: root.v?.isModeValue ?? true
                                     width: parent.width
-                                    spacing: 10 * root.boardUnit
+                                    spacing: 8 * root.boardUnit
 
                                     CardLine {
                                         unit: root.boardUnit
                                         boardLine: true
                                         text: root.v?.labels?.opHeader ?? ""
                                         color: Kit.Tokens.muted
-                                        size: 14
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
 
                                     Grid {
-                                        columns: 3
+                                        columns: 2
                                         width: parent.width
-                                        columnSpacing: 6 * root.boardUnit
+                                        columnSpacing: 8 * root.boardUnit
                                         rowSpacing: 6 * root.boardUnit
                                         Kit.Walkable {
                                             id: csOp0
                                             objectName: "csOp.0"
                                             controller: frame.controller
-                                            width: (leftPane.width - 32 * root.boardUnit - 12 * root.boardUnit) / 3
+                                            width: (leftPane.width - 32 * root.boardUnit - 8 * root.boardUnit) / 2
                                             height: 36 * root.boardUnit
-                                            property var rowOp: (root.v?.ops ?? [])[0] ?? ({})
-                                            enabled: rowOp.enabled ?? true
-                                            onActivated: root.searchModel.setOp(rowOp.id ?? "")
+                                            property var rowOp: root.v?.ops?.[0] ?? null
+                                            enabled: rowOp?.enabled ?? true
+                                            onActivated: root.searchModel.setOp(rowOp?.id ?? "")
                                             KeyNavigation.up: csMode0
                                             KeyNavigation.right: csOp1
-                                            KeyNavigation.down: csOp3
+                                            KeyNavigation.down: csOp2
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
                                                 opacity: parent.enabled ? 1.0 : 0.35
-                                                color: (parent.rowOp.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                color: (parent.rowOp?.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                                                 border.width: (parent.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: parent.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     anchors.centerIn: parent
-                                                    text: csOp0.rowOp.label ?? ""
-                                                    color: (csOp0.rowOp.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    text: csOp0.rowOp?.label ?? ""
+                                                    color: (csOp0.rowOp?.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -375,27 +379,27 @@ FocusScope {
                                             controller: frame.controller
                                             width: csOp0.width
                                             height: csOp0.height
-                                            property var rowOp: (root.v?.ops ?? [])[1] ?? ({})
-                                            enabled: rowOp.enabled ?? true
-                                            onActivated: root.searchModel.setOp(rowOp.id ?? "")
+                                            property var rowOp: root.v?.ops?.[1] ?? null
+                                            enabled: rowOp?.enabled ?? true
+                                            onActivated: root.searchModel.setOp(rowOp?.id ?? "")
                                             KeyNavigation.up: csMode1
-                                            KeyNavigation.left: csOp0
-                                            KeyNavigation.right: csOp2
-                                            KeyNavigation.down: csOp4
+                                            KeyNavigation.left: csOp0.enabled ? csOp0 : csOp1
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
+                                            KeyNavigation.down: csOp3
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
                                                 opacity: parent.enabled ? 1.0 : 0.35
-                                                color: (parent.rowOp.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                color: (parent.rowOp?.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                                                 border.width: (parent.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: parent.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     anchors.centerIn: parent
-                                                    text: csOp1.rowOp.label ?? ""
-                                                    color: (csOp1.rowOp.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    text: csOp1.rowOp?.label ?? ""
+                                                    color: (csOp1.rowOp?.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -406,27 +410,26 @@ FocusScope {
                                             controller: frame.controller
                                             width: csOp0.width
                                             height: csOp0.height
-                                            property var rowOp: (root.v?.ops ?? [])[2] ?? ({})
-                                            enabled: rowOp.enabled ?? true
-                                            onActivated: root.searchModel.setOp(rowOp.id ?? "")
-                                            KeyNavigation.up: csMode2
-                                            KeyNavigation.left: csOp1
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
-                                            KeyNavigation.down: csOp5
+                                            property var rowOp: root.v?.ops?.[2] ?? null
+                                            enabled: rowOp?.enabled ?? true
+                                            onActivated: root.searchModel.setOp(rowOp?.id ?? "")
+                                            KeyNavigation.up: csOp0.enabled ? csOp0 : csMode0
+                                            KeyNavigation.right: csOp3
+                                            KeyNavigation.down: csOp4
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
                                                 opacity: parent.enabled ? 1.0 : 0.35
-                                                color: (parent.rowOp.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                color: (parent.rowOp?.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                                                 border.width: (parent.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: parent.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     anchors.centerIn: parent
-                                                    text: csOp2.rowOp.label ?? ""
-                                                    color: (csOp2.rowOp.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    text: csOp2.rowOp?.label ?? ""
+                                                    color: (csOp2.rowOp?.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -437,26 +440,27 @@ FocusScope {
                                             controller: frame.controller
                                             width: csOp0.width
                                             height: csOp0.height
-                                            property var rowOp: (root.v?.ops ?? [])[3] ?? ({})
-                                            enabled: rowOp.enabled ?? true
-                                            onActivated: root.searchModel.setOp(rowOp.id ?? "")
-                                            KeyNavigation.up: csOp0
-                                            KeyNavigation.right: csOp4
-                                            KeyNavigation.down: csSpacePill
+                                            property var rowOp: root.v?.ops?.[3] ?? null
+                                            enabled: rowOp?.enabled ?? true
+                                            onActivated: root.searchModel.setOp(rowOp?.id ?? "")
+                                            KeyNavigation.up: csOp1
+                                            KeyNavigation.left: csOp2
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
+                                            KeyNavigation.down: csOp5
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
                                                 opacity: parent.enabled ? 1.0 : 0.35
-                                                color: (parent.rowOp.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                color: (parent.rowOp?.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                                                 border.width: (parent.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: parent.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     anchors.centerIn: parent
-                                                    text: csOp3.rowOp.label ?? ""
-                                                    color: (csOp3.rowOp.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    text: csOp3.rowOp?.label ?? ""
+                                                    color: (csOp3.rowOp?.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -467,27 +471,26 @@ FocusScope {
                                             controller: frame.controller
                                             width: csOp0.width
                                             height: csOp0.height
-                                            property var rowOp: (root.v?.ops ?? [])[4] ?? ({})
-                                            enabled: rowOp.enabled ?? true
-                                            onActivated: root.searchModel.setOp(rowOp.id ?? "")
-                                            KeyNavigation.up: csOp1
-                                            KeyNavigation.left: csOp3
+                                            property var rowOp: root.v?.ops?.[4] ?? null
+                                            enabled: rowOp?.enabled ?? true
+                                            onActivated: root.searchModel.setOp(rowOp?.id ?? "")
+                                            KeyNavigation.up: csOp2
                                             KeyNavigation.right: csOp5
                                             KeyNavigation.down: csSpacePill
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
                                                 opacity: parent.enabled ? 1.0 : 0.35
-                                                color: (parent.rowOp.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                color: (parent.rowOp?.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                                                 border.width: (parent.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: parent.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     anchors.centerIn: parent
-                                                    text: csOp4.rowOp.label ?? ""
-                                                    color: (csOp4.rowOp.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    text: csOp4.rowOp?.label ?? ""
+                                                    color: (csOp4.rowOp?.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -498,88 +501,58 @@ FocusScope {
                                             controller: frame.controller
                                             width: csOp0.width
                                             height: csOp0.height
-                                            property var rowOp: (root.v?.ops ?? [])[5] ?? ({})
-                                            enabled: rowOp.enabled ?? true
-                                            onActivated: root.searchModel.setOp(rowOp.id ?? "")
-                                            KeyNavigation.up: csOp2
+                                            property var rowOp: root.v?.ops?.[5] ?? null
+                                            enabled: rowOp?.enabled ?? true
+                                            onActivated: root.searchModel.setOp(rowOp?.id ?? "")
+                                            KeyNavigation.up: csOp3
                                             KeyNavigation.left: csOp4
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
                                             KeyNavigation.down: csAllSpacesPill
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
                                                 opacity: parent.enabled ? 1.0 : 0.35
-                                                color: (parent.rowOp.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                color: (parent.rowOp?.active ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                                                 border.width: (parent.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: parent.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     anchors.centerIn: parent
-                                                    text: csOp5.rowOp.label ?? ""
-                                                    color: (csOp5.rowOp.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    text: csOp5.rowOp?.label ?? ""
+                                                    color: (csOp5.rowOp?.active ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
                                         }
                                     }
 
-                                    CardLine {
-                                        unit: root.boardUnit
-                                        boardLine: true
-                                        text: root.v?.labels?.formatHeader ?? ""
-                                        color: Kit.Tokens.muted
-                                        size: 14
-                                        weight: Font.DemiBold
-                                    }
-
-                                    Row {
+                                    Item {
                                         width: parent.width
-                                        spacing: 8 * root.boardUnit
-                                        Kit.Walkable {
-                                            id: csSpacePill
-                                            objectName: "csSpacePill"
-                                            controller: frame.controller
-                                            width: parent.width - 134 * root.boardUnit
-                                            height: 36 * root.boardUnit
-                                            onActivated: root.searchModel.cycleSpace()
-                                            KeyNavigation.up: csOp3
-                                            KeyNavigation.right: csAllSpacesPill
-                                            KeyNavigation.down: csWidth0
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: 8 * root.boardUnit
-                                                color: Kit.Tokens.inputSurface
-                                                border.width: (csSpacePill.activeFocus ? 2 : 1) * root.boardUnit
-                                                border.color: csSpacePill.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
-                                                CardLine {
-                                                    unit: root.boardUnit
-                                                    boardLine: true
-                                                    anchors.left: parent.left
-                                                    anchors.leftMargin: 10 * root.boardUnit
-                                                    anchors.right: parent.right
-                                                    anchors.rightMargin: 10 * root.boardUnit
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    text: root.v?.spaceLabel ?? ""
-                                                    color: Kit.Tokens.textStrong
-                                                    size: 14
-                                                    weight: Font.DemiBold
-                                                    elide: Text.ElideRight
-                                                }
-                                            }
+                                        height: 36 * root.boardUnit
+                                        CardLine {
+                                            unit: root.boardUnit
+                                            boardLine: true
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.v?.labels?.formatHeader ?? ""
+                                            color: Kit.Tokens.muted
+                                            size: 27
+                                            weight: Font.DemiBold
                                         }
                                         Kit.Walkable {
                                             id: csAllSpacesPill
                                             objectName: "csAllSpacesPill"
                                             controller: frame.controller
-                                            width: 126 * root.boardUnit
+                                            anchors.right: parent.right
+                                            width: 158 * root.boardUnit
                                             height: 36 * root.boardUnit
                                             onActivated: root.searchModel.toggleShowAllSpaces()
                                             KeyNavigation.up: csOp5
-                                            KeyNavigation.left: csSpacePill
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
-                                            KeyNavigation.down: csWidth2
+                                            KeyNavigation.left: csOp4
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
+                                            KeyNavigation.down: csSpacePill
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -592,9 +565,41 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.showAllSpaces ?? ""
                                                     color: (root.v?.showAllSpaces ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
+                                            }
+                                        }
+                                    }
+
+                                    Kit.Walkable {
+                                        id: csSpacePill
+                                        objectName: "csSpacePill"
+                                        controller: frame.controller
+                                        width: parent.width
+                                        height: 36 * root.boardUnit
+                                        onActivated: root.searchModel.cycleSpace()
+                                        KeyNavigation.up: csOp4
+                                        KeyNavigation.right: columnsRow.navCenterOrRight
+                                        KeyNavigation.down: csWidth0
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 8 * root.boardUnit
+                                            color: Kit.Tokens.inputSurface
+                                            border.width: (csSpacePill.activeFocus ? 2 : 1) * root.boardUnit
+                                            border.color: csSpacePill.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
+                                            CardLine {
+                                                unit: root.boardUnit
+                                                boardLine: true
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: 10 * root.boardUnit
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: 10 * root.boardUnit
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: root.v?.spaceLabel ?? ""
+                                                color: Kit.Tokens.textStrong
+                                                size: 27
+                                                weight: Font.DemiBold
                                             }
                                         }
                                     }
@@ -625,7 +630,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.width8 ?? ""
                                                     color: (root.v?.width ?? 2) === 1 ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -653,7 +658,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.width16 ?? ""
                                                     color: (root.v?.width ?? 2) === 2 ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -665,9 +670,9 @@ FocusScope {
                                             width: csWidth0.width
                                             height: csWidth0.height
                                             onActivated: root.searchModel.setWidth(4)
-                                            KeyNavigation.up: csAllSpacesPill
+                                            KeyNavigation.up: csSpacePill
                                             KeyNavigation.left: csWidth1
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
                                             KeyNavigation.down: csSign2
                                             Rectangle {
                                                 anchors.fill: parent
@@ -681,7 +686,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.width32 ?? ""
                                                     color: (root.v?.width ?? 2) === 4 ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -714,7 +719,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.signUnsigned ?? ""
                                                     color: (root.v?.isSignUnsigned ?? true) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -742,7 +747,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.signSigned ?? ""
                                                     color: (root.v?.isSignSigned ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -756,7 +761,7 @@ FocusScope {
                                             onActivated: root.searchModel.setSignKind(2)
                                             KeyNavigation.up: csWidth2
                                             KeyNavigation.left: csSign1
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
                                             KeyNavigation.down: csEndianBtn
                                             Rectangle {
                                                 anchors.fill: parent
@@ -770,7 +775,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.signFloat ?? ""
                                                     color: (root.v?.isSignFloat ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -785,12 +790,12 @@ FocusScope {
                                             id: csBase0
                                             objectName: "csBaseDec"
                                             controller: frame.controller
-                                            width: (parent.width - 18 * root.boardUnit) / 4
+                                            width: 82 * root.boardUnit
                                             height: 36 * root.boardUnit
                                             onActivated: root.searchModel.setBaseKind(0)
                                             KeyNavigation.up: csSign0
                                             KeyNavigation.right: csBase1
-                                            KeyNavigation.down: csValMinus
+                                            KeyNavigation.down: csValMinus.enabled ? csValMinus : ((root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn)
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -803,7 +808,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.baseDec ?? ""
                                                     color: (root.v?.isBaseDec ?? true) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -812,13 +817,13 @@ FocusScope {
                                             id: csBase1
                                             objectName: "csBaseHex"
                                             controller: frame.controller
-                                            width: csBase0.width
+                                            width: 82 * root.boardUnit
                                             height: csBase0.height
                                             onActivated: root.searchModel.setBaseKind(1)
                                             KeyNavigation.up: csSign1
                                             KeyNavigation.left: csBase0
                                             KeyNavigation.right: csAlignBtn
-                                            KeyNavigation.down: csValMinus
+                                            KeyNavigation.down: csValMinus.enabled ? csValMinus : ((root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn)
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -831,7 +836,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.baseHex ?? ""
                                                     color: (root.v?.isBaseHex ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -840,13 +845,13 @@ FocusScope {
                                             id: csAlignBtn
                                             objectName: "csAlignBtn"
                                             controller: frame.controller
-                                            width: csBase0.width
+                                            width: parent.width - 262 * root.boardUnit
                                             height: csBase0.height
                                             onActivated: root.searchModel.toggleAligned()
                                             KeyNavigation.up: csSign1
                                             KeyNavigation.left: csBase1
                                             KeyNavigation.right: csEndianBtn
-                                            KeyNavigation.down: csValPlus
+                                            KeyNavigation.down: csValPlus.enabled ? csValPlus : csKeypadToggle
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -859,7 +864,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: (root.v?.aligned ?? true) ? (root.v?.labels?.alignedOn ?? "") : (root.v?.labels?.alignedOff ?? "")
                                                     color: (root.v?.aligned ?? true) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -868,12 +873,12 @@ FocusScope {
                                             id: csEndianBtn
                                             objectName: "csEndianBtn"
                                             controller: frame.controller
-                                            width: csBase0.width
+                                            width: 80 * root.boardUnit
                                             height: csBase0.height
                                             onActivated: root.searchModel.cycleEndian()
                                             KeyNavigation.up: csSign2
                                             KeyNavigation.left: csAlignBtn
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
                                             KeyNavigation.down: csKeypadToggle
                                             Rectangle {
                                                 anchors.fill: parent
@@ -887,7 +892,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.endianLabel ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -903,12 +908,12 @@ FocusScope {
                                             id: csValMinus
                                             objectName: "csValMinus"
                                             controller: frame.controller
-                                            width: 40 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: 42 * root.boardUnit
+                                            height: 46 * root.boardUnit
                                             enabled: !(root.v?.lockValue ?? false)
                                             onActivated: root.searchModel.nudgeValue(-1)
                                             KeyNavigation.up: csBase0
-                                            KeyNavigation.right: csValPlus
+                                            KeyNavigation.right: csValPlus.enabled ? csValPlus : csKeypadToggle
                                             KeyNavigation.down: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn
                                             Rectangle {
                                                 anchors.fill: parent
@@ -922,7 +927,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.freezeMinus ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 16
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -930,14 +935,19 @@ FocusScope {
                                         TextField {
                                             id: csValueInput
                                             objectName: "csValueInput"
-                                            width: parent.width - 196 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: parent.width - 254 * root.boardUnit
+                                            height: 46 * root.boardUnit
+                                            topPadding: 4 * root.boardUnit
+                                            bottomPadding: 4 * root.boardUnit
+                                            leftPadding: 10 * root.boardUnit
+                                            rightPadding: 10 * root.boardUnit
+                                            verticalAlignment: TextInput.AlignVCenter
                                             enabled: !(root.v?.lockValue ?? false)
                                             text: root.v?.valueText ?? ""
                                             placeholderText: root.v?.labels?.valuePlaceholder ?? ""
                                             color: Kit.Tokens.textStrong
                                             placeholderTextColor: Kit.Tokens.muted
-                                            font.pixelSize: 15 * root.boardUnit
+                                            font.pixelSize: 27 * root.boardUnit
                                             onTextEdited: root.searchModel.setValueText(text)
                                             Keys.onUpPressed: csBase1.forceActiveFocus()
                                             Keys.onDownPressed: csScanBtn.forceActiveFocus()
@@ -952,12 +962,12 @@ FocusScope {
                                             id: csValPlus
                                             objectName: "csValPlus"
                                             controller: frame.controller
-                                            width: 40 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: 42 * root.boardUnit
+                                            height: 46 * root.boardUnit
                                             enabled: !(root.v?.lockValue ?? false)
                                             onActivated: root.searchModel.nudgeValue(1)
                                             KeyNavigation.up: csAlignBtn
-                                            KeyNavigation.left: csValMinus
+                                            KeyNavigation.left: csValMinus.enabled ? csValMinus : csAlignBtn
                                             KeyNavigation.right: csKeypadToggle
                                             KeyNavigation.down: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn
                                             Rectangle {
@@ -972,7 +982,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.freezePlus ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 16
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -981,12 +991,12 @@ FocusScope {
                                             id: csKeypadToggle
                                             objectName: "csKeypadToggle"
                                             controller: frame.controller
-                                            width: 98 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: 152 * root.boardUnit
+                                            height: 46 * root.boardUnit
                                             onActivated: root.searchModel.togglePadKind(0)
                                             KeyNavigation.up: csEndianBtn
-                                            KeyNavigation.left: csValPlus
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
+                                            KeyNavigation.left: csValPlus.enabled ? csValPlus : csEndianBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
                                             KeyNavigation.down: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn
                                             Rectangle {
                                                 anchors.fill: parent
@@ -1000,7 +1010,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.padToggle ?? ""
                                                     color: (root.v?.padOpen ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -1012,14 +1022,19 @@ FocusScope {
                                         objectName: "csHiInput"
                                         visible: root.v?.needsHi ?? false
                                         width: parent.width
-                                        height: 38 * root.boardUnit
+                                        height: 46 * root.boardUnit
+                                        topPadding: 4 * root.boardUnit
+                                        bottomPadding: 4 * root.boardUnit
+                                        leftPadding: 10 * root.boardUnit
+                                        rightPadding: 10 * root.boardUnit
+                                        verticalAlignment: TextInput.AlignVCenter
                                         text: root.v?.hiText ?? ""
                                         placeholderText: root.v?.labels?.hiPlaceholder ?? ""
                                         color: Kit.Tokens.textStrong
                                         placeholderTextColor: Kit.Tokens.muted
-                                        font.pixelSize: 15 * root.boardUnit
+                                        font.pixelSize: 27 * root.boardUnit
                                         onTextEdited: root.searchModel.setHiText(text)
-                                        Keys.onUpPressed: csValMinus.forceActiveFocus()
+                                        Keys.onUpPressed: (csValMinus.enabled ? csValMinus : csBase0).forceActiveFocus()
                                         Keys.onDownPressed: csScanBtn.forceActiveFocus()
                                         background: Rectangle {
                                             radius: 8 * root.boardUnit
@@ -1039,12 +1054,17 @@ FocusScope {
                                         id: csAobInput
                                         objectName: "csAobInput"
                                         width: parent.width
-                                        height: 42 * root.boardUnit
+                                        height: 46 * root.boardUnit
+                                        topPadding: 4 * root.boardUnit
+                                        bottomPadding: 4 * root.boardUnit
+                                        leftPadding: 10 * root.boardUnit
+                                        rightPadding: 10 * root.boardUnit
+                                        verticalAlignment: TextInput.AlignVCenter
                                         text: root.v?.aobText ?? ""
                                         placeholderText: root.v?.labels?.aobPlaceholder ?? ""
                                         color: Kit.Tokens.textStrong
                                         placeholderTextColor: Kit.Tokens.muted
-                                        font.pixelSize: 15 * root.boardUnit
+                                        font.pixelSize: 27 * root.boardUnit
                                         onTextEdited: root.searchModel.setAobText(text)
                                         Keys.onUpPressed: csMode1.forceActiveFocus()
                                         Keys.onDownPressed: csRomScanBtn.forceActiveFocus()
@@ -1063,11 +1083,11 @@ FocusScope {
                                             objectName: "csRomScanBtn"
                                             controller: frame.controller
                                             width: (parent.width - 8 * root.boardUnit) / 2
-                                            height: 40 * root.boardUnit
+                                            height: 42 * root.boardUnit
                                             onActivated: root.searchModel.runRomScan()
-                                            KeyNavigation.up: csMode2
+                                            KeyNavigation.up: csMode1
                                             KeyNavigation.right: csAobKeypadBtn
-                                            KeyNavigation.down: csScanBtn
+                                            KeyNavigation.down: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -1080,7 +1100,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.romScanBtn ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -1090,12 +1110,12 @@ FocusScope {
                                             objectName: "csAobKeypadBtn"
                                             controller: frame.controller
                                             width: csRomScanBtn.width
-                                            height: 40 * root.boardUnit
+                                            height: 42 * root.boardUnit
                                             onActivated: root.searchModel.togglePadKind(2)
                                             KeyNavigation.up: csMode2
                                             KeyNavigation.left: csRomScanBtn
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
-                                            KeyNavigation.down: csScanBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
+                                            KeyNavigation.down: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -1108,7 +1128,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.padToggle ?? ""
                                                     color: (root.v?.padOpen ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -1125,15 +1145,20 @@ FocusScope {
                                         id: csPtrTargetInput
                                         objectName: "csPtrTargetInput"
                                         width: parent.width
-                                        height: 40 * root.boardUnit
+                                        height: 46 * root.boardUnit
+                                        topPadding: 4 * root.boardUnit
+                                        bottomPadding: 4 * root.boardUnit
+                                        leftPadding: 10 * root.boardUnit
+                                        rightPadding: 10 * root.boardUnit
+                                        verticalAlignment: TextInput.AlignVCenter
                                         text: root.v?.ptrTargetText ?? ""
                                         placeholderText: root.v?.labels?.ptrTargetPlaceholder ?? ""
                                         color: Kit.Tokens.textStrong
                                         placeholderTextColor: Kit.Tokens.muted
-                                        font.pixelSize: 15 * root.boardUnit
+                                        font.pixelSize: 27 * root.boardUnit
                                         onTextEdited: root.searchModel.setPtrTargetText(text)
                                         Keys.onUpPressed: csMode2.forceActiveFocus()
-                                        Keys.onDownPressed: csPtrMaxOffInput.forceActiveFocus()
+                                        Keys.onDownPressed: csPtrKeypadBtn.forceActiveFocus()
                                         background: Rectangle {
                                             radius: 8 * root.boardUnit
                                             color: Kit.Tokens.inputSurface
@@ -1147,16 +1172,21 @@ FocusScope {
                                         TextField {
                                             id: csPtrMaxOffInput
                                             objectName: "csPtrMaxOffInput"
-                                            width: parent.width - 120 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: parent.width - 160 * root.boardUnit
+                                            height: 46 * root.boardUnit
+                                            topPadding: 4 * root.boardUnit
+                                            bottomPadding: 4 * root.boardUnit
+                                            leftPadding: 10 * root.boardUnit
+                                            rightPadding: 10 * root.boardUnit
+                                            verticalAlignment: TextInput.AlignVCenter
                                             text: root.v?.ptrMaxOffText ?? ""
                                             placeholderText: root.v?.labels?.ptrMaxOffPlaceholder ?? ""
                                             color: Kit.Tokens.textStrong
                                             placeholderTextColor: Kit.Tokens.muted
-                                            font.pixelSize: 15 * root.boardUnit
+                                            font.pixelSize: 27 * root.boardUnit
                                             onTextEdited: root.searchModel.setPtrMaxOffText(text)
                                             Keys.onUpPressed: csPtrTargetInput.forceActiveFocus()
-                                            Keys.onDownPressed: csScanBtn.forceActiveFocus()
+                                            Keys.onDownPressed: ((root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn).forceActiveFocus()
                                             background: Rectangle {
                                                 radius: 8 * root.boardUnit
                                                 color: Kit.Tokens.inputSurface
@@ -1168,12 +1198,12 @@ FocusScope {
                                             id: csPtrKeypadBtn
                                             objectName: "csPtrKeypadBtn"
                                             controller: frame.controller
-                                            width: 112 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: 152 * root.boardUnit
+                                            height: 46 * root.boardUnit
                                             onActivated: root.searchModel.togglePadKind(3)
                                             KeyNavigation.up: csMode2
-                                            KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
-                                            KeyNavigation.down: csScanBtn
+                                            KeyNavigation.right: columnsRow.navCenterOrRight
+                                            KeyNavigation.down: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : csScanBtn
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 8 * root.boardUnit
@@ -1186,7 +1216,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.padToggle ?? ""
                                                     color: (root.v?.padOpen ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -1200,14 +1230,14 @@ FocusScope {
                                     objectName: "csKeypadBox"
                                     visible: root.v?.padOpen ?? false
                                     width: parent.width
-                                    height: 176 * root.boardUnit
+                                    height: 182 * root.boardUnit
                                     radius: 12 * root.boardUnit
                                     color: Kit.Tokens.surface
                                     border.width: 1 * root.boardUnit
                                     border.color: ThemeInk.hairline
                                     onVisibleChanged: {
                                         if (visible && padRepeater.count > 0) padRepeater.itemAt(0).forceActiveFocus()
-                                        else if (!visible && !csMode0.activeFocus) csScanBtn.forceActiveFocus()
+                                        else if (!visible && !csMode0.activeFocus && !csMode1.activeFocus && !csMode2.activeFocus) csScanBtn.forceActiveFocus()
                                     }
                                     Grid {
                                         anchors.fill: parent
@@ -1217,40 +1247,49 @@ FocusScope {
                                         rowSpacing: 6 * root.boardUnit
                                         Repeater {
                                             id: padRepeater
-                                            model: root.v ? root.v.padKeys : null
+                                            model: root.v?.padKeys?.length ?? 0
                                             Kit.Walkable {
                                                 id: pKey
                                                 required property int index
-                                                required property var modelData
-                                                objectName: "csPadKey." + pKey.modelData.key
+                                                readonly property var keyData: root.v?.padKeys?.[pKey.index] ?? null
+                                                objectName: "csPadKey." + (pKey.keyData?.key ?? "")
                                                 controller: frame.controller
                                                 width: (padOverlay.width - 16 * root.boardUnit - 24 * root.boardUnit) / 5
-                                                height: 36 * root.boardUnit
-                                                enabled: pKey.modelData.enabled
-                                                onActivated: root.searchModel.pressPadKey(pKey.modelData.key)
+                                                height: 37 * root.boardUnit
+                                                enabled: pKey.keyData?.enabled ?? false
+                                                onActivated: root.searchModel.pressPadKey(pKey.keyData?.key ?? "")
                                                 Keys.onLeftPressed: (e) => {
-                                                    if (pKey.index % 5 > 0) {
-                                                        padRepeater.itemAt(pKey.index - 1).forceActiveFocus()
-                                                        e.accepted = true
+                                                    const rowStart = Math.floor(pKey.index / 5) * 5
+                                                    for (let k = pKey.index - 1; k >= rowStart; k--) {
+                                                        const it = padRepeater.itemAt(k)
+                                                        if (it && it.enabled) { it.forceActiveFocus(); e.accepted = true; return }
                                                     }
                                                 }
                                                 Keys.onRightPressed: (e) => {
-                                                    if (pKey.index % 5 < 4 && pKey.index + 1 < padRepeater.count) {
-                                                        padRepeater.itemAt(pKey.index + 1).forceActiveFocus()
-                                                        e.accepted = true
-                                                    } else {
-                                                        (hitsList.count > 0 ? hitsList : csPokeBtn).forceActiveFocus()
-                                                        e.accepted = true
+                                                    const rowEnd = Math.min(padRepeater.count - 1, Math.floor(pKey.index / 5) * 5 + 4)
+                                                    for (let k = pKey.index + 1; k <= rowEnd; k++) {
+                                                        const it = padRepeater.itemAt(k)
+                                                        if (it && it.enabled) { it.forceActiveFocus(); e.accepted = true; return }
                                                     }
+                                                    columnsRow.navCenterOrRight.forceActiveFocus()
+                                                    e.accepted = true
                                                 }
                                                 Keys.onUpPressed: (e) => {
-                                                    if (pKey.index >= 5) padRepeater.itemAt(pKey.index - 5).forceActiveFocus()
-                                                    else csValMinus.forceActiveFocus()
+                                                    for (let k = pKey.index - 5; k >= 0; k -= 5) {
+                                                        const it = padRepeater.itemAt(k)
+                                                        if (it && it.enabled) { it.forceActiveFocus(); e.accepted = true; return }
+                                                    }
+                                                    if (root.v?.isModeAob ?? false) csAobKeypadBtn.forceActiveFocus()
+                                                    else if (root.v?.isModePointer ?? false) csPtrKeypadBtn.forceActiveFocus()
+                                                    else (csValMinus.enabled ? csValMinus : csKeypadToggle).forceActiveFocus()
                                                     e.accepted = true
                                                 }
                                                 Keys.onDownPressed: (e) => {
-                                                    if (pKey.index + 5 < padRepeater.count) padRepeater.itemAt(pKey.index + 5).forceActiveFocus()
-                                                    else csScanBtn.forceActiveFocus()
+                                                    for (let k = pKey.index + 5; k < padRepeater.count; k += 5) {
+                                                        const it = padRepeater.itemAt(k)
+                                                        if (it && it.enabled) { it.forceActiveFocus(); e.accepted = true; return }
+                                                    }
+                                                    csScanBtn.forceActiveFocus()
                                                     e.accepted = true
                                                 }
                                                 Rectangle {
@@ -1264,9 +1303,9 @@ FocusScope {
                                                         unit: root.boardUnit
                                                         boardLine: true
                                                         anchors.centerIn: parent
-                                                        text: pKey.modelData.label
+                                                        text: pKey.keyData?.label ?? ""
                                                         color: Kit.Tokens.textStrong
-                                                        size: 15
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                     }
                                                 }
@@ -1283,11 +1322,11 @@ FocusScope {
                                         id: csScanBtn
                                         objectName: "csScanBtn"
                                         controller: frame.controller
-                                        width: (root.v?.canUndo ?? false) ? (parent.width - 116 * root.boardUnit) : parent.width
+                                        width: (root.v?.canUndo ?? false) ? (parent.width - 128 * root.boardUnit) : parent.width
                                         height: 46 * root.boardUnit
                                         onActivated: root.searchModel.runScan()
-                                        KeyNavigation.up: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : ((root.v?.isModeValue ?? true) ? csValMinus : ((root.v?.isModeAob ?? false) ? csRomScanBtn : csPtrKeypadBtn))
-                                        KeyNavigation.right: (root.v?.canUndo ?? false) ? csUndoBtn : (hitsList.count > 0 ? hitsList : csPokeBtn)
+                                        KeyNavigation.up: (root.v?.padOpen ?? false) && padRepeater.count > 0 ? padRepeater.itemAt(0) : ((root.v?.isModeValue ?? true) ? (csValMinus.enabled ? csValMinus : csBase0) : ((root.v?.isModeAob ?? false) ? csRomScanBtn : csPtrKeypadBtn))
+                                        KeyNavigation.right: (root.v?.canUndo ?? false) ? csUndoBtn : columnsRow.navCenterOrRight
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: 23 * root.boardUnit
@@ -1300,7 +1339,7 @@ FocusScope {
                                                 anchors.centerIn: parent
                                                 text: root.v?.labels?.scanCta ?? ""
                                                 color: Kit.Tokens.overAccent
-                                                size: 16
+                                                size: 27
                                                 weight: Font.DemiBold
                                             }
                                         }
@@ -1310,12 +1349,12 @@ FocusScope {
                                         objectName: "csUndoBtn"
                                         controller: frame.controller
                                         visible: root.v?.canUndo ?? false
-                                        width: 108 * root.boardUnit
+                                        width: 120 * root.boardUnit
                                         height: 46 * root.boardUnit
                                         onActivated: root.searchModel.undoScan()
                                         KeyNavigation.up: csKeypadToggle
                                         KeyNavigation.left: csScanBtn
-                                        KeyNavigation.right: hitsList.count > 0 ? hitsList : csPokeBtn
+                                        KeyNavigation.right: columnsRow.navCenterOrRight
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: 23 * root.boardUnit
@@ -1328,7 +1367,7 @@ FocusScope {
                                                 anchors.centerIn: parent
                                                 text: root.v?.labels?.undoBtn ?? ""
                                                 color: Kit.Tokens.textStrong
-                                                size: 15
+                                                size: 27
                                                 weight: Font.DemiBold
                                             }
                                         }
@@ -1341,7 +1380,7 @@ FocusScope {
                         Rectangle {
                             id: centerPane
                             objectName: "csCenterPane"
-                            width: 608 * root.boardUnit
+                            width: 588 * root.boardUnit
                             height: parent.height
                             radius: 18 * root.boardUnit
                             color: ThemeInk.rowSurface
@@ -1357,7 +1396,7 @@ FocusScope {
                                 Item {
                                     id: candHeader
                                     width: parent.width
-                                    height: 32 * root.boardUnit
+                                    height: 36 * root.boardUnit
                                     CardLine {
                                         unit: root.boardUnit
                                         boardLine: true
@@ -1365,15 +1404,15 @@ FocusScope {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: root.v?.labels?.candidatesTitle ?? ""
                                         color: Kit.Tokens.textStrong
-                                        size: 18
+                                        size: 28
                                         weight: Font.DemiBold
                                     }
                                     Rectangle {
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        height: 28 * root.boardUnit
-                                        width: hitsBadgeWords.width + 20 * root.boardUnit
-                                        radius: 14 * root.boardUnit
+                                        height: 34 * root.boardUnit
+                                        width: hitsBadgeWords.width + 24 * root.boardUnit
+                                        radius: 17 * root.boardUnit
                                         color: Kit.Tokens.inputSurface
                                         border.width: 1 * root.boardUnit
                                         border.color: ThemeInk.hairline
@@ -1385,7 +1424,7 @@ FocusScope {
                                             anchors.centerIn: parent
                                             text: root.v?.hitsBadge ?? ""
                                             color: Kit.Tokens.muted
-                                            size: 14
+                                            size: 27
                                             weight: Font.DemiBold
                                         }
                                     }
@@ -1393,20 +1432,21 @@ FocusScope {
 
                                 // Candidate rows or empty guide
                                 Item {
+                                    id: hitsWrap
                                     width: parent.width
                                     height: centerCol.height - candHeader.height - (romSection.visible ? romSection.height + centerCol.spacing : 0) - actionBox.height - 2 * centerCol.spacing
                                     Column {
                                         visible: (root.v?.hits?.length ?? 0) === 0
                                         anchors.centerIn: parent
                                         width: parent.width - 32 * root.boardUnit
-                                        spacing: 10 * root.boardUnit
+                                        spacing: 12 * root.boardUnit
                                         CardLine {
                                             unit: root.boardUnit
                                             boardLine: true
                                             width: parent.width
                                             text: root.v?.labels?.guideTitle ?? ""
                                             color: Kit.Tokens.textStrong
-                                            size: 18
+                                            size: 28
                                             weight: Font.DemiBold
                                             wrapMode: Text.WordWrap
                                         }
@@ -1416,7 +1456,7 @@ FocusScope {
                                             width: parent.width
                                             text: root.v?.labels?.guideStep1 ?? ""
                                             color: ThemeInk.body
-                                            size: 15
+                                            size: 27
                                             wrapMode: Text.WordWrap
                                         }
                                         CardLine {
@@ -1425,7 +1465,7 @@ FocusScope {
                                             width: parent.width
                                             text: root.v?.labels?.guideStep2 ?? ""
                                             color: ThemeInk.body
-                                            size: 15
+                                            size: 27
                                             wrapMode: Text.WordWrap
                                         }
                                         CardLine {
@@ -1434,7 +1474,7 @@ FocusScope {
                                             width: parent.width
                                             text: root.v?.labels?.guideStep3 ?? ""
                                             color: ThemeInk.body
-                                            size: 15
+                                            size: 27
                                             wrapMode: Text.WordWrap
                                         }
                                     }
@@ -1443,39 +1483,39 @@ FocusScope {
                                         id: hitsList
                                         objectName: "csHitsList"
                                         visible: (root.v?.hits?.length ?? 0) > 0
-                                        anchors.fill: parent
+                                        width: parent.width
+                                        height: Math.max(144 * root.boardUnit, Math.floor((hitsWrap.height + 6 * root.boardUnit) / (54 * root.boardUnit)) * (54 * root.boardUnit) - 6 * root.boardUnit)
                                         clip: true
                                         spacing: 6 * root.boardUnit
                                         keyNavigationEnabled: true
                                         highlightMoveDuration: 0
-                                        model: root.v ? root.v.hits : null
-                                        onModelChanged: {
-                                            const idx = root.v?.selectedIndex ?? -1
-                                            if (idx >= 0 && idx < hitsList.count && hitsList.currentIndex !== idx) hitsList.currentIndex = idx
-                                        }
+                                        property bool fadeTop: !hitsList.atYBeginning
+                                        property bool fadeBottom: !hitsList.atYEnd
+                                        model: root.v?.hits?.length ?? 0
+                                        onCountChanged: if (hitsList.count > 0 && hitsList.currentIndex >= hitsList.count) hitsList.currentIndex = hitsList.count - 1
                                         delegate: Kit.Walkable {
                                             id: hitRow
                                             required property int index
-                                            required property var modelData
+                                            readonly property var hitData: root.v?.hits?.[hitRow.index] ?? null
                                             objectName: "csHitRow." + hitRow.index
                                             controller: frame.controller
                                             width: hitsList.width
-                                            height: 44 * root.boardUnit
+                                            height: 48 * root.boardUnit
                                             focus: ListView.isCurrentItem
                                             onActivated: root.searchModel.selectHit(hitRow.index)
                                             onActiveFocusChanged: if (activeFocus) {
                                                 hitsList.currentIndex = hitRow.index
-                                                if ((root.v?.selectedAddr ?? "") !== hitRow.modelData.addrHex) root.searchModel.selectHit(hitRow.index)
+                                                if ((root.v?.selectedAddr ?? "") !== (hitRow.hitData?.addrHex ?? "")) root.searchModel.selectHit(hitRow.index)
                                             }
                                             Keys.onLeftPressed: csScanBtn.forceActiveFocus()
-                                            Keys.onRightPressed: csPokeBtn.forceActiveFocus()
+                                            Keys.onRightPressed: (csPokeBtn.enabled ? csPokeBtn : (freezesList.count > 0 ? freezesList : csTabSave)).forceActiveFocus()
                                             Keys.onUpPressed: (e) => {
                                                 if (hitRow.index === 0) { csMode1.forceActiveFocus(); e.accepted = true }
                                                 else { e.accepted = false }
                                             }
                                             Keys.onDownPressed: (e) => {
                                                 if (hitRow.index === hitsList.count - 1) {
-                                                    (romSection.visible && romHitsList.count > 0 ? romHitsList : csPokeBtn).forceActiveFocus()
+                                                    (romSection.visible && romHitsList.count > 0 ? romHitsList : (csPokeBtn.enabled ? csPokeBtn : csTabSave)).forceActiveFocus()
                                                     e.accepted = true
                                                 } else {
                                                     e.accepted = false
@@ -1484,53 +1524,53 @@ FocusScope {
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: 10 * root.boardUnit
-                                                color: hitRow.modelData.addrHex === (root.v?.selectedAddr ?? "") ? Qt.alpha(Kit.Tokens.accent, 0.18) : Kit.Tokens.inputSurface
+                                                color: (hitRow.hitData?.addrHex ?? "") === (root.v?.selectedAddr ?? "") ? Qt.alpha(Kit.Tokens.accent, 0.18) : Kit.Tokens.inputSurface
                                                 border.width: (hitRow.activeFocus ? 2 : 1) * root.boardUnit
                                                 border.color: hitRow.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
                                                 Row {
                                                     anchors.fill: parent
                                                     anchors.leftMargin: 12 * root.boardUnit
                                                     anchors.rightMargin: 12 * root.boardUnit
-                                                    spacing: 12 * root.boardUnit
+                                                    spacing: 10 * root.boardUnit
                                                     CardLine {
-                                                        width: 146 * root.boardUnit
+                                                        width: 140 * root.boardUnit
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         unit: root.boardUnit
                                                         boardLine: true
-                                                        text: hitRow.modelData.addrHex
+                                                        text: hitRow.hitData?.addrHex ?? ""
                                                         color: Kit.Tokens.accent
-                                                        size: 15
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                     }
                                                     CardLine {
-                                                        width: 140 * root.boardUnit
+                                                        width: 130 * root.boardUnit
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         unit: root.boardUnit
                                                         boardLine: true
-                                                        text: hitRow.modelData.value
+                                                        text: hitRow.hitData?.value ?? ""
                                                         color: Kit.Tokens.textStrong
-                                                        size: 15
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                         elide: Text.ElideRight
                                                     }
                                                     CardLine {
-                                                        width: 140 * root.boardUnit
+                                                        width: 124 * root.boardUnit
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         unit: root.boardUnit
                                                         boardLine: true
-                                                        text: hitRow.modelData.prev
+                                                        text: hitRow.hitData?.prev ?? ""
                                                         color: Kit.Tokens.muted
-                                                        size: 14
+                                                        size: 27
                                                         elide: Text.ElideRight
                                                     }
                                                     CardLine {
-                                                        width: 96 * root.boardUnit
+                                                        width: 98 * root.boardUnit
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         unit: root.boardUnit
                                                         boardLine: true
-                                                        text: hitRow.modelData.delta
+                                                        text: hitRow.hitData?.delta ?? ""
                                                         color: Kit.Tokens.success
-                                                        size: 14
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                         elide: Text.ElideRight
                                                     }
@@ -1546,33 +1586,33 @@ FocusScope {
                                     objectName: "csRomHitsBox"
                                     visible: (root.v?.romHits?.length ?? 0) > 0
                                     width: parent.width
-                                    height: 150 * root.boardUnit
+                                    height: 184 * root.boardUnit
                                     spacing: 6 * root.boardUnit
                                     CardLine {
                                         unit: root.boardUnit
                                         boardLine: true
                                         text: root.v?.labels?.romHitsHeader ?? ""
                                         color: Kit.Tokens.muted
-                                        size: 14
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                     ListView {
                                         id: romHitsList
                                         objectName: "csRomHitsList"
                                         width: parent.width
-                                        height: parent.height - 24 * root.boardUnit
+                                        height: parent.height - 38 * root.boardUnit
                                         clip: true
                                         spacing: 4 * root.boardUnit
                                         keyNavigationEnabled: true
-                                        model: root.v ? root.v.romHits : null
+                                        model: root.v?.romHits?.length ?? 0
                                         delegate: Kit.Walkable {
                                             id: romRow
                                             required property int index
-                                            required property var modelData
+                                            readonly property var romData: root.v?.romHits?.[romRow.index] ?? null
                                             objectName: "csRomHitRow." + romRow.index
                                             controller: frame.controller
                                             width: romHitsList.width
-                                            height: 36 * root.boardUnit
+                                            height: 40 * root.boardUnit
                                             focus: ListView.isCurrentItem
                                             onActivated: root.searchModel.selectRomHit(romRow.index)
                                             Keys.onLeftPressed: csRomScanBtn.forceActiveFocus()
@@ -1582,8 +1622,12 @@ FocusScope {
                                                 else { e.accepted = false }
                                             }
                                             Keys.onDownPressed: (e) => {
-                                                if (romRow.index === romHitsList.count - 1) { csPokeBtn.forceActiveFocus(); e.accepted = true }
-                                                else { e.accepted = false }
+                                                if (romRow.index === romHitsList.count - 1) {
+                                                    (csPokeBtn.enabled ? csPokeBtn : (freezesList.count > 0 ? freezesList : csTabSave)).forceActiveFocus()
+                                                    e.accepted = true
+                                                } else {
+                                                    e.accepted = false
+                                                }
                                             }
                                             Rectangle {
                                                 anchors.fill: parent
@@ -1599,9 +1643,9 @@ FocusScope {
                                                     anchors.right: parent.right
                                                     anchors.rightMargin: 12 * root.boardUnit
                                                     anchors.verticalCenter: parent.verticalCenter
-                                                    text: romRow.modelData.romLine
+                                                    text: romRow.romData?.romLine ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     elide: Text.ElideRight
                                                 }
                                             }
@@ -1616,7 +1660,7 @@ FocusScope {
                                     spacing: 8 * root.boardUnit
                                     Rectangle {
                                         width: parent.width
-                                        height: 46 * root.boardUnit
+                                        height: 50 * root.boardUnit
                                         radius: 12 * root.boardUnit
                                         color: Kit.Tokens.inputSurface
                                         border.width: 1 * root.boardUnit
@@ -1632,7 +1676,7 @@ FocusScope {
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: root.v?.selectedBanner ?? ""
                                             color: Kit.Tokens.textStrong
-                                            size: 15
+                                            size: 27
                                             weight: Font.DemiBold
                                             elide: Text.ElideRight
                                         }
@@ -1646,13 +1690,13 @@ FocusScope {
                                                 id: csPokeBtn
                                                 objectName: "csPokeBtn"
                                                 controller: frame.controller
-                                                width: 96 * root.boardUnit
-                                                height: 34 * root.boardUnit
+                                                width: 100 * root.boardUnit
+                                                height: 36 * root.boardUnit
                                                 enabled: root.v?.hasSelected ?? false
                                                 onActivated: root.searchModel.openPoke(root.v?.selectedAddr ?? "", root.v?.selectedVal ?? "")
                                                 KeyNavigation.up: romSection.visible && romHitsList.count > 0 ? romHitsList : (hitsList.count > 0 ? hitsList : csMode1)
                                                 KeyNavigation.left: csScanBtn
-                                                KeyNavigation.right: csFreezeToggleBtn
+                                                KeyNavigation.right: csFreezeToggleBtn.enabled ? csFreezeToggleBtn : (freezesList.count > 0 ? freezesList : csTabSave)
                                                 KeyNavigation.down: (root.v?.pokeOpen ?? false) ? csPokeApplyBtn : csPokeBtn
                                                 Rectangle {
                                                     anchors.fill: parent
@@ -1667,7 +1711,7 @@ FocusScope {
                                                         anchors.centerIn: parent
                                                         text: root.v?.labels?.pokeAction ?? ""
                                                         color: Kit.Tokens.textStrong
-                                                        size: 14
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                     }
                                                 }
@@ -1676,12 +1720,12 @@ FocusScope {
                                                 id: csFreezeToggleBtn
                                                 objectName: "csFreezeToggleBtn"
                                                 controller: frame.controller
-                                                width: 108 * root.boardUnit
-                                                height: 34 * root.boardUnit
+                                                width: 118 * root.boardUnit
+                                                height: 36 * root.boardUnit
                                                 enabled: root.v?.hasSelected ?? false
                                                 onActivated: root.searchModel.toggleFreeze(root.v?.selectedAddr ?? "", root.v?.selectedVal ?? "")
                                                 KeyNavigation.up: romSection.visible && romHitsList.count > 0 ? romHitsList : (hitsList.count > 0 ? hitsList : csMode1)
-                                                KeyNavigation.left: csPokeBtn
+                                                KeyNavigation.left: csPokeBtn.enabled ? csPokeBtn : (hitsList.count > 0 ? hitsList : csScanBtn)
                                                 KeyNavigation.right: freezesList.count > 0 ? freezesList : csTabSave
                                                 KeyNavigation.down: (root.v?.pokeOpen ?? false) ? csPokeCancelBtn : csFreezeToggleBtn
                                                 Rectangle {
@@ -1697,7 +1741,7 @@ FocusScope {
                                                         anchors.centerIn: parent
                                                         text: (root.v?.selectedFrozen ?? false) ? (root.v?.labels?.unfreezeAction ?? "") : (root.v?.labels?.freezeAction ?? "")
                                                         color: (root.v?.selectedFrozen ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                        size: 14
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                     }
                                                 }
@@ -1712,13 +1756,18 @@ FocusScope {
                                         TextField {
                                             id: csPokeInput
                                             objectName: "csPokeInput"
-                                            width: parent.width - 216 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: parent.width - 240 * root.boardUnit
+                                            height: 46 * root.boardUnit
+                                            topPadding: 4 * root.boardUnit
+                                            bottomPadding: 4 * root.boardUnit
+                                            leftPadding: 10 * root.boardUnit
+                                            rightPadding: 10 * root.boardUnit
+                                            verticalAlignment: TextInput.AlignVCenter
                                             text: root.v?.pokeText ?? ""
                                             placeholderText: root.v?.labels?.pokePlaceholder ?? ""
                                             color: Kit.Tokens.textStrong
                                             placeholderTextColor: Kit.Tokens.muted
-                                            font.pixelSize: 15 * root.boardUnit
+                                            font.pixelSize: 27 * root.boardUnit
                                             onTextEdited: root.searchModel.setPokeText(text)
                                             Keys.onUpPressed: csPokeBtn.forceActiveFocus()
                                             background: Rectangle {
@@ -1732,8 +1781,8 @@ FocusScope {
                                             id: csPokeApplyBtn
                                             objectName: "csPokeApplyBtn"
                                             controller: frame.controller
-                                            width: 100 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: 108 * root.boardUnit
+                                            height: 46 * root.boardUnit
                                             onActivated: {
                                                 root.searchModel.applyPoke()
                                                 csPokeBtn.forceActiveFocus()
@@ -1752,7 +1801,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.pokeApply ?? ""
                                                     color: Kit.Tokens.overAccent
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -1761,8 +1810,8 @@ FocusScope {
                                             id: csPokeCancelBtn
                                             objectName: "csPokeCancelBtn"
                                             controller: frame.controller
-                                            width: 100 * root.boardUnit
-                                            height: 40 * root.boardUnit
+                                            width: 116 * root.boardUnit
+                                            height: 44 * root.boardUnit
                                             onActivated: {
                                                 root.searchModel.cancelPoke()
                                                 csPokeBtn.forceActiveFocus()
@@ -1781,7 +1830,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.pokeCancel ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -1811,7 +1860,7 @@ FocusScope {
                                 Item {
                                     id: freezeHeader
                                     width: parent.width
-                                    height: 30 * root.boardUnit
+                                    height: 36 * root.boardUnit
                                     CardLine {
                                         unit: root.boardUnit
                                         boardLine: true
@@ -1819,7 +1868,7 @@ FocusScope {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: root.v?.labels?.freezesHeader ?? ""
                                         color: Kit.Tokens.muted
-                                        size: 14
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                     CardLine {
@@ -1830,7 +1879,7 @@ FocusScope {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: root.v?.frozenBadge ?? ""
                                         color: Kit.Tokens.muted
-                                        size: 14
+                                        size: 27
                                         weight: Font.DemiBold
                                     }
                                 }
@@ -1838,7 +1887,7 @@ FocusScope {
                                 Item {
                                     id: freezeArea
                                     width: parent.width
-                                    height: 248 * root.boardUnit
+                                    height: 210 * root.boardUnit
                                     CardLine {
                                         visible: (root.v?.freezes?.length ?? 0) === 0
                                         anchors.centerIn: parent
@@ -1847,26 +1896,33 @@ FocusScope {
                                         boardLine: true
                                         text: root.v?.labels?.noFreezes ?? ""
                                         color: Kit.Tokens.muted
-                                        size: 15
+                                        size: 27
                                         wrapMode: Text.WordWrap
                                     }
                                     ListView {
                                         id: freezesList
                                         objectName: "csFreezesList"
+                                        property int activeCol: 0
+                                        property bool fadeTop: !freezesList.atYBeginning
+                                        property bool fadeBottom: !freezesList.atYEnd
                                         visible: (root.v?.freezes?.length ?? 0) > 0
                                         anchors.fill: parent
                                         clip: true
                                         spacing: 6 * root.boardUnit
                                         keyNavigationEnabled: true
                                         highlightMoveDuration: 0
-                                        model: root.v ? root.v.freezes : null
+                                        model: root.v?.freezes?.length ?? 0
+                                        onCountChanged: {
+                                            if (count > 0 && currentIndex >= count) currentIndex = count - 1
+                                            if (count === 0 && freezesList.activeFocus) (hitsList.count > 0 ? hitsList : csTabSave).forceActiveFocus()
+                                        }
                                         delegate: FocusScope {
                                             id: fRow
                                             required property int index
-                                            required property var modelData
+                                            readonly property var freezeData: root.v?.freezes?.[fRow.index] ?? null
                                             objectName: "csFreezeRow." + fRow.index
                                             width: freezesList.width
-                                            height: 44 * root.boardUnit
+                                            height: 48 * root.boardUnit
                                             focus: ListView.isCurrentItem
                                             Rectangle {
                                                 anchors.fill: parent
@@ -1882,9 +1938,9 @@ FocusScope {
                                                     anchors.right: fBtns.left
                                                     anchors.rightMargin: 8 * root.boardUnit
                                                     anchors.verticalCenter: parent.verticalCenter
-                                                    text: fRow.modelData.line
+                                                    text: fRow.freezeData?.line ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 15
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                     elide: Text.ElideRight
                                                 }
@@ -1893,17 +1949,21 @@ FocusScope {
                                                     anchors.right: parent.right
                                                     anchors.rightMargin: 6 * root.boardUnit
                                                     anchors.verticalCenter: parent.verticalCenter
-                                                    spacing: 4 * root.boardUnit
+                                                    spacing: 6 * root.boardUnit
                                                     Kit.Walkable {
                                                         id: fMinus
                                                         objectName: "csFreezeMinus." + fRow.index
                                                         controller: frame.controller
-                                                        focus: true
-                                                        width: 34 * root.boardUnit
-                                                        height: 32 * root.boardUnit
+                                                        focus: freezesList.activeCol === 0
+                                                        width: 40 * root.boardUnit
+                                                        height: 36 * root.boardUnit
+                                                        onActiveFocusChanged: if (activeFocus) {
+                                                            freezesList.activeCol = 0
+                                                            freezesList.currentIndex = fRow.index
+                                                        }
                                                         onActivated: root.searchModel.stepFreezeIndex(fRow.index, -1)
                                                         KeyNavigation.right: fPlus
-                                                        Keys.onLeftPressed: (hitsList.count > 0 ? hitsList : csFreezeToggleBtn).forceActiveFocus()
+                                                        Keys.onLeftPressed: (hitsList.count > 0 ? hitsList : (csFreezeToggleBtn.enabled ? csFreezeToggleBtn : csScanBtn)).forceActiveFocus()
                                                         Keys.onUpPressed: (e) => {
                                                             if (fRow.index === 0) { csResetBtn.forceActiveFocus(); e.accepted = true }
                                                             else { e.accepted = false }
@@ -1924,7 +1984,7 @@ FocusScope {
                                                                 anchors.centerIn: parent
                                                                 text: root.v?.labels?.freezeMinus ?? ""
                                                                 color: Kit.Tokens.textStrong
-                                                                size: 15
+                                                                size: 27
                                                                 weight: Font.DemiBold
                                                             }
                                                         }
@@ -1933,8 +1993,13 @@ FocusScope {
                                                         id: fPlus
                                                         objectName: "csFreezePlus." + fRow.index
                                                         controller: frame.controller
-                                                        width: 34 * root.boardUnit
-                                                        height: 32 * root.boardUnit
+                                                        focus: freezesList.activeCol === 1
+                                                        width: 40 * root.boardUnit
+                                                        height: 36 * root.boardUnit
+                                                        onActiveFocusChanged: if (activeFocus) {
+                                                            freezesList.activeCol = 1
+                                                            freezesList.currentIndex = fRow.index
+                                                        }
                                                         onActivated: root.searchModel.stepFreezeIndex(fRow.index, 1)
                                                         KeyNavigation.left: fMinus
                                                         KeyNavigation.right: fKeep
@@ -1958,7 +2023,7 @@ FocusScope {
                                                                 anchors.centerIn: parent
                                                                 text: root.v?.labels?.freezePlus ?? ""
                                                                 color: Kit.Tokens.textStrong
-                                                                size: 15
+                                                                size: 27
                                                                 weight: Font.DemiBold
                                                             }
                                                         }
@@ -1967,8 +2032,13 @@ FocusScope {
                                                         id: fKeep
                                                         objectName: "csFreezePromote." + fRow.index
                                                         controller: frame.controller
-                                                        width: 86 * root.boardUnit
-                                                        height: 32 * root.boardUnit
+                                                        focus: freezesList.activeCol === 2
+                                                        width: 118 * root.boardUnit
+                                                        height: 36 * root.boardUnit
+                                                        onActiveFocusChanged: if (activeFocus) {
+                                                            freezesList.activeCol = 2
+                                                            freezesList.currentIndex = fRow.index
+                                                        }
                                                         onActivated: root.searchModel.graduateFreezeIndex(fRow.index, true)
                                                         KeyNavigation.left: fPlus
                                                         KeyNavigation.right: fDel
@@ -1992,7 +2062,7 @@ FocusScope {
                                                                 anchors.centerIn: parent
                                                                 text: root.v?.labels?.graduateAction ?? ""
                                                                 color: Kit.Tokens.textStrong
-                                                                size: 14
+                                                                size: 27
                                                                 weight: Font.DemiBold
                                                             }
                                                         }
@@ -2001,8 +2071,13 @@ FocusScope {
                                                         id: fDel
                                                         objectName: "csFreezeDelete." + fRow.index
                                                         controller: frame.controller
-                                                        width: 68 * root.boardUnit
-                                                        height: 32 * root.boardUnit
+                                                        focus: freezesList.activeCol === 3
+                                                        width: 96 * root.boardUnit
+                                                        height: 36 * root.boardUnit
+                                                        onActiveFocusChanged: if (activeFocus) {
+                                                            freezesList.activeCol = 3
+                                                            freezesList.currentIndex = fRow.index
+                                                        }
                                                         onActivated: root.searchModel.removeFreezeIndex(fRow.index)
                                                         KeyNavigation.left: fKeep
                                                         Keys.onUpPressed: (e) => {
@@ -2025,7 +2100,7 @@ FocusScope {
                                                                 anchors.centerIn: parent
                                                                 text: root.v?.labels?.unfreezeAction ?? ""
                                                                 color: Kit.Tokens.error
-                                                                size: 14
+                                                                size: 27
                                                                 weight: Font.DemiBold
                                                             }
                                                         }
@@ -2040,17 +2115,17 @@ FocusScope {
                                 Row {
                                     id: tabBar
                                     width: parent.width
-                                    height: 38 * root.boardUnit
+                                    height: 42 * root.boardUnit
                                     spacing: 6 * root.boardUnit
                                     Kit.Walkable {
                                         id: csTabSave
                                         objectName: "csTabSave"
                                         controller: frame.controller
                                         width: (parent.width - 12 * root.boardUnit) / 3
-                                        height: 38 * root.boardUnit
+                                        height: 42 * root.boardUnit
                                         onActivated: root.searchModel.setRightTabIndex(0)
                                         KeyNavigation.up: freezesList.count > 0 ? freezesList : csResetBtn
-                                        KeyNavigation.left: hitsList.count > 0 ? hitsList : csFreezeToggleBtn
+                                        KeyNavigation.left: hitsList.count > 0 ? hitsList : (csFreezeToggleBtn.enabled ? csFreezeToggleBtn : ((root.v?.isModeValue ?? true) ? csScanBtn : ((root.v?.isModeAob ?? false) ? csAobKeypadBtn : csPtrKeypadBtn)))
                                         KeyNavigation.right: csTabInspect
                                         KeyNavigation.down: (root.v?.isTabSave ?? true) ? csSaveEnableBtn : ((root.v?.isTabInspect ?? false) ? csStartWatchBtn : csCliRunBtn)
                                         Rectangle {
@@ -2065,7 +2140,7 @@ FocusScope {
                                                 anchors.centerIn: parent
                                                 text: root.v?.labels?.tabSave ?? ""
                                                 color: (root.v?.isTabSave ?? true) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                size: 14
+                                                size: 27
                                                 weight: Font.DemiBold
                                             }
                                         }
@@ -2075,7 +2150,7 @@ FocusScope {
                                         objectName: "csTabInspect"
                                         controller: frame.controller
                                         width: csTabSave.width
-                                        height: 38 * root.boardUnit
+                                        height: 42 * root.boardUnit
                                         onActivated: root.searchModel.setRightTabIndex(1)
                                         KeyNavigation.up: freezesList.count > 0 ? freezesList : csBackBtn
                                         KeyNavigation.left: csTabSave
@@ -2093,7 +2168,7 @@ FocusScope {
                                                 anchors.centerIn: parent
                                                 text: root.v?.labels?.tabInspect ?? ""
                                                 color: (root.v?.isTabInspect ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                size: 14
+                                                size: 27
                                                 weight: Font.DemiBold
                                             }
                                         }
@@ -2103,7 +2178,7 @@ FocusScope {
                                         objectName: "csTabCli"
                                         controller: frame.controller
                                         width: csTabSave.width
-                                        height: 38 * root.boardUnit
+                                        height: 42 * root.boardUnit
                                         onActivated: root.searchModel.setRightTabIndex(2)
                                         KeyNavigation.up: freezesList.count > 0 ? freezesList : csResumeBtn
                                         KeyNavigation.left: csTabInspect
@@ -2120,7 +2195,7 @@ FocusScope {
                                                 anchors.centerIn: parent
                                                 text: root.v?.labels?.tabCli ?? ""
                                                 color: (root.v?.isTabCli ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                size: 14
+                                                size: 27
                                                 weight: Font.DemiBold
                                             }
                                         }
@@ -2131,6 +2206,7 @@ FocusScope {
                                 Item {
                                     width: parent.width
                                     height: rightCol.height - freezeHeader.height - freezeArea.height - tabBar.height - 3 * rightCol.spacing
+                                    clip: true
 
                                     // Tab 0: Save Cheat (title + enable + Save button)
                                     Column {
@@ -2142,19 +2218,24 @@ FocusScope {
                                             boardLine: true
                                             text: root.v?.labels?.saveTitleLabel ?? ""
                                             color: Kit.Tokens.muted
-                                            size: 14
+                                            size: 27
                                             weight: Font.DemiBold
                                         }
                                         TextField {
                                             id: csSaveTitleInput
                                             objectName: "csSaveTitleInput"
                                             width: parent.width
-                                            height: 42 * root.boardUnit
+                                            height: 46 * root.boardUnit
+                                            topPadding: 4 * root.boardUnit
+                                            bottomPadding: 4 * root.boardUnit
+                                            leftPadding: 10 * root.boardUnit
+                                            rightPadding: 10 * root.boardUnit
+                                            verticalAlignment: TextInput.AlignVCenter
                                             text: root.v?.saveTitle ?? ""
                                             placeholderText: root.v?.labels?.saveTitlePlaceholder ?? ""
                                             color: Kit.Tokens.textStrong
                                             placeholderTextColor: Kit.Tokens.muted
-                                            font.pixelSize: 15 * root.boardUnit
+                                            font.pixelSize: 27 * root.boardUnit
                                             onTextEdited: root.searchModel.setSaveTitle(text)
                                             Keys.onUpPressed: csTabSave.forceActiveFocus()
                                             Keys.onDownPressed: csSaveEnableBtn.forceActiveFocus()
@@ -2170,10 +2251,10 @@ FocusScope {
                                             objectName: "csSaveEnableBtn"
                                             controller: frame.controller
                                             width: parent.width
-                                            height: 42 * root.boardUnit
+                                            height: 44 * root.boardUnit
                                             onActivated: root.searchModel.toggleSaveEnable()
                                             KeyNavigation.up: csTabSave
-                                            KeyNavigation.left: csFreezeToggleBtn
+                                            KeyNavigation.left: csFreezeToggleBtn.enabled ? csFreezeToggleBtn : (hitsList.count > 0 ? hitsList : csScanBtn)
                                             KeyNavigation.down: csSaveSubmitBtn
                                             Rectangle {
                                                 anchors.fill: parent
@@ -2189,7 +2270,7 @@ FocusScope {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     text: root.v?.labels?.saveEnableLabel ?? ""
                                                     color: Kit.Tokens.textStrong
-                                                    size: 15
+                                                    size: 27
                                                 }
                                                 CardLine {
                                                     unit: root.boardUnit
@@ -2199,7 +2280,7 @@ FocusScope {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     text: (root.v?.saveEnable ?? true) ? (root.v?.labels?.yes ?? "") : (root.v?.labels?.no ?? "")
                                                     color: (root.v?.saveEnable ?? true) ? Kit.Tokens.success : Kit.Tokens.muted
-                                                    size: 15
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -2210,20 +2291,20 @@ FocusScope {
                                             boardLine: true
                                             text: root.v?.savedCheatsBadge ?? ""
                                             color: Kit.Tokens.muted
-                                            size: 14
+                                            size: 27
                                         }
                                         Kit.Walkable {
                                             id: csSaveSubmitBtn
                                             objectName: "csSaveSubmitBtn"
                                             controller: frame.controller
                                             width: parent.width
-                                            height: 46 * root.boardUnit
+                                            height: 48 * root.boardUnit
                                             onActivated: root.searchModel.saveToYours()
                                             KeyNavigation.up: csSaveEnableBtn
-                                            KeyNavigation.left: csFreezeToggleBtn
+                                            KeyNavigation.left: csFreezeToggleBtn.enabled ? csFreezeToggleBtn : (hitsList.count > 0 ? hitsList : csScanBtn)
                                             Rectangle {
                                                 anchors.fill: parent
-                                                radius: 23 * root.boardUnit
+                                                radius: 24 * root.boardUnit
                                                 color: Kit.Tokens.accent
                                                 border.width: (csSaveSubmitBtn.activeFocus ? 2 : 0) * root.boardUnit
                                                 border.color: Kit.Tokens.textStrong
@@ -2233,7 +2314,7 @@ FocusScope {
                                                     anchors.centerIn: parent
                                                     text: root.v?.labels?.saveSubmitBtn ?? ""
                                                     color: Kit.Tokens.overAccent
-                                                    size: 16
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                 }
                                             }
@@ -2241,197 +2322,209 @@ FocusScope {
                                     }
 
                                     // Tab 1: Watchpoints, Writers & Live Hex
-                                    Column {
+                                    Flickable {
+                                        id: inspectScroll
                                         visible: root.v?.isTabInspect ?? false
                                         anchors.fill: parent
-                                        spacing: 8 * root.boardUnit
-                                        Row {
-                                            width: parent.width
-                                            spacing: 6 * root.boardUnit
-                                            Kit.Walkable {
-                                                id: csStartWatchBtn
-                                                objectName: "csStartWatchBtn"
-                                                controller: frame.controller
-                                                width: (parent.width - 12 * root.boardUnit) / 3
-                                                height: 36 * root.boardUnit
-                                                onActivated: root.searchModel.startWatch()
-                                                KeyNavigation.up: csTabInspect
-                                                KeyNavigation.left: csFreezeToggleBtn
-                                                KeyNavigation.right: csRefreshWatchBtn
-                                                Rectangle {
-                                                    anchors.fill: parent
-                                                    radius: 8 * root.boardUnit
-                                                    color: (root.v?.watchActive ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
-                                                    border.width: (csStartWatchBtn.activeFocus ? 2 : 1) * root.boardUnit
-                                                    border.color: csStartWatchBtn.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
-                                                    CardLine {
-                                                        unit: root.boardUnit
-                                                        boardLine: true
-                                                        anchors.centerIn: parent
-                                                        text: root.v?.labels?.watchStartBtn ?? ""
-                                                        color: (root.v?.watchActive ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                                        size: 14
-                                                        weight: Font.DemiBold
+                                        clip: true
+                                        property bool fadeTop: !inspectScroll.atYBeginning
+                                        property bool fadeBottom: !inspectScroll.atYEnd
+                                        contentWidth: width
+                                        contentHeight: inspectCol.implicitHeight
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        Column {
+                                            id: inspectCol
+                                            width: inspectScroll.width
+                                            spacing: 8 * root.boardUnit
+                                            Row {
+                                                width: parent.width
+                                                spacing: 6 * root.boardUnit
+                                                Kit.Walkable {
+                                                    id: csStartWatchBtn
+                                                    objectName: "csStartWatchBtn"
+                                                    controller: frame.controller
+                                                    width: 184 * root.boardUnit
+                                                    height: 40 * root.boardUnit
+                                                    onActivated: root.searchModel.startWatch()
+                                                    KeyNavigation.up: csTabInspect
+                                                    KeyNavigation.left: csFreezeToggleBtn.enabled ? csFreezeToggleBtn : (hitsList.count > 0 ? hitsList : csScanBtn)
+                                                    KeyNavigation.right: csRefreshWatchBtn
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        radius: 8 * root.boardUnit
+                                                        color: (root.v?.watchActive ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                                        border.width: (csStartWatchBtn.activeFocus ? 2 : 1) * root.boardUnit
+                                                        border.color: csStartWatchBtn.activeFocus ? Kit.Tokens.textStrong : ThemeInk.hairline
+                                                        CardLine {
+                                                            unit: root.boardUnit
+                                                            boardLine: true
+                                                            anchors.centerIn: parent
+                                                            text: root.v?.labels?.watchStartBtn ?? ""
+                                                            color: (root.v?.watchActive ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                            size: 27
+                                                            weight: Font.DemiBold
+                                                        }
+                                                    }
+                                                }
+                                                Kit.Walkable {
+                                                    id: csRefreshWatchBtn
+                                                    objectName: "csRefreshWatchBtn"
+                                                    controller: frame.controller
+                                                    width: parent.width - 372 * root.boardUnit
+                                                    height: 40 * root.boardUnit
+                                                    onActivated: root.searchModel.refreshWatch()
+                                                    KeyNavigation.up: csTabInspect
+                                                    KeyNavigation.left: csStartWatchBtn
+                                                    KeyNavigation.right: csClearWatchBtn
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        radius: 8 * root.boardUnit
+                                                        color: Kit.Tokens.inputSurface
+                                                        border.width: (csRefreshWatchBtn.activeFocus ? 2 : 1) * root.boardUnit
+                                                        border.color: csRefreshWatchBtn.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
+                                                        CardLine {
+                                                            unit: root.boardUnit
+                                                            boardLine: true
+                                                            anchors.centerIn: parent
+                                                            text: root.v?.labels?.watchRefreshBtn ?? ""
+                                                            color: Kit.Tokens.textStrong
+                                                            size: 27
+                                                            weight: Font.DemiBold
+                                                        }
+                                                    }
+                                                }
+                                                Kit.Walkable {
+                                                    id: csClearWatchBtn
+                                                    objectName: "csClearWatchBtn"
+                                                    controller: frame.controller
+                                                    width: 176 * root.boardUnit
+                                                    height: 40 * root.boardUnit
+                                                    onActivated: root.searchModel.clearWatch()
+                                                    KeyNavigation.up: csTabInspect
+                                                    KeyNavigation.left: csRefreshWatchBtn
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        radius: 8 * root.boardUnit
+                                                        color: Kit.Tokens.inputSurface
+                                                        border.width: (csClearWatchBtn.activeFocus ? 2 : 1) * root.boardUnit
+                                                        border.color: csClearWatchBtn.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
+                                                        CardLine {
+                                                            unit: root.boardUnit
+                                                            boardLine: true
+                                                            anchors.centerIn: parent
+                                                            text: root.v?.labels?.watchClearBtn ?? ""
+                                                            color: Kit.Tokens.textStrong
+                                                            size: 27
+                                                            weight: Font.DemiBold
+                                                        }
                                                     }
                                                 }
                                             }
-                                            Kit.Walkable {
-                                                id: csRefreshWatchBtn
-                                                objectName: "csRefreshWatchBtn"
-                                                controller: frame.controller
-                                                width: csStartWatchBtn.width
-                                                height: 36 * root.boardUnit
-                                                onActivated: root.searchModel.refreshWatch()
-                                                KeyNavigation.up: csTabInspect
-                                                KeyNavigation.left: csStartWatchBtn
-                                                KeyNavigation.right: csClearWatchBtn
-                                                Rectangle {
-                                                    anchors.fill: parent
-                                                    radius: 8 * root.boardUnit
-                                                    color: Kit.Tokens.inputSurface
-                                                    border.width: (csRefreshWatchBtn.activeFocus ? 2 : 1) * root.boardUnit
-                                                    border.color: csRefreshWatchBtn.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
-                                                    CardLine {
-                                                        unit: root.boardUnit
-                                                        boardLine: true
-                                                        anchors.centerIn: parent
-                                                        text: root.v?.labels?.watchRefreshBtn ?? ""
-                                                        color: Kit.Tokens.textStrong
-                                                        size: 14
-                                                        weight: Font.DemiBold
-                                                    }
-                                                }
-                                            }
-                                            Kit.Walkable {
-                                                id: csClearWatchBtn
-                                                objectName: "csClearWatchBtn"
-                                                controller: frame.controller
-                                                width: csStartWatchBtn.width
-                                                height: 36 * root.boardUnit
-                                                onActivated: root.searchModel.clearWatch()
-                                                KeyNavigation.up: csTabInspect
-                                                KeyNavigation.left: csRefreshWatchBtn
-                                                Rectangle {
-                                                    anchors.fill: parent
-                                                    radius: 8 * root.boardUnit
-                                                    color: Kit.Tokens.inputSurface
-                                                    border.width: (csClearWatchBtn.activeFocus ? 2 : 1) * root.boardUnit
-                                                    border.color: csClearWatchBtn.activeFocus ? Kit.Tokens.accent : ThemeInk.hairline
-                                                    CardLine {
-                                                        unit: root.boardUnit
-                                                        boardLine: true
-                                                        anchors.centerIn: parent
-                                                        text: root.v?.labels?.watchClearBtn ?? ""
-                                                        color: Kit.Tokens.textStrong
-                                                        size: 14
-                                                        weight: Font.DemiBold
-                                                    }
-                                                }
-                                            }
-                                        }
 
-                                        CardLine {
-                                            unit: root.boardUnit
-                                            boardLine: true
-                                            text: root.v?.labels?.watchHitsHeader ?? ""
-                                            color: Kit.Tokens.muted
-                                            size: 14
-                                            weight: Font.DemiBold
-                                        }
-                                        CardLine {
-                                            visible: (root.v?.watchHits?.length ?? 0) === 0
-                                            width: parent.width
-                                            unit: root.boardUnit
-                                            boardLine: true
-                                            text: root.v?.labels?.noWatchHits ?? ""
-                                            color: ThemeInk.body
-                                            size: 14
-                                            wrapMode: Text.WordWrap
-                                        }
-                                        ListView {
-                                            id: watchHitsList
-                                            objectName: "csWatchHitsList"
-                                            visible: (root.v?.watchHits?.length ?? 0) > 0
-                                            width: parent.width
-                                            height: 92 * root.boardUnit
-                                            clip: true
-                                            spacing: 4 * root.boardUnit
-                                            model: root.v ? root.v.watchHits : null
-                                            delegate: CardLine {
-                                                required property var modelData
+                                            CardLine {
                                                 unit: root.boardUnit
                                                 boardLine: true
-                                                width: watchHitsList.width
-                                                text: modelData.watchLine
-                                                color: Kit.Tokens.accent
-                                                size: 14
+                                                text: root.v?.labels?.watchHitsHeader ?? ""
+                                                color: Kit.Tokens.muted
+                                                size: 27
                                                 weight: Font.DemiBold
                                             }
-                                        }
-
-                                        CardLine {
-                                            unit: root.boardUnit
-                                            boardLine: true
-                                            text: root.v?.labels?.writersHeader ?? ""
-                                            color: Kit.Tokens.muted
-                                            size: 14
-                                            weight: Font.DemiBold
-                                        }
-                                        CardLine {
-                                            visible: !(root.v?.writersSupported ?? true) && (root.v?.writersAdvice ?? "").length > 0
-                                            width: parent.width
-                                            unit: root.boardUnit
-                                            boardLine: true
-                                            text: root.v?.writersAdvice ?? ""
-                                            color: ThemeInk.attention
-                                            size: 14
-                                            wrapMode: Text.WordWrap
-                                        }
-                                        ListView {
-                                            id: writersList
-                                            objectName: "csWritersList"
-                                            width: parent.width
-                                            height: 92 * root.boardUnit
-                                            clip: true
-                                            spacing: 4 * root.boardUnit
-                                            model: root.v ? root.v.writerMatches : null
-                                            delegate: CardLine {
-                                                required property var modelData
+                                            CardLine {
+                                                visible: (root.v?.watchHits?.length ?? 0) === 0
+                                                width: parent.width
                                                 unit: root.boardUnit
                                                 boardLine: true
-                                                width: writersList.width
-                                                text: modelData.writerLine
-                                                color: Kit.Tokens.textStrong
-                                                size: 14
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-
-                                        CardLine {
-                                            unit: root.boardUnit
-                                            boardLine: true
-                                            text: root.v?.labels?.memHeader ?? ""
-                                            color: Kit.Tokens.muted
-                                            size: 14
-                                            weight: Font.DemiBold
-                                        }
-                                        ListView {
-                                            id: memList
-                                            objectName: "csMemList"
-                                            width: parent.width
-                                            height: 112 * root.boardUnit
-                                            clip: true
-                                            spacing: 4 * root.boardUnit
-                                            model: root.v ? root.v.memRows : null
-                                            delegate: CardLine {
-                                                required property var modelData
-                                                unit: root.boardUnit
-                                                boardLine: true
-                                                width: memList.width
-                                                text: modelData.memLine
+                                                text: root.v?.labels?.noWatchHits ?? ""
                                                 color: ThemeInk.body
-                                                size: 14
-                                                elide: Text.ElideRight
+                                                size: 27
+                                                wrapMode: Text.WordWrap
+                                            }
+                                            Column {
+                                                id: watchHitsList
+                                                objectName: "csWatchHitsList"
+                                                visible: (root.v?.watchHits?.length ?? 0) > 0
+                                                width: parent.width
+                                                spacing: 4 * root.boardUnit
+                                                Repeater {
+                                                    model: root.v?.watchHits?.length ?? 0
+                                                    CardLine {
+                                                        required property int index
+                                                        unit: root.boardUnit
+                                                        boardLine: true
+                                                        width: watchHitsList.width
+                                                        text: root.v?.watchHits?.[index]?.watchLine ?? ""
+                                                        color: Kit.Tokens.accent
+                                                        size: 27
+                                                        weight: Font.DemiBold
+                                                    }
+                                                }
+                                            }
+
+                                            CardLine {
+                                                unit: root.boardUnit
+                                                boardLine: true
+                                                text: root.v?.labels?.writersHeader ?? ""
+                                                color: Kit.Tokens.muted
+                                                size: 27
+                                                weight: Font.DemiBold
+                                            }
+                                            CardLine {
+                                                visible: !(root.v?.writersSupported ?? true) && (root.v?.writersAdvice ?? "").length > 0
+                                                width: parent.width
+                                                unit: root.boardUnit
+                                                boardLine: true
+                                                text: root.v?.writersAdvice ?? ""
+                                                color: ThemeInk.attention
+                                                size: 27
+                                                wrapMode: Text.WordWrap
+                                            }
+                                            Column {
+                                                id: writersList
+                                                objectName: "csWritersList"
+                                                visible: (root.v?.writerMatches?.length ?? 0) > 0
+                                                width: parent.width
+                                                spacing: 4 * root.boardUnit
+                                                Repeater {
+                                                    model: root.v?.writerMatches?.length ?? 0
+                                                    CardLine {
+                                                        required property int index
+                                                        unit: root.boardUnit
+                                                        boardLine: true
+                                                        width: writersList.width
+                                                        text: root.v?.writerMatches?.[index]?.writerLine ?? ""
+                                                        color: Kit.Tokens.textStrong
+                                                        size: 27
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                            }
+
+                                            CardLine {
+                                                unit: root.boardUnit
+                                                boardLine: true
+                                                text: root.v?.labels?.memHeader ?? ""
+                                                color: Kit.Tokens.muted
+                                                size: 27
+                                                weight: Font.DemiBold
+                                            }
+                                            Column {
+                                                id: memList
+                                                objectName: "csMemList"
+                                                width: parent.width
+                                                spacing: 4 * root.boardUnit
+                                                Repeater {
+                                                    model: root.v?.memRows?.length ?? 0
+                                                    CardLine {
+                                                        required property int index
+                                                        unit: root.boardUnit
+                                                        boardLine: true
+                                                        width: memList.width
+                                                        text: root.v?.memRows?.[index]?.hexLine ?? ""
+                                                        color: ThemeInk.body
+                                                        size: 27
+                                                        wrapMode: Text.WrapAnywhere
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2445,22 +2538,23 @@ FocusScope {
                                             id: cliLogList
                                             objectName: "csCliLogList"
                                             width: parent.width
-                                            height: parent.height - 50 * root.boardUnit
+                                            height: parent.height - 54 * root.boardUnit
                                             clip: true
                                             spacing: 6 * root.boardUnit
-                                            model: root.v ? root.v.cliLog : null
+                                            model: root.v?.cliLog?.length ?? 0
                                             delegate: Column {
                                                 id: cliEntry
-                                                required property var modelData
+                                                required property int index
+                                                readonly property var logData: root.v?.cliLog?.[cliEntry.index] ?? null
                                                 width: cliLogList.width
                                                 spacing: 2 * root.boardUnit
                                                 CardLine {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     width: parent.width
-                                                    text: cliEntry.modelData.cmd
+                                                    text: cliEntry.logData?.cmd ?? ""
                                                     color: Kit.Tokens.accent
-                                                    size: 14
+                                                    size: 27
                                                     weight: Font.DemiBold
                                                     elide: Text.ElideRight
                                                 }
@@ -2468,9 +2562,9 @@ FocusScope {
                                                     unit: root.boardUnit
                                                     boardLine: true
                                                     width: parent.width
-                                                    text: cliEntry.modelData.output
-                                                    color: cliEntry.modelData.ok ? ThemeInk.body : Kit.Tokens.error
-                                                    size: 14
+                                                    text: cliEntry.logData?.output ?? ""
+                                                    color: (cliEntry.logData?.ok ?? true) ? ThemeInk.body : Kit.Tokens.error
+                                                    size: 27
                                                     wrapMode: Text.WordWrap
                                                 }
                                             }
@@ -2481,13 +2575,18 @@ FocusScope {
                                             TextField {
                                                 id: csCliInput
                                                 objectName: "csCliInput"
-                                                width: parent.width - 98 * root.boardUnit
-                                                height: 40 * root.boardUnit
+                                                width: parent.width - 104 * root.boardUnit
+                                                height: 46 * root.boardUnit
+                                                topPadding: 4 * root.boardUnit
+                                                bottomPadding: 4 * root.boardUnit
+                                                leftPadding: 10 * root.boardUnit
+                                                rightPadding: 10 * root.boardUnit
+                                                verticalAlignment: TextInput.AlignVCenter
                                                 text: root.v?.cliInput ?? ""
                                                 placeholderText: root.v?.labels?.cliPlaceholder ?? ""
                                                 color: Kit.Tokens.textStrong
                                                 placeholderTextColor: Kit.Tokens.muted
-                                                font.pixelSize: 15 * root.boardUnit
+                                                font.pixelSize: 27 * root.boardUnit
                                                 onTextEdited: root.searchModel.setCliInput(text)
                                                 onAccepted: root.searchModel.runCli(text)
                                                 Keys.onUpPressed: csTabCli.forceActiveFocus()
@@ -2502,10 +2601,11 @@ FocusScope {
                                                 id: csCliRunBtn
                                                 objectName: "csCliRunBtn"
                                                 controller: frame.controller
-                                                width: 90 * root.boardUnit
-                                                height: 40 * root.boardUnit
+                                                width: 96 * root.boardUnit
+                                                height: 46 * root.boardUnit
                                                 onActivated: root.searchModel.runCli(csCliInput.text)
                                                 KeyNavigation.up: csTabCli
+                                                KeyNavigation.left: csFreezeToggleBtn.enabled ? csFreezeToggleBtn : (hitsList.count > 0 ? hitsList : csScanBtn)
                                                 Rectangle {
                                                     anchors.fill: parent
                                                     radius: 8 * root.boardUnit
@@ -2518,7 +2618,7 @@ FocusScope {
                                                         anchors.centerIn: parent
                                                         text: root.v?.labels?.cliRunBtn ?? ""
                                                         color: Kit.Tokens.overAccent
-                                                        size: 14
+                                                        size: 27
                                                         weight: Font.DemiBold
                                                     }
                                                 }
@@ -2538,7 +2638,7 @@ FocusScope {
                         boardLine: true
                         text: root.v?.labels?.hintBar ?? ""
                         color: Kit.Tokens.muted
-                        size: 14
+                        size: 27
                     }
                 }
             }

@@ -91,8 +91,8 @@ FocusScope {
             id: windowCard
             objectName: "rewindWindow"
             anchors.centerIn: parent
-            width: 1560 * root.boardUnit
-            height: 920 * root.boardUnit
+            width: 1660 * root.boardUnit
+            height: 940 * root.boardUnit
             radius: 26 * root.boardUnit
             color: Kit.Tokens.surface
             border.width: 1 * root.boardUnit
@@ -101,11 +101,11 @@ FocusScope {
             Column {
                 anchors.fill: parent
                 anchors.margins: 32 * root.boardUnit
-                spacing: 20 * root.boardUnit
+                spacing: 18 * root.boardUnit
 
                 Item {
                     width: parent.width
-                    height: 62 * root.boardUnit
+                    height: 82 * root.boardUnit
                     Column {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
@@ -118,7 +118,7 @@ FocusScope {
                                 boardLine: true
                                 text: root.win?.heading ?? ""
                                 color: Kit.Tokens.textStrong
-                                size: 30
+                                size: 32
                                 weight: Font.DemiBold
                             }
                             CardLine {
@@ -128,7 +128,7 @@ FocusScope {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: root.win?.gameTitle ?? ""
                                 color: ThemeInk.body
-                                size: 20
+                                size: 27
                                 weight: Font.Normal
                             }
                         }
@@ -138,7 +138,7 @@ FocusScope {
                             boardLine: true
                             text: root.win?.bufferSummary ?? ""
                             color: Kit.Tokens.muted
-                            size: 16
+                            size: 27
                         }
                     }
 
@@ -146,9 +146,9 @@ FocusScope {
                         objectName: "rewindModePill"
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 36 * root.boardUnit
-                        width: modeWords.width + 28 * root.boardUnit
-                        radius: 18 * root.boardUnit
+                        height: 44 * root.boardUnit
+                        width: modeWords.width + 32 * root.boardUnit
+                        radius: 22 * root.boardUnit
                         color: (root.win?.holding ?? false) ? Kit.Tokens.accent : Kit.Tokens.inputSurface
                         border.width: 1 * root.boardUnit
                         border.color: (root.win?.holding ?? false) ? Kit.Tokens.accent : ThemeInk.hairline
@@ -159,7 +159,7 @@ FocusScope {
                             anchors.centerIn: parent
                             text: root.win?.modeLabel ?? ""
                             color: (root.win?.holding ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                            size: 15
+                            size: 27
                             weight: Font.DemiBold
                         }
                     }
@@ -167,7 +167,7 @@ FocusScope {
 
                 Item {
                     width: parent.width
-                    height: 460 * root.boardUnit
+                    height: 450 * root.boardUnit
                     Row {
                         anchors.centerIn: parent
                         spacing: 24 * root.boardUnit
@@ -178,7 +178,7 @@ FocusScope {
                             objectName: "rewindPrevPeek"
                             anchors.verticalCenter: parent.verticalCenter
                             width: 280 * root.boardUnit
-                            height: 240 * root.boardUnit
+                            height: 260 * root.boardUnit
                             radius: 16 * root.boardUnit
                             opacity: (root.win?.prevAvailable ?? false) ? 0.92 : 0.35
                             color: Kit.Tokens.inputSurface
@@ -193,19 +193,19 @@ FocusScope {
                                     boardLine: true
                                     text: root.win?.labels?.prevTag ?? ""
                                     color: Kit.Tokens.muted
-                                    size: 14
+                                    size: 27
                                     weight: Font.DemiBold
                                 }
                                 Rectangle {
                                     width: parent.width
-                                    height: 152 * root.boardUnit
+                                    height: 148 * root.boardUnit
                                     radius: 10 * root.boardUnit
                                     color: Kit.Tokens.surface
                                     clip: true
                                     Image {
-                                        id: prevImg
                                         anchors.fill: parent
                                         visible: (root.win?.prevPicture ?? "").length > 0 && prevImg.status !== Image.Error
+                                        id: prevImg
                                         source: root.win?.prevPicture ?? ""
                                         fillMode: Image.PreserveAspectFit
                                         asynchronous: true
@@ -216,7 +216,7 @@ FocusScope {
                                     boardLine: true
                                     text: root.win?.prevLabel ?? ""
                                     color: Kit.Tokens.textStrong
-                                    size: 15
+                                    size: 27
                                     weight: Font.DemiBold
                                 }
                             }
@@ -231,69 +231,82 @@ FocusScope {
                             id: mainStage
                             objectName: "rewindMainFrame"
                             width: 820 * root.boardUnit
-                            height: 460 * root.boardUnit
+                            height: 450 * root.boardUnit
                             radius: 18 * root.boardUnit
                             color: Kit.Tokens.inputSurface
                             border.width: 2 * root.boardUnit
                             border.color: Kit.Tokens.accent
                             clip: true
-                            Image {
-                                id: mainImg
-                                objectName: "rewindMainPicture"
-                                anchors.fill: parent
-                                anchors.margins: 4 * root.boardUnit
-                                visible: (root.win?.mainPicture ?? "").length > 0 && mainImg.status !== Image.Error
-                                source: root.win?.mainPicture ?? ""
-                                fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                            }
-                            CardLine {
-                                objectName: "rewindNoPictureFallback"
-                                anchors.centerIn: parent
-                                visible: (root.win?.mainPicture ?? "").length === 0 || mainImg.status === Image.Error
-                                unit: root.boardUnit
-                                boardLine: true
-                                text: root.win?.labels?.noPicture ?? ""
-                                color: Kit.Tokens.muted
-                                size: 22
-                            }
-                            Rectangle {
-                                objectName: "rewindTimeBadge"
-                                x: 16 * root.boardUnit
-                                y: 16 * root.boardUnit
-                                height: 32 * root.boardUnit
-                                width: timeBadgeText.width + 24 * root.boardUnit
-                                radius: 16 * root.boardUnit
-                                color: (root.win?.isNow ?? false) ? Kit.Tokens.success : Qt.alpha(Kit.Tokens.surface, 0.88)
-                                CardLine {
-                                    id: timeBadgeText
-                                    objectName: "rewindTimeBadgeText"
-                                    unit: root.boardUnit
-                                    boardLine: true
-                                    anchors.centerIn: parent
-                                    text: root.win?.timeBadge ?? ""
-                                    color: (root.win?.isNow ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                    size: 15
-                                    weight: Font.DemiBold
+                            Item {
+                                id: stageBadges
+                                x: 14 * root.boardUnit
+                                y: 10 * root.boardUnit
+                                width: parent.width - 28 * root.boardUnit
+                                height: 38 * root.boardUnit
+                                Rectangle {
+                                    objectName: "rewindTimeBadge"
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 38 * root.boardUnit
+                                    width: timeBadgeText.width + 24 * root.boardUnit
+                                    radius: 19 * root.boardUnit
+                                    color: (root.win?.isNow ?? false) ? Kit.Tokens.success : Kit.Tokens.surface
+                                    CardLine {
+                                        id: timeBadgeText
+                                        objectName: "rewindTimeBadgeText"
+                                        unit: root.boardUnit
+                                        boardLine: true
+                                        anchors.centerIn: parent
+                                        text: root.win?.timeBadge ?? ""
+                                        color: (root.win?.isNow ?? false) ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                        size: 27
+                                        weight: Font.DemiBold
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "rewindFrameBadge"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 38 * root.boardUnit
+                                    width: frameBadgeText.width + 24 * root.boardUnit
+                                    radius: 19 * root.boardUnit
+                                    color: Kit.Tokens.surface
+                                    CardLine {
+                                        id: frameBadgeText
+                                        unit: root.boardUnit
+                                        boardLine: true
+                                        anchors.centerIn: parent
+                                        text: root.win?.frameBadge ?? ""
+                                        color: Kit.Tokens.textStrong
+                                        size: 27
+                                    }
                                 }
                             }
-                            Rectangle {
-                                objectName: "rewindFrameBadge"
+                            Item {
+                                anchors.top: stageBadges.bottom
+                                anchors.topMargin: 6 * root.boardUnit
+                                anchors.bottom: parent.bottom
+                                anchors.left: parent.left
                                 anchors.right: parent.right
-                                anchors.rightMargin: 16 * root.boardUnit
-                                y: 16 * root.boardUnit
-                                height: 32 * root.boardUnit
-                                width: frameBadgeText.width + 24 * root.boardUnit
-                                radius: 16 * root.boardUnit
-                                color: Qt.alpha(Kit.Tokens.surface, 0.88)
+                                anchors.margins: 4 * root.boardUnit
+                                Image {
+                                    id: mainImg
+                                    objectName: "rewindMainPicture"
+                                    anchors.fill: parent
+                                    visible: (root.win?.mainPicture ?? "").length > 0 && mainImg.status !== Image.Error
+                                    source: root.win?.mainPicture ?? ""
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                }
                                 CardLine {
-                                    id: frameBadgeText
+                                    objectName: "rewindNoPictureFallback"
+                                    anchors.centerIn: parent
+                                    visible: (root.win?.mainPicture ?? "").length === 0 || mainImg.status === Image.Error
                                     unit: root.boardUnit
                                     boardLine: true
-                                    anchors.centerIn: parent
-                                    text: root.win?.frameBadge ?? ""
-                                    color: Kit.Tokens.textStrong
-                                    size: 14
+                                    text: root.win?.labels?.noPicture ?? ""
+                                    color: Kit.Tokens.muted
+                                    size: 27
                                 }
                             }
                         }
@@ -303,7 +316,7 @@ FocusScope {
                             objectName: "rewindNextPeek"
                             anchors.verticalCenter: parent.verticalCenter
                             width: 280 * root.boardUnit
-                            height: 240 * root.boardUnit
+                            height: 260 * root.boardUnit
                             radius: 16 * root.boardUnit
                             opacity: (root.win?.nextAvailable ?? false) ? 0.92 : 0.35
                             color: Kit.Tokens.inputSurface
@@ -318,12 +331,12 @@ FocusScope {
                                     boardLine: true
                                     text: root.win?.labels?.nextTag ?? ""
                                     color: Kit.Tokens.muted
-                                    size: 14
+                                    size: 27
                                     weight: Font.DemiBold
                                 }
                                 Rectangle {
                                     width: parent.width
-                                    height: 152 * root.boardUnit
+                                    height: 148 * root.boardUnit
                                     radius: 10 * root.boardUnit
                                     color: Kit.Tokens.surface
                                     clip: true
@@ -341,7 +354,7 @@ FocusScope {
                                     boardLine: true
                                     text: root.win?.nextLabel ?? ""
                                     color: Kit.Tokens.textStrong
-                                    size: 15
+                                    size: 27
                                     weight: Font.DemiBold
                                 }
                             }
@@ -356,25 +369,27 @@ FocusScope {
 
                 Column {
                     width: parent.width
-                    spacing: 12 * root.boardUnit
+                    spacing: 10 * root.boardUnit
                     Item {
                         width: parent.width
-                        height: 22 * root.boardUnit
+                        height: 34 * root.boardUnit
                         CardLine {
                             unit: root.boardUnit
                             boardLine: true
                             anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
                             text: root.win?.oldestLabel ?? ""
                             color: Kit.Tokens.muted
-                            size: 14
+                            size: 27
                         }
                         CardLine {
                             unit: root.boardUnit
                             boardLine: true
                             anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
                             text: root.win?.newestLabel ?? ""
                             color: Kit.Tokens.success
-                            size: 14
+                            size: 27
                             weight: Font.DemiBold
                         }
                     }
@@ -423,7 +438,7 @@ FocusScope {
                         id: filmstripRow
                         objectName: "rewindFilmstrip"
                         width: parent.width
-                        height: 92 * root.boardUnit
+                        height: 104 * root.boardUnit
                         spacing: 8 * root.boardUnit
                         Repeater {
                             model: root.win ? root.win.filmstrip : null
@@ -433,7 +448,7 @@ FocusScope {
                                 required property var modelData
                                 objectName: "rewindThumb." + thumb.index
                                 width: Math.max(40 * root.boardUnit, (filmstripRow.width - Math.max(0, ((root.win?.filmstrip?.length ?? 1) - 1)) * filmstripRow.spacing) / Math.max(1, root.win?.filmstrip?.length ?? 1))
-                                height: 92 * root.boardUnit
+                                height: 104 * root.boardUnit
                                 radius: 10 * root.boardUnit
                                 color: Kit.Tokens.inputSurface
                                 border.width: (thumb.modelData.active ? 2 : 1) * root.boardUnit
@@ -444,7 +459,7 @@ FocusScope {
                                     spacing: 4 * root.boardUnit
                                     Rectangle {
                                         width: parent.width
-                                        height: 58 * root.boardUnit
+                                        height: 56 * root.boardUnit
                                         radius: 6 * root.boardUnit
                                         color: Kit.Tokens.surface
                                         clip: true
@@ -463,7 +478,7 @@ FocusScope {
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         text: thumb.modelData.label
                                         color: thumb.modelData.active ? Kit.Tokens.accent : Kit.Tokens.muted
-                                        size: 14
+                                        size: 27
                                         weight: thumb.modelData.active ? Font.DemiBold : Font.Normal
                                     }
                                 }
@@ -482,20 +497,23 @@ FocusScope {
                     CardLine {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - footerButtons.width - 16 * root.boardUnit
                         unit: root.boardUnit
                         boardLine: true
                         text: root.win?.labels?.hintBar ?? ""
                         color: Kit.Tokens.muted
-                        size: 15
+                        size: 27
+                        wrapMode: Text.WordWrap
                     }
                     Row {
+                        id: footerButtons
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 12 * root.boardUnit
 
                         Rectangle {
                             objectName: "rewindHoldBtn"
-                            width: 154 * root.boardUnit
+                            width: 196 * root.boardUnit
                             height: 46 * root.boardUnit
                             radius: 23 * root.boardUnit
                             color: holdArea.pressed ? Kit.Tokens.accent : Kit.Tokens.inputSurface
@@ -507,7 +525,7 @@ FocusScope {
                                 anchors.centerIn: parent
                                 text: root.win?.labels?.holdRewind ?? ""
                                 color: holdArea.pressed ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                size: 16
+                                size: 27
                                 weight: Font.DemiBold
                             }
                             Timer {
@@ -540,7 +558,7 @@ FocusScope {
                                 anchors.centerIn: parent
                                 text: root.win?.labels?.stepBack ?? ""
                                 color: Kit.Tokens.textStrong
-                                size: 16
+                                size: 27
                                 weight: Font.DemiBold
                             }
                             MouseArea {
@@ -565,7 +583,7 @@ FocusScope {
                                 anchors.centerIn: parent
                                 text: root.win?.labels?.stepForward ?? ""
                                 color: Kit.Tokens.textStrong
-                                size: 16
+                                size: 27
                                 weight: Font.DemiBold
                             }
                             MouseArea {
@@ -577,7 +595,7 @@ FocusScope {
 
                         Rectangle {
                             objectName: "rewindBackBtn"
-                            width: 112 * root.boardUnit
+                            width: 120 * root.boardUnit
                             height: 46 * root.boardUnit
                             radius: 23 * root.boardUnit
                             color: Kit.Tokens.inputSurface
@@ -589,7 +607,7 @@ FocusScope {
                                 anchors.centerIn: parent
                                 text: root.win?.labels?.back ?? ""
                                 color: Kit.Tokens.textStrong
-                                size: 16
+                                size: 27
                                 weight: Font.DemiBold
                             }
                             MouseArea {
@@ -600,7 +618,7 @@ FocusScope {
 
                         Rectangle {
                             objectName: "rewindCommitBtn"
-                            width: 220 * root.boardUnit
+                            width: 244 * root.boardUnit
                             height: 46 * root.boardUnit
                             radius: 23 * root.boardUnit
                             color: Kit.Tokens.accent
@@ -610,7 +628,7 @@ FocusScope {
                                 anchors.centerIn: parent
                                 text: root.win?.labels?.commit ?? ""
                                 color: Kit.Tokens.overAccent
-                                size: 16
+                                size: 27
                                 weight: Font.DemiBold
                             }
                             MouseArea {

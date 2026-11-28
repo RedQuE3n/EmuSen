@@ -451,7 +451,15 @@ impl CheatSearchState {
         let mem_rows_json: Vec<Value> = self
             .mem_rows
             .iter()
-            .map(|m| json!({ "addrHex": m.addr_hex, "hexCols": m.hex_cols, "ascii": m.ascii, "memLine": format!("{}  {}  {}", m.addr_hex, m.hex_cols, m.ascii) }))
+            .map(|m| {
+                json!({
+                    "addrHex": m.addr_hex,
+                    "hexCols": m.hex_cols,
+                    "ascii": m.ascii,
+                    "hexLine": format!("{}  {}", m.addr_hex, m.hex_cols),
+                    "memLine": format!("{}  {}  {}", m.addr_hex, m.hex_cols, m.ascii),
+                })
+            })
             .collect();
         let watch_hits_json: Vec<Value> = self
             .watch_hits

@@ -53,10 +53,6 @@ pub mod qobject {
         fn sync_session(self: Pin<&mut CheatSearchModel>);
 
         #[qinvokable]
-        #[cxx_name = "resetSession"]
-        fn reset_session(self: Pin<&mut CheatSearchModel>);
-
-        #[qinvokable]
         #[cxx_name = "handleAction"]
         fn handle_action(self: Pin<&mut CheatSearchModel>, key: &QString);
 
@@ -588,15 +584,6 @@ impl qobject::CheatSearchModel {
         if self.as_mut().ensure_shell() {
             self.as_mut().refresh_freezes();
         }
-        self.publish();
-    }
-
-    pub fn reset_session(mut self: Pin<&mut Self>) {
-        self.as_mut().detach_session();
-        let mut r = self.as_mut().rust_mut();
-        r.state.open = false;
-        r.state.error_text.clear();
-        r.state.notice_text.clear();
         self.publish();
     }
 

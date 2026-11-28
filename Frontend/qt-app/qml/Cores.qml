@@ -21,8 +21,8 @@ Kit.NormalizedCanvas {
     readonly property real boardUnit: Kit.CanvasUnits.designHeight / 1200
     readonly property string shownClock: screen.clock ? screen.clock.shortTime : (screen.clockText.length > 0 ? screen.clockText : fallbackClock.shortTime)
     readonly property int shownBattery: screen.battery >= 0 ? screen.battery : fallbackBattery.level
-    readonly property Item activeView: screen.eclipseScreen === 1 ? eclipseView : screen.eclipseScreen === 2 ? scraperView : screen.eclipseScreen === 3 ? scrapeStatusView : screen.eclipseScreen === 4 ? libraryView : screen.eclipseScreen === 5 ? packagesLoader : screen.eclipseScreen === 6 ? packageLayersLoader : screen.eclipseScreen === 7 ? packagePageLoader : screen.eclipseScreen === 8 ? cheatsView : frame
-    readonly property var activeController: screen.eclipseScreen === 1 ? eclipseView.controller : screen.eclipseScreen === 2 ? scraperView.controller : screen.eclipseScreen === 3 ? scrapeStatusView.controller : screen.eclipseScreen === 4 ? libraryView.controller : screen.eclipseScreen === 5 && packagesLoader.item ? (packagesLoader.item as PackagesEclipse).controller : screen.eclipseScreen === 6 && packageLayersLoader.item ? (packageLayersLoader.item as PackageLayersEclipse).controller : screen.eclipseScreen === 7 && packagePageLoader.item ? (packagePageLoader.item as PackagePageEclipse).controller : screen.eclipseScreen === 8 ? cheatsView.controller : frame.controller
+    readonly property Item activeView: screen.eclipseScreen === 1 ? eclipseView : screen.eclipseScreen === 2 ? scraperLoader : screen.eclipseScreen === 3 ? scrapeStatusView : screen.eclipseScreen === 4 ? libraryView : screen.eclipseScreen === 5 ? packagesLoader : screen.eclipseScreen === 6 ? packageLayersLoader : screen.eclipseScreen === 7 ? packagePageLoader : screen.eclipseScreen === 8 ? cheatsLoader : frame
+    readonly property var activeController: screen.eclipseScreen === 1 ? eclipseView.controller : screen.eclipseScreen === 2 && scraperLoader.item ? (scraperLoader.item as ScraperEclipse).controller : screen.eclipseScreen === 3 ? scrapeStatusView.controller : screen.eclipseScreen === 4 ? libraryView.controller : screen.eclipseScreen === 5 && packagesLoader.item ? (packagesLoader.item as PackagesEclipse).controller : screen.eclipseScreen === 6 && packageLayersLoader.item ? (packageLayersLoader.item as PackageLayersEclipse).controller : screen.eclipseScreen === 7 && packagePageLoader.item ? (packagePageLoader.item as PackagePageEclipse).controller : screen.eclipseScreen === 8 && cheatsLoader.item ? (cheatsLoader.item as CheatsEclipse).controller : frame.controller
     // Whether it takes the keys: while it is shown and the splash has gone.
     property bool inputs: true
     // B on the screen.
@@ -47,6 +47,10 @@ Kit.NormalizedCanvas {
         triggeredOnStart: true
         running: screen.visible && screen.eclipseScreen > 1 && screen.battery < 0
         onTriggered: fallbackBattery.read()
+    }
+    RowsModel {
+        id: frameRows
+        rows: !screen.eclipseAnyActive ? screen.tool.rows : ""
     }
     Kit.ToolScreen {
         id: frame
@@ -82,9 +86,7 @@ Kit.NormalizedCanvas {
         columns: RowsModel {
             rows: screen.tool.columns
         }
-        rows: RowsModel {
-            rows: screen.tool.rows
-        }
+        rows: frameRows
         paneTitle: screen.tool.paneTitle
         paneCaption: screen.tool.paneCaption
         sentences: RowsModel {
@@ -137,17 +139,22 @@ Kit.NormalizedCanvas {
         clockText: screen.shownClock
         onBacked: screen.backed()
     }
-    ScraperEclipse {
-        id: scraperView
+    Loader {
+        id: scraperLoader
         anchors.fill: parent
-        visible: screen.eclipseScreen === 2 && !screen.tool.cardOpen
-        focus: screen.eclipseScreen === 2 && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys
-        tool: screen.tool
-        padFamily: screen.padFamily
-        pixelScale: screen.unit
-        battery: screen.shownBattery
-        clockText: screen.shownClock
-        onBacked: screen.backed()
+        active: screen.eclipseMode && screen.eclipseScreen === 2
+        visible: active && !screen.tool.cardOpen
+        focus: active && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys
+        onLoaded: if (focus) forceActiveFocus()
+        sourceComponent: ScraperEclipse {
+            focus: true
+            tool: screen.tool
+            padFamily: screen.padFamily
+            pixelScale: screen.unit
+            battery: screen.shownBattery
+            clockText: screen.shownClock
+            onBacked: screen.backed()
+        }
     }
     ScrapeStatusEclipse {
         id: scrapeStatusView
@@ -234,18 +241,23 @@ Kit.NormalizedCanvas {
         target: screen.tool
         function onChoosePatchFile() { patchFileDialog.open() }
     }
-    CheatsEclipse {
-        id: cheatsView
-        objectName: `${screen.objectName}CheatsView`
+    Loader {
+        id: cheatsLoader
         anchors.fill: parent
-        visible: screen.eclipseScreen === 8 && !screen.tool.cardOpen
-        focus: screen.eclipseScreen === 8 && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking
-        tool: screen.tool
-        padFamily: screen.padFamily
-        pixelScale: screen.unit
-        battery: screen.shownBattery
-        clockText: screen.shownClock
-        onBacked: screen.backed()
+        active: screen.eclipseMode && screen.eclipseScreen === 8
+        visible: active && !screen.tool.cardOpen
+        focus: active && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking
+        onLoaded: if (focus) forceActiveFocus()
+        sourceComponent: CheatsEclipse {
+            objectName: `${screen.objectName}CheatsView`
+            focus: true
+            tool: screen.tool
+            padFamily: screen.padFamily
+            pixelScale: screen.unit
+            battery: screen.shownBattery
+            clockText: screen.shownClock
+            onBacked: screen.backed()
+        }
     }
     // The search's words typed on the docked keyboard, from the List card's Search (EmuSen_Interface.md §15.2), as the grid's search types them.
     Kit.KeyboardModel {

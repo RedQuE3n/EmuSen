@@ -335,7 +335,20 @@ fn find_space<'a>(spaces: &'a [emusen_crystal_debug::debugger::SpaceView], candi
     None
 }
 
-/// Derives architecture, tile/tilemap/sprite address capabilities, and hardware graphics views for the active session.
+fn tilemap_layer_count(system: &str, spaces: &[emusen_crystal_debug::debugger::SpaceView]) -> usize {
+    let vram = find_space(spaces, &["VRAM"]);
+    match system {
+        "nes" => find_space(spaces, &["CIRAM", "NAMETABLE", "VRAM"])
+            .filter(|s| s.size >= 0x400)
+            .map_or(0, |s| (s.size / 0x400).clamp(1, 4) as usize),
+        "snes" => usize::from(vram.is_some_and(|s| s.size >= 0x1000)) * 4,
+        "gb" | "gbc" => usize::from(vram.is_some_and(|s| s.size >= 0x2000)) * 2,
+        "sms" | "sg1000" => usize::from(vram.is_some_and(|s| s.size >= 0x4000)),
+        _ => 0,
+    }
+}
+
+/// Derives architecture, tile/tilemap/sprite address capabilities, and hardware graphics views for the active core.
 pub fn debug_caps(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
@@ -349,7 +362,7 @@ pub fn debug_caps(c: &Call) -> Answer<Vec<u8>> {
         let spaces = m.as_deref().map(|m| d.spaces(m)).unwrap_or_default();
         let stride = d.tilemap_entry_stride();
         let max_sprites = d.max_sprites();
-        let layer_count = m.map(|m| d.tilemap_layers(m).len()).unwrap_or(0);
+        let layer_count = if m.is_some() { tilemap_layer_count(&system, &spaces) } else { 0 };
         let vram = find_space(&spaces, &["VRAM"]);
         let chr = find_space(&spaces, &["CHR"]);
         let oam = find_space(&spaces, &["OAM", "SPRAM", "SPRITES"]);
@@ -435,7 +448,7 @@ pub fn debug_caps(c: &Call) -> Answer<Vec<u8>> {
     })
 }
 
-/// Bulk decoded tilemap layers for the active session.
+/// Bulk decoded tilemap layers for the active target.
 pub fn tilemap_layers(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
@@ -488,24 +501,33 @@ pub fn gfx_view(c: &Call, view: Raw) -> Answer<Vec<u8>> {
             if need > 0 && e.shape.width > 0 && e.shape.height > 0 {
                 let mut rgba = vec![0u8; need];
                 let copied = e.copy_picture(&mut rgba, true).map_err(|r| refused(r.status, r.words))?;
-                if copied >= need {
+                if copied == need {
                     let h = e.shape.height.saturating_mul(e.shape.row_repeat.max(1));
                     return Ok(picture((rgba, e.shape.width, h)));
                 }
             }
             return Err(refused(status::ABSENT, "no framebuffer picture available yet"));
         }
+        let system = e.debug.d.info().system.clone();
         let (d, m) = dm(e);
-        let Some(m) = m else { return Err(refused(status::ABSENT, "the session has no machine")) };
+        let Some(m) = m else { return Err(refused(status::ABSENT, "the target has no active machine")) };
+        let sys_ok = match view {
+            "ps1_vram" | "ps1_gp0_ot" => system == "psx",
+            "n64_tmem" | "n64_rdp" => system == "n64",
+            _ => false,
+        };
+        if !sys_ok {
+            return Err(refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core")));
+        }
         match view {
             "ps1_vram" | "n64_tmem" => d
                 .gfx_image_view(m, view)
                 .map(picture)
-                .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this session"))),
+                .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core"))),
             "n64_rdp" | "ps1_gp0_ot" => {
                 let doc = d
                     .gfx_command_view(m, view)
-                    .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this session")))?;
+                    .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core")))?;
                 let mut j = Json::new();
                 j.begin_object().str("view", &doc.view).str("title", &doc.title).str("summary", &doc.summary).key_array("entries");
                 for entry in &doc.entries {

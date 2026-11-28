@@ -247,20 +247,20 @@ pub fn tilemap_layers(system: &str, m: &mut dyn Memory, units: &[Unit]) -> Vec<T
     }
 }
 
-/// Decodes a named hardware image view (`ps1_vram` or `n64_tmem`).
-pub fn gfx_image(m: &mut dyn Memory, view: &str) -> Option<Picture> {
-    match view {
-        "ps1_vram" => psx::views::vram_image(m),
-        "n64_tmem" => n64::views::tmem_image(m),
+/// Decodes a named hardware image view (`ps1_vram` or `n64_tmem`) for its matching system.
+pub fn gfx_image(system: &str, m: &mut dyn Memory, view: &str) -> Option<Picture> {
+    match (system, view) {
+        ("psx", "ps1_vram") => psx::views::vram_image(m),
+        ("n64", "n64_tmem") => n64::views::tmem_image(m),
         _ => None,
     }
 }
 
-/// Decodes a named hardware command/pipeline view (`n64_rdp` or `ps1_gp0_ot`).
-pub fn gfx_commands(m: &mut dyn Memory, view: &str) -> Option<GfxCommandView> {
-    match view {
-        "n64_rdp" => n64::views::rdp_commands(m),
-        "ps1_gp0_ot" => psx::views::gp0_commands(m),
+/// Decodes a named hardware command/pipeline view (`n64_rdp` or `ps1_gp0_ot`) for its matching system.
+pub fn gfx_commands(system: &str, m: &mut dyn Memory, view: &str) -> Option<GfxCommandView> {
+    match (system, view) {
+        ("n64", "n64_rdp") => n64::views::rdp_commands(m),
+        ("psx", "ps1_gp0_ot") => psx::views::gp0_commands(m),
         _ => None,
     }
 }

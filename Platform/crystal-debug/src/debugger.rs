@@ -1137,14 +1137,14 @@ impl Debugger {
         if !self.attached {
             return None;
         }
-        self.with_view_memory(machine, |_, m, _| views::gfx_image(m, view))
+        self.with_view_memory(machine, |s, m, _| views::gfx_image(s, m, view))
     }
 
     pub fn gfx_command_view(&mut self, machine: &mut Machine, view: &str) -> Option<emusen_systems::debug::GfxCommandView> {
         if !self.attached {
             return None;
         }
-        self.with_view_memory(machine, |_, m, _| views::gfx_commands(m, view))
+        self.with_view_memory(machine, |s, m, _| views::gfx_commands(s, m, view))
     }
 
     /// `ResolvePhysical`: the console's map for an address on the main processor's bus, after the core's translation.

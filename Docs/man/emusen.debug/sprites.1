@@ -2,19 +2,26 @@ NAME
     sprites - dump the active sprite/OBJ table
 
 SYNOPSIS
-    sprites
+    sprites [--json]
 
 DESCRIPTION
     Lists every active sprite reported by the attached core: index, X/Y
     position, width and height, tile index, palette, priority, and
-    horizontal/vertical flip flags.
+    horizontal/vertical flip flags. When exposed by the core pack, also
+    prints the sprite's OAM entry address (`oam=[space:]0xXXXX`) and
+    resolved pattern/tile data address (`tile_addr=[space:]0xXXXX`).
+
+OPTIONS
+    --json
+        Emit the raw JSON object returned by emusen_session_v1::sprites.
 
 EXAMPLES
     sprites
+    sprites --json
 
 EXIT STATUS
     0   Sprite table printed.
     1   No target attached or session service fault.
 
 SEE ALSO
-    tile(1), tilemap(1), pal(1), regs(1)
+    tile(1), tilemap(1), tilemaps(1), pal(1), regs(1)

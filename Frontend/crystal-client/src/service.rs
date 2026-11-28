@@ -11,30 +11,33 @@ use crate::shapes::{DebugCaps, ServiceInfo, SessionCodecs, SessionId, SessionRow
 use serde_json::Value;
 use std::ptr::NonNull;
 
-/// Pure size/pointer check matching `EMUSEN_SESSION_HAS`.
+/// True when the provider table's byte size reaches the full slot at `offset`.
 #[inline]
-fn table_has_slot(size: u32, end: usize, has_ptr: bool) -> bool {
-    (size as usize) >= end && has_ptr
+fn table_reaches(table: *const raw::emusen_session_v1, offset: usize) -> bool {
+    let size = unsafe { std::ptr::addr_of!((*table).size).read() } as usize;
+    size >= offset + std::mem::size_of::<usize>()
+}
+
+/// Reads slot `$f` only after confirming the provider's table size reaches it (`EMUSEN_SESSION_HAS`).
+macro_rules! slot {
+    ($self:ident, $f:ident) => {{
+        let t = $self.table.as_ptr();
+        let offset = std::mem::offset_of!(raw::emusen_session_v1, $f);
+        if table_reaches(t, offset) { unsafe { std::ptr::addr_of!((*t).$f).read() } } else { None }
+    }};
 }
 
 /// True when the provider's table reaches `$f` and provides a non-null pointer (`EMUSEN_SESSION_HAS`).
 macro_rules! has_entry {
-    ($self:ident, $f:ident) => {{
-        let t = $self.table.as_ptr();
-        let end = std::mem::offset_of!(raw::emusen_session_v1, $f) + std::mem::size_of::<usize>();
-        let size = unsafe { std::ptr::addr_of!((*t).size).read() };
-        let has_ptr = unsafe { std::ptr::addr_of!((*t).$f).read() }.is_some();
-        table_has_slot(size, end, has_ptr)
-    }};
+    ($self:ident, $f:ident) => {
+        slot!($self, $f).is_some()
+    };
 }
 
 /// The table's entry `$f` when the provider's table reaches it and has it, as EMUSEN_SESSION_HAS asks.
 macro_rules! entry {
     ($self:ident, $f:ident) => {{
-        let t = $self.table.as_ptr();
-        let end = std::mem::offset_of!(raw::emusen_session_v1, $f) + std::mem::size_of::<usize>();
-        let size = unsafe { std::ptr::addr_of!((*t).size).read() } as usize;
-        match if size >= end { unsafe { std::ptr::addr_of!((*t).$f).read() } } else { None } {
+        match slot!($self, $f) {
             Some(f) => f,
             None => {
                 let words = format!("The session service's table has no {}.", stringify!($f));
@@ -477,19 +480,43 @@ impl SessionService {
 mod tests {
     use super::*;
 
+    struct Wrap {
+        table: NonNull<raw::emusen_session_v1>,
+    }
+
+    unsafe extern "C" fn stub_caps(_: *mut std::ffi::c_void, _: u32, _: *mut u8, _: usize) -> i64 {
+        0
+    }
+
+    unsafe extern "C" fn stub_gfx(_: *mut std::ffi::c_void, _: u32, _: *const u8, _: usize, _: *mut u8, _: usize) -> i64 {
+        0
+    }
+
     #[test]
     fn v15_tail_slots_respect_table_size_and_nullability() {
-        let v14_size = std::mem::offset_of!(raw::emusen_session_v1, debug_caps) as u32;
-        let v15_size = std::mem::size_of::<raw::emusen_session_v1>() as u32;
-        let end_caps = std::mem::offset_of!(raw::emusen_session_v1, debug_caps) + std::mem::size_of::<usize>();
-        let end_layers = std::mem::offset_of!(raw::emusen_session_v1, tilemap_layers) + std::mem::size_of::<usize>();
-        let end_gfx = std::mem::offset_of!(raw::emusen_session_v1, gfx_view) + std::mem::size_of::<usize>();
-        assert!(!table_has_slot(v14_size, end_caps, true));
-        assert!(!table_has_slot(v14_size, end_layers, true));
-        assert!(!table_has_slot(v14_size, end_gfx, true));
-        assert!(table_has_slot(v15_size, end_caps, true));
-        assert!(table_has_slot(v15_size, end_layers, true));
-        assert!(table_has_slot(v15_size, end_gfx, true));
-        assert!(!table_has_slot(v15_size, end_gfx, false));
+        let v14_size = std::mem::offset_of!(raw::emusen_session_v1, debug_caps);
+        assert_eq!(v14_size % std::mem::size_of::<usize>(), 0);
+        let mut truncated = vec![0usize; v14_size / std::mem::size_of::<usize>()];
+        // Populate size=v14_size at start of allocation with no v1.5 tail bytes allocated.
+        unsafe { std::ptr::write(truncated.as_mut_ptr().cast::<u32>(), v14_size as u32) };
+        let w14 = Wrap { table: NonNull::new(truncated.as_mut_ptr().cast()).unwrap() };
+        assert!(!has_entry!(w14, debug_caps));
+        assert!(!has_entry!(w14, tilemap_layers));
+        assert!(!has_entry!(w14, gfx_view));
+
+        let full = raw::emusen_session_v1 {
+            size: std::mem::size_of::<raw::emusen_session_v1>() as u32,
+            debug_caps: Some(stub_caps),
+            tilemap_layers: Some(stub_caps),
+            gfx_view: Some(stub_gfx),
+            ..unsafe { std::mem::zeroed() }
+        };
+        let w15 = Wrap { table: NonNull::from(&full) };
+        assert!(has_entry!(w15, debug_caps));
+        assert!(has_entry!(w15, tilemap_layers));
+        assert!(has_entry!(w15, gfx_view));
+        let full_null = raw::emusen_session_v1 { gfx_view: None, ..full };
+        let w15_null = Wrap { table: NonNull::from(&full_null) };
+        assert!(!has_entry!(w15_null, gfx_view));
     }
 }

@@ -1111,7 +1111,7 @@ pub fn collect_workbench(
                 }
             }
         }
-        let cell_offset = (state.tilemap_cursor.1 * l_cols + state.tilemap_cursor.0) * l_stride;
+        let cell_offset = state.tilemap_cursor.1.saturating_mul(l_cols).saturating_add(state.tilemap_cursor.0).saturating_mul(l_stride);
         let cell_addr = l_base.wrapping_add(cell_offset);
         let cur_text = cells
             .iter()
@@ -1136,7 +1136,7 @@ pub fn collect_workbench(
         })
     } else if tilemap_stride > 0 && !state.tilemap_space.is_empty() {
         let s = tilemap_stride as u32;
-        let cell_offset = (state.tilemap_cursor.1 * state.tilemap_cols + state.tilemap_cursor.0) * s;
+        let cell_offset = state.tilemap_cursor.1.saturating_mul(state.tilemap_cols).saturating_add(state.tilemap_cursor.0).saturating_mul(s);
         let cell_addr = state.tilemap_base.wrapping_add(cell_offset);
         let decoded = src.tilemap_entry(&state.tilemap_space, cell_addr).ok();
         let mut cells = Vec::new();
@@ -1826,6 +1826,25 @@ mod tests {
         assert_eq!(probe.alt_addr, 0x0240);
     }
 
+    fn make_vram3d_fake(spaces: Vec<Value>, gfx_views: Vec<Value>, gfx_views_data: Vec<(&'static str, Vec<u8>)>) -> FakeDebug {
+        FakeDebug {
+            spaces,
+            caps_json: Some(json!({
+                "architecture": "vram3d",
+                "tile_spaces": [],
+                "tilemap_layers": 0,
+                "has_oam_addr": false,
+                "gfx_views": gfx_views,
+            })),
+            gfx_views_data,
+            ..FakeDebug::default()
+        }
+    }
+
+    fn tab_supported(cv: &CollectedView, id: &str) -> bool {
+        cv.doc["tabs"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["supported"].as_bool().unwrap()
+    }
+
     #[test]
     fn n64_vram3d_caps_exposes_tmem_and_rdp_commands() {
         let rdp_json = serde_json::to_vec(&json!({
@@ -1836,34 +1855,23 @@ mod tests {
             ]
         }))
         .unwrap();
-        let fake = FakeDebug {
-            spaces: vec![
+        let fake = make_vram3d_fake(
+            vec![
                 json!({ "name": "RDRAM", "size": 4194304, "writable": true, "side_effects": false }),
                 json!({ "name": "TMEM", "size": 4096, "writable": true, "side_effects": false }),
             ],
-            caps_json: Some(json!({
-                "architecture": "vram3d",
-                "tile_spaces": [],
-                "tilemap_layers": 0,
-                "has_oam_addr": false,
-                "gfx_views": [
-                    { "id": "n64_tmem", "label": "TMEM 4 KB", "kind": "image", "width": 64, "height": 32, "space": "TMEM" },
-                    { "id": "n64_rdp", "label": "RDP Commands", "kind": "commands", "space": "RDRAM" },
-                ],
-            })),
-            gfx_views_data: vec![
-                ("n64_tmem", pack_test_rgba(64, 32, [0x11, 0x22, 0x33, 0xFF])),
-                ("n64_rdp", rdp_json),
+            vec![
+                json!({ "id": "n64_tmem", "label": "TMEM 4 KB", "kind": "image", "width": 64, "height": 32, "space": "TMEM" }),
+                json!({ "id": "n64_rdp", "label": "RDP Commands", "kind": "commands", "space": "RDRAM" }),
             ],
-            ..FakeDebug::default()
-        };
+            vec![("n64_tmem", pack_test_rgba(64, 32, [0x11, 0x22, 0x33, 0xFF])), ("n64_rdp", rdp_json)],
+        );
         let mut st = WorkbenchState { active_tab: "gfx".into(), ..WorkbenchState::default() };
         let cv = collect_workbench(Some(&fake), &mut st, true, false);
         assert_eq!(cv.doc["architecture"], "vram3d");
-        let tabs = cv.doc["tabs"].as_array().unwrap();
-        assert_eq!(tabs.iter().find(|t| t["id"] == "tiles").unwrap()["supported"], false);
-        assert_eq!(tabs.iter().find(|t| t["id"] == "tilemaps").unwrap()["supported"], false);
-        assert_eq!(tabs.iter().find(|t| t["id"] == "gfx").unwrap()["supported"], true);
+        assert!(!tab_supported(&cv, "tiles"));
+        assert!(!tab_supported(&cv, "tilemaps"));
+        assert!(tab_supported(&cv, "gfx"));
         assert_eq!(cv.doc["selectedGfxView"], "n64_tmem");
         assert_eq!(cv.doc["gfxView"]["isCommands"], false);
         let (_, gw, gh) = cv.gfx_image.unwrap();
@@ -1890,33 +1898,22 @@ mod tests {
             ]
         }))
         .unwrap();
-        let fake = FakeDebug {
-            spaces: vec![
+        let fake = make_vram3d_fake(
+            vec![
                 json!({ "name": "RAM", "size": 2097152, "writable": true, "side_effects": false }),
                 json!({ "name": "VRAM", "size": 1048576, "writable": true, "side_effects": false }),
             ],
-            caps_json: Some(json!({
-                "architecture": "vram3d",
-                "tile_spaces": [],
-                "tilemap_layers": 0,
-                "has_oam_addr": false,
-                "gfx_views": [
-                    { "id": "ps1_vram", "label": "VRAM 1024×512", "kind": "image", "width": 1024, "height": 512, "space": "VRAM" },
-                    { "id": "ps1_gp0_ot", "label": "GP0 Ordering Table", "kind": "commands", "space": "RAM" },
-                ],
-            })),
-            gfx_views_data: vec![
-                ("ps1_vram", pack_test_rgba(1024, 512, [0x40, 0x80, 0xC0, 0xFF])),
-                ("ps1_gp0_ot", gp0_json),
+            vec![
+                json!({ "id": "ps1_vram", "label": "VRAM 1024×512", "kind": "image", "width": 1024, "height": 512, "space": "VRAM" }),
+                json!({ "id": "ps1_gp0_ot", "label": "GP0 Ordering Table", "kind": "commands", "space": "RAM" }),
             ],
-            ..FakeDebug::default()
-        };
+            vec![("ps1_vram", pack_test_rgba(1024, 512, [0x40, 0x80, 0xC0, 0xFF])), ("ps1_gp0_ot", gp0_json)],
+        );
         let mut st = WorkbenchState { active_tab: "gfx".into(), ..WorkbenchState::default() };
         let cv = collect_workbench(Some(&fake), &mut st, true, false);
-        let tabs = cv.doc["tabs"].as_array().unwrap();
-        assert_eq!(tabs.iter().find(|t| t["id"] == "tiles").unwrap()["supported"], false);
-        assert_eq!(tabs.iter().find(|t| t["id"] == "tilemaps").unwrap()["supported"], false);
-        assert_eq!(tabs.iter().find(|t| t["id"] == "sprites").unwrap()["supported"], false);
+        assert!(!tab_supported(&cv, "tiles"));
+        assert!(!tab_supported(&cv, "tilemaps"));
+        assert!(!tab_supported(&cv, "sprites"));
         let (_, w, h) = cv.gfx_image.unwrap();
         assert_eq!((w, h), (1024, 512));
 

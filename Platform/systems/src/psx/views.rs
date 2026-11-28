@@ -148,18 +148,7 @@ pub fn gp0_commands(m: &mut dyn Memory) -> Option<GfxCommandView> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::debug::Space;
-
-    struct Mem(Vec<Space>, Vec<Vec<u8>>);
-    impl Memory for Mem {
-        fn spaces(&self) -> &[Space] {
-            &self.0
-        }
-        fn read(&mut self, space: &str, address: i32) -> u8 {
-            let i = self.0.iter().position(|s| s.name == space).unwrap();
-            self.1[i].get(address as usize).copied().unwrap_or(0)
-        }
-    }
+    use crate::debug::TestMem;
 
     #[test]
     fn decodes_ps1_vram_and_gp0_ordering_table() {
@@ -174,13 +163,7 @@ mod tests {
         // Node 1 at 0x20 -> 1-word DrawMode, end = 0xFFFFFF.
         ram[0x20..0x24].copy_from_slice(&(0x01FF_FFFFu32).to_le_bytes());
         ram[0x24..0x28].copy_from_slice(&0xE100_040Au32.to_le_bytes());
-        let mut m = Mem(
-            vec![
-                Space { name: "VRAM".into(), size: VRAM_BYTES as i32, side_effects: false },
-                Space { name: "RAM".into(), size: 256, side_effects: false },
-            ],
-            vec![vram, ram],
-        );
+        let mut m = TestMem::from_slices(&[("VRAM", vram), ("RAM", ram)]);
         let (rgba, w, h) = vram_image(&mut m).unwrap();
         assert_eq!((w, h), (1024, 512));
         assert_eq!(&rgba[0..8], &[255, 0, 0, 255, 0, 255, 0, 255]);

@@ -155,12 +155,14 @@ pub fn max_sprites(system: &str) -> i32 {
 /// A sprite as `DebugSpriteInfo` holds it: index, x, y, width, height, tile, palette, priority, flip x, flip y.
 pub type Sprite = (i32, i32, i32, i32, i32, i32, i32, i32, bool, bool);
 
-/// The sprite table the VDP unit's registers point at, to the $D0 that ends it where the chip honours one: mode 4's
-/// on the Master System (Y at the table's start, X and the tile from $80, the sprites' palette, register 6's tile
-/// bank), the TMS9918's on the SG-1000 (four bytes each, the colour as the palette, the early clock's 32 pixels). A
-/// sprite shows from the line after its Y; one wholly below the active lines is hidden, and one past line 255 starts
-/// above the first.
-pub fn sprites(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<Sprite> {
+struct RawSmsSprite {
+    sprite: Sprite,
+    vram_space: String,
+    oam_addr: u32,
+    tile_addr: u32,
+}
+
+fn scan_sprite_table(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<RawSmsSprite> {
     let Some(vdp) = unit(units, VDP) else { return Vec::new() };
     let Some(vram) = space(memory, VRAM, 0x4000) else { return Vec::new() };
     let v = Some(vdp);
@@ -172,6 +174,7 @@ pub fn sprites(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<Spr
         let base = ((r5 & 0x7F) << 7) as i32;
         let addresses: Vec<i32> = (0..128).map(|i| base + i).collect();
         let table = memory.batch(&vram, &addresses);
+        let tile_base = ((r6 & 7) << 11) as u32;
         for i in 0..32 {
             let e = &table[i * 4..i * 4 + 4];
             if e[0] == 0xD0 {
@@ -180,7 +183,12 @@ pub fn sprites(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<Spr
             let Some(y) = shown_y(e[0], size * zoom, lines) else { continue };
             let tile = if size == 16 { e[2] & 0xFC } else { e[2] } as i32;
             let x = e[1] as i32 - if e[3] & 0x80 != 0 { 32 } else { 0 };
-            out.push((i as i32, x, y, size * zoom, size * zoom, tile, (e[3] & 0x0F) as i32, 1, false, false));
+            out.push(RawSmsSprite {
+                sprite: (i as i32, x, y, size * zoom, size * zoom, tile, (e[3] & 0x0F) as i32, 1, false, false),
+                vram_space: vram.clone(),
+                oam_addr: (base + i as i32 * 4) as u32,
+                tile_addr: (tile_base + (tile as u32) * 8) & 0x3FFF,
+            });
         }
         return out;
     }
@@ -196,9 +204,19 @@ pub fn sprites(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<Spr
         let Some(y) = shown_y(y, height, lines) else { continue };
         let x = table[0x80 + 2 * i] as i32 - if r0 & 8 != 0 { 8 } else { 0 };
         let tile = table[0x81 + 2 * i] as i32 | ((r6 & 4) << 6) as i32;
-        out.push((i as i32, x, y, 8 * zoom, height, tile, 1, 1, false, false));
+        out.push(RawSmsSprite {
+            sprite: (i as i32, x, y, 8 * zoom, height, tile, 1, 1, false, false),
+            vram_space: vram.clone(),
+            oam_addr: (base + i as i32) as u32,
+            tile_addr: ((tile as u32) * 32) & 0x3FFF,
+        });
     }
     out
+}
+
+/// The sprite table the VDP unit's registers point at, to the $D0 that ends it where the chip honours one.
+pub fn sprites(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<Sprite> {
+    scan_sprite_table(memory, units, system).into_iter().map(|s| s.sprite).collect()
 }
 
 /// The first line a sprite of `height` lines at `y` shows on, none for one wholly below the active lines.
@@ -323,59 +341,16 @@ pub fn summary(registers: &[(String, u64)], memory: &mut dyn Memory, units: &[Un
 
 /// Returns VRAM sprite table and tile addresses for visible SMS/SG-1000 sprites.
 pub fn sprite_locations(memory: &mut dyn Memory, units: &[Unit], system: &str) -> Vec<SpriteLocation> {
-    let Some(vdp) = unit(units, VDP) else { return Vec::new() };
-    let Some(vram) = space(memory, VRAM, 0x4000) else { return Vec::new() };
-    let v = Some(vdp);
-    let (r1, r5, r6, lines) = (r(v, "R1"), r(v, "R5"), r(v, "R6"), r(v, "Lines").max(1) as i32);
-    let size = if r1 & 2 != 0 { 16 } else { 8 };
-    let zoom = if r1 & 1 != 0 { 2 } else { 1 };
-    let mut out = Vec::new();
-    if sg(system) {
-        let base = ((r5 & 0x7F) << 7) as i32;
-        let addrs: Vec<i32> = (0..128).map(|i| base + i).collect();
-        let table = memory.batch(&vram, &addrs);
-        let tile_base = ((r6 & 7) << 11) as u32;
-        for i in 0..32 {
-            let e = &table[i * 4..i * 4 + 4];
-            if e[0] == 0xD0 {
-                break;
-            }
-            if shown_y(e[0], size * zoom, lines).is_none() {
-                continue;
-            }
-            let tile = if size == 16 { e[2] & 0xFC } else { e[2] } as u32;
-            out.push(SpriteLocation {
-                index: i as i32,
-                oam_space: Some(vram.clone()),
-                oam_addr: Some((base + i as i32 * 4) as u32),
-                tile_space: Some(vram.clone()),
-                tile_addr: Some((tile_base + tile * 8) & 0x3FFF),
-            });
-        }
-        return out;
-    }
-    let base = ((r5 & 0x7E) << 7) as i32;
-    let addrs: Vec<i32> = (0..256).map(|i| base + i).collect();
-    let table = memory.batch(&vram, &addrs);
-    let height = size * zoom;
-    for i in 0..64 {
-        let y = table[i];
-        if lines == 192 && y == 0xD0 {
-            break;
-        }
-        if shown_y(y, height, lines).is_none() {
-            continue;
-        }
-        let tile = (table[0x81 + 2 * i] as u32) | (((r6 & 4) << 6) as u32);
-        out.push(SpriteLocation {
-            index: i as i32,
-            oam_space: Some(vram.clone()),
-            oam_addr: Some((base + i as i32) as u32),
-            tile_space: Some(vram.clone()),
-            tile_addr: Some((tile * 32) & 0x3FFF),
-        });
-    }
-    out
+    scan_sprite_table(memory, units, system)
+        .into_iter()
+        .map(|s| SpriteLocation {
+            index: s.sprite.0,
+            oam_space: Some(s.vram_space.clone()),
+            oam_addr: Some(s.oam_addr),
+            tile_space: Some(s.vram_space),
+            tile_addr: Some(s.tile_addr),
+        })
+        .collect()
 }
 
 /// Decodes SMS Mode 4 or SG-1000 TMS9918 name table layer from VRAM.
@@ -432,23 +407,10 @@ pub fn tilemap_layers(memory: &mut dyn Memory, units: &[Unit], system: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::debug::Space;
-
-    struct Mem(Vec<Space>, Vec<Vec<u8>>);
-
-    impl Memory for Mem {
-        fn spaces(&self) -> &[Space] {
-            &self.0
-        }
-
-        fn read(&mut self, space: &str, address: i32) -> u8 {
-            let i = self.0.iter().position(|s| s.name == space).unwrap();
-            self.1[i].get(address as usize).copied().unwrap_or(0)
-        }
-    }
+    use crate::debug::TestMem as Mem;
 
     fn mem(spaces: &[(&str, Vec<u8>)]) -> Mem {
-        Mem(spaces.iter().map(|(n, d)| Space { name: n.to_string(), size: d.len() as i32, side_effects: false }).collect(), spaces.iter().map(|s| s.1.clone()).collect())
+        Mem::from_slices(spaces)
     }
 
     fn vdp(registers: &[(&str, u64)]) -> Unit {

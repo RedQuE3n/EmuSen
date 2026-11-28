@@ -196,3 +196,28 @@ pub struct GfxCommandView {
     pub summary: String,
     pub entries: Vec<GfxCommandEntry>,
 }
+
+/// Shared flat memory fixture used by system debug view unit tests.
+#[cfg(test)]
+pub(crate) struct TestMem(pub Vec<Space>, pub Vec<Vec<u8>>);
+
+#[cfg(test)]
+impl TestMem {
+    pub fn from_slices(spaces: &[(&str, Vec<u8>)]) -> Self {
+        let meta = spaces.iter().map(|(n, d)| Space { name: (*n).to_owned(), size: d.len() as i32, side_effects: false }).collect();
+        let data = spaces.iter().map(|(_, d)| d.clone()).collect();
+        Self(meta, data)
+    }
+}
+
+#[cfg(test)]
+impl Memory for TestMem {
+    fn spaces(&self) -> &[Space] {
+        &self.0
+    }
+
+    fn read(&mut self, space: &str, address: i32) -> u8 {
+        let i = self.0.iter().position(|s| s.name == space).unwrap();
+        self.1[i].get(address as usize).copied().unwrap_or(0)
+    }
+}

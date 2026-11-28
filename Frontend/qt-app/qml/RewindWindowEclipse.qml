@@ -5,7 +5,7 @@ import EmuSen.Models
 import EmuSen.App
 
 // Dedicated centered Rewind Preview Window over paused gameplay (Eclipse 2.0).
-Kit.NormalizedCanvas {
+FocusScope {
     id: root
     objectName: "rewindWindowCanvas"
     required property PauseModel pauseModel
@@ -17,63 +17,67 @@ Kit.NormalizedCanvas {
     readonly property int frameAt: root.win?.at ?? 0
     signal closed()
 
-    Kit.Frame {
-        id: frame
-        objectName: "rewindFrame"
-        anchors.fill: parent
-        focus: true
-        form: Kit.Forms.BigScreen
-        surfaceDrawn: false
-        helpShown: false
-        padFamily: root.padFamily
-        controller.navigationShown: false
-        Connections {
-            target: frame.controller
-            function onBackDeclined() { root.closed() }
-        }
-        Kit.Walkable {
-            id: keyScope
-            objectName: "rewindWindowFocus"
+    Kit.NormalizedCanvas {
+        id: canvas
+
+        Kit.Frame {
+            id: frame
+            objectName: "rewindFrame"
             anchors.fill: parent
-            controller: frame.controller
             focus: true
-            Component.onCompleted: forceActiveFocus()
-            onActivated: root.pauseModel.commitRewindWindow()
-            Keys.onLeftPressed: (event) => {
-                event.accepted = true
-                root.pauseModel.stepRewindWindow(-1, event.isAutoRepeat)
+            form: Kit.Forms.BigScreen
+            surfaceDrawn: false
+            helpShown: false
+            padFamily: root.padFamily
+            controller.navigationShown: false
+            Connections {
+                target: frame.controller
+                function onBackDeclined() { root.closed() }
             }
-            Keys.onRightPressed: (event) => {
-                event.accepted = true
-                root.pauseModel.stepRewindWindow(1, event.isAutoRepeat)
-            }
-            Keys.onReleased: (event) => {
-                if (event.key === Qt.Key_Left && !event.isAutoRepeat)
-                    root.pauseModel.setRewindHolding(false)
-            }
-            Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            Kit.Walkable {
+                id: keyScope
+                objectName: "rewindWindowFocus"
+                anchors.fill: parent
+                controller: frame.controller
+                focus: true
+                Component.onCompleted: forceActiveFocus()
+                onActivated: root.pauseModel.commitRewindWindow()
+                onActiveFocusChanged: if (!activeFocus) root.pauseModel.setRewindHolding(false)
+                Keys.onLeftPressed: (event) => {
                     event.accepted = true
-                    root.pauseModel.commitRewindWindow()
-                } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                    root.pauseModel.stepRewindWindow(-1, event.isAutoRepeat)
+                }
+                Keys.onRightPressed: (event) => {
                     event.accepted = true
-                    root.closed()
-                } else if (event.key === Qt.Key_PageUp) {
-                    event.accepted = true
-                    root.pauseModel.strideRewindWindow(-1, false)
-                } else if (event.key === Qt.Key_PageDown) {
-                    event.accepted = true
-                    root.pauseModel.strideRewindWindow(1, false)
-                } else if (event.key === Qt.Key_Home) {
-                    event.accepted = true
-                    root.pauseModel.strideRewindWindow(-1, true)
-                } else if (event.key === Qt.Key_End) {
-                    event.accepted = true
-                    root.pauseModel.strideRewindWindow(1, true)
+                    root.pauseModel.stepRewindWindow(1, event.isAutoRepeat)
+                }
+                Keys.onReleased: (event) => {
+                    if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && !event.isAutoRepeat)
+                        root.pauseModel.setRewindHolding(false)
+                }
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        event.accepted = true
+                        root.pauseModel.commitRewindWindow()
+                    } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                        event.accepted = true
+                        root.closed()
+                    } else if (event.key === Qt.Key_PageUp) {
+                        event.accepted = true
+                        root.pauseModel.strideRewindWindow(-1, false)
+                    } else if (event.key === Qt.Key_PageDown) {
+                        event.accepted = true
+                        root.pauseModel.strideRewindWindow(1, false)
+                    } else if (event.key === Qt.Key_Home) {
+                        event.accepted = true
+                        root.pauseModel.strideRewindWindow(-1, true)
+                    } else if (event.key === Qt.Key_End) {
+                        event.accepted = true
+                        root.pauseModel.strideRewindWindow(1, true)
+                    }
                 }
             }
         }
-    }
 
         Rectangle {
             anchors.fill: parent
@@ -189,18 +193,19 @@ Kit.NormalizedCanvas {
                                     boardLine: true
                                     text: root.win?.labels?.prevTag ?? ""
                                     color: Kit.Tokens.muted
-                                    size: 13
+                                    size: 14
                                     weight: Font.DemiBold
                                 }
                                 Rectangle {
                                     width: parent.width
-                                    height: 156 * root.boardUnit
+                                    height: 152 * root.boardUnit
                                     radius: 10 * root.boardUnit
                                     color: Kit.Tokens.surface
                                     clip: true
                                     Image {
+                                        id: prevImg
                                         anchors.fill: parent
-                                        visible: (root.win?.prevPicture ?? "").length > 0
+                                        visible: (root.win?.prevPicture ?? "").length > 0 && prevImg.status !== Image.Error
                                         source: root.win?.prevPicture ?? ""
                                         fillMode: Image.PreserveAspectFit
                                         asynchronous: true
@@ -237,14 +242,15 @@ Kit.NormalizedCanvas {
                                 objectName: "rewindMainPicture"
                                 anchors.fill: parent
                                 anchors.margins: 4 * root.boardUnit
-                                visible: (root.win?.mainPicture ?? "").length > 0
+                                visible: (root.win?.mainPicture ?? "").length > 0 && mainImg.status !== Image.Error
                                 source: root.win?.mainPicture ?? ""
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
                             }
                             CardLine {
+                                objectName: "rewindNoPictureFallback"
                                 anchors.centerIn: parent
-                                visible: (root.win?.mainPicture ?? "").length === 0
+                                visible: (root.win?.mainPicture ?? "").length === 0 || mainImg.status === Image.Error
                                 unit: root.boardUnit
                                 boardLine: true
                                 text: root.win?.labels?.noPicture ?? ""
@@ -312,18 +318,19 @@ Kit.NormalizedCanvas {
                                     boardLine: true
                                     text: root.win?.labels?.nextTag ?? ""
                                     color: Kit.Tokens.muted
-                                    size: 13
+                                    size: 14
                                     weight: Font.DemiBold
                                 }
                                 Rectangle {
                                     width: parent.width
-                                    height: 156 * root.boardUnit
+                                    height: 152 * root.boardUnit
                                     radius: 10 * root.boardUnit
                                     color: Kit.Tokens.surface
                                     clip: true
                                     Image {
+                                        id: nextImg
                                         anchors.fill: parent
-                                        visible: (root.win?.nextPicture ?? "").length > 0
+                                        visible: (root.win?.nextPicture ?? "").length > 0 && nextImg.status !== Image.Error
                                         source: root.win?.nextPicture ?? ""
                                         fillMode: Image.PreserveAspectFit
                                         asynchronous: true
@@ -437,13 +444,14 @@ Kit.NormalizedCanvas {
                                     spacing: 4 * root.boardUnit
                                     Rectangle {
                                         width: parent.width
-                                        height: 60 * root.boardUnit
+                                        height: 58 * root.boardUnit
                                         radius: 6 * root.boardUnit
                                         color: Kit.Tokens.surface
                                         clip: true
                                         Image {
+                                            id: thumbImg
                                             anchors.fill: parent
-                                            visible: thumb.modelData.picture.length > 0
+                                            visible: thumb.modelData.picture.length > 0 && thumbImg.status !== Image.Error
                                             source: thumb.modelData.picture
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
@@ -455,7 +463,7 @@ Kit.NormalizedCanvas {
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         text: thumb.modelData.label
                                         color: thumb.modelData.active ? Kit.Tokens.accent : Kit.Tokens.muted
-                                        size: 12
+                                        size: 14
                                         weight: thumb.modelData.active ? Font.DemiBold : Font.Normal
                                     }
                                 }
@@ -513,6 +521,7 @@ Kit.NormalizedCanvas {
                                 anchors.fill: parent
                                 onPressed: root.pauseModel.stepRewindWindow(-1, true)
                                 onReleased: root.pauseModel.setRewindHolding(false)
+                                onCanceled: root.pauseModel.setRewindHolding(false)
                             }
                         }
 
@@ -613,4 +622,5 @@ Kit.NormalizedCanvas {
                 }
             }
         }
+    }
 }

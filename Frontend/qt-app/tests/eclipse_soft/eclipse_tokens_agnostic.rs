@@ -42,6 +42,7 @@ fn write_light_eclipse_theme(root: &Path) -> PathBuf {
         ("inputSurface", "#ECE5D8"),
         ("surfaceRaised", "#E2D9C8"),
         ("text", "#181512"),
+        ("textStrong", "#181512"),
         ("muted", "#5A5248"),
         ("accent", "#C85A32"),
         ("overAccent", "#FFFFFF"),
@@ -240,6 +241,14 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "presetSubtitle", "#FF39342D", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "help", "#FF39342D", "ShadersEclipse");
 
+    // Return to Home before opening ResumeEclipse so accepting resumes straight to Game.
+    press(&mut scene, &sdl, &pad, PadControl::East);
+    wait_for(&mut scene, "settingsModel", "shadersShown", "false", 3000);
+    settle(&mut scene);
+    press(&mut scene, &sdl, &pad, PadControl::East);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+    scene.wait(150);
+
     // ResumeEclipse under contrasting light Eclipse tokens.
     crate::eclipse_resume_oracle::attach_resume_session(&mut scene, rt_resume, sid_resume, &rom_resume);
     let resume_tree = scene.tree();
@@ -249,6 +258,52 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&resume_tree, "eclipseResumeAnswerLabel.1", "#FF181512", "ResumeEclipse");
     assert_light_paint(&resume_tree, "eclipseResumePromptTitle", "#FFC85A32", "ResumeEclipse");
     assert_light_paint(&resume_tree, "eclipseResumeStageMetaPill", "#FFF6F1E7", "ResumeEclipse");
+
+    // Pause Drawer, RewindWindowEclipse, and CheatSearchEclipse under light Eclipse tokens.
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Game", 5000);
+    wait_for(&mut scene, "session", "resumeAsked", "false", 5000);
+    wait_for(&mut scene, "game", "activeFocus", "true", 5000);
+    scene.pad(UiButton::Guide);
+    wait_for(&mut scene, "screens", "shown", "Pause", 5000);
+    wait_for(&mut scene, "cardCanvas", "slide", "0", 3000);
+    scene.wait(100);
+    let pause_tree = scene.tree();
+    assert_light_paint(&pause_tree, "cardTitle", "#FF181512", "PauseDrawer");
+    assert_light_paint(&pause_tree, "quickSlot.1", "#FFECE5D8", "PauseDrawer");
+
+    let rewind_facts = emusen_qt_models::pause::Facts {
+        path: rom_resume.to_string_lossy().into_owned(),
+        system: "test".into(),
+        slot: 1,
+        speed: 100,
+        rewind_seconds: 2.0,
+        held: vec![1000, 1030, 1060],
+        now: 1090,
+        hz: 60.0,
+        ..Default::default()
+    };
+    assert!(scene.set_property("pause", "facts", &rewind_facts.to_json()));
+    scene.wait(80);
+    for _ in 0..3 {
+        scene.pad(UiButton::Down);
+    }
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "pause", "rewindWindowOpen", "true", 3000);
+    scene.wait(100);
+    let rw_tree = scene.tree();
+    assert_light_paint(&rw_tree, "rewindWindow", "#FFF6F1E7", "RewindWindowEclipse");
+    assert_light_paint(&rw_tree, "rewindMainFrame", "#FFECE5D8", "RewindWindowEclipse");
     scene.pad(UiButton::Back);
-    wait_for(&mut scene, "session", "resumeAsked", "false", 2000);
+    wait_for(&mut scene, "pause", "rewindWindowOpen", "false", 3000);
+
+    scene.pad(UiButton::Down);
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "cheatSearch", "shown", "true", 3000);
+    scene.wait(100);
+    let cs_tree = scene.tree();
+    assert_light_paint(&cs_tree, "cheatSearchStage", "#FFF6F1E7", "CheatSearchEclipse");
+    assert_light_paint(&cs_tree, "csTitle", "#FF181512", "CheatSearchEclipse");
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "cheatSearch", "shown", "false", 3000);
 }

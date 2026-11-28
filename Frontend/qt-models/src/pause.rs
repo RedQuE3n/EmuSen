@@ -643,11 +643,12 @@ impl Card {
                     } else {
                         "Search".to_string()
                     };
+                    let rewind_disabled = facts.rewind_why.is_some() || reel::marks_of(&facts.held, facts.now, facts.hz).len() < 2;
                     vec![
                         row(RESUME, "Resume", String::new()),
                         Row { steps: true, ..row(SAVE, "Save State", slot.clone()) },
                         Row { steps: true, dimmed: !facts.saved(), ..row(LOAD, "Load State", slot) },
-                        Row { opens: true, dimmed: facts.rewind_why.is_some(), ..row(REWIND, "Rewind", rewind_value(facts)) },
+                        Row { opens: true, dimmed: rewind_disabled, ..row(REWIND, "Rewind", rewind_value(facts)) },
                         Row { opens: true, ..row(CHEAT_SEARCH, "Cheat Search", cheat_badge) },
                         Row { steps: true, section_end: true, ..row(SPEED, "Speed", speed_value(facts.speed)) },
                     ]

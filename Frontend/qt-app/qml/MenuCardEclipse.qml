@@ -55,6 +55,11 @@ FocusScope {
     signal quickSlotSaved(int slot)
     signal quickSlotLoaded(int slot)
     onCurrentChanged: if (list.currentIndex !== root.current) list.currentIndex = root.current
+    onVisibleChanged: if (root.visible) list.focus = true
+    onPauseDrawerChanged: if (!root.pauseDrawer && quickStripControl.activeFocus) {
+        list.focus = true
+        list.forceActiveFocus()
+    }
     Rectangle {
         objectName: "AdaptiveCardScrim"
         anchors.fill: parent
@@ -243,6 +248,50 @@ FocusScope {
                 y: standardHeader.height + 14 * root.unit
                 width: section.width
                 spacing: 8 * root.unit
+                property int stripSlot: 0
+                property int stripRow: 0
+                Kit.Walkable {
+                    id: quickStripControl
+                    objectName: "quickStripFocus"
+                    controller: root.controller
+                    width: 0
+                    height: 0
+                    onActivated: {
+                        const slots = root.quickStrip?.slots ?? []
+                        const s = slots[quickStateStrip.stripSlot]
+                        if (!s) return
+                        if (quickStateStrip.stripRow === 0) root.quickSlotSaved(s.slot)
+                        else if (s.exists) root.quickSlotLoaded(s.slot)
+                    }
+                    Keys.onLeftPressed: {
+                        if (quickStateStrip.stripSlot > 0) {
+                            quickStateStrip.stripSlot -= 1
+                        } else {
+                            quickStateStrip.stripSlot = 2
+                            root.quickStripStepped(-1)
+                        }
+                    }
+                    Keys.onRightPressed: {
+                        if (quickStateStrip.stripSlot < 2) {
+                            quickStateStrip.stripSlot += 1
+                        } else {
+                            quickStateStrip.stripSlot = 0
+                            root.quickStripStepped(1)
+                        }
+                    }
+                    Keys.onUpPressed: {
+                        if (quickStateStrip.stripRow > 0) quickStateStrip.stripRow = 0
+                    }
+                    Keys.onDownPressed: {
+                        if (quickStateStrip.stripRow === 0) {
+                            quickStateStrip.stripRow = 1
+                        } else {
+                            list.focus = true
+                            list.currentIndex = 0
+                            list.forceActiveFocus()
+                        }
+                    }
+                }
                 Rectangle {
                     width: parent.width
                     height: 1 * root.unit
@@ -396,6 +445,8 @@ FocusScope {
                                     height: parent.height
                                     radius: 5 * root.unit
                                     color: Qt.alpha(Kit.Tokens.accent, 0.22)
+                                    border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 0 ? 2 : 0) * root.unit
+                                    border.color: Kit.Tokens.accent
                                     CardLine {
                                         unit: root.unit
                                         boardLine: true
@@ -417,6 +468,8 @@ FocusScope {
                                     radius: 5 * root.unit
                                     opacity: qSlot.modelData.exists ? 1.0 : 0.4
                                     color: ThemeInk.rowSurface
+                                    border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 1 ? 2 : 0) * root.unit
+                                    border.color: Kit.Tokens.accent
                                     CardLine {
                                         unit: root.unit
                                         boardLine: true
@@ -493,6 +546,15 @@ FocusScope {
                         focus: ListView.isCurrentItem
                         onActivated: root.chosen(row.index)
                         onActiveFocusChanged: list.currentIndex = row.activeFocus ? row.index : list.currentIndex
+                        Keys.onUpPressed: (event) => {
+                            if (root.pauseDrawer && quickStateStrip.visible && row.index === 0) {
+                                quickStateStrip.stripRow = 0
+                                quickStripControl.forceActiveFocus()
+                                event.accepted = true
+                            } else {
+                                event.accepted = false
+                            }
+                        }
                         Keys.onLeftPressed: (event) => root.stepped(row.index, -1, event.isAutoRepeat)
                         Keys.onRightPressed: (event) => root.stepped(row.index, 1, event.isAutoRepeat)
                         Keys.onPressed: (event) => root.keyed(event.key)

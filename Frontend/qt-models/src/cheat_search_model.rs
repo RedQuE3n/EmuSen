@@ -3,7 +3,7 @@
 use crate::cheat_search_logic::{
     self, build_cheat_from_freeze_command, build_cheat_poke_command, build_freeze_add_command, build_list_command,
     build_search_command, build_write_command, parse_freeze_list, parse_mem_rows, parse_memfind_hits,
-    parse_pointer_hits, parse_search_list, parse_search_summary, parse_watch_summary, parse_writers,
+    parse_pointer_hits, parse_search_list, parse_search_summary, parse_watch_summary, parse_writers, shell_quote,
     CheatSearchState, CliLogEntry, SpaceOption,
 };
 use crate::cheats::List as CheatList;
@@ -51,6 +51,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "syncSession"]
         fn sync_session(self: Pin<&mut CheatSearchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "resetSession"]
+        fn reset_session(self: Pin<&mut CheatSearchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "handleAction"]
+        fn handle_action(self: Pin<&mut CheatSearchModel>, key: &QString);
 
         #[qinvokable]
         #[cxx_name = "setMode"]
@@ -201,6 +209,22 @@ pub mod qobject {
         fn graduate_freeze(self: Pin<&mut CheatSearchModel>, freeze_id: i64, keep_freeze: bool);
 
         #[qinvokable]
+        #[cxx_name = "stepFreezeIndex"]
+        fn step_freeze_index(self: Pin<&mut CheatSearchModel>, index: i32, delta: i32);
+
+        #[qinvokable]
+        #[cxx_name = "removeFreezeIndex"]
+        fn remove_freeze_index(self: Pin<&mut CheatSearchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "graduateFreezeIndex"]
+        fn graduate_freeze_index(self: Pin<&mut CheatSearchModel>, index: i32, keep_freeze: bool);
+
+        #[qinvokable]
+        #[cxx_name = "selectRomHit"]
+        fn select_rom_hit(self: Pin<&mut CheatSearchModel>, index: i32);
+
+        #[qinvokable]
         #[cxx_name = "startWatch"]
         fn start_watch(self: Pin<&mut CheatSearchModel>);
 
@@ -227,10 +251,6 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSaveTitle"]
         fn set_save_title(self: Pin<&mut CheatSearchModel>, text: &QString);
-
-        #[qinvokable]
-        #[cxx_name = "setSaveNotes"]
-        fn set_save_notes(self: Pin<&mut CheatSearchModel>, text: &QString);
 
         #[qinvokable]
         #[cxx_name = "toggleSaveEnable"]
@@ -278,6 +298,7 @@ pub struct CheatSearchModelRust {
     service: Option<SessionService>,
     platform: Option<Arc<Platform>>,
     attached_serial: Option<u32>,
+    attached_game: String,
     state: CheatSearchState,
 }
 
@@ -298,6 +319,7 @@ impl Default for CheatSearchModelRust {
             service: None,
             platform: None,
             attached_serial: None,
+            attached_game: String::new(),
             state,
         }
     }
@@ -322,7 +344,8 @@ impl qobject::CheatSearchModel {
             self.as_mut().detach_session();
             return false;
         };
-        let already_attached = self.attached_serial == Some(serial) && self.shell.is_some();
+        let already_attached =
+            self.attached_serial == Some(serial) && self.attached_game == path && self.shell.is_some();
         if already_attached {
             let mut r = self.as_mut().rust_mut();
             r.state.game_path = path;
@@ -340,9 +363,15 @@ impl qobject::CheatSearchModel {
             self.as_mut().rust_mut().state.error_text = e.to_string();
             return false;
         }
-        let spaces = service
-            .spaces(serial)
-            .unwrap_or_default()
+        let spaces_res = service.spaces(serial);
+        let raw_spaces = match spaces_res {
+            Ok(list) => list,
+            Err(e) => {
+                self.as_mut().rust_mut().state.error_text = e.to_string();
+                Vec::new()
+            }
+        };
+        let spaces = raw_spaces
             .into_iter()
             .map(|s| SpaceOption {
                 name: s.name,
@@ -352,12 +381,15 @@ impl qobject::CheatSearchModel {
                 byte_order: s.byte_order,
             })
             .collect();
-        let cheats_count = CheatList::of(&platform, &console, &path)
-            .ok()
-            .flatten()
-            .map_or(0, |l| l.switches().into_iter().filter(|c| c.on).count());
+        let cheats_count = match CheatList::of(&platform, &console, &path) {
+            Ok(list_opt) => list_opt.map_or(0, |l| l.switches().into_iter().filter(|c| c.on).count()),
+            Err(e) => {
+                self.as_mut().rust_mut().state.error_text = e;
+                0
+            }
+        };
         let mut r = self.as_mut().rust_mut();
-        r.state.game_path = path;
+        r.state.game_path = path.clone();
         r.state.game_title = title;
         r.state.console_id = console;
         r.state.saved_cheats_count = cheats_count;
@@ -366,6 +398,7 @@ impl qobject::CheatSearchModel {
         r.service = Some(service);
         r.platform = Some(platform);
         r.attached_serial = Some(serial);
+        r.attached_game = path;
         true
     }
 
@@ -375,10 +408,16 @@ impl qobject::CheatSearchModel {
         r.service = None;
         r.platform = None;
         r.attached_serial = None;
+        r.attached_game.clear();
         r.state.reset_scan_state();
         r.state.freezes.clear();
         r.state.spaces.clear();
         r.state.space.clear();
+        r.state.game_path.clear();
+        r.state.game_title.clear();
+        r.state.console_id.clear();
+        r.state.saved_cheats_count = 0;
+        r.state.pad_open = false;
     }
 
     fn run_cmd(mut self: Pin<&mut Self>, cmd: &str, record_cli: bool) -> Result<String, String> {
@@ -443,23 +482,29 @@ impl qobject::CheatSearchModel {
     }
 
     fn refresh_freezes(mut self: Pin<&mut Self>) {
-        if let Ok(out) = self.as_mut().run_cmd("freeze list --json", false) {
-            if let Ok(list) = parse_freeze_list(&out) {
-                self.as_mut().rust_mut().state.freezes = list;
-            }
+        match self.as_mut().run_cmd("freeze list --json", false) {
+            Ok(out) => match parse_freeze_list(&out) {
+                Ok(list) => self.as_mut().rust_mut().state.freezes = list,
+                Err(e) => self.as_mut().rust_mut().state.error_text = e,
+            },
+            Err(e) => self.as_mut().rust_mut().state.error_text = e,
         }
     }
 
     fn refresh_hits_if_active(mut self: Pin<&mut Self>) {
         if self.state.has_search && self.state.mode == "value" {
             let cmd = build_list_command(&self.state);
-            if let Ok(out) = self.as_mut().run_cmd(&cmd, false) {
-                if let Ok((total, can_undo, hits)) = parse_search_list(&out) {
-                    let mut r = self.as_mut().rust_mut();
-                    r.state.hit_count = total;
-                    r.state.can_undo = can_undo;
-                    r.state.hits = hits;
-                }
+            match self.as_mut().run_cmd(&cmd, false) {
+                Ok(out) => match parse_search_list(&out) {
+                    Ok((total, can_undo, hits)) => {
+                        let mut r = self.as_mut().rust_mut();
+                        r.state.hit_count = total;
+                        r.state.can_undo = can_undo;
+                        r.state.hits = hits;
+                    }
+                    Err(e) => self.as_mut().rust_mut().state.error_text = e,
+                },
+                Err(e) => self.as_mut().rust_mut().state.error_text = e,
             }
         }
     }
@@ -470,18 +515,25 @@ impl qobject::CheatSearchModel {
         if space.is_empty() {
             return;
         }
-        if let Ok(out) = self.as_mut().run_cmd(&format!("mem {space} {addr} 64 --json"), false) {
-            if let Ok(rows) = parse_mem_rows(&out) {
-                self.as_mut().rust_mut().state.mem_rows = rows;
-            }
+        let qspace = shell_quote(&space);
+        match self.as_mut().run_cmd(&format!("mem {qspace} {addr} 64 --json"), false) {
+            Ok(out) => match parse_mem_rows(&out) {
+                Ok(rows) => self.as_mut().rust_mut().state.mem_rows = rows,
+                Err(e) => self.as_mut().rust_mut().state.error_text = e,
+            },
+            Err(e) => self.as_mut().rust_mut().state.error_text = e,
         }
-        if let Ok(out) = self.as_mut().run_cmd(&format!("writers {space} {addr} --json"), false) {
-            if let Ok((supported, advice, matches)) = parse_writers(&out) {
-                let mut r = self.as_mut().rust_mut();
-                r.state.writers_supported = supported;
-                r.state.writers_advice = advice;
-                r.state.writer_matches = matches;
-            }
+        match self.as_mut().run_cmd(&format!("writers {qspace} {addr} --json"), false) {
+            Ok(out) => match parse_writers(&out) {
+                Ok((supported, advice, matches)) => {
+                    let mut r = self.as_mut().rust_mut();
+                    r.state.writers_supported = supported;
+                    r.state.writers_advice = advice;
+                    r.state.writer_matches = matches;
+                }
+                Err(e) => self.as_mut().rust_mut().state.error_text = e,
+            },
+            Err(e) => self.as_mut().rust_mut().state.error_text = e,
         }
     }
 
@@ -493,7 +545,7 @@ impl qobject::CheatSearchModel {
             return Err("No active session for saving cheats.".to_string());
         }
         if let Some(id) = new_id.filter(|_| !self.state.save_enable) {
-            let _ = self.as_mut().run_cmd(&format!("cheat disable {id}"), false);
+            self.as_mut().run_cmd(&format!("cheat disable 0x{:X}", id.max(0)), false)?;
         }
         let exported = self
             .service
@@ -533,8 +585,35 @@ impl qobject::CheatSearchModel {
     }
 
     pub fn sync_session(mut self: Pin<&mut Self>) {
-        self.as_mut().ensure_shell();
+        if self.as_mut().ensure_shell() {
+            self.as_mut().refresh_freezes();
+        }
         self.publish();
+    }
+
+    pub fn reset_session(mut self: Pin<&mut Self>) {
+        self.as_mut().detach_session();
+        let mut r = self.as_mut().rust_mut();
+        r.state.open = false;
+        r.state.error_text.clear();
+        r.state.notice_text.clear();
+        self.publish();
+    }
+
+    pub fn handle_action(self: Pin<&mut Self>, key: &QString) {
+        match key.to_string().as_str() {
+            "togglePad" => {
+                let kind = match self.state.mode.as_str() {
+                    "aob" => 2,
+                    "pointer" => 3,
+                    _ if self.state.poke_open => 5,
+                    _ => 0,
+                };
+                self.toggle_pad_kind(kind);
+            }
+            "resumeGame" => self.resume_requested(),
+            _ => {}
+        }
     }
 
     pub fn set_mode(mut self: Pin<&mut Self>, mode: &QString) {
@@ -669,6 +748,43 @@ impl qobject::CheatSearchModel {
         self.publish();
     }
 
+    fn apply_search_summary_result(
+        mut self: Pin<&mut Self>,
+        res: Result<String, String>,
+        advance_round: bool,
+        was_search: bool,
+    ) {
+        match res {
+            Ok(out) => match parse_search_summary(&out) {
+                Ok((total, can_undo)) => {
+                    let list_cmd = build_list_command(&self.state);
+                    let list_res = self.as_mut().run_cmd(&list_cmd, false);
+                    let mut r = self.as_mut().rust_mut();
+                    r.state.hit_count = total;
+                    r.state.can_undo = can_undo;
+                    if advance_round {
+                        r.state.has_search = true;
+                        r.state.scan_round += 1;
+                        if !was_search && r.state.op == "unknown" {
+                            r.state.op = "changed".to_string();
+                        }
+                    } else {
+                        r.state.scan_round = r.state.scan_round.saturating_sub(1);
+                    }
+                    match list_res {
+                        Ok(list_out) => match parse_search_list(&list_out) {
+                            Ok((_t, _u, hits)) => r.state.hits = hits,
+                            Err(e) => r.state.error_text = e,
+                        },
+                        Err(e) => r.state.error_text = e,
+                    }
+                }
+                Err(e) => self.as_mut().rust_mut().state.error_text = e,
+            },
+            Err(e) => self.as_mut().rust_mut().state.error_text = e,
+        }
+    }
+
     pub fn run_scan(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().state.error_text.clear();
         self.as_mut().rust_mut().state.notice_text.clear();
@@ -682,82 +798,53 @@ impl qobject::CheatSearchModel {
         };
         let was_search = self.state.has_search;
         let mode = self.state.mode.clone();
-        match self.as_mut().run_cmd(&cmd, true) {
-            Ok(out) if mode == "aob" => match parse_memfind_hits(&out) {
-                Ok((count, hits)) => {
-                    let mut r = self.as_mut().rust_mut();
-                    r.state.hit_count = count;
-                    r.state.hits = hits;
-                    r.state.has_search = true;
-                    r.state.scan_round += 1;
-                }
-                Err(e) => self.as_mut().rust_mut().state.error_text = e,
-            },
-            Ok(out) if mode == "pointer" => match parse_pointer_hits(&out) {
-                Ok((total, hits)) => {
-                    let mut r = self.as_mut().rust_mut();
-                    r.state.hit_count = total;
-                    r.state.hits = hits;
-                    r.state.has_search = true;
-                    r.state.scan_round += 1;
-                }
-                Err(e) => self.as_mut().rust_mut().state.error_text = e,
-            },
-            Ok(out) => match parse_search_summary(&out) {
-                Ok((total, can_undo)) => {
-                    let list_cmd = build_list_command(&self.state);
-                    let list_res = self.as_mut().run_cmd(&list_cmd, false);
-                    let mut r = self.as_mut().rust_mut();
-                    r.state.hit_count = total;
-                    r.state.can_undo = can_undo;
-                    r.state.has_search = true;
-                    r.state.scan_round += 1;
-                    if !was_search && r.state.op == "unknown" {
-                        r.state.op = "changed".to_string();
+        let res = self.as_mut().run_cmd(&cmd, true);
+        if mode == "value" {
+            self.as_mut().apply_search_summary_result(res, true, was_search);
+        } else {
+            match res {
+                Ok(out) if mode == "aob" => match parse_memfind_hits(&out) {
+                    Ok((count, hits)) => {
+                        let mut r = self.as_mut().rust_mut();
+                        r.state.hit_count = count;
+                        r.state.hits = hits;
+                        r.state.has_search = true;
+                        r.state.scan_round += 1;
                     }
-                    if let Ok(list_out) = list_res {
-                        if let Ok((_t, _u, hits)) = parse_search_list(&list_out) {
-                            r.state.hits = hits;
-                        }
+                    Err(e) => self.as_mut().rust_mut().state.error_text = e,
+                },
+                Ok(out) => match parse_pointer_hits(&out) {
+                    Ok((total, hits)) => {
+                        let mut r = self.as_mut().rust_mut();
+                        r.state.hit_count = total;
+                        r.state.hits = hits;
+                        r.state.has_search = true;
+                        r.state.scan_round += 1;
                     }
-                }
+                    Err(e) => self.as_mut().rust_mut().state.error_text = e,
+                },
                 Err(e) => self.as_mut().rust_mut().state.error_text = e,
-            },
-            Err(e) => self.as_mut().rust_mut().state.error_text = e,
+            }
         }
         self.as_mut().refresh_freezes();
         self.publish();
     }
 
     pub fn undo_scan(mut self: Pin<&mut Self>) {
-        match self.as_mut().run_cmd("search undo --json", true) {
-            Ok(out) => match parse_search_summary(&out) {
-                Ok((total, can_undo)) => {
-                    let list_cmd = build_list_command(&self.state);
-                    let list_res = self.as_mut().run_cmd(&list_cmd, false);
-                    let mut r = self.as_mut().rust_mut();
-                    r.state.hit_count = total;
-                    r.state.can_undo = can_undo;
-                    r.state.scan_round = r.state.scan_round.saturating_sub(1);
-                    if let Ok(list_out) = list_res {
-                        if let Ok((_t, _u, hits)) = parse_search_list(&list_out) {
-                            r.state.hits = hits;
-                        }
-                    }
-                }
-                Err(e) => self.as_mut().rust_mut().state.error_text = e,
-            },
-            Err(e) => self.as_mut().rust_mut().state.error_text = e,
-        }
+        let res = self.as_mut().run_cmd("search undo --json", true);
+        self.as_mut().apply_search_summary_result(res, false, true);
         self.publish();
     }
 
     pub fn reset_scan(mut self: Pin<&mut Self>) {
-        let _ = self.as_mut().run_cmd("search reset --json", true);
+        let res = self.as_mut().run_cmd("search reset --json", true);
         let mut r = self.as_mut().rust_mut();
         r.state.reset_scan_state();
-        r.state.error_text.clear();
         r.state.notice_text.clear();
+        match res {
+            Ok(_) => r.state.error_text.clear(),
+            Err(e) => r.state.error_text = e,
+        }
         self.publish();
     }
 
@@ -769,6 +856,7 @@ impl qobject::CheatSearchModel {
             r.state.selected_addr = Some(addr.clone());
             r.state.selected_val = v;
             r.state.poke_open = false;
+            r.state.poke_text.clear();
             if r.state.save_title.is_empty() {
                 r.state.save_title = format!("Cheat {addr}");
             }
@@ -800,7 +888,9 @@ impl qobject::CheatSearchModel {
     }
 
     pub fn cancel_poke(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().state.poke_open = false;
+        let mut r = self.as_mut().rust_mut();
+        r.state.poke_open = false;
+        r.state.poke_text.clear();
         self.publish();
     }
 
@@ -824,6 +914,7 @@ impl qobject::CheatSearchModel {
             Ok(_) => {
                 let mut r = self.as_mut().rust_mut();
                 r.state.poke_open = false;
+                r.state.poke_text.clear();
                 r.state.selected_val = val.clone();
                 r.state.notice_text = format!("Poked {addr} = {val}");
                 r.state.error_text.clear();
@@ -866,34 +957,60 @@ impl qobject::CheatSearchModel {
     }
 
     pub fn step_freeze_value(mut self: Pin<&mut Self>, freeze_id: i64, delta: i32) {
-        let Some(f) = self.state.freezes.iter().find(|f| f.id == freeze_id as u64).cloned() else {
+        let Some(f) = self.state.freezes.iter().find(|f| f.id == freeze_id.max(0) as u64).cloned() else {
             return;
         };
-        let next = (f.value as i64 + i64::from(delta)).max(0) as u64;
-        let _ = self.as_mut().run_cmd(&format!("freeze remove {} --json", f.id), false);
+        let max_val: i64 = match f.width {
+            1 => i64::from(u8::MAX),
+            2 => i64::from(u16::MAX),
+            _ => i64::from(u32::MAX),
+        };
+        let next = (f.value as i64 + i64::from(delta)).clamp(0, max_val) as u64;
+        if next == f.value {
+            return;
+        }
+        let qspace = shell_quote(&f.space);
         let order = if f.big_endian { "--be" } else { "--le" };
-        let cmd = format!("freeze add {} {} {next} -w {} {order} --dec --json", f.space, f.addr_hex, f.width);
-        let _ = self.as_mut().run_cmd(&cmd, true);
+        if let Err(e) = self.as_mut().run_cmd(&format!("freeze remove 0x{:X} --json", f.id), false) {
+            self.as_mut().rust_mut().state.error_text = e;
+            self.publish();
+            return;
+        }
+        let cmd = format!("freeze add {qspace} {} {next} -w {} {order} --dec --json", f.addr_hex, f.width);
+        if let Err(e) = self.as_mut().run_cmd(&cmd, true) {
+            let restore = format!("freeze add {qspace} {} {} -w {} {order} --dec --json", f.addr_hex, f.value, f.width);
+            let _ = self.as_mut().run_cmd(&restore, false);
+            self.as_mut().rust_mut().state.error_text = e;
+        } else {
+            self.as_mut().rust_mut().state.error_text.clear();
+        }
         self.as_mut().refresh_freezes();
         self.publish();
     }
 
     pub fn remove_freeze(mut self: Pin<&mut Self>, freeze_id: i64) {
-        let _ = self.as_mut().run_cmd(&format!("freeze remove {freeze_id} --json"), true);
-        self.as_mut().refresh_freezes();
+        let id = freeze_id.max(0) as u64;
+        match self.as_mut().run_cmd(&format!("freeze remove 0x{id:X} --json"), true) {
+            Ok(_) => {
+                self.as_mut().rust_mut().state.error_text.clear();
+                self.as_mut().refresh_freezes();
+            }
+            Err(e) => self.as_mut().rust_mut().state.error_text = e,
+        }
         self.publish();
     }
 
-    pub fn graduate_freeze(mut self: Pin<&mut Self>, freeze_id: i64, keep_freeze: bool) {
-        let title = self.state.save_title.clone();
-        let cmd = build_cheat_from_freeze_command(freeze_id.max(0) as u64, keep_freeze, &title);
-        match self.as_mut().run_cmd(&cmd, true) {
+    fn save_exported_cheat_cmd(mut self: Pin<&mut Self>, cmd: &str, notice: String) {
+        match self.as_mut().run_cmd(cmd, true) {
             Ok(out) => {
-                let parsed: Result<serde_json::Value, _> = serde_json::from_str(&out);
-                let id = parsed.as_ref().ok().and_then(|v| v["id"].as_i64());
+                let id = serde_json::from_str::<serde_json::Value>(&out).ok().and_then(|v| v["id"].as_i64());
                 if id.is_some() {
                     match self.as_mut().persist_exported_cheats(id) {
-                        Ok(()) => self.as_mut().rust_mut().state.notice_text = "Promoted freeze to Yours Cheats.".to_string(),
+                        Ok(()) => {
+                            let mut r = self.as_mut().rust_mut();
+                            r.state.notice_text = notice;
+                            r.state.error_text.clear();
+                        }
                         Err(e) => self.as_mut().rust_mut().state.error_text = e,
                     }
                 } else {
@@ -902,8 +1019,34 @@ impl qobject::CheatSearchModel {
             }
             Err(e) => self.as_mut().rust_mut().state.error_text = e,
         }
+    }
+
+    pub fn graduate_freeze(mut self: Pin<&mut Self>, freeze_id: i64, keep_freeze: bool) {
+        let title = self.state.save_title.clone();
+        let cmd = build_cheat_from_freeze_command(freeze_id.max(0) as u64, keep_freeze, &title);
+        self.as_mut().save_exported_cheat_cmd(&cmd, "Promoted freeze to Yours Cheats.".to_string());
         self.as_mut().refresh_freezes();
         self.publish();
+    }
+
+    pub fn step_freeze_index(self: Pin<&mut Self>, index: i32, delta: i32) {
+        let Some(id) = self.state.freezes.get(index.max(0) as usize).map(|f| f.id) else { return };
+        self.step_freeze_value(id as i64, delta);
+    }
+
+    pub fn remove_freeze_index(self: Pin<&mut Self>, index: i32) {
+        let Some(id) = self.state.freezes.get(index.max(0) as usize).map(|f| f.id) else { return };
+        self.remove_freeze(id as i64);
+    }
+
+    pub fn graduate_freeze_index(self: Pin<&mut Self>, index: i32, keep_freeze: bool) {
+        let Some(id) = self.state.freezes.get(index.max(0) as usize).map(|f| f.id) else { return };
+        self.graduate_freeze(id as i64, keep_freeze);
+    }
+
+    pub fn select_rom_hit(self: Pin<&mut Self>, index: i32) {
+        let Some(hit) = self.state.rom_hits.get(index.max(0) as usize).cloned() else { return };
+        self.select_address(&QString::from(hit.addr_hex.as_str()), &QString::from(hit.bytes_text.as_str()));
     }
 
     pub fn start_watch(mut self: Pin<&mut Self>) {
@@ -913,22 +1056,27 @@ impl qobject::CheatSearchModel {
             return;
         };
         if let Some(old_id) = self.state.watch_id {
-            let _ = self.as_mut().run_cmd(&format!("watch remove {old_id}"), false);
+            if let Err(e) = self.as_mut().run_cmd(&format!("watch remove 0x{old_id:X}"), false) {
+                self.as_mut().rust_mut().state.error_text = e;
+                self.publish();
+                return;
+            }
         }
-        let space = self.state.space.clone();
+        let qspace = shell_quote(&self.state.space);
         let width = self.state.width;
-        let cmd = format!("watch add {space} {addr} {width} write --json");
+        let cmd = format!("watch add {qspace} {addr} {width} write --json");
         match self.as_mut().run_cmd(&cmd, true) {
             Ok(out) => {
                 let id = serde_json::from_str::<serde_json::Value>(&out).ok().and_then(|v| v["id"].as_u64());
                 let mut r = self.as_mut().rust_mut();
                 r.state.watch_id = id;
                 r.state.watch_hits.clear();
-                r.state.notice_text = if id.is_some() {
-                    "Watchpoint armed. Resume briefly, then Refresh Watch.".to_string()
+                if id.is_some() {
+                    r.state.notice_text = "Watchpoint armed. Resume briefly, then Refresh Watch.".to_string();
+                    r.state.error_text.clear();
                 } else {
-                    out
-                };
+                    r.state.error_text = out;
+                }
             }
             Err(e) => self.as_mut().rust_mut().state.error_text = e,
         }
@@ -937,10 +1085,16 @@ impl qobject::CheatSearchModel {
 
     pub fn refresh_watch(mut self: Pin<&mut Self>) {
         let Some(id) = self.state.watch_id else { return };
-        if let Ok(out) = self.as_mut().run_cmd(&format!("watch summary {id} --json"), false) {
-            if let Ok(hits) = parse_watch_summary(&out) {
-                self.as_mut().rust_mut().state.watch_hits = hits;
-            }
+        match self.as_mut().run_cmd(&format!("watch summary 0x{id:X} --json"), false) {
+            Ok(out) => match parse_watch_summary(&out) {
+                Ok(hits) => {
+                    let mut r = self.as_mut().rust_mut();
+                    r.state.watch_hits = hits;
+                    r.state.error_text.clear();
+                }
+                Err(e) => self.as_mut().rust_mut().state.error_text = e,
+            },
+            Err(e) => self.as_mut().rust_mut().state.error_text = e,
         }
         self.as_mut().refresh_inspect_data();
         self.publish();
@@ -948,11 +1102,16 @@ impl qobject::CheatSearchModel {
 
     pub fn clear_watch(mut self: Pin<&mut Self>) {
         if let Some(id) = self.state.watch_id {
-            let _ = self.as_mut().run_cmd(&format!("watch remove {id}"), true);
+            if let Err(e) = self.as_mut().run_cmd(&format!("watch remove 0x{id:X}"), true) {
+                self.as_mut().rust_mut().state.error_text = e;
+                self.publish();
+                return;
+            }
         }
         let mut r = self.as_mut().rust_mut();
         r.state.watch_id = None;
         r.state.watch_hits.clear();
+        r.state.error_text.clear();
         self.publish();
     }
 
@@ -968,14 +1127,17 @@ impl qobject::CheatSearchModel {
             self.publish();
             return;
         }
-        let cmd = format!("memfind {rom} {cleaned} 50 --json");
+        let qrom = shell_quote(&rom);
+        let cmd = format!("memfind {qrom} {cleaned} 50 --json");
         match self.as_mut().run_cmd(&cmd, true) {
             Ok(out) => match parse_memfind_hits(&out) {
                 Ok((_count, hits)) => {
-                    self.as_mut().rust_mut().state.rom_hits = hits
+                    let mut r = self.as_mut().rust_mut();
+                    r.state.rom_hits = hits
                         .into_iter()
                         .map(|h| cheat_search_logic::RomHitRow { addr_hex: h.addr_hex, bytes_text: h.aob_bytes })
                         .collect();
+                    r.state.error_text.clear();
                 }
                 Err(e) => self.as_mut().rust_mut().state.error_text = e,
             },
@@ -1009,11 +1171,6 @@ impl qobject::CheatSearchModel {
         self.publish();
     }
 
-    pub fn set_save_notes(mut self: Pin<&mut Self>, text: &QString) {
-        self.as_mut().rust_mut().state.save_notes = text.to_string();
-        self.publish();
-    }
-
     pub fn toggle_save_enable(mut self: Pin<&mut Self>) {
         let next = !self.state.save_enable;
         self.as_mut().rust_mut().state.save_enable = next;
@@ -1040,23 +1197,7 @@ impl qobject::CheatSearchModel {
                 return;
             }
         };
-        match self.as_mut().run_cmd(&cmd, true) {
-            Ok(out) => {
-                let id = serde_json::from_str::<serde_json::Value>(&out).ok().and_then(|v| v["id"].as_i64());
-                if id.is_some() {
-                    match self.as_mut().persist_exported_cheats(id) {
-                        Ok(()) => {
-                            self.as_mut().rust_mut().state.notice_text = format!("Saved cheat for {addr}.");
-                            self.as_mut().rust_mut().state.error_text.clear();
-                        }
-                        Err(e) => self.as_mut().rust_mut().state.error_text = e,
-                    }
-                } else {
-                    self.as_mut().rust_mut().state.error_text = out;
-                }
-            }
-            Err(e) => self.as_mut().rust_mut().state.error_text = e,
-        }
+        self.as_mut().save_exported_cheat_cmd(&cmd, format!("Saved cheat for {addr}."));
         self.publish();
     }
 

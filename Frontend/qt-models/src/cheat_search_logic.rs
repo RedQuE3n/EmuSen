@@ -144,7 +144,6 @@ pub struct CheatSearchState {
     pub poke_text: String,
     pub right_tab: String,
     pub save_title: String,
-    pub save_notes: String,
     pub save_enable: bool,
     pub saved_cheats_count: usize,
     pub mem_rows: Vec<MemRow>,
@@ -198,7 +197,6 @@ impl Default for CheatSearchState {
             poke_text: String::new(),
             right_tab: "save".to_string(),
             save_title: String::new(),
-            save_notes: String::new(),
             save_enable: true,
             saved_cheats_count: 0,
             mem_rows: Vec::new(),
@@ -427,7 +425,11 @@ impl CheatSearchState {
                 })
             })
             .collect();
-        let rom_hits_json: Vec<Value> = self.rom_hits.iter().map(|r| json!({ "addrHex": r.addr_hex, "bytesText": r.bytes_text })).collect();
+        let rom_hits_json: Vec<Value> = self
+            .rom_hits
+            .iter()
+            .map(|r| json!({ "addrHex": r.addr_hex, "bytesText": r.bytes_text, "romLine": format!("{}  {}", r.addr_hex, r.bytes_text) }))
+            .collect();
         let freezes_json: Vec<Value> = self
             .freezes
             .iter()
@@ -437,6 +439,7 @@ impl CheatSearchState {
                     "space": f.space,
                     "addrHex": f.addr_hex,
                     "value": format_value(f.value, &self.base),
+                    "line": format!("{}  =  {}", f.addr_hex, format_value(f.value, &self.base)),
                     "rawValue": f.value,
                     "width": f.width,
                     "bigEndian": f.big_endian,
@@ -445,15 +448,38 @@ impl CheatSearchState {
                 })
             })
             .collect();
-        let mem_rows_json: Vec<Value> =
-            self.mem_rows.iter().map(|m| json!({ "addrHex": m.addr_hex, "hexCols": m.hex_cols, "ascii": m.ascii })).collect();
-        let watch_hits_json: Vec<Value> =
-            self.watch_hits.iter().map(|w| json!({ "pcHex": w.pc_hex, "count": w.count })).collect();
+        let mem_rows_json: Vec<Value> = self
+            .mem_rows
+            .iter()
+            .map(|m| json!({ "addrHex": m.addr_hex, "hexCols": m.hex_cols, "ascii": m.ascii, "memLine": format!("{}  {}  {}", m.addr_hex, m.hex_cols, m.ascii) }))
+            .collect();
+        let watch_hits_json: Vec<Value> = self
+            .watch_hits
+            .iter()
+            .map(|w| json!({ "pcHex": w.pc_hex, "count": w.count, "watchLine": format!("{}  \u{00d7}{}", w.pc_hex, w.count) }))
+            .collect();
         let writer_matches_json: Vec<Value> = self
             .writer_matches
             .iter()
-            .map(|m| json!({ "addrHex": m.addr_hex, "mnemonic": m.mnemonic, "operands": m.operands }))
+            .map(|m| {
+                json!({
+                    "addrHex": m.addr_hex,
+                    "mnemonic": m.mnemonic,
+                    "operands": m.operands,
+                    "writerLine": format!("{}  {} {}", m.addr_hex, m.mnemonic, m.operands),
+                })
+            })
             .collect();
+        let selected_index = self
+            .selected_addr
+            .as_deref()
+            .and_then(|addr| self.hits.iter().position(|h| h.addr_hex == addr))
+            .map_or(-1, |i| i as i32);
+        let selected_banner = match &self.selected_addr {
+            Some(addr) if !self.selected_val.is_empty() => format!("{addr}  \u{00b7}  {}", self.selected_val),
+            Some(addr) => addr.clone(),
+            None => String::new(),
+        };
         let cli_log_json: Vec<Value> =
             self.cli_log.iter().map(|c| json!({ "cmd": c.cmd, "output": c.output, "ok": c.ok })).collect();
         let mut root = serde_json::Map::new();
@@ -501,7 +527,9 @@ impl CheatSearchState {
         root.insert("freezes".into(), Value::Array(freezes_json));
         root.insert("hasSelected".into(), json!(has_selected));
         root.insert("selectedAddr".into(), json!(self.selected_addr.clone().unwrap_or_default()));
+        root.insert("selectedIndex".into(), json!(selected_index));
         root.insert("selectedVal".into(), json!(self.selected_val));
+        root.insert("selectedBanner".into(), json!(selected_banner));
         root.insert("selectedFrozen".into(), json!(selected_frozen));
         root.insert("pokeOpen".into(), json!(self.poke_open));
         root.insert("pokeAddr".into(), json!(self.poke_addr));
@@ -511,8 +539,8 @@ impl CheatSearchState {
         root.insert("isTabInspect".into(), json!(self.right_tab == "inspect"));
         root.insert("isTabCli".into(), json!(self.right_tab == "cli"));
         root.insert("saveTitle".into(), json!(self.save_title));
-        root.insert("saveNotes".into(), json!(self.save_notes));
         root.insert("saveEnable".into(), json!(self.save_enable));
+        root.insert("actionLines".into(), json!("togglePad Search\nresumeGame Menu\n"));
         root.insert("savedCheatsBadge".into(), json!(format!("Live ({} active)", self.saved_cheats_count)));
         root.insert("memRows".into(), Value::Array(mem_rows_json));
         root.insert("watchActive".into(), json!(self.watch_id.is_some()));
@@ -600,7 +628,7 @@ fn build_labels(subtitle: &str, state: &CheatSearchState) -> Value {
     } else {
         "First Scan"
     };
-    let pairs: [(&str, &str); 69] = [
+    let pairs: [(&str, &str); 70] = [
         ("title", "Cheat Search"),
         ("subtitle", subtitle),
         ("resumeBtn", "Resume Game to Play"),
@@ -657,14 +685,15 @@ fn build_labels(subtitle: &str, state: &CheatSearchState) -> Value {
         ("tabCli", "DianaSh CLI"),
         ("saveTitleLabel", "CHEAT TITLE"),
         ("saveTitlePlaceholder", "Infinite HP..."),
-        ("saveNotesLabel", "NOTES (OPTIONAL)"),
-        ("saveNotesPlaceholder", "Created with Eclipse Cheat Search"),
         ("saveEnableLabel", "Enable immediately in game"),
         ("saveSubmitBtn", "Save to Yours Cheats"),
         ("watchStartBtn", "Watch Writes"),
         ("watchRefreshBtn", "Refresh Watch"),
         ("watchClearBtn", "Stop Watch"),
         ("romScanBtn", "Scan ROM AoB"),
+        ("romHitsHeader", "ROM AOB MATCHES"),
+        ("watchHitsHeader", "WATCHPOINT WRITERS"),
+        ("noWatchHits", "Arm Watch Writes, resume briefly, then Refresh."),
         ("memHeader", "HEX VIEW"),
         ("writersHeader", "CODE WRITERS"),
         ("cliPlaceholder", "Type DianaSh command (e.g. search list 10 --json)..."),
@@ -704,7 +733,7 @@ fn write_value_flag(sign: &str, base: &str) -> &'static str {
     }
 }
 
-fn shell_quote(s: &str) -> String {
+pub fn shell_quote(s: &str) -> String {
     if s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
         s.to_string()
     } else {
@@ -823,7 +852,7 @@ pub fn build_cheat_poke_command(state: &CheatSearchState, addr_hex: &str, value:
 pub fn build_cheat_from_freeze_command(freeze_id: u64, keep_freeze: bool, name: &str) -> String {
     let mode = if keep_freeze { "--keep" } else { "--remove" };
     let suffix = if name.trim().is_empty() { String::new() } else { format!(" {}", shell_quote(name.trim())) };
-    format!("cheat from-freeze {freeze_id} {mode} --json{suffix}")
+    format!("cheat from-freeze 0x{freeze_id:X} {mode} --json{suffix}")
 }
 
 /// Parses `search ... --json` summary (`total`, `can_undo`).
@@ -956,9 +985,17 @@ pub fn parse_watch_summary(json_str: &str) -> Result<Vec<WatchHitRow>, String> {
     let arr = v["hits"].as_array().ok_or_else(|| json_str.trim().to_string())?;
     Ok(arr
         .iter()
-        .map(|h| WatchHitRow {
-            pc_hex: format!("0x{:X}", h["pc"].as_u64().unwrap_or(0)),
-            count: h["count"].as_u64().unwrap_or(0),
+        .map(|h| {
+            let pc_hex = if let Some(s) = h["pc"].as_str() {
+                let raw = s.trim();
+                let hex = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")).unwrap_or(raw);
+                u64::from_str_radix(hex, 16)
+                    .map(|n| format!("0x{n:X}"))
+                    .unwrap_or_else(|_| raw.to_string())
+            } else {
+                format!("0x{:X}", h["pc"].as_u64().unwrap_or(0))
+            };
+            WatchHitRow { pc_hex, count: h["count"].as_u64().unwrap_or(0) }
         })
         .collect())
 }
@@ -1051,7 +1088,7 @@ mod tests {
             build_cheat_poke_command(&s, "0x0100", "99", "Infinite HP").unwrap(),
             "cheat poke WRAM 0x0100 99 -w 2 --le --dec --json \"Infinite HP\""
         );
-        assert_eq!(build_cheat_from_freeze_command(7, false, "Max Coins"), "cheat from-freeze 7 --remove --json \"Max Coins\"");
+        assert_eq!(build_cheat_from_freeze_command(7, false, "Max Coins"), "cheat from-freeze 0x7 --remove --json \"Max Coins\"");
     }
 
     #[test]
@@ -1098,5 +1135,41 @@ mod tests {
         s.press_pad_key("SPACE");
         s.press_pad_key("F");
         assert_eq!(s.aob_text, "A? F");
+    }
+
+    #[test]
+    fn parses_watch_summary_pointer_memfind_nudge_and_hex_ids() {
+        let watch = parse_watch_summary(r#"{"hits":[{"pc":"0x8042","count":7},{"pc":32768,"count":2}]}"#).unwrap();
+        assert_eq!(watch.len(), 2);
+        assert_eq!(watch[0].pc_hex, "0x8042");
+        assert_eq!(watch[0].count, 7);
+        assert_eq!(watch[1].pc_hex, "0x8000");
+
+        let (ptrs_total, ptrs) = parse_pointer_hits(
+            r#"{"total":1,"hits":[{"base_addr":256,"base_hex":"0x0100","pointer_hex":"0x0200","offset_hex":"+0xC"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(ptrs_total, 1);
+        assert_eq!(ptrs[0].delta, "+0xC");
+
+        let (roms_count, roms) = parse_memfind_hits(
+            r#"{"count":1,"hits":[{"address":16384,"addr_hex":"0x4000","bytes":[78,83]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(roms_count, 1);
+        assert_eq!(roms[0].addr_hex, "0x4000");
+        assert_eq!(roms[0].aob_bytes, "4E 53");
+
+        let mut s = sample_state();
+        s.set_op("eq");
+        s.value_text = "99".into();
+        s.nudge_value(5);
+        assert_eq!(s.value_text, "104");
+        s.set_base("hex");
+        s.value_text = "FF".into();
+        s.nudge_value(1);
+        assert_eq!(s.value_text, "100");
+
+        assert_eq!(build_cheat_from_freeze_command(12, true, "Max HP"), r#"cheat from-freeze 0xC --keep --json "Max HP""#);
     }
 }

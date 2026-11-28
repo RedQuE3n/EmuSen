@@ -18,6 +18,7 @@ Kit.NormalizedCanvas {
     property Clock clock: null
     property int battery: -1
     property bool overlayHidden: false
+    property bool instantClose: false
     property int cheatSearchHits: 0
     property int cheatSearchFrozen: 0
     property bool cheatSearchActive: false
@@ -41,6 +42,7 @@ Kit.NormalizedCanvas {
         cheatSearchHits: cardCanvas.cheatSearchHits
         cheatSearchFrozen: cardCanvas.cheatSearchFrozen
         cheatSearchActive: cardCanvas.cheatSearchActive
+        instantClose: cardCanvas.instantClose
         open: cardCanvas.bigScreen && cardCanvas.pauseShown
         focus: cardCanvas.bigScreen && !cardCanvas.overlayHidden && cardCanvas.pauseShown
         onResumed: cardCanvas.screens.play()

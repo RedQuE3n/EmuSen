@@ -82,7 +82,18 @@ Window {
     readonly property bool pauseShown: screens.shown === Screens.Pause
     property bool rewindOverlayOpen: false
     property bool cheatSearchOpen: false
-    onPauseShownChanged: if (!program.pauseShown) { program.rewindOverlayOpen = false; program.cheatSearchOpen = false; cheatSearchModel.close() }
+    property bool closingFromOverlay: false
+    onPauseShownChanged: {
+        if (program.pauseShown) {
+            program.closingFromOverlay = false
+        } else {
+            if (program.rewindOverlayOpen || program.cheatSearchOpen) program.closingFromOverlay = true
+            pauseScreen.pauseModel.closeRewindWindow()
+            program.rewindOverlayOpen = false
+            program.cheatSearchOpen = false
+            cheatSearchModel.close()
+        }
+    }
     readonly property bool desktopOverlayShown: !program.bigScreen && (screens.shown === Screens.Page || screens.shown === Screens.Tool || screens.shown === Screens.Cores || screens.shown === Screens.Themes)
     // The chosen theme's host while one is made.
     readonly property ThemeHost themeHost: chosenTheme.item as ThemeHost
@@ -881,14 +892,14 @@ Window {
             objectName: "settingsEclipseBindings"
             anchors.fill: parent
             active: !program.splashShown && settingsModel.bindingsShown && (program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
-            focus: active
+            focus: active && !player.session.resumeAsked
             onActiveChanged: if (!active) program.settleFocus()
             sourceComponent: ControllersEclipse {
                 settings: settingsModel
                 padFamily: program.padFamily
                 battery: machineBattery.level
                 clockText: clock.shortTime
-                inputs: !program.splashShown
+                inputs: !program.splashShown && !player.session.resumeAsked
             }
         }
         // Eclipse Screen filter (#20), program-drawn over themed Settings.
@@ -897,7 +908,7 @@ Window {
             objectName: "settingsEclipseShaders"
             anchors.fill: parent
             active: !program.splashShown && settingsModel.shadersShown && screens.eclipse && (program.bigScreen ? ((program.themeHost?.settings ?? false) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
-            focus: active && !settingsModel.typing
+            focus: active && !settingsModel.typing && !player.session.resumeAsked
             onFocusChanged: if (settingsEclipseShaders.focus) settingsEclipseShaders.forceActiveFocus()
             onLoaded: if (settingsEclipseShaders.focus) settingsEclipseShaders.forceActiveFocus()
             onActiveChanged: if (!active) program.settleFocus()
@@ -908,7 +919,7 @@ Window {
                 padFamily: program.padFamily
                 battery: machineBattery.level
                 clockText: clock.shortTime
-                inputs: !program.splashShown
+                inputs: !program.splashShown && !player.session.resumeAsked
                 rightStickX: pads.rightStickX
             }
         }
@@ -1201,10 +1212,16 @@ Window {
                 program.settleFocus()
             }
             onResumeRequested: {
+                program.closingFromOverlay = true
                 program.cheatSearchOpen = false
                 cheatSearchModel.close()
                 screens.play()
             }
+        }
+        Connections {
+            target: player.session
+            function onRunningChanged() { cheatSearchModel.syncSession() }
+            function onGameChanged() { cheatSearchModel.syncSession() }
         }
         PauseScreen {
             id: pauseScreen
@@ -1215,7 +1232,8 @@ Window {
             padFamily: program.padFamily
             pauseShown: program.pauseShown
             gameShown: program.gameShown
-            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen
+            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen || program.closingFromOverlay
+            instantClose: program.rewindOverlayOpen || program.cheatSearchOpen || program.closingFromOverlay
             cheatSearchHits: cheatSearchModel.hitCount
             cheatSearchFrozen: cheatSearchModel.frozenCount
             cheatSearchActive: cheatSearchModel.hasSearch

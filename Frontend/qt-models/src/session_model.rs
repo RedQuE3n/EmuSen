@@ -1024,6 +1024,7 @@ impl qobject::SessionModel {
             self.as_mut().game_changed();
         }
         self.as_mut().set_resume_subject(QString::from(resume::subject(game).as_str()));
+        *self.shown.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((runtime.clone(), session));
         self.as_mut().rust_mut().runtime = Some(runtime);
         self.as_mut().rust_mut().opened = Some(session);
         self.as_mut().rust_mut().holding = Some(resume::Setting::Ask);
@@ -1230,6 +1231,9 @@ impl qobject::SessionModel {
             session.set_paused(true);
             self.as_mut().set_paused(true);
             self.read_card_facts();
+        } else if self.opened.is_some() {
+            self.as_mut().set_paused(true);
+            self.read_card_facts();
         }
     }
 
@@ -1298,6 +1302,8 @@ impl qobject::SessionModel {
             session.set_paused(false);
             self.as_mut().set_paused(false);
             self.as_mut().read_picture();
+        } else if self.opened.is_some() {
+            self.as_mut().set_paused(false);
         }
         self.unstep();
     }

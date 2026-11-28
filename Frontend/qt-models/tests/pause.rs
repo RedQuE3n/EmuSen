@@ -666,4 +666,13 @@ fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
     assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 7\u{2013}8");
     c.quick_strip_step(1);
     assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 1\u{2013}3");
+
+    let one_mark = Card {
+        eclipse: true,
+        facts: Facts { held: Vec::new(), now: 120, hz: 60.0, ..Facts::default() },
+        ..Card::default()
+    };
+    assert!(one_mark.rows().iter().find(|r| r.key == pause::REWIND).unwrap().dimmed);
+    let mut one_mut = one_mark;
+    assert_eq!(one_mut.act(pause::REWIND), Outcome::Nothing);
 }

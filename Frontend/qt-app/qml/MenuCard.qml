@@ -46,6 +46,7 @@ FocusScope {
     property bool pauseDrawer: false
     property var quickStrip: null
     property var drawerLabels: null
+    property bool instantClose: false
     property real slide: 1
     readonly property bool leaving: !root.open && root.slide < 1
     readonly property alias controller: frame.controller
@@ -67,6 +68,11 @@ FocusScope {
         if (root.open) {
             exit.stop()
             enter.restart()
+        } else if (root.instantClose) {
+            enter.stop()
+            exit.stop()
+            root.slide = 1
+            root.gone()
         } else {
             enter.stop()
             exit.restart()

@@ -35,10 +35,23 @@ Kit.NormalizedCanvas {
     readonly property string panelNotice: canvas.view.panelNotice ?? ""
     readonly property string problemText: canvas.debugModel.problem.length > 0 ? canvas.debugModel.problem : canvas.telemetry.problem
     readonly property real stageWidth: canvas.width - 192 * canvas.boardUnit
+    readonly property bool cliTyping: canvas.debugModel.cliTyping
 
     signal backRequested()
     signal focusActive()
-    onFocusActive: mainFocus.forceActiveFocus()
+    onFocusActive: {
+        if (canvas.cliTyping) cliKeyboard.forceActiveFocus()
+        else mainFocus.forceActiveFocus()
+    }
+    onCliTypingChanged: {
+        bpCliInput.focus = false
+        if (canvas.cliTyping) {
+            cliTypist.setText(bpCliInput.text, bpCliInput.text.length)
+            if (!canvas.splashShown) cliKeyboard.forceActiveFocus()
+        } else if (canvas.visible && !canvas.splashShown) {
+            mainFocus.forceActiveFocus()
+        }
+    }
 
     onVisibleChanged: {
         if (canvas.visible) canvas.debugModel.refresh()
@@ -55,19 +68,22 @@ Kit.NormalizedCanvas {
         helpShown: false
         padFamily: canvas.padFamily
         controller.navigationShown: false
-        controller.actionLines: canvas.debugModel.actionLines
+        controller.actionLines: canvas.cliTyping ? canvas.debugModel.typingActionLines : canvas.debugModel.actionLines
 
         Connections {
             target: frame.controller
+            enabled: !canvas.cliTyping
             function onBackDeclined() { canvas.backRequested() }
+            function onActionInvoked(key) { canvas.debugModel.handleAction(key) }
+        }
+        Connections {
+            target: frame.controller
+            enabled: canvas.cliTyping
+            function onActionInvoked(key) { cliTypist.act(key) }
         }
         Connections {
             target: canvas.debugModel
             function onBackRequested() { canvas.backRequested() }
-        }
-        Connections {
-            target: frame.controller
-            function onActionInvoked(key) { canvas.debugModel.handleAction(key) }
         }
 
         FocusScope {

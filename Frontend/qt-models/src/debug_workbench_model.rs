@@ -49,6 +49,7 @@ pub mod qobject {
         #[qproperty(QString, empty_object_json, cxx_name = "emptyObjectJson", READ, CONSTANT)]
         #[qproperty(QString, footer_help, cxx_name = "footerHelp", READ, NOTIFY)]
         #[qproperty(QString, action_lines, cxx_name = "actionLines", READ, CONSTANT)]
+        #[qproperty(QString, typing_action_lines, cxx_name = "typingActionLines", READ, CONSTANT)]
         #[qproperty(QString, cli_output, cxx_name = "cliOutput", READ, NOTIFY)]
         #[qproperty(bool, cli_typing, cxx_name = "cliTyping", READ, WRITE = set_cli_typing, NOTIFY)]
         #[qproperty(QString, problem, READ, NOTIFY)]
@@ -220,6 +221,7 @@ pub struct DebugWorkbenchRust {
     empty_object_json: QString,
     footer_help: QString,
     action_lines: QString,
+    typing_action_lines: QString,
     cli_output: QString,
     cli_typing: bool,
     problem: QString,
@@ -270,6 +272,7 @@ impl Default for DebugWorkbenchRust {
             empty_object_json: QString::from("{}"),
             footer_help: QString::from(build_footer_help().as_str()),
             action_lines: QString::from("previous PageUp\nnext PageDown\ninspect Search\nmemory Screensaver\n"),
+            typing_action_lines: QString::from("space Search\ndone Screensaver\n"),
             cli_output: QString::default(),
             cli_typing: false,
             problem: QString::default(),
@@ -531,6 +534,9 @@ impl qobject::DebugWorkbenchModel {
     pub fn select_tab(mut self: Pin<&mut Self>, id: &QString) {
         let next = id.to_string();
         if !next.is_empty() && self.state.active_tab != next {
+            if next != "cli" {
+                self.as_mut().set_cli_typing(false);
+            }
             self.as_mut().rust_mut().state.active_tab = next;
             self.refresh();
         }
@@ -544,6 +550,9 @@ impl qobject::DebugWorkbenchModel {
         let cur = tabs.iter().position(|t| t["id"].as_str() == Some(self.state.active_tab.as_str())).unwrap_or(0) as i32;
         let next = (cur + delta).rem_euclid(tabs.len() as i32) as usize;
         if let Some(id) = tabs.get(next).and_then(|t| t["id"].as_str()) {
+            if id != "cli" {
+                self.as_mut().set_cli_typing(false);
+            }
             self.as_mut().rust_mut().state.active_tab = id.to_owned();
             self.refresh();
         }
@@ -809,7 +818,7 @@ impl qobject::DebugWorkbenchModel {
         self.refresh();
     }
 
-    pub fn watch_object_address(mut self: Pin<&mut Self>) {
+    pub fn watch_object_address(self: Pin<&mut Self>) {
         let Some(probe) = self.state.probe.clone() else { return };
         let cpu = self.state.selected_cpu;
         self.apply_service_op(|svc, sid| {
@@ -818,7 +827,7 @@ impl qobject::DebugWorkbenchModel {
         });
     }
 
-    pub fn toggle_channel_mute(mut self: Pin<&mut Self>, channel: i32) {
+    pub fn toggle_channel_mute(self: Pin<&mut Self>, channel: i32) {
         if channel < 0 {
             return;
         }

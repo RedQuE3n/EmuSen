@@ -62,7 +62,7 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     let after: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
     assert!(after["frame"].as_u64().unwrap_or(0) > f0);
 
-    // Verify switching across panels (tiles, memory, cpu, cli + EclipseKeyboard) renders cleanly.
+    // Verify switching across panels (tiles, memory, cpu, cli + EclipseKeyboard focus, typing, and action close).
     for tab in ["tiles", "memory", "cpu", "cli"] {
         unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from(tab));
         scene.wait(40);
@@ -70,7 +70,18 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     }
     assert!(scene.set_property("debugWorkbench", "cliTyping", "true"));
     wait_for(&mut scene, "debugEclipseCliKeyboard", "visible", "true", 1000);
-    assert!(scene.set_property("debugWorkbench", "cliTyping", "false"));
+    wait_for(&mut scene, "debugEclipseCliKeyboard", "activeFocus", "true", 1000);
+    scene.pad(UiButton::Right);
+    scene.pad(UiButton::Accept);
+    scene.pad(UiButton::Screensaver);
+    wait_for(&mut scene, "debugWorkbench", "cliTyping", "false", 1000);
+    assert!(!scene.property("debugWorkbench", "cliOutput").is_empty());
+
+    // Switching away from cli closes cliTyping cleanly too.
+    assert!(scene.set_property("debugWorkbench", "cliTyping", "true"));
+    wait_for(&mut scene, "debugEclipseCliKeyboard", "activeFocus", "true", 1000);
+    scene.pad(UiButton::PageDown);
+    wait_for(&mut scene, "debugWorkbench", "cliTyping", "false", 1000);
 
     // RB steps dynamic tab bar cleanly; Back closes DebugEclipse.
     scene.pad(UiButton::PageDown);

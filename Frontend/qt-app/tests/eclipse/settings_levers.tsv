@@ -15,15 +15,15 @@ clock	27	"9:41 PM"	Device.shortTime	Text	-	mid:80	right:96	-	-	Tokens.text	22	bu
 section.0	32	section link 0	Settings.sections, SettingsNav	Rectangle	72	170	300	66	16	#00000000	-	built	-
 sectionWords.0	34	its words	Settings.sections	Text	in:section.0:64	mid:section.0	-	-	-	#FFD8DBE6	23	built	400 0 none
 sectionIcon.0	33	its icon	SettingsNav	Item	in:section.0:20	mid:section.0	28	28	-	#FFD8DBE6	-	built	-
-section.1	32	section link 1, filled: Display shown	Settings.sections, SettingsNav	Rectangle	72	below:section.0:6	300	66	16	Tokens.accent	-	built	-
-sectionWords.1	34	its words	Settings.sections	Text	in:section.1:64	mid:section.1	-	-	-	Tokens.overAccent	23	built	600 0 none
-sectionIcon.1	33	its icon	SettingsNav	Item	in:section.1:20	mid:section.1	28	28	-	Tokens.overAccent	-	built	-
+section.1	32	section link 1	Settings.sections, SettingsNav	Rectangle	72	below:section.0:6	300	66	16	#00000000	-	built	-
+sectionWords.1	34	its words	Settings.sections	Text	in:section.1:64	mid:section.1	-	-	-	#FFD8DBE6	23	built	400 0 none
+sectionIcon.1	33	its icon	SettingsNav	Item	in:section.1:20	mid:section.1	28	28	-	#FFD8DBE6	-	built	-
 section.2	32	section link 2	Settings.sections, SettingsNav	Rectangle	72	below:section.1:6	300	66	16	#00000000	-	built	-
 sectionWords.2	34	its words	Settings.sections	Text	in:section.2:64	mid:section.2	-	-	-	#FFD8DBE6	23	built	400 0 none
 sectionIcon.2	33	its icon	SettingsNav	Item	in:section.2:20	mid:section.2	28	28	-	#FFD8DBE6	-	built	-
-section.3	32	section link 3	Settings.sections, SettingsNav	Rectangle	72	below:section.2:6	300	66	16	#00000000	-	built	-
-sectionWords.3	34	its words	Settings.sections	Text	in:section.3:64	mid:section.3	-	-	-	#FFD8DBE6	23	built	400 0 none
-sectionIcon.3	33	its icon	SettingsNav	Item	in:section.3:20	mid:section.3	28	28	-	#FFD8DBE6	-	built	-
+section.3	32	section link 3, filled: Consoles shown	Settings.sections, SettingsNav	Rectangle	72	below:section.2:6	300	66	16	Tokens.accent	-	built	-
+sectionWords.3	34	its words	Settings.sections	Text	in:section.3:64	mid:section.3	-	-	-	Tokens.overAccent	23	built	600 0 none
+sectionIcon.3	33	its icon	SettingsNav	Item	in:section.3:20	mid:section.3	28	28	-	Tokens.overAccent	-	built	-
 section.4	32	section link 4	Settings.sections, SettingsNav	Rectangle	72	below:section.3:6	300	66	16	#00000000	-	built	-
 sectionWords.4	34	its words	Settings.sections	Text	in:section.4:64	mid:section.4	-	-	-	#FFD8DBE6	23	built	400 0 none
 sectionIcon.4	33	its icon	SettingsNav	Item	in:section.4:20	mid:section.4	28	28	-	#FFD8DBE6	-	built	-

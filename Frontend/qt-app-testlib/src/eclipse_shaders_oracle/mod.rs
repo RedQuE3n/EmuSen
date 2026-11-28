@@ -4,7 +4,7 @@
 use crate::common::wait_for;
 use crate::eclipse_board::{glyphs_in, held, kit_tokens, picture, read, rows, same, words_under};
 use crate::eclipse_pad::{focused, press};
-use crate::eclipse_settings_oracle::{at, centre, settings, settle, shown};
+use crate::eclipse_settings_oracle::{centre, shown};
 use emusen_client_fixture::{library, World};
 use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::PadControl;
@@ -143,25 +143,19 @@ fn with_shaders_world(tag: &str, with_host: bool, f: impl FnOnce(&mut Scene<'_>,
     scene.run_pad_clock();
 
     until(&mut scene, "Home holding focus", |s| focused(s) == "place.0");
-    for _ in 0..5 {
-        press(&mut scene, &sdl, &pad, PadControl::Right);
-    }
-    press(&mut scene, &sdl, &pad, PadControl::South);
-    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
     assert!(scene.set_property("program", "theme", &themes::built_in_folder("eclipse")));
     wait_for(&mut scene, "host.theme", "ready", "true", 5000);
-    until(&mut scene, "Eclipse draws Settings", |s| s.property("theme", "settings") == "true");
-    until(&mut scene, "row.0 focused", |s| focused(s) == "row.0");
-
-    press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
-    settle(&mut scene);
-    assert_eq!(at(&mut scene).1, "display");
-    let shaders_row = settings(&mut scene).shown_rows().iter().position(|r| r.id == "shaders").expect("shaders row");
-    while (at(&mut scene).0 as usize) < shaders_row {
-        press(&mut scene, &sdl, &pad, PadControl::Down);
-        settle(&mut scene);
+    until(&mut scene, "Eclipse draws Home", |s| s.property("theme", "home") == "true");
+    for _ in 0..4 {
+        scene.pad(emusen_kit_core::input::UiButton::PageDown);
+        scene.wait(120);
     }
-    press_handoff(&mut scene, &sdl, &pad, PadControl::South, "#20 shaders shown", |s| {
+    scene.run_pad_clock();
+    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
+    until(&mut scene, "Tools frame active focus", |s| s.property("toolsFrame", "activeFocus") == "true");
+    let (sx, sy) = centre(&mut scene, "toolCard.8");
+    scene.click(sx, sy);
+    until(&mut scene, "#20 shaders shown", |s| {
         s.property("settingsModel", "shadersShown") == "true"
             && s.property("settingsModel", "shadersLoading") == "false"
             && shown(s, "shadersEclipseCanvas")
@@ -181,6 +175,7 @@ pub fn oracle_software() {
         assert!(!dump.contains("ms of each"), "unmeasured timing badge omitted: {dump}");
         assert!(!dump.contains("ml"), "no fabricated timing units: {dump}");
         assert!(!dump.contains("This game") && !dump.contains("Newer pack") && !dump.contains("Get it"));
+        assert!(!dump.contains("Every console") && !dump.contains("All Televisions") && !dump.contains("Shader Studio"));
 
         let (board_height, table) = rows(BOARD);
         let k = DESIGN_HEIGHT / board_height;
@@ -208,8 +203,7 @@ pub fn oracle_software() {
                 ("previewBeforeWords", "No filter"),
                 ("previewAfterWords", "crt-royale"),
                 ("previewScrubWords", "RS or LB / RB moves split"),
-                ("presetHeading", "crt-royale"),
-                ("allSettingsWords", "All 4 parameters ›"),
+                ("openShadersFolderLabel", "Open Shaders Folder"),
                 ("shadersCounter", "1 of 2"),
             ] {
                 let got = read(&tree, name, "text");
@@ -253,34 +247,54 @@ pub fn oracle_software() {
         sdl.press(pad, west, false);
         until(scene, "X release restores filter", |s| read(&s.tree(), "previewAfterWords", "text") == "crt-royale");
 
-        // Navigate across left/middle/sliders/All 4 settings and switch scope cleanly.
+        // Navigate across console sidebar, categories, search, source tabs, preset list, and inline sliders.
         press(scene, sdl, pad, PadControl::Left);
-        until(scene, "left reaches category", |s| read(&s.tree(), "shaderCatRing.1", "visible") == "true");
-        press(scene, sdl, pad, PadControl::Up);
-        press(scene, sdl, pad, PadControl::Up);
-        until(scene, "up reaches source tab", |s| read(&s.tree(), "sourceRing.1", "visible") == "true");
-        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "left reaches console sidebar", |s| {
+            let tree = s.tree();
+            (0..14).any(|i| read(&tree, &format!("consoleRowRing.{i}"), "visible") == "true")
+        });
         press(scene, sdl, pad, PadControl::Right);
         until(scene, "right returns to preset list", |s| read(&s.tree(), "shaderRowRing.0", "visible") == "true");
         press(scene, sdl, pad, PadControl::Up);
-        press(scene, sdl, pad, PadControl::Right);
-        until(scene, "right reaches scope switch", |s| read(&s.tree(), "scopeRing.1", "visible") == "true");
+        until(scene, "up reaches category tabs", |s| read(&s.tree(), "shaderCatRing.1", "visible") == "true");
+        press(scene, sdl, pad, PadControl::Up);
+        press(scene, sdl, pad, PadControl::Up);
+        until(scene, "up reaches source tab", |s| read(&s.tree(), "sourceRing.1", "visible") == "true");
         press(scene, sdl, pad, PadControl::Left);
-        until(scene, "left switches to Every console", |s| read(&s.tree(), "scopeRing.0", "visible") == "true");
+        until(scene, "left toggles source tab", |s| read(&s.tree(), "sourceRing.0", "visible") == "true");
         press(scene, sdl, pad, PadControl::Right);
+        until(scene, "right restores pack source", |s| read(&s.tree(), "sourceRing.1", "visible") == "true");
         press(scene, sdl, pad, PadControl::Down);
-        until(scene, "down reaches first slider", |s| read(&s.tree(), "shaderSliderRing.0", "visible") == "true");
+        press(scene, sdl, pad, PadControl::Down);
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "down returns to preset list", |s| read(&s.tree(), "shaderRowRing.0", "visible") == "true");
+        press(scene, sdl, pad, PadControl::Right);
+        until(scene, "right reaches inline parameter controls", |s| {
+            read(&s.tree(), "shaderSliderRing.0", "visible") == "true" || read(&s.tree(), "paramSearchRing", "visible") == "true"
+        });
+        if read(&scene.tree(), "shaderSliderRing.0", "visible") != "true" {
+            press(scene, sdl, pad, PadControl::Down);
+            until(scene, "down reaches first inline slider", |s| read(&s.tree(), "shaderSliderRing.0", "visible") == "true");
+        }
         let before_slider = read(&scene.tree(), "shaderSliderVal.0", "text");
         press(scene, sdl, pad, PadControl::Right);
         until(scene, "right steps slider live", |s| read(&s.tree(), "shaderSliderVal.0", "text") != before_slider);
-        for _ in 0..3 {
-            press(scene, sdl, pad, PadControl::Down);
-        }
-        until(scene, "down reaches All 4 settings link", |s| read(&s.tree(), "allSettingsRing", "visible") == "true");
-
-        // Enter #60 via A on All 4 settings and return cleanly via B -> #20 -> B -> display.
-        press_handoff(scene, sdl, pad, PadControl::South, "#60 opens", |s| s.property("settingsModel", "shadersShown") == "false" && at(s).1 == "shaderParams:SNES");
-        press_handoff(scene, sdl, pad, PadControl::East, "B returns to #20", |s| s.property("settingsModel", "shadersShown") == "true");
+        let (psx, psy) = centre(scene, "paramSearchBar");
+        scene.click(psx, psy);
+        wait_for(scene, "settingsModel", "typing", "true", 2000);
+        until(scene, "param search keyboard shown", |s| shown(s, "settingsKeyboard"));
+        scene.key(0x5A, 0);
+        press(scene, sdl, pad, PadControl::West);
+        until(scene, "param search filters sliders", |s| s.property("settingsModel", "shadersBoard").contains("\"sliders\":[]"));
+        scene.click(psx, psy);
+        wait_for(scene, "settingsModel", "typing", "true", 2000);
+        until(scene, "param search keyboard reopened", |s| shown(s, "settingsKeyboard"));
+        press(scene, sdl, pad, PadControl::East);
+        press(scene, sdl, pad, PadControl::West);
+        until(scene, "param search cleared", |s| s.property("settingsModel", "shadersBoard").contains("glow"));
+        let (prx, pry) = centre(scene, "paramResetButton");
+        scene.click(prx, pry);
+        until(scene, "reset restores default slider value", |s| read(&s.tree(), "shaderSliderVal.0", "text") == before_slider);
 
         // Remove the pack via #14 confirm dialog: Cancel leaves pack, Confirm clears DIR_SHADERS.
         let (rx, ry) = centre(scene, "removePackButton");
@@ -300,7 +314,9 @@ pub fn oracle_software() {
         assert!(pack.join("custom/user.slang").exists());
         until(scene, "navScope regains focus", |s| s.property("shadersNavScope", "activeFocus") == "true");
 
-        press_handoff(scene, sdl, pad, PadControl::East, "B returns to Display", |s| s.property("settingsModel", "shadersShown") == "false" && at(s).1 == "display");
+        press_handoff(scene, sdl, pad, PadControl::East, "B returns to Tools", |s| {
+            s.property("settingsModel", "shadersShown") == "false" && s.property("screens", "shown") == "Tools"
+        });
     });
 }
 

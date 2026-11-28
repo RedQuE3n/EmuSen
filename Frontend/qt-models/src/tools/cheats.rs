@@ -533,6 +533,7 @@ impl Source for Cheats {
         let platform = self.source.platform.clone();
         let (eff, db_toggle) = self.eclipse_state.eclipse_act(&platform, action, key, self.download.is_some());
         self.eclipse_state.ensure_current_cht(&self.source);
+        self.eclipse_state.ensure_browse_preview(&self.source);
         if db_toggle {
             if self.download.is_some() {
                 self.stop();
@@ -563,6 +564,19 @@ impl Source for Cheats {
             11 => "stopTyping",
             12 => "focusField0",
             13 => "focusField1",
+            14 => "browseSystem",
+            15 => "browseMatchedOnly",
+            16 => "browseSearch",
+            17 => "browseSelectFile",
+            18 => "browseToggleCheck",
+            19 => "browseImportSelected",
+            20 => "browseImportAll",
+            21 => "browseTargetGame",
+            22 => "browseSelectAll",
+            23 => "browseModeMatched",
+            24 => "browseModeAll",
+            25 => "browseNextTarget",
+            26 => "browseStartTyping",
             _ => return super::Effect::Done,
         };
         self.eclipse_act(action, key)
@@ -586,6 +600,7 @@ impl Source for Cheats {
             _ => super::Effect::Done,
         };
         self.eclipse_state.ensure_current_cht(&self.source);
+        self.eclipse_state.ensure_browse_preview(&self.source);
         eff
     }
 
@@ -613,12 +628,31 @@ impl Source for Cheats {
 }
 
 #[cfg(test)]
+pub(super) fn seed_alpha_beta_world(
+    world: &emusen_client_fixture::World,
+) -> (Arc<emusen_platform_client::Platform>, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let alpha = world.dir("Roms/snes").join("Alpha Quest.sfc");
+    let beta = world.dir("Roms/snes").join("Beta Voyage.sfc");
+    std::fs::write(&alpha, vec![0u8; 4096]).unwrap();
+    std::fs::write(&beta, vec![0u8; 4096]).unwrap();
+    let platform = emusen_platform_client::Platform::load(emusen_client_fixture::library()).unwrap();
+    let mut settings = platform.model_new(emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS).unwrap();
+    settings["RomDirectory"] = serde_json::json!(world.dir("Roms").to_str().unwrap());
+    settings["OpenEmuFallback"] = serde_json::json!(false);
+    platform.model_save(emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
+    let source = crate::clients::source_for(emusen_client_fixture::library().to_str().unwrap(), "").unwrap();
+    let db_dir = std::path::PathBuf::from(read(&source).unwrap().directory).join(emusen_client_fixture::cheats::SNES);
+    std::fs::create_dir_all(&db_dir).unwrap();
+    let target_cht = db_dir.join("Alpha Quest.cht");
+    std::fs::write(&target_cht, emusen_client_fixture::cheats::CHT).unwrap();
+    std::fs::write(db_dir.join("Beta Voyage.cht"), emusen_client_fixture::cheats::CHT).unwrap();
+    (platform, alpha, beta, target_cht)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use emusen_client_fixture::cheats::{CHT, SNES};
     use emusen_client_fixture::{library, World};
-    use emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS;
-    use emusen_platform_client::Platform;
 
     fn wait_poll(cheats: &mut Cheats) {
         for _ in 0..300 {
@@ -634,22 +668,8 @@ mod tests {
     #[test]
     fn target_switch_discards_stale_read_and_overview_resets_single_game_filter() {
         let world = World::new("models-cheats-target-switch");
-        let alpha = world.dir("Roms/snes").join("Alpha Quest.sfc");
-        let beta = world.dir("Roms/snes").join("Beta Voyage.sfc");
-        std::fs::write(&alpha, vec![0u8; 4096]).unwrap();
-        std::fs::write(&beta, vec![0u8; 4096]).unwrap();
-
-        let platform = Platform::load(library()).unwrap();
-        let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
-        settings["RomDirectory"] = json!(world.dir("Roms").to_str().unwrap());
-        settings["OpenEmuFallback"] = json!(false);
-        platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
-
+        let (_platform, alpha, beta, _target_cht) = seed_alpha_beta_world(&world);
         let source = Arc::new(crate::clients::source_for(library().to_str().unwrap(), "").unwrap());
-        let db_dir = std::path::PathBuf::from(read(&source).unwrap().directory).join(SNES);
-        std::fs::create_dir_all(&db_dir).unwrap();
-        std::fs::write(db_dir.join("Alpha Quest.cht"), CHT).unwrap();
-        std::fs::write(db_dir.join("Beta Voyage.cht"), CHT).unwrap();
 
         let alpha_s = alpha.to_string_lossy().into_owned();
         let beta_s = beta.to_string_lossy().into_owned();

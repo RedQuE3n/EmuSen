@@ -1,55 +1,56 @@
-# Eclipse Pause Card (#6) against EclipsePause.dc.html (1920 by 1200, Chrome JSON pause.json).
+# Eclipse Pause Card (#6) left-docked Quick Menu drawer against Pilot ?v=9 + EclipsePause (1920 by 1200).
 # board_height: 1200
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 AdaptiveCardScrim	27	dimming scrim rgba(4,5,10,0.58)	PauseCard.scrimColor	Rectangle	0	0	right:0	1200	-	#9404050A	-	built	-
-cardDisc	30	left eclipse disc	Kit.CoronaDisc	CoronaDisc	-2400	-960	3120	3120	-	Tokens.surface	-	built	-
-coronaRim	30	2 px corona rim	Tokens.coronaColor	Rectangle	in:cardDisc:-2	top:cardDisc:-2	3124	3124	-	Tokens.coronaColor	-	built	-
-coronaGlow.0	30	inner corona glow	44 px blur, 8 px spread, 0.6	-	in:cardDisc:0	top:cardDisc:0	3120	3120	-	-	-	built	corona 44 8 0.6
-coronaGlow.1	30	outer corona halo	170 px blur, 46 px spread, 0.28	-	in:cardDisc:0	top:cardDisc:0	3120	3120	-	-	-	built	corona 170 46 0.28
-cardSection	32	card section 560x1026	Item	Item	72	64	560	1026	-	-	-	built	-
-cardBreadcrumb	34	"PAUSED · PLAYSTATION" eyebrow	PauseModel.breadcrumb	CardLine	72	64	560	22	-	#FFF0B4C4	18	built	600 0.22 upper
-cardTitle	35	"Tower Set" 1 line	PauseModel.title	CardLine	72	below:cardBreadcrumb:8	560	53	-	Tokens.textStrong	50	built	600 -0.01 none
-cardRow.0	41	row 0 Resume	MenuRowEclipse	MenuRowEclipse	72	below:cardTitle:26	560	66	-	-	-	built	-
-cardRow.1	41	row 1 Rewind 42 s	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.0:6	560	66	-	-	-	built	-
-cardRow.2	41	row 2 Save State Slot 2	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.1:6	560	66	-	-	-	built	-
-cardRow.3	41	row 3 Load State focused	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.2:6	560	72	-	-	-	built	-
-rowGlow.3	41	Load State glow	Kit.Glow	Glow	72	top:cardRow.3:0	560	72	36	#66F0B4C4	-	built	glow 46 6 0 0
-rowRing.3	41	Load State 6 px ring	rgba(246,231,216,0.18)	Rectangle	66	top:cardRow.3:-6	572	84	42	#2EF6E7D8	-	built	-
-rowBg.3	41	Load State cream pill	Tokens.accent	Rectangle	72	top:cardRow.3:0	560	72	36	Tokens.accent	-	built	-
-rowGlyph.3	42	A badge 46 px	CardGlyph	CardGlyph	86	mid:cardRow.3	46	46	-	-	-	built	glyph 21 600
-rowStepPrev.3	44	Load State left chevron	CardChevron	CardChevron	-	mid:cardRow.3	20	20	-	Tokens.overAccent	-	built	-
-rowStepNext.3	44	Load State right chevron	CardChevron	CardChevron	590	mid:cardRow.3	20	20	-	Tokens.overAccent	-	built	-
-cardRow.4	41	row 4 Speed with divider	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.3:6	560	93	-	-	-	built	-
-rowDivider.4	41	section divider 1 px #262A3A	Rectangle	Rectangle	94	top:cardRow.4:82	516	1	-	#615E647B	-	built	-
-cardRow.5	41	row 5 Change Disc	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.4:6	560	66	-	-	-	built	-
-rowChevron.5	45	Change Disc chevron	CardChevron	CardChevron	588	mid:cardRow.5	22	22	-	Tokens.textStrong	-	built	-
-cardRow.6	41	row 6 Game Options	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.5:6	560	66	-	-	-	built	-
-rowChevron.6	45	Game Options chevron	CardChevron	CardChevron	588	mid:cardRow.6	22	22	-	Tokens.textStrong	-	built	-
-cardRow.7	41	row 7 Leave	MenuRowEclipse	MenuRowEclipse	72	below:cardRow.6:6	560	66	-	-	-	built	-
-rowChevron.7	45	Leave chevron	CardChevron	CardChevron	588	mid:cardRow.7	22	22	-	Tokens.textStrong	-	built	-
-AdaptiveCardPane	51	floating save slots card	Rectangle	Rectangle	800	210	760	396	28	#F207080F	-	built	line 1 #615E647B
-PaneSlotHeaderRow	51	slots header row	Item	Item	836	246	688	18	-	-	-	built	-
-PaneSlotHeader	51	"LOAD STATE PREVIEW · SLOTS 1–3 OF 8"	Pane.slotHeader	CardLine	836	mid:PaneSlotHeaderRow	-	-	-	-	13	built	600 0.16 upper
+pauseDrawerBg	28	left-docked quick menu drawer	MenuCardEclipse.drawerBackdrop	Rectangle	32	28	540	1072	26	#F007080F	-	built	line 1 #615E647B
+cardSection	32	drawer inner section 492x1024	Item	Item	56	52	492	1024	-	-	-	built	-
+cardBreadcrumb	34	"PAUSED · PLAYSTATION" eyebrow	PauseModel.breadcrumb	CardLine	56	52	-	18	-	#FFF0B4C4	14	built	600 0.22 upper
+cardTitle	35	"Tower Set" 1 line	PauseModel.title	CardLine	56	below:cardBreadcrumb:6	492	38	-	Tokens.textStrong	34	built	600 -0.01 none
+quickStateStrip	36	inline quick save state strip	Column	Column	56	below:cardTitle:14	492	174	-	-	-	built	-
+cardRow.0	41	row 0 Resume	MenuRowEclipse	MenuRowEclipse	56	below:quickStateStrip:10	492	50	-	-	-	built	-
+cardRow.1	41	row 1 Save State Slot 2	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.0:4	492	50	-	-	-	built	-
+cardRow.2	41	row 2 Load State focused	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.1:4	492	56	-	-	-	built	-
+rowGlow.2	41	Load State glow	Kit.Glow	Glow	56	top:cardRow.2:0	492	56	28	#66F0B4C4	-	built	glow 46 6 0 0
+rowRing.2	41	Load State 6 px ring	rgba(246,231,216,0.18)	Rectangle	50	top:cardRow.2:-6	504	68	34	#2EF6E7D8	-	built	-
+rowBg.2	41	Load State cream pill	Tokens.accent	Rectangle	56	top:cardRow.2:0	492	56	28	Tokens.accent	-	built	-
+rowGlyph.2	42	A badge 46 px	CardGlyph	CardGlyph	70	mid:cardRow.2	46	46	-	-	-	built	glyph 21 600
+rowStepPrev.2	44	Load State left chevron	CardChevron	CardChevron	-	mid:cardRow.2	20	20	-	Tokens.overAccent	-	built	-
+rowStepNext.2	44	Load State right chevron	CardChevron	CardChevron	506	mid:cardRow.2	20	20	-	Tokens.overAccent	-	built	-
+cardRow.3	41	row 3 Rewind 42 s	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.2:4	492	50	-	-	-	built	-
+rowChevron.3	45	Rewind chevron	CardChevron	CardChevron	504	mid:cardRow.3	22	22	-	Tokens.textStrong	-	built	-
+cardRow.4	41	row 4 Cheat Search	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.3:4	492	50	-	-	-	built	-
+rowChevron.4	45	Cheat Search chevron	CardChevron	CardChevron	504	mid:cardRow.4	22	22	-	Tokens.textStrong	-	built	-
+cardRow.5	41	row 5 Speed with divider	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.4:4	492	68	-	-	-	built	-
+rowDivider.5	41	section divider 1 px #262A3A	Rectangle	Rectangle	78	top:cardRow.5:59	448	1	-	#615E647B	-	built	-
+cardRow.6	41	row 6 Change Disc	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.5:4	492	50	-	-	-	built	-
+rowChevron.6	45	Change Disc chevron	CardChevron	CardChevron	504	mid:cardRow.6	22	22	-	Tokens.textStrong	-	built	-
+cardRow.7	41	row 7 Game Options	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.6:4	492	50	-	-	-	built	-
+rowChevron.7	45	Game Options chevron	CardChevron	CardChevron	504	mid:cardRow.7	22	22	-	Tokens.textStrong	-	built	-
+cardRow.8	41	row 8 Leave	MenuRowEclipse	MenuRowEclipse	56	below:cardRow.7:4	492	50	-	-	-	built	-
+rowChevron.8	45	Leave chevron	CardChevron	CardChevron	504	mid:cardRow.8	22	22	-	Tokens.textStrong	-	built	-
+AdaptiveCardPane	51	floating save slots card	Rectangle	Rectangle	612	210	760	396	28	#F207080F	-	built	line 1 #615E647B
+PaneSlotHeaderRow	51	slots header row	Item	Item	648	246	688	18	-	-	-	built	-
+PaneSlotHeader	51	"LOAD STATE PREVIEW · SLOTS 1–3 OF 8"	Pane.slotHeader	CardLine	648	mid:PaneSlotHeaderRow	-	-	-	-	13	built	600 0.16 upper
 PaneSlotHint	51	"◀ ▶ steps slot"	Pane.slotHint	CardLine	-	mid:PaneSlotHeaderRow	inright:AdaptiveCardPane:36	-	-	Tokens.muted	15	built	400 0 none
-PaneSlot1	51	Slot 1 thumbnail frame	Item	Item	836	below:PaneSlotHeaderRow:18	210	158	-	-	-	built	-
-PaneSlotBox1	51	Slot 1 rounded box	Rectangle	Rectangle	836	top:PaneSlot1:0	210	158	14	Tokens.inputSurface	-	built	-
-PaneSlotBorder1	51	Slot 1 hairline border	Rectangle	Rectangle	834	top:PaneSlot1:-2	214	162	16	-	-	built	line 1.5 #615E647B
-PaneSlotName1	51	"Slot 1"	PaneModel.name	CardLine	836	below:PaneSlot1:10	210	25	-	Tokens.textStrong	20	built	600 0 none
-PaneSlotWhen1	51	"8:40 PM"	PaneModel.when	CardLine	836	below:PaneSlotName1:10	210	22	-	Tokens.muted	18	built	400 0 none
+PaneSlot1	51	Slot 1 thumbnail frame	Item	Item	648	below:PaneSlotHeaderRow:18	210	158	-	-	-	built	-
+PaneSlotBox1	51	Slot 1 rounded box	Rectangle	Rectangle	648	top:PaneSlot1:0	210	158	14	Tokens.inputSurface	-	built	-
+PaneSlotBorder1	51	Slot 1 hairline border	Rectangle	Rectangle	646	top:PaneSlot1:-2	214	162	16	-	-	built	line 1.5 #615E647B
+PaneSlotName1	51	"Slot 1"	PaneModel.name	CardLine	648	below:PaneSlot1:10	210	25	-	Tokens.textStrong	20	built	600 0 none
+PaneSlotWhen1	51	"8:40 PM"	PaneModel.when	CardLine	648	below:PaneSlotName1:10	210	22	-	Tokens.muted	18	built	400 0 none
 PaneSlot2	51	Slot 2 selected thumbnail frame	Item	Item	after:PaneSlot1:24	top:PaneSlot1:0	210	158	-	-	-	built	-
-PaneSlotBox2	51	Slot 2 rounded box	Rectangle	Rectangle	1070	top:PaneSlot2:0	210	158	14	Tokens.inputSurface	-	built	-
+PaneSlotBox2	51	Slot 2 rounded box	Rectangle	Rectangle	882	top:PaneSlot2:0	210	158	14	Tokens.inputSurface	-	built	-
 PaneSlotSelected2	51	"SELECTED" corner pill	Rectangle	Rectangle	-	top:PaneSlot2:10	-	24	12	Tokens.accent	-	built	-
 PaneSlotSelectedLabel2	51	"SELECTED" badge label	Pane.selectedLabel	CardLine	-	mid:PaneSlotSelected2	-	-	-	Tokens.overAccent	11	built	700 0 none
-PaneSlotBorder2	51	Slot 2 crisp 2 px accent border	Rectangle	Rectangle	1068	top:PaneSlot2:-2	214	162	16	-	-	built	line 2 #FFF6E7D8
-PaneSlotName2	51	"Slot 2"	PaneModel.name	CardLine	1070	below:PaneSlot2:10	210	25	-	Tokens.textStrong	20	built	600 0 none
-PaneSlotWhen2	51	"8 November"	PaneModel.when	CardLine	1070	below:PaneSlotName2:10	210	22	-	Tokens.muted	18	built	400 0 none
+PaneSlotBorder2	51	Slot 2 crisp 2 px accent border	Rectangle	Rectangle	880	top:PaneSlot2:-2	214	162	16	-	-	built	line 2 #FFF6E7D8
+PaneSlotName2	51	"Slot 2"	PaneModel.name	CardLine	882	below:PaneSlot2:10	210	25	-	Tokens.textStrong	20	built	600 0 none
+PaneSlotWhen2	51	"8 November"	PaneModel.when	CardLine	882	below:PaneSlotName2:10	210	22	-	Tokens.muted	18	built	400 0 none
 PaneSlot3	51	Slot 3 empty thumbnail frame	Item	Item	after:PaneSlot2:24	top:PaneSlot1:0	210	158	-	-	-	built	-
-PaneSlotBox3	51	Slot 3 empty dark surface	Rectangle	Rectangle	1304	top:PaneSlot3:0	210	158	14	Tokens.surface	-	built	-
-PaneSlotBorder3	51	Slot 3 outer 1.5 px rule	Rectangle	Rectangle	1302	top:PaneSlot3:-2	214	162	16	-	-	built	line 1.5 #D95E647B
-PaneSlotName3	51	"Slot 3"	PaneModel.name	CardLine	1304	below:PaneSlot3:10	210	25	-	Tokens.muted	20	built	600 0 none
-PaneSlotWhen3	51	"Empty"	PaneModel.when	CardLine	1304	below:PaneSlotName3:10	210	22	-	Tokens.muted	18	built	400 0 none
-PaneSlotFootRule	51	slots footer divider	Rectangle	Rectangle	836	below:PaneSlotWhen1:18	688	1	-	#615E647B	-	built	-
-PaneSentence	51	"Press A to load Slot 2 immediately."	PaneModel.sentence	CardLine	836	below:PaneSlotFootRule:18	-	26	-	Tokens.textStrong	18	built	400 0 none
+PaneSlotBox3	51	Slot 3 empty dark surface	Rectangle	Rectangle	1116	top:PaneSlot3:0	210	158	14	Tokens.surface	-	built	-
+PaneSlotBorder3	51	Slot 3 outer 1.5 px rule	Rectangle	Rectangle	1114	top:PaneSlot3:-2	214	162	16	-	-	built	line 1.5 #D95E647B
+PaneSlotName3	51	"Slot 3"	PaneModel.name	CardLine	1116	below:PaneSlot3:10	210	25	-	Tokens.muted	20	built	600 0 none
+PaneSlotWhen3	51	"Empty"	PaneModel.when	CardLine	1116	below:PaneSlotName3:10	210	22	-	Tokens.muted	18	built	400 0 none
+PaneSlotFootRule	51	slots footer divider	Rectangle	Rectangle	648	below:PaneSlotWhen1:18	688	1	-	#615E647B	-	built	-
+PaneSentence	51	"Press A to load Slot 2 immediately."	PaneModel.sentence	CardLine	648	below:PaneSlotFootRule:18	-	26	-	Tokens.textStrong	18	built	400 0 none
 PaneSlotOccupied	51	"2 of 8 slots occupied"	Pane.slotOccupied	CardLine	-	mid:PaneSentence	inright:AdaptiveCardPane:36	-	-	Tokens.muted	14	built	400 0 none
 cardStatus	53	top-right status pill	Rectangle	Rectangle	-	48	right:200	56	28	#D107080F	-	built	-
 cardBattery	54	"82%"	Words.percent	CardLine	in:cardStatus:22	mid:cardStatus	-	27	-	Tokens.textStrong	22	built	400 0 none
@@ -60,4 +61,4 @@ cardHelp	58	help bar A Select B Resume X Screenshot START Resume	HelpModel.Pause
 ownGlyph-Select	59	A filled 34 px	CardGlyph	-	in:cardHelp:0	mid:cardHelp	34	34	-	-	-	built	glyph 17 700
 ownGlyph-Screenshot	61	X ringed 38 px	CardGlyph	-	-	mid:cardHelp	38	38	-	-	-	built	glyph 16 400
 ownGlyph-Resume	62	Menu boxed 34 px	CardGlyph	-	-	mid:cardHelp	-	34	-	-	-	built	word 15 400 8 10
-cardPosition	64	"4 of 8"	PauseModel.positionLine	CardLine	-	mid:cardFooterBar	right:72	26	-	Tokens.muted	21	built	400 0 none
+cardPosition	64	"3 of 9"	PauseModel.positionLine	CardLine	-	mid:cardFooterBar	right:72	26	-	Tokens.muted	21	built	400 0 none

@@ -13,8 +13,9 @@ use emusen_kit_core::input::UiButton;
 use emusen_platform_client::cheats::CheatsDatabase;
 use emusen_platform_client::Platform;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Keyboard erase icon SVG path reused cleanly by `EclipseKeyboard`.
 const ERASE_ICON: &str = "M20 6H9l-6 6 6 6h11a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zM17 10l-4 4M13 10l4 4";
@@ -66,6 +67,32 @@ pub struct EclipseGame {
     pub list_path_display: String,
 }
 
+/// Shared handle to the opened platform cheat database for `db_systems`, `db_games`, and `db_find`.
+#[derive(Clone)]
+pub struct DbHandle(pub Arc<CheatsDatabase>);
+
+impl std::fmt::Debug for DbHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DbHandle").finish()
+    }
+}
+
+impl PartialEq for DbHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// System mapping metadata used to match libretro `.cht` folders to EmuSen consoles.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowseSystemInfo {
+    pub folder: String,
+    pub console_id: String,
+    pub label: String,
+    pub total_files: usize,
+    pub matched_files: usize,
+}
+
 /// Global local cheat database snapshot read off the GUI thread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EclipseRead {
@@ -76,6 +103,27 @@ pub struct EclipseRead {
     pub newest: Option<i64>,
     pub codecs: CheatCodecs,
     pub games: Vec<EclipseGame>,
+    pub db: Option<DbHandle>,
+    pub db_error: Option<String>,
+    pub db_entries: Vec<(String, String, String)>,
+    pub db_systems: Vec<BrowseSystemInfo>,
+    pub db_game_matches: Vec<Option<usize>>,
+    pub system_aliases: Vec<(String, String, Vec<String>)>,
+}
+
+/// Focus region within the Libretro Cheats Browse overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowseZone {
+    Systems = 0,
+    Files = 1,
+    Mode = 2,
+    Search = 3,
+    Target = 4,
+    SelectAll = 5,
+    #[default]
+    Entries = 6,
+    ImportSelected = 7,
+    ImportAll = 8,
 }
 
 /// Focus region on the main `#21` Cheats surface.
@@ -143,7 +191,22 @@ pub struct State {
     pub zone: Zone,
     pub focused_orig_index: Option<usize>,
     pub browse_open: bool,
+    pub browse_zone: BrowseZone,
+    pub browse_typing: bool,
+    pub browse_mode_cursor: usize,
+    pub browse_sys_cursor: usize,
+    pub browse_file_cursor: usize,
     pub browse_cursor: usize,
+    pub browse_system: String,
+    pub browse_matched_only: bool,
+    pub browse_query: String,
+    pub browse_file_idx: Option<usize>,
+    pub browse_entries: Vec<ChtEntry>,
+    pub browse_loaded_path: String,
+    pub browse_checked: BTreeSet<usize>,
+    pub browse_target_game_idx: Option<usize>,
+    pub browse_import_note: String,
+    pub browse_import_error: bool,
     pub editor_open: bool,
     pub editor_edit_orig: Option<usize>,
     pub editor_field: usize,
@@ -171,7 +234,22 @@ impl Default for State {
             zone: Zone::Rows,
             focused_orig_index: None,
             browse_open: false,
+            browse_zone: BrowseZone::Entries,
+            browse_typing: false,
+            browse_mode_cursor: 0,
+            browse_sys_cursor: 0,
+            browse_file_cursor: 0,
             browse_cursor: 0,
+            browse_system: String::new(),
+            browse_matched_only: false,
+            browse_query: String::new(),
+            browse_file_idx: None,
+            browse_entries: Vec::new(),
+            browse_loaded_path: String::new(),
+            browse_checked: BTreeSet::new(),
+            browse_target_game_idx: None,
+            browse_import_note: String::new(),
+            browse_import_error: false,
             editor_open: false,
             editor_edit_orig: None,
             editor_field: 0,
@@ -197,6 +275,44 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
     let codecs = source.runtime.cheat_codec_list().unwrap_or_default();
     let systems = source.systems().unwrap_or_default();
     let all_games = source.games().unwrap_or_default();
+    let system_aliases: Vec<(String, String, Vec<String>)> = systems
+        .iter()
+        .filter(|s| !s.cheat_systems.is_empty())
+        .map(|s| (s.id.clone(), console_name(s), s.cheat_systems.clone()))
+        .collect();
+    let mut db_error: Option<String> = None;
+    let db = if found.exists {
+        match CheatsDatabase::open(&source.platform, &found.directory) {
+            Ok(d) => Some(Arc::new(d)),
+            Err(why) => {
+                db_error = Some(format!("Could not open cheat database: {why}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let db_entries = match db.as_ref() {
+        Some(d) => match d.entries() {
+            Ok(v) => v,
+            Err(why) => {
+                db_error.get_or_insert_with(|| format!("Could not read database entries: {why}"));
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
+    let raw_db_systems: Vec<(String, usize)> = match db.as_ref() {
+        Some(d) => match d.query(&json!({ "op": "systems" })) {
+            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
+            Err(why) => {
+                db_error.get_or_insert_with(|| format!("Could not read database systems: {why}"));
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
+
     let candidates: Vec<_> = all_games
         .into_iter()
         .filter_map(|game| {
@@ -208,6 +324,8 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
         })
         .collect();
     if candidates.is_empty() {
+        let db_systems = build_browse_systems(&raw_db_systems, &db_entries, &[], &system_aliases);
+        let db_game_matches = vec![None; db_entries.len()];
         return Ok(EclipseRead {
             directory: found.directory.clone(),
             exists: found.exists,
@@ -216,6 +334,12 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
             newest: found.newest,
             codecs,
             games: Vec::new(),
+            db: db.map(DbHandle),
+            db_error,
+            db_entries,
+            db_systems,
+            db_game_matches,
+            system_aliases,
         });
     }
     let query_games: Vec<_> = candidates.iter().map(|(g, _)| g.clone()).collect();
@@ -224,9 +348,6 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
     let engines: HashMap<String, _> = source.engines(&systems).unwrap_or_default().into_iter().collect();
     let names: HashMap<String, String> = source.names(&query_games).unwrap_or_default().into_iter().collect();
     let covers: HashMap<String, String> = source.media(&systems, &query_games, &[COVER]).unwrap_or_default().into_iter().collect();
-
-    let db = if found.exists { CheatsDatabase::open(&source.platform, &found.directory).ok() } else { None };
-    let db_entries = db.as_ref().and_then(|d| d.entries().ok()).unwrap_or_default();
 
     let mut out_games = Vec::with_capacity(candidates.len());
     for (game, system) in &candidates {
@@ -282,6 +403,8 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
 
     // Put games with active/existing cheats or DB matches first, sorted by title for deterministic overview selection.
     out_games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then_with(|| a.path.cmp(&b.path)));
+    let db_game_matches = map_db_game_matches(&db_entries, &out_games);
+    let db_systems = build_browse_systems(&raw_db_systems, &db_entries, &db_game_matches, &system_aliases);
 
     Ok(EclipseRead {
         directory: found.directory.clone(),
@@ -291,6 +414,12 @@ pub fn read_eclipse_for(source: &ClientSource, found: &super::cheats::Found, req
         newest: found.newest,
         codecs,
         games: out_games,
+        db: db.map(DbHandle),
+        db_error,
+        db_entries,
+        db_systems,
+        db_game_matches,
+        system_aliases,
     })
 }
 
@@ -318,6 +447,39 @@ fn load_game_cht(source: &ClientSource, codecs: &CheatCodecs, game: &mut Eclipse
     game.cht_loaded = true;
 }
 
+fn map_db_game_matches(db_entries: &[(String, String, String)], games: &[EclipseGame]) -> Vec<Option<usize>> {
+    let by_path: HashMap<&str, usize> = games
+        .iter()
+        .enumerate()
+        .filter_map(|(gi, g)| g.db_file.as_ref().map(|(_, _, p)| (p.as_str(), gi)))
+        .collect();
+    db_entries.iter().map(|(_, _, path)| by_path.get(path.as_str()).copied()).collect()
+}
+
+fn build_browse_systems(
+    raw_systems: &[(String, usize)],
+    db_entries: &[(String, String, String)],
+    db_matches: &[Option<usize>],
+    aliases: &[(String, String, Vec<String>)],
+) -> Vec<BrowseSystemInfo> {
+    raw_systems
+        .iter()
+        .map(|(folder, total)| {
+            let (console_id, label) = aliases
+                .iter()
+                .find(|(_, _, list)| list.iter().any(|a| a.eq_ignore_ascii_case(folder)))
+                .map(|(id, name, _)| (id.clone(), name.clone()))
+                .unwrap_or_else(|| (String::new(), folder.clone()));
+            let matched = db_entries
+                .iter()
+                .enumerate()
+                .filter(|(idx, (sys, _, _))| sys.eq_ignore_ascii_case(folder) && db_matches.get(*idx).and_then(|m| *m).is_some())
+                .count();
+            BrowseSystemInfo { folder: folder.clone(), console_id, label, total_files: *total, matched_files: matched }
+        })
+        .collect()
+}
+
 fn find_db_match(db: &CheatsDatabase, entries: &[(String, String, String)], stem: &str, cheat_systems: &[String]) -> Option<(String, String, String)> {
     let places = db.query(&json!({ "op": "find", "text": stem, "limit": entries.len().max(1) })).ok()?;
     let ours = |e: &&(String, String, String)| cheat_systems.iter().any(|c| c.eq_ignore_ascii_case(&e.0));
@@ -342,15 +504,17 @@ fn build_codecs_summary(codecs: &CheatCodecs, auto_id: Option<&str>, explicit_id
 }
 
 fn load_cht_entries(platform: &Platform, runtime: &emusen_crystal_client::Runtime, system_id: &str, cht_path: &str, codecs: &CheatCodecs) -> Vec<ChtEntry> {
+    load_cht_entries_res(platform, runtime, system_id, cht_path, codecs).unwrap_or_default()
+}
+
+fn load_cht_entries_res(platform: &Platform, runtime: &emusen_crystal_client::Runtime, system_id: &str, cht_path: &str, codecs: &CheatCodecs) -> Result<Vec<ChtEntry>, String> {
     #[cfg(test)]
     test_counters::record_cht_decode(cht_path);
     let raw_codes = std::fs::read_to_string(cht_path).map(|text| parse_cht_raw_codes(&text)).unwrap_or_default();
-    let Ok(parsed) = platform.cheats_parse(&json!({ "path": cht_path, "system": system_id })) else {
-        return Vec::new();
-    };
+    let parsed = platform.cheats_parse(&json!({ "path": cht_path, "system": system_id })).map_err(|why| format!("Could not parse .cht file: {why}"))?;
     let explicit_codec = codecs.systems.iter().find(|s| s.id == system_id).and_then(|s| s.explicit.as_deref());
-    let Some(entries) = parsed["file"]["Cheats"].as_array() else { return Vec::new() };
-    entries
+    let Some(entries) = parsed["file"]["Cheats"].as_array() else { return Ok(Vec::new()) };
+    Ok(entries
         .iter()
         .map(|entry| {
             let description = entry["Description"].as_str().unwrap_or_default().to_owned();
@@ -374,7 +538,7 @@ fn load_cht_entries(platform: &Platform, runtime: &emusen_crystal_client::Runtim
                 entry: entry.clone(),
             }
         })
-        .collect()
+        .collect())
 }
 
 fn parse_cht_raw_codes(text: &str) -> HashMap<String, String> {
@@ -789,11 +953,151 @@ impl State {
         self.master_dirty = Some(self.master_on);
     }
 
+    fn clear_browse_preview(&mut self) {
+        self.browse_loaded_path.clear();
+        self.browse_entries.clear();
+        self.browse_checked.clear();
+        self.browse_import_note.clear();
+        self.browse_import_error = false;
+        self.browse_cursor = 0;
+    }
+
     pub fn open_browse(&mut self) {
-        let has_cht = self.current_game().is_some_and(|g| !g.cht_entries.is_empty());
-        if has_cht {
-            self.browse_open = true;
+        let (games_empty, cur_db_path, cur_entries) = {
+            let Some(read) = self.read.as_ref() else { return };
+            let cur = read.games.get(self.selected_game);
+            let has_local_cht = cur.is_some_and(|g| !g.cht_entries.is_empty());
+            if read.db_entries.is_empty() && !has_local_cht {
+                return;
+            }
+            (
+                read.games.is_empty(),
+                cur.and_then(|g| g.db_file.as_ref().map(|(_, _, p)| p.clone())),
+                cur.map(|g| g.cht_entries.clone()).unwrap_or_default(),
+            )
+        };
+        self.browse_open = true;
+        self.browse_typing = false;
+        self.browse_mode_cursor = 0;
+        self.browse_sys_cursor = 0;
+        self.browse_system.clear();
+        self.browse_matched_only = false;
+        self.browse_query.clear();
+        self.clear_browse_preview();
+        self.browse_target_game_idx = if games_empty { None } else { Some(self.selected_game) };
+        let visible = self.browse_visible_indices();
+        if let Some(cur_path) = cur_db_path {
+            let file_idx = self.read.as_ref().and_then(|r| r.db_entries.iter().position(|(_, _, p)| *p == cur_path));
+            self.browse_file_idx = file_idx;
+            self.browse_file_cursor = file_idx.and_then(|i| visible.iter().position(|&v| v == i)).unwrap_or(0);
+            self.browse_entries = cur_entries;
+            self.browse_loaded_path = cur_path;
+            self.browse_zone = if self.browse_entries.is_empty() { BrowseZone::Files } else { BrowseZone::Entries };
+        } else {
+            self.browse_file_idx = visible.first().copied();
+            self.browse_file_cursor = 0;
+            self.browse_zone = BrowseZone::Files;
+        }
+        self.browse_checked = (0..self.browse_entries.len()).collect();
+    }
+
+    pub fn ensure_browse_preview(&mut self, source: &ClientSource) {
+        if !self.browse_open {
+            return;
+        }
+        let Some(read) = self.read.as_ref() else {
+            self.clear_browse_preview();
+            return;
+        };
+        let Some(idx) = self.browse_file_idx else {
+            self.clear_browse_preview();
+            return;
+        };
+        let Some((sys_folder, _, cht_path)) = read.db_entries.get(idx).cloned() else {
+            self.clear_browse_preview();
+            return;
+        };
+        if self.browse_loaded_path == cht_path {
+            return;
+        }
+        let cur_game = read.games.get(self.selected_game);
+        let console_id = read
+            .db_systems
+            .iter()
+            .find(|s| s.folder.eq_ignore_ascii_case(&sys_folder))
+            .map(|s| s.console_id.clone())
+            .filter(|id| !id.is_empty())
+            .or_else(|| cur_game.map(|g| g.console_id.clone()))
+            .unwrap_or_default();
+        self.browse_target_game_idx = if let Some(matched) = read.db_game_matches.get(idx).copied().flatten() {
+            Some(matched)
+        } else if !console_id.is_empty() {
+            read.games.iter().position(|g| g.console_id == console_id)
+        } else {
+            None
+        };
+        if let Some(g) = cur_game.filter(|g| g.db_file.as_ref().is_some_and(|(_, _, p)| *p == cht_path) && g.cht_loaded) {
+            self.browse_entries = g.cht_entries.clone();
+            self.browse_loaded_path = cht_path;
+            self.browse_checked = (0..self.browse_entries.len()).collect();
+            self.browse_import_note.clear();
+            self.browse_import_error = false;
             self.browse_cursor = 0;
+            return;
+        }
+        match load_cht_entries_res(&source.platform, &source.runtime, &console_id, &cht_path, &read.codecs) {
+            Ok(entries) => {
+                self.browse_entries = entries;
+                self.browse_loaded_path = cht_path;
+                self.browse_checked = (0..self.browse_entries.len()).collect();
+                self.browse_import_note.clear();
+                self.browse_import_error = false;
+                self.browse_cursor = 0;
+            }
+            Err(why) => {
+                self.clear_browse_preview();
+                self.browse_loaded_path = cht_path;
+                self.browse_import_note = why;
+                self.browse_import_error = true;
+            }
+        }
+    }
+
+    pub fn browse_visible_indices(&self) -> Vec<usize> {
+        let Some(read) = self.read.as_ref() else { return Vec::new() };
+        let q = self.browse_query.trim();
+        let ql = q.to_ascii_lowercase();
+        if self.browse_matched_only || read.db.is_none() {
+            return (0..read.db_entries.len())
+                .filter(|&i| {
+                    let (sys, game, _) = &read.db_entries[i];
+                    (!self.browse_matched_only || read.db_game_matches.get(i).and_then(|m| *m).is_some())
+                        && (self.browse_system.is_empty() || sys.eq_ignore_ascii_case(&self.browse_system))
+                        && (ql.is_empty() || game.to_ascii_lowercase().contains(&ql))
+                })
+                .collect();
+        }
+        let handle = read.db.as_ref().unwrap();
+        let query_res = if !q.is_empty() && self.browse_system.is_empty() {
+            handle.0.query(&json!({ "op": "find", "text": q, "limit": 2000 }))
+        } else if !self.browse_system.is_empty() {
+            let mut req = json!({ "op": "games", "system": self.browse_system });
+            if !q.is_empty() {
+                req["filter"] = json!(q);
+            }
+            handle.0.query(&req)
+        } else {
+            return (0..read.db_entries.len()).collect();
+        };
+        match query_res {
+            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
+            Err(_) => (0..read.db_entries.len())
+                .filter(|&i| {
+                    let (sys, game, _) = &read.db_entries[i];
+                    (self.browse_system.is_empty() || sys.eq_ignore_ascii_case(&self.browse_system))
+                        && (ql.is_empty() || game.to_ascii_lowercase().contains(&ql))
+                })
+                .collect(),
         }
     }
 
@@ -901,40 +1205,133 @@ impl State {
     }
 
     pub fn import_cht_entry(&mut self, platform: &Platform, cht_idx: usize) {
-        let Some(game) = self.current_game_mut() else { return };
-        let Some(cht) = game.cht_entries.get(cht_idx).cloned() else { return };
+        let Some(cht) = self.browse_entries.get(cht_idx).cloned() else { return };
+        let Some(target_idx) = self.browse_target_game_idx else {
+            self.browse_import_note = "No matching library game to import into.".to_owned();
+            self.browse_import_error = true;
+            return;
+        };
+        let Some(game) = self.read.as_mut().and_then(|r| r.games.get_mut(target_idx)) else {
+            self.browse_import_note = "No matching library game to import into.".to_owned();
+            self.browse_import_error = true;
+            return;
+        };
+        let target_title = game.title.clone();
         let resolved = resolve_game_cheats(game);
         let cht_writes = parse_writes(&cht.entry);
         let cht_sig = write_sig(&cht.entry, &cht_writes);
-        if let Some(existing) = resolved.iter().find(|r| write_sig(&game.list.as_ref().unwrap().entries()[r.orig_index], &r.writes) == cht_sig || r.name.eq_ignore_ascii_case(&cht.description)) {
+        if let Some(existing) = resolved.iter().find(|r| {
+            game.list.as_ref().is_some_and(|l| write_sig(&l.entries()[r.orig_index], &r.writes) == cht_sig)
+                || r.name.eq_ignore_ascii_case(&cht.description)
+        }) {
             let idx = existing.orig_index;
+            let path = game.path.clone();
+            self.selected_game = target_idx;
+            self.selected_game_path = path;
             self.toggle_cheat(platform, idx);
+            self.browse_import_note = format!("Already in {target_title}; toggled.");
+            self.browse_import_error = false;
             return;
         }
-        let mut list = match game.list.take() {
-            Some(l) => l,
-            None => match List::of(platform, &game.list_console, &game.path) {
-                Ok(Some(l)) => l,
-                _ => return,
-            },
+        let mut list = match take_or_open_list(game, platform) {
+            Ok(l) => l,
+            Err(why) => {
+                self.browse_import_note = why;
+                self.browse_import_error = true;
+                return;
+            }
         };
-        let mut to_add = cht.entry;
-        if let Some(obj) = to_add.as_object_mut() {
-            obj.insert("Enabled".into(), Value::Bool(true));
-        }
-        if let Some(arr) = list.file.get_mut("Cheats").and_then(Value::as_array_mut) {
-            arr.push(to_add);
-        } else {
-            list.file = json!({ "Cheats": [to_add] });
-        }
-        let new_idx = list.entries().len().saturating_sub(1);
+        let new_idx = push_enabled_cheat(&mut list, cht.entry);
         let saved = list.save(platform);
         let path = game.path.clone();
         game.list = Some(list);
-        if saved.is_ok() {
-            self.focused_orig_index = Some(new_idx);
-            self.cheats_dirty_for = Some(path);
-            self.clamp_focus();
+        match saved {
+            Ok(()) => {
+                self.selected_game = target_idx;
+                self.selected_game_path = path.clone();
+                self.focused_orig_index = Some(new_idx);
+                self.cheats_dirty_for = Some(path);
+                self.browse_import_note = format!("Imported into {target_title}.");
+                self.browse_import_error = false;
+                self.clamp_focus();
+            }
+            Err(why) => {
+                self.browse_import_note = format!("Could not save cheats: {why}");
+                self.browse_import_error = true;
+            }
+        }
+    }
+
+    pub fn import_browse_entries(&mut self, platform: &Platform, selected_only: bool) {
+        if self.browse_entries.is_empty() {
+            return;
+        }
+        if selected_only && self.browse_checked.is_empty() {
+            self.browse_import_note = "Select at least one cheat to import.".to_owned();
+            self.browse_import_error = true;
+            return;
+        }
+        let Some(target_idx) = self.browse_target_game_idx else {
+            self.browse_import_note = "No matching library game to import into.".to_owned();
+            self.browse_import_error = true;
+            return;
+        };
+        let entries = self.browse_entries.clone();
+        let Some(game) = self.read.as_mut().and_then(|r| r.games.get_mut(target_idx)) else {
+            self.browse_import_note = "No matching library game to import into.".to_owned();
+            self.browse_import_error = true;
+            return;
+        };
+        let mut list = match take_or_open_list(game, platform) {
+            Ok(l) => l,
+            Err(why) => {
+                self.browse_import_note = why;
+                self.browse_import_error = true;
+                return;
+            }
+        };
+        let mut existing_sigs: Vec<((bool, Vec<(String, u32, u32, i32)>), String)> = list
+            .entries()
+            .iter()
+            .map(|e| (write_sig(e, &parse_writes(e)), e["Description"].as_str().unwrap_or_default().to_ascii_lowercase()))
+            .collect();
+        let mut added = 0usize;
+        for (i, cht) in entries.into_iter().enumerate() {
+            if selected_only && !self.browse_checked.contains(&i) {
+                continue;
+            }
+            let sig = write_sig(&cht.entry, &parse_writes(&cht.entry));
+            let desc_l = cht.description.trim().to_ascii_lowercase();
+            if existing_sigs.iter().any(|(s, d)| *s == sig || *d == desc_l) {
+                continue;
+            }
+            existing_sigs.push((sig, desc_l));
+            let _ = push_enabled_cheat(&mut list, cht.entry);
+            added += 1;
+        }
+        let saved = list.save(platform);
+        let path = game.path.clone();
+        let title = game.title.clone();
+        game.list = Some(list);
+        match saved {
+            Ok(()) => {
+                self.selected_game = target_idx;
+                self.selected_game_path = path.clone();
+                if added > 0 {
+                    self.cheats_dirty_for = Some(path);
+                }
+                self.browse_import_note = if added == 0 {
+                    format!("All selected cheats already in {title}.")
+                } else {
+                    format!("Imported {} into {title}.", crate::words::counted(added, "cheat", "cheats"))
+                };
+                self.browse_import_error = false;
+                self.clamp_focus();
+            }
+            Err(why) => {
+                self.browse_import_note = format!("Could not save cheats: {why}");
+                self.browse_import_error = true;
+            }
         }
     }
 
@@ -959,10 +1356,106 @@ impl State {
 
     pub fn navigate(&mut self, dir: &str) -> Effect {
         if self.browse_open {
-            let n = self.current_game().map_or(0, |g| g.cht_entries.len());
+            if self.browse_typing {
+                return Effect::Done;
+            }
+            let sys_len = self.read.as_ref().map_or(1, |r| r.db_systems.len() + 1);
+            let files_len = self.browse_visible_indices().len();
+            let entries_len = self.browse_entries.len();
             match dir {
-                "up" if self.browse_cursor > 0 => self.browse_cursor -= 1,
-                "down" if self.browse_cursor + 1 < n => self.browse_cursor += 1,
+                "up" => match self.browse_zone {
+                    BrowseZone::Systems => {
+                        if self.browse_sys_cursor > 0 {
+                            self.browse_sys_cursor -= 1;
+                        } else {
+                            self.browse_zone = BrowseZone::Mode;
+                        }
+                    }
+                    BrowseZone::Files => {
+                        if self.browse_file_cursor > 0 {
+                            self.browse_file_cursor -= 1;
+                        } else {
+                            self.browse_zone = BrowseZone::Mode;
+                        }
+                    }
+                    BrowseZone::Entries => {
+                        if self.browse_cursor > 0 {
+                            self.browse_cursor -= 1;
+                        } else {
+                            self.browse_zone = BrowseZone::SelectAll;
+                        }
+                    }
+                    BrowseZone::Target | BrowseZone::SelectAll => self.browse_zone = BrowseZone::Search,
+                    BrowseZone::ImportSelected | BrowseZone::ImportAll => {
+                        self.browse_zone = if entries_len > 0 { BrowseZone::Entries } else { BrowseZone::SelectAll };
+                    }
+                    BrowseZone::Mode | BrowseZone::Search => {}
+                },
+                "down" => match self.browse_zone {
+                    BrowseZone::Mode => self.browse_zone = BrowseZone::Systems,
+                    BrowseZone::Search => {
+                        let multi_games = self.read.as_ref().is_some_and(|r| r.games.len() > 1);
+                        self.browse_zone = if files_len > 0 {
+                            BrowseZone::Files
+                        } else if multi_games {
+                            BrowseZone::Target
+                        } else if entries_len > 0 {
+                            BrowseZone::SelectAll
+                        } else {
+                            BrowseZone::Systems
+                        };
+                    }
+                    BrowseZone::Systems => {
+                        if self.browse_sys_cursor + 1 < sys_len {
+                            self.browse_sys_cursor += 1;
+                        }
+                    }
+                    BrowseZone::Files => {
+                        if self.browse_file_cursor + 1 < files_len {
+                            self.browse_file_cursor += 1;
+                        }
+                    }
+                    BrowseZone::Target | BrowseZone::SelectAll => {
+                        self.browse_zone = if entries_len > 0 { BrowseZone::Entries } else { BrowseZone::ImportSelected };
+                    }
+                    BrowseZone::Entries => {
+                        if self.browse_cursor + 1 < entries_len {
+                            self.browse_cursor += 1;
+                        } else {
+                            self.browse_zone = BrowseZone::ImportSelected;
+                        }
+                    }
+                    BrowseZone::ImportSelected | BrowseZone::ImportAll => {}
+                },
+                "left" => match self.browse_zone {
+                    BrowseZone::Mode => {
+                        if self.browse_mode_cursor > 0 {
+                            self.browse_mode_cursor -= 1;
+                        }
+                    }
+                    BrowseZone::Search => self.browse_zone = BrowseZone::Mode,
+                    BrowseZone::Files => self.browse_zone = BrowseZone::Systems,
+                    BrowseZone::Entries => self.browse_zone = if files_len > 0 { BrowseZone::Files } else { BrowseZone::Systems },
+                    BrowseZone::Target => self.browse_zone = if files_len > 0 { BrowseZone::Files } else { BrowseZone::Systems },
+                    BrowseZone::SelectAll => self.browse_zone = if self.read.as_ref().is_some_and(|r| r.games.len() > 1) { BrowseZone::Target } else { BrowseZone::Files },
+                    BrowseZone::ImportSelected => self.browse_zone = if files_len > 0 { BrowseZone::Files } else { BrowseZone::Systems },
+                    BrowseZone::ImportAll => self.browse_zone = BrowseZone::ImportSelected,
+                    BrowseZone::Systems => {}
+                },
+                "right" => match self.browse_zone {
+                    BrowseZone::Systems => self.browse_zone = if files_len > 0 { BrowseZone::Files } else { BrowseZone::Entries },
+                    BrowseZone::Files => self.browse_zone = if entries_len > 0 { BrowseZone::Entries } else { BrowseZone::SelectAll },
+                    BrowseZone::Mode => {
+                        if self.browse_mode_cursor == 0 {
+                            self.browse_mode_cursor = 1;
+                        } else {
+                            self.browse_zone = BrowseZone::Search;
+                        }
+                    }
+                    BrowseZone::Target => self.browse_zone = BrowseZone::SelectAll,
+                    BrowseZone::ImportSelected => self.browse_zone = BrowseZone::ImportAll,
+                    BrowseZone::Search | BrowseZone::SelectAll | BrowseZone::Entries | BrowseZone::ImportAll => {}
+                },
                 _ => {}
             }
             return Effect::Done;
@@ -980,7 +1473,7 @@ impl State {
             return Effect::Done;
         }
         let (_, _, order, _, _, _, _) = self.sorted_groups();
-        let has_browse = self.current_game().is_some_and(|g| !g.cht_entries.is_empty());
+        let has_browse = self.current_game().is_some_and(|g| !g.cht_entries.is_empty()) || self.read.as_ref().is_some_and(|r| !r.db_entries.is_empty());
         match dir {
             "up" => match self.zone {
                 Zone::Master => {}
@@ -1048,7 +1541,9 @@ impl State {
 
     pub fn eclipse_act(&mut self, platform: &Platform, action: &str, key: Option<&str>, downloading: bool) -> (Effect, bool) {
         if action == "closeOverlay" {
-            if self.editor_typing {
+            if self.browse_typing {
+                self.browse_typing = false;
+            } else if self.editor_typing {
                 self.editor_typing = false;
             } else if self.editor_open {
                 self.editor_open = false;
@@ -1060,10 +1555,184 @@ impl State {
         }
         if self.browse_open {
             match action {
+                "stopTyping" => self.browse_typing = false,
+                "browseStartTyping" => {
+                    self.browse_zone = BrowseZone::Search;
+                    self.browse_typing = true;
+                }
                 ACT_TOGGLE | "activate" => {
+                    if let Some(idx) = key.and_then(|k| k.parse::<usize>().ok()) {
+                        self.browse_cursor = idx;
+                        self.browse_zone = BrowseZone::Entries;
+                        self.import_cht_entry(platform, idx);
+                    } else {
+                        match self.browse_zone {
+                            BrowseZone::Systems => {
+                                let folder = if self.browse_sys_cursor == 0 {
+                                    String::new()
+                                } else {
+                                    self.read
+                                        .as_ref()
+                                        .and_then(|r| r.db_systems.get(self.browse_sys_cursor - 1))
+                                        .map(|s| s.folder.clone())
+                                        .unwrap_or_default()
+                                };
+                                self.browse_system = folder;
+                                let vis = self.browse_visible_indices();
+                                self.browse_file_idx = vis.first().copied();
+                                self.browse_file_cursor = 0;
+                                self.clear_browse_preview();
+                            }
+                            BrowseZone::Mode => {
+                                self.browse_matched_only = self.browse_mode_cursor == 0;
+                                let vis = self.browse_visible_indices();
+                                self.browse_file_idx = vis.first().copied();
+                                self.browse_file_cursor = 0;
+                                self.clear_browse_preview();
+                            }
+                            BrowseZone::Search => {
+                                self.browse_typing = true;
+                            }
+                            BrowseZone::Files => {
+                                let vis = self.browse_visible_indices();
+                                if let Some(&db_idx) = vis.get(self.browse_file_cursor) {
+                                    self.browse_file_idx = Some(db_idx);
+                                    self.clear_browse_preview();
+                                }
+                            }
+                            BrowseZone::Target => {
+                                let len = self.read.as_ref().map_or(0, |r| r.games.len());
+                                if len > 0 {
+                                    let cur = self.browse_target_game_idx.unwrap_or(self.selected_game);
+                                    self.browse_target_game_idx = Some((cur + 1) % len);
+                                }
+                            }
+                            BrowseZone::SelectAll => {
+                                let total = self.browse_entries.len();
+                                if self.browse_checked.len() == total {
+                                    self.browse_checked.clear();
+                                } else {
+                                    self.browse_checked = (0..total).collect();
+                                }
+                            }
+                            BrowseZone::Entries => {
+                                self.import_cht_entry(platform, self.browse_cursor);
+                            }
+                            BrowseZone::ImportSelected => self.import_browse_entries(platform, true),
+                            BrowseZone::ImportAll => self.import_browse_entries(platform, false),
+                        }
+                    }
+                }
+                ACT_MORE => {
                     let idx = key.and_then(|k| k.parse::<usize>().ok()).unwrap_or(self.browse_cursor);
-                    self.browse_cursor = idx;
-                    self.import_cht_entry(platform, idx);
+                    if idx < self.browse_entries.len() && !self.browse_checked.remove(&idx) {
+                        self.browse_checked.insert(idx);
+                    }
+                }
+                "prevFilter" | "nextFilter" => {
+                    self.browse_matched_only = !self.browse_matched_only;
+                    self.browse_mode_cursor = usize::from(!self.browse_matched_only);
+                    let vis = self.browse_visible_indices();
+                    self.browse_file_idx = vis.first().copied();
+                    self.browse_file_cursor = 0;
+                    self.clear_browse_preview();
+                }
+                "prevGame" | "nextGame" => {
+                    let len = self.read.as_ref().map_or(0, |r| r.games.len());
+                    if len > 0 {
+                        let cur = self.browse_target_game_idx.unwrap_or(self.selected_game);
+                        let delta = if action == "prevGame" { len - 1 } else { 1 };
+                        self.browse_target_game_idx = Some((cur + delta) % len);
+                    }
+                }
+                "browseSystem" => {
+                    self.browse_system = key.unwrap_or_default().to_owned();
+                    self.browse_sys_cursor = if self.browse_system.is_empty() {
+                        0
+                    } else {
+                        self.read
+                            .as_ref()
+                            .and_then(|r| r.db_systems.iter().position(|s| s.folder.eq_ignore_ascii_case(&self.browse_system)))
+                            .map_or(0, |p| p + 1)
+                    };
+                    let vis = self.browse_visible_indices();
+                    self.browse_file_idx = vis.first().copied();
+                    self.browse_file_cursor = 0;
+                    self.clear_browse_preview();
+                }
+                "browseModeMatched" => {
+                    self.browse_matched_only = true;
+                    self.browse_mode_cursor = 0;
+                    let vis = self.browse_visible_indices();
+                    self.browse_file_idx = vis.first().copied();
+                    self.browse_file_cursor = 0;
+                    self.clear_browse_preview();
+                }
+                "browseModeAll" => {
+                    self.browse_matched_only = false;
+                    self.browse_mode_cursor = 1;
+                    let vis = self.browse_visible_indices();
+                    self.browse_file_idx = vis.first().copied();
+                    self.browse_file_cursor = 0;
+                    self.clear_browse_preview();
+                }
+                "browseMatchedOnly" => {
+                    self.browse_matched_only = key.is_some_and(|k| k == "1" || k == "true");
+                    self.browse_mode_cursor = usize::from(!self.browse_matched_only);
+                    let vis = self.browse_visible_indices();
+                    self.browse_file_idx = vis.first().copied();
+                    self.browse_file_cursor = 0;
+                    self.clear_browse_preview();
+                }
+                "browseSearch" => {
+                    self.browse_query = key.unwrap_or_default().to_owned();
+                    let vis = self.browse_visible_indices();
+                    self.browse_file_idx = vis.first().copied();
+                    self.browse_file_cursor = 0;
+                    self.clear_browse_preview();
+                }
+                "browseSelectFile" => {
+                    if let Some(idx) = key.and_then(|k| k.parse::<usize>().ok()) {
+                        self.browse_file_idx = Some(idx);
+                        self.browse_file_cursor = self.browse_visible_indices().iter().position(|&v| v == idx).unwrap_or(0);
+                        self.clear_browse_preview();
+                    }
+                }
+                "browseToggleCheck" => {
+                    let idx = key.and_then(|k| k.parse::<usize>().ok()).unwrap_or(self.browse_cursor);
+                    if !self.browse_checked.remove(&idx) {
+                        self.browse_checked.insert(idx);
+                    }
+                }
+                "browseSelectAll" => {
+                    let total = self.browse_entries.len();
+                    if self.browse_checked.len() == total {
+                        self.browse_checked.clear();
+                    } else {
+                        self.browse_checked = (0..total).collect();
+                    }
+                }
+                "browseImportSelected" => self.import_browse_entries(platform, true),
+                "browseImportAll" => self.import_browse_entries(platform, false),
+                "browseNextTarget" => {
+                    let len = self.read.as_ref().map_or(0, |r| r.games.len());
+                    if len > 0 {
+                        let cur = self.browse_target_game_idx.unwrap_or(self.selected_game);
+                        self.browse_target_game_idx = Some((cur + 1) % len);
+                    }
+                }
+                "browseTargetGame" => {
+                    let len = self.read.as_ref().map_or(0, |r| r.games.len());
+                    if len > 0 {
+                        let cur = self.browse_target_game_idx.unwrap_or(self.selected_game);
+                        let next = match key {
+                            Some("-1") => (cur + len - 1) % len,
+                            Some("1") => (cur + 1) % len,
+                            Some(s) => s.parse::<usize>().ok().filter(|&i| i < len).unwrap_or(cur),
+                            None => (cur + 1) % len,
+                        };
+                        self.browse_target_game_idx = Some(next);
+                    }
                 }
                 _ => {}
             }
@@ -1224,12 +1893,15 @@ impl State {
         };
 
         let Some(game) = self.current_game() else {
-            let db_copy = if !read.exists {
+            let db_copy = if let Some(err) = read.db_error.as_ref() {
+                err.clone()
+            } else if !read.exists {
                 format!("No cheat database found at {}.", read.directory)
             } else {
                 format!("Database holds {} files in {}.", grouped(read.files), read.directory)
             };
-            return json!({
+            let has_browse = !read.db_entries.is_empty();
+            let mut out = json!({
                 "ready": true,
                 "hasGame": false,
                 "trail": eclipse_trail(&["Tools", "Cheats"]),
@@ -1249,19 +1921,21 @@ impl State {
                 "sortCaption": SORT_CAPTION,
                 "groups": [],
                 "inspector": { "empty": true, "eyebrow": "FOCUSED CHEAT", "name": "No game selected", "stateTag": "", "stateActive": false, "code": "", "decoded": "", "sentence": "", "facts": [] },
-                "dbCard": { "title": "Local cheat database", "attributionTag": short_attribution(&read.attribution, read.exists), "meterPct": 0.0, "copy": db_copy, "showBrowse": false, "browseLabel": "", "browseFocused": false, "updateLabel": if downloading { "Stop download" } else if read.exists { "Update database\u{2026}" } else { "Get database\u{2026}" }, "updateFocused": true, "downloading": downloading },
+                "dbCard": { "title": "Local cheat database", "attributionTag": short_attribution(&read.attribution, read.exists), "meterPct": 0.0, "copy": db_copy, "showBrowse": has_browse, "browseLabel": format!("Browse {} files\u{2026}", grouped(read.db_entries.len())), "browseFocused": has_browse && self.zone == Zone::DbBrowse, "updateLabel": if downloading { "Stop download" } else if read.exists { "Update database\u{2026}" } else { "Get database\u{2026}" }, "updateFocused": !has_browse || self.zone == Zone::DbUpdate, "downloading": downloading, "statusNote": self.status_note },
                 "addCard": { "pill": "VIEW", "title": "Add a cheat code\u{2026}", "copy": "Open a supported game to add codes.", "focused": false },
                 "positionCounter": "0 of 0",
-                "overlayOpen": false,
-                "browseOpen": false,
+                "overlayOpen": self.browse_open,
+                "browseOpen": self.browse_open,
                 "editorOpen": false,
                 "percentSuffix": "%",
-                "actionLines": "",
+                "actionLines": if self.browse_typing { format!("stopTyping {:?}\n", UiButton::Back) } else if self.browse_open { format!("closeOverlay {:?}\nprevFilter {:?}\nnextFilter {:?}\n", UiButton::Back, UiButton::PageUp, UiButton::PageDown) } else { format!("{ACT_BROWSE} {:?}\n", UiButton::Search) },
                 "eraseIcon": ERASE_ICON,
                 "footerHelp": [
-                    { "button": UiButton::Back.index() as i32, "label": "Back", "enabled": true }
+                    { "button": UiButton::Back.index() as i32, "label": if self.browse_open { "Close" } else { "Back" }, "enabled": true }
                 ],
             });
+            self.insert_browse_fields(read, None, &mut out);
+            return out;
         };
 
         let (db_group, yours_group, order, total, db_count, yours_count, active_count) = self.sorted_groups();
@@ -1395,7 +2069,9 @@ impl State {
         let cht_total = game.cht_entries.len();
         let meter_pct = if cht_total > 0 { (db_added as f64 / cht_total as f64).min(1.0) } else { 0.0 };
         let newest_words = read.newest.map(format_epoch_date).unwrap_or_default();
-        let db_copy = if !read.exists {
+        let db_copy = if let Some(err) = read.db_error.as_ref() {
+            err.clone()
+        } else if !read.exists {
             format!("No cheat database in {}. Download it to browse .cht files offline.", read.directory)
         } else if let Some((_, file_name, _)) = &game.db_file {
             if newest_words.is_empty() {
@@ -1409,38 +2085,29 @@ impl State {
             format!("No .cht match for this game. Database holds {} files \u{00B7} newest {newest_words}.", grouped(read.files))
         };
 
-        let browse_rows: Vec<Value> = if self.browse_open {
-            game.cht_entries
-                .iter()
-                .enumerate()
-                .map(|(i, cht)| {
-                    let cht_writes = parse_writes(&cht.entry);
-                    let sig = write_sig(&cht.entry, &cht_writes);
-                    let added = all_resolved.iter().any(|r| {
-                        game.list.as_ref().and_then(|l| l.entries().get(r.orig_index)).is_some_and(|e| write_sig(e, &r.writes) == sig)
-                            || r.name.eq_ignore_ascii_case(&cht.description)
-                    });
-                    json!({
-                        "index": i,
-                        "indexKey": i.to_string(),
-                        "name": cht.description,
-                        "code": cht.display_code,
-                        "badge": cht.badge,
-                        "isLiveRam": cht.is_live_ram,
-                        "added": added,
-                        "statusWords": if added { "In list" } else { "Add" },
-                        "focused": self.browse_cursor == i,
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
         let mut help = Vec::new();
         if self.browse_open {
-            eclipse_help_entry(&mut help, UiButton::Accept, None, "Add or switch");
-            eclipse_help_entry(&mut help, UiButton::Back, None, "Close");
+            if self.browse_typing {
+                eclipse_help_entry(&mut help, UiButton::Accept, None, "Type");
+                eclipse_help_entry(&mut help, UiButton::Back, None, "Delete");
+                eclipse_help_entry(&mut help, UiButton::Screensaver, None, "Done");
+            } else {
+                let a_words = match self.browse_zone {
+                    BrowseZone::Search => "Search",
+                    BrowseZone::SelectAll => "Toggle all",
+                    BrowseZone::Target => "Next game",
+                    BrowseZone::ImportSelected => "Import selected",
+                    BrowseZone::ImportAll => "Import all",
+                    BrowseZone::Systems | BrowseZone::Files | BrowseZone::Mode => "Select",
+                    BrowseZone::Entries => "Add or switch",
+                };
+                eclipse_help_entry(&mut help, UiButton::Accept, None, a_words);
+                if self.browse_zone == BrowseZone::Entries {
+                    eclipse_help_entry(&mut help, UiButton::Screensaver, None, "Check");
+                }
+                eclipse_help_entry(&mut help, UiButton::PageUp, Some(UiButton::PageDown), "Mode");
+                eclipse_help_entry(&mut help, UiButton::Back, None, "Close");
+            }
         } else if self.editor_open {
             if self.editor_typing {
                 eclipse_help_entry(&mut help, UiButton::Accept, None, "Type");
@@ -1463,7 +2130,7 @@ impl State {
             if self.zone == Zone::Rows && focused_cheat.is_some() {
                 eclipse_help_entry(&mut help, UiButton::Screensaver, None, "Edit or remove\u{2026}");
             }
-            if cht_total > 0 {
+            if cht_total > 0 || !read.db_entries.is_empty() {
                 eclipse_help_entry(&mut help, UiButton::Search, None, "Browse file");
             }
             eclipse_help_entry(&mut help, UiButton::Options, None, "Add code");
@@ -1476,10 +2143,20 @@ impl State {
         } else {
             format!("{} of {}", focused_pos.unwrap_or(0) + 1, order.len())
         };
-        let action_lines = if self.browse_open || (self.editor_open && !self.editor_typing) {
-            format!("closeOverlay {:?}\n", UiButton::Back)
-        } else if self.editor_typing {
+        let action_lines = if self.browse_typing || self.editor_typing {
             format!("stopTyping {:?}\n", UiButton::Back)
+        } else if self.browse_open {
+            format!(
+                "closeOverlay {:?}\nprevFilter {:?}\nnextFilter {:?}\nprevGame {:?}\nnextGame {:?}\n{ACT_MORE} {:?}\n",
+                UiButton::Back,
+                UiButton::PageUp,
+                UiButton::PageDown,
+                UiButton::First,
+                UiButton::Last,
+                UiButton::Screensaver,
+            )
+        } else if self.editor_open {
+            format!("closeOverlay {:?}\n", UiButton::Back)
         } else {
             format!(
                 "{ACT_MASTER} {:?}\nprevFilter {:?}\nnextFilter {:?}\nprevGame {:?}\nnextGame {:?}\n{ACT_BROWSE} {:?}\n{ACT_ADD} {:?}\n{ACT_MORE} {:?}\n",
@@ -1517,8 +2194,8 @@ impl State {
             "attributionTag": short_attribution(&read.attribution, read.exists),
             "meterPct": meter_pct,
             "copy": db_copy,
-            "showBrowse": cht_total > 0,
-            "browseLabel": format!("Browse {cht_total} in file\u{2026}"),
+            "showBrowse": cht_total > 0 || !read.db_entries.is_empty(),
+            "browseLabel": if cht_total > 0 { format!("Browse {cht_total} in file\u{2026}") } else { format!("Browse {} files\u{2026}", grouped(read.db_entries.len())) },
             "browseFocused": self.zone == Zone::DbBrowse,
             "updateLabel": if downloading { "Stop download" } else if read.exists { "Update database\u{2026}" } else { "Get database\u{2026}" },
             "updateFocused": self.zone == Zone::DbUpdate,
@@ -1570,34 +2247,196 @@ impl State {
             Zone::DbUpdate => 4,
             Zone::AddCard => 5,
         };
-        let obj = out.as_object_mut().expect("object");
-        obj.insert("zoneCode".into(), Value::from(zone_code));
-        obj.insert("focusedOrigIndex".into(), Value::from(focused_orig.map_or(-1i32, |i| i as i32)));
-        obj.insert("focusedVisualIndex".into(), Value::from(focused_pos.map_or(-1i32, |i| i as i32)));
-        obj.insert("browseCursor".into(), Value::from(self.browse_cursor as i32));
-        obj.insert("overlayOpen".into(), Value::Bool(self.browse_open || self.editor_open));
-        obj.insert("browseOpen".into(), Value::Bool(self.browse_open));
-        obj.insert("browseTitle".into(), Value::String(game.db_file.as_ref().map(|(_, n, _)| format!("{n}.cht")).unwrap_or_else(|| "Database file".to_owned())));
-        obj.insert("browseSubtitle".into(), Value::String(format!("{cht_total} codes in file")));
-        obj.insert("browseRows".into(), Value::Array(browse_rows));
-        obj.insert("editorOpen".into(), Value::Bool(self.editor_open));
-        obj.insert("editorTitle".into(), Value::String(if self.editor_edit_orig.is_some() { "Edit cheat code" } else { "Add a cheat code" }.to_owned()));
-        obj.insert("editorSubtitle".into(), Value::String(format!("Saved to {} for {}", game.list_path_display, game.console_name)));
-        obj.insert("editorField".into(), Value::from(self.editor_field));
-        obj.insert("editorTyping".into(), Value::Bool(self.editor_typing));
-        obj.insert("editorDesc".into(), Value::String(self.editor_desc.clone()));
-        obj.insert("editorCode".into(), Value::String(self.editor_code.clone()));
-        obj.insert("editorError".into(), Value::String(self.editor_error.clone()));
-        obj.insert("editorDescLabel".into(), Value::String("Description".to_owned()));
-        obj.insert("editorDescHint".into(), Value::String("e.g. Infinite lives".to_owned()));
-        obj.insert("editorCodeLabel".into(), Value::String("Cheat code".to_owned()));
-        obj.insert("editorCodeHint".into(), Value::String("e.g. 7E00F2:04 or DD62-6DAD".to_owned()));
-        obj.insert("editorSaveLabel".into(), Value::String(if self.editor_edit_orig.is_some() { "Save changes" } else { "Add to list" }.to_owned()));
-        obj.insert("editorCancelLabel".into(), Value::String("Cancel".to_owned()));
-        obj.insert("eraseIcon".into(), Value::String(ERASE_ICON.to_owned()));
-        obj.insert("footerHelp".into(), Value::Array(help));
+        {
+            let obj = out.as_object_mut().expect("object");
+            obj.insert("zoneCode".into(), Value::from(zone_code));
+            obj.insert("focusedOrigIndex".into(), Value::from(focused_orig.map_or(-1i32, |i| i as i32)));
+            obj.insert("focusedVisualIndex".into(), Value::from(focused_pos.map_or(-1i32, |i| i as i32)));
+            obj.insert("editorOpen".into(), Value::Bool(self.editor_open));
+            obj.insert("editorTitle".into(), Value::String(if self.editor_edit_orig.is_some() { "Edit cheat code" } else { "Add a cheat code" }.to_owned()));
+            obj.insert("editorSubtitle".into(), Value::String(format!("Saved to {} for {}", game.list_path_display, game.console_name)));
+            obj.insert("editorField".into(), Value::from(self.editor_field));
+            obj.insert("editorTyping".into(), Value::Bool(self.editor_typing));
+            obj.insert("editorDesc".into(), Value::String(self.editor_desc.clone()));
+            obj.insert("editorCode".into(), Value::String(self.editor_code.clone()));
+            obj.insert("editorError".into(), Value::String(self.editor_error.clone()));
+            obj.insert("editorDescLabel".into(), Value::String("Description".to_owned()));
+            obj.insert("editorDescHint".into(), Value::String("e.g. Infinite lives".to_owned()));
+            obj.insert("editorCodeLabel".into(), Value::String("Cheat code".to_owned()));
+            obj.insert("editorCodeHint".into(), Value::String("e.g. 7E00F2:04 or DD62-6DAD".to_owned()));
+            obj.insert("editorSaveLabel".into(), Value::String(if self.editor_edit_orig.is_some() { "Save changes" } else { "Add to list" }.to_owned()));
+            obj.insert("editorCancelLabel".into(), Value::String("Cancel".to_owned()));
+            obj.insert("eraseIcon".into(), Value::String(ERASE_ICON.to_owned()));
+            obj.insert("footerHelp".into(), Value::Array(help));
+        }
+        self.insert_browse_fields(read, Some(game), &mut out);
         out
     }
+
+    fn insert_browse_fields(&self, read: &EclipseRead, current: Option<&EclipseGame>, out: &mut Value) {
+        let target_game = self.browse_target_game_idx.and_then(|i| read.games.get(i));
+        let target_resolved = target_game.map(resolve_game_cheats).unwrap_or_default();
+        let preview_entries: &[ChtEntry] = &self.browse_entries;
+        let browse_rows: Vec<Value> = if self.browse_open {
+            preview_entries
+                .iter()
+                .enumerate()
+                .map(|(i, cht)| {
+                    let cht_writes = parse_writes(&cht.entry);
+                    let sig = write_sig(&cht.entry, &cht_writes);
+                    let added = target_game.is_some_and(|tg| {
+                        target_resolved.iter().any(|r| {
+                            tg.list.as_ref().and_then(|l| l.entries().get(r.orig_index)).is_some_and(|e| write_sig(e, &r.writes) == sig)
+                                || r.name.eq_ignore_ascii_case(&cht.description)
+                        })
+                    });
+                    json!({
+                        "index": i,
+                        "indexKey": i.to_string(),
+                        "name": cht.description,
+                        "code": cht.display_code,
+                        "decoded": cht.decoded,
+                        "badge": cht.badge,
+                        "isLiveRam": cht.is_live_ram,
+                        "checked": self.browse_checked.contains(&i),
+                        "added": added,
+                        "statusWords": if added { "In list" } else { "Add" },
+                        "focused": self.browse_zone == BrowseZone::Entries && self.browse_cursor == i,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let browse_visible = if self.browse_open { self.browse_visible_indices() } else { Vec::new() };
+        let (win_start, win_end) = browse_file_window(browse_visible.len(), self.browse_file_cursor);
+        let shown_files = win_end - win_start;
+        let browse_file_cursor = if browse_visible.is_empty() {
+            -1
+        } else {
+            (self.browse_file_cursor.min(browse_visible.len() - 1) - win_start) as i32
+        };
+        let browse_sys_cursor = if self.browse_open { self.browse_sys_cursor.min(read.db_systems.len()) as i32 } else { -1 };
+        let browse_files: Vec<Value> = if self.browse_open {
+            browse_visible[win_start..win_end]
+                .iter()
+                .enumerate()
+                .map(|(offset, &db_idx)| {
+                    let vis_i = win_start + offset;
+                    let (sys_folder, game_name, _) = &read.db_entries[db_idx];
+                    let matched_idx = read.db_game_matches.get(db_idx).copied().flatten();
+                    json!({
+                        "index": db_idx,
+                        "indexKey": db_idx.to_string(),
+                        "title": game_name,
+                        "systemFolder": sys_folder,
+                        "matched": matched_idx.is_some(),
+                        "badgeWords": if matched_idx.is_some() { "Matched" } else { "DB" },
+                        "selected": self.browse_file_idx == Some(db_idx),
+                        "focused": self.browse_zone == BrowseZone::Files && self.browse_file_cursor == vis_i,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let browse_systems: Vec<Value> = if self.browse_open {
+            let total_matched = read.db_game_matches.iter().filter(|m| m.is_some()).count();
+            let mut list = vec![json!({
+                "folder": "",
+                "label": "All Systems",
+                "countText": format!("{total_matched}/{}", grouped(read.db_entries.len())),
+                "active": self.browse_system.is_empty(),
+                "focused": self.browse_zone == BrowseZone::Systems && self.browse_sys_cursor == 0,
+            })];
+            for (idx, sys) in read.db_systems.iter().enumerate() {
+                list.push(json!({
+                    "folder": sys.folder,
+                    "label": sys.label,
+                    "countText": if sys.matched_files > 0 { format!("{} \u{00B7} {}", sys.matched_files, grouped(sys.total_files)) } else { grouped(sys.total_files) },
+                    "active": self.browse_system.eq_ignore_ascii_case(&sys.folder),
+                    "focused": self.browse_zone == BrowseZone::Systems && self.browse_sys_cursor == idx + 1,
+                }));
+            }
+            list
+        } else {
+            Vec::new()
+        };
+        let browse_selected_file = self
+            .browse_file_idx
+            .and_then(|i| read.db_entries.get(i))
+            .map(|(_, n, _)| format!("{n}.cht"))
+            .or_else(|| current.and_then(|g| g.db_file.as_ref().map(|(_, n, _)| format!("{n}.cht"))))
+            .unwrap_or_else(|| "Libretro Cheats".to_owned());
+        let files_words = if browse_visible.len() > shown_files {
+            format!("Showing {shown_files} of {} files", grouped(browse_visible.len()))
+        } else {
+            format!("{} files", grouped(browse_visible.len()))
+        };
+        let target_summary = match target_game {
+            Some(tg) => format!("{} ({})", tg.title, tg.console_name),
+            None => "No matching library game".to_owned(),
+        };
+        let obj = out.as_object_mut().expect("object");
+        obj.insert("browseCursor".into(), Value::from(self.browse_cursor as i32));
+        obj.insert("browseSysCursor".into(), Value::from(browse_sys_cursor));
+        obj.insert("browseFileCursor".into(), Value::from(browse_file_cursor));
+        obj.insert("browseZone".into(), Value::from(self.browse_zone as i32));
+        obj.insert("browseModeCursor".into(), Value::from(self.browse_mode_cursor as i32));
+        obj.insert("browseTyping".into(), Value::Bool(self.browse_typing));
+        obj.insert("overlayOpen".into(), Value::Bool(self.browse_open || self.editor_open));
+        obj.insert("browseOpen".into(), Value::Bool(self.browse_open));
+        obj.insert("browseTitle".into(), Value::String(browse_selected_file));
+        obj.insert("browseSubtitle".into(), Value::String(format!("{} codes in archive", preview_entries.len())));
+        obj.insert("browseHeaderSub".into(), Value::String(format!("{} codes in archive \u{00B7} {files_words}", preview_entries.len())));
+        obj.insert("browseModeMatchedLabel".into(), Value::String("Library Matches".to_owned()));
+        obj.insert("browseModeAllLabel".into(), Value::String("Full Database".to_owned()));
+        obj.insert("browseSearchPlaceholder".into(), Value::String("Search game or .cht\u{2026}".to_owned()));
+        obj.insert("browseTargetLabel".into(), Value::String("Target:".to_owned()));
+        obj.insert("browseTargetSummary".into(), Value::String(target_summary));
+        obj.insert("browseNextGameLabel".into(), Value::String("Next game".to_owned()));
+        obj.insert("browseToggleAllLabel".into(), Value::String("Toggle all".to_owned()));
+        obj.insert("browseCheckGlyph".into(), Value::String("\u{2713}".to_owned()));
+        obj.insert("browseImportSelectedLabel".into(), Value::String(format!("Import Selected ({})", self.browse_checked.len())));
+        obj.insert("browseImportAllLabel".into(), Value::String("Import All".to_owned()));
+        obj.insert("browseMatchedOnly".into(), Value::Bool(self.browse_matched_only));
+        obj.insert("browseSystem".into(), Value::String(self.browse_system.clone()));
+        obj.insert("browseQuery".into(), Value::String(self.browse_query.clone()));
+        obj.insert("browseTotalFiles".into(), Value::from(browse_visible.len()));
+        obj.insert("browseFilesTruncated".into(), Value::Bool(browse_visible.len() > shown_files));
+        obj.insert("browseSystems".into(), Value::Array(browse_systems));
+        obj.insert("browseFiles".into(), Value::Array(browse_files));
+        obj.insert("browseTargetGameTitle".into(), Value::String(target_game.map(|tg| tg.title.clone()).unwrap_or_default()));
+        obj.insert("browseTargetConsole".into(), Value::String(target_game.map(|tg| tg.console_name.clone()).unwrap_or_default()));
+        obj.insert("browseTargetMulti".into(), Value::Bool(read.games.len() > 1));
+        obj.insert("browseCheckedCount".into(), Value::from(self.browse_checked.len()));
+        obj.insert("browseImportNote".into(), Value::String(self.browse_import_note.clone()));
+        obj.insert("browseImportError".into(), Value::Bool(self.browse_import_error));
+        obj.insert("browseRows".into(), Value::Array(browse_rows));
+    }
+}
+
+fn take_or_open_list(game: &mut EclipseGame, platform: &Platform) -> Result<List, String> {
+    if let Some(l) = game.list.take() {
+        return Ok(l);
+    }
+    match List::of(platform, &game.list_console, &game.path) {
+        Ok(Some(l)) => Ok(l),
+        Ok(None) => Err(format!("{} cannot store a cheat file.", game.title)),
+        Err(why) => Err(format!("Could not open cheat list for {}: {why}", game.title)),
+    }
+}
+
+fn push_enabled_cheat(list: &mut List, mut entry: Value) -> usize {
+    if let Some(obj) = entry.as_object_mut() {
+        obj.insert("Enabled".into(), Value::Bool(true));
+    }
+    if let Some(arr) = list.file.get_mut("Cheats").and_then(Value::as_array_mut) {
+        arr.push(entry);
+    } else {
+        list.file = json!({ "Cheats": [entry] });
+    }
+    list.entries().len().saturating_sub(1)
 }
 
 fn find_conflicts(focused: &ResolvedCheat, all: &[ResolvedCheat]) -> Vec<String> {
@@ -1684,6 +2523,17 @@ mod test_counters {
     }
 }
 
+const BROWSE_FILE_WINDOW: usize = 150;
+
+fn browse_file_window(total: usize, cursor: usize) -> (usize, usize) {
+    if total <= BROWSE_FILE_WINDOW {
+        return (0, total);
+    }
+    let half = BROWSE_FILE_WINDOW / 2;
+    let start = cursor.min(total - 1).saturating_sub(half).min(total - BROWSE_FILE_WINDOW);
+    (start, start + BROWSE_FILE_WINDOW)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1762,6 +2612,7 @@ mod tests {
                 newest: Some(1_763_600_000),
                 codecs: CheatCodecs::default(),
                 games: vec![sample_game()],
+                ..EclipseRead::default()
             },
             None,
         );
@@ -1830,30 +2681,10 @@ mod tests {
 
     #[test]
     fn single_game_cheat_open_skips_unrelated_cht_files_and_overview_lazy_loads() {
-        use emusen_client_fixture::cheats::{CHT, SNES};
         use emusen_client_fixture::{library, World};
-        use emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS;
-        use emusen_platform_client::Platform;
 
         let world = World::new("models-cheats-eclipse-single-game");
-        let target_rom = world.dir("Roms/snes").join("Alpha Quest.sfc");
-        let other_rom = world.dir("Roms/snes").join("Beta Voyage.sfc");
-        std::fs::write(&target_rom, vec![0u8; 4096]).unwrap();
-        std::fs::write(&other_rom, vec![0u8; 4096]).unwrap();
-
-        let platform = Platform::load(library()).unwrap();
-        let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
-        settings["RomDirectory"] = json!(world.dir("Roms").to_str().unwrap());
-        settings["OpenEmuFallback"] = json!(false);
-        platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
-
-        let status = emusen_qt_models_db_dir(&platform);
-        let db_dir = Path::new(&status).join(SNES);
-        std::fs::create_dir_all(&db_dir).unwrap();
-        let target_cht = db_dir.join("Alpha Quest.cht");
-        let other_cht = db_dir.join("Beta Voyage.cht");
-        std::fs::write(&target_cht, CHT).unwrap();
-        std::fs::write(&other_cht, CHT).unwrap();
+        let (_platform, target_rom, _other_rom, target_cht) = crate::tools::cheats::seed_alpha_beta_world(&world);
 
         let source = crate::clients::source_for(library().to_str().unwrap(), "").unwrap();
         let found = crate::tools::cheats::read(&source).unwrap();
@@ -1886,9 +2717,116 @@ mod tests {
         assert_eq!(decoded_one[0], target_cht.to_string_lossy().into_owned());
     }
 
-    fn emusen_qt_models_db_dir(platform: &Platform) -> String {
-        let source = crate::clients::source_for(platform.path().to_str().unwrap(), "").unwrap();
-        let found = crate::tools::cheats::read(&source).unwrap();
-        found.directory
+    #[test]
+    fn browse_clears_stale_entries_handles_empty_selection_and_library_and_navigates() {
+        let mut s = state_with_sample();
+        s.read.as_mut().unwrap().db_entries = vec![
+            ("Nintendo - Super Nintendo Entertainment System".to_owned(), "Chrono Trigger (USA)".to_owned(), "/db/ct.cht".to_owned()),
+            ("Sony - PlayStation".to_owned(), "Unmatched Game".to_owned(), "/db/psx.cht".to_owned()),
+        ];
+        s.read.as_mut().unwrap().db_game_matches = vec![Some(0), None];
+        s.read.as_mut().unwrap().db_systems = vec![
+            BrowseSystemInfo { folder: "Nintendo - Super Nintendo Entertainment System".to_owned(), console_id: "snes".to_owned(), label: "Super Nintendo".to_owned(), total_files: 1, matched_files: 1 },
+            BrowseSystemInfo { folder: "Sony - PlayStation".to_owned(), console_id: "psx".to_owned(), label: "PlayStation".to_owned(), total_files: 1, matched_files: 0 },
+        ];
+        s.open_browse();
+        assert_eq!(s.browse_entries.len(), 2);
+        assert_eq!(s.browse_checked.len(), 2);
+
+        let world = emusen_client_fixture::World::new("models-cheats-browse-fixes");
+        let platform = Platform::load(emusen_client_fixture::library()).unwrap();
+        // Unchecking all and importing selected must decline cleanly without saving or claiming already imported.
+        s.browse_checked.clear();
+        s.import_browse_entries(&platform, true);
+        assert!(s.browse_import_error);
+        assert!(s.browse_import_note.contains("Select at least one"));
+
+        // Filtering / mode switch clears stale browse_entries & browse_checked instead of leaking old rows.
+        s.eclipse_act(&platform, "browseSystem", Some("Sony - PlayStation"), false);
+        assert!(s.browse_entries.is_empty());
+        assert!(s.browse_checked.is_empty());
+        assert_eq!(s.projection(false)["browseRows"].as_array().unwrap().len(), 0);
+
+        // Controller navigation moves across systems, mode, search, files, and import buttons.
+        assert_eq!(s.browse_sys_cursor, 2);
+        s.browse_zone = BrowseZone::Systems;
+        s.navigate("up");
+        assert_eq!(s.browse_sys_cursor, 1);
+        s.navigate("up");
+        assert_eq!(s.browse_sys_cursor, 0);
+        s.navigate("down");
+        assert_eq!(s.browse_sys_cursor, 1);
+        s.navigate("up");
+        s.navigate("up");
+        assert_eq!(s.browse_zone, BrowseZone::Mode);
+        s.navigate("right");
+        assert_eq!(s.browse_mode_cursor, 1);
+        s.navigate("right");
+        assert_eq!(s.browse_zone, BrowseZone::Search);
+        s.eclipse_act(&platform, "browseStartTyping", None, false);
+        assert!(s.browse_typing);
+        s.eclipse_act(&platform, "closeOverlay", None, false);
+        assert!(!s.browse_typing);
+
+        // Empty games library with non-empty DB still enables Browse card & Browse overlay projection.
+        s.read.as_mut().unwrap().games.clear();
+        s.browse_open = false;
+        let empty_proj = s.projection(false);
+        assert_eq!(empty_proj["hasGame"], false);
+        assert_eq!(empty_proj["dbCard"]["showBrowse"], true);
+        s.open_browse();
+        assert!(s.browse_open);
+        assert!(s.browse_target_game_idx.is_none());
+
+        // Search -> Down skips Target pill when files_len == 0 and games.len() <= 1.
+        s.browse_query = "zzzz-no-match".to_owned();
+        s.browse_entries.clear();
+        s.browse_zone = BrowseZone::Search;
+        s.navigate("down");
+        assert_eq!(s.browse_zone, BrowseZone::Systems);
+        let _ = world;
+    }
+
+    #[test]
+    fn browse_windows_over_150_matches_keeping_cursor_and_selected_file_visible() {
+        let mut s = state_with_sample();
+        let mut entries = Vec::new();
+        let mut matches = Vec::new();
+        for i in 0..220 {
+            entries.push(("Nintendo - Super Nintendo Entertainment System".to_owned(), format!("Game {i:03}"), format!("/db/game_{i:03}.cht")));
+            matches.push((i == 175).then_some(0));
+        }
+        let read = s.read.as_mut().unwrap();
+        read.db_entries = entries;
+        read.db_game_matches = matches;
+        read.games[0].db_file = Some(("Nintendo - Super Nintendo Entertainment System".to_owned(), "Game 175".to_owned(), "/db/game_175.cht".to_owned()));
+        read.db_systems = vec![BrowseSystemInfo {
+            folder: "Nintendo - Super Nintendo Entertainment System".to_owned(),
+            console_id: "snes".to_owned(),
+            label: "Super Nintendo".to_owned(),
+            total_files: 220,
+            matched_files: 1,
+        }];
+
+        s.open_browse();
+        assert_eq!(s.browse_file_cursor, 175);
+        let proj = s.projection(false);
+        assert_eq!(proj["browseFilesTruncated"], true);
+        assert_eq!(proj["browseTotalFiles"], 220);
+        let files = proj["browseFiles"].as_array().unwrap();
+        assert_eq!(files.len(), 150);
+        let win_cur = proj["browseFileCursor"].as_i64().unwrap();
+        assert!((0..150).contains(&win_cur), "windowed browseFileCursor must sit inside 0..150, got {win_cur}");
+        assert_eq!(files[win_cur as usize]["index"], 175);
+        assert_eq!(files[win_cur as usize]["selected"], true);
+
+        s.browse_zone = BrowseZone::Files;
+        s.navigate("down");
+        assert_eq!(s.browse_file_cursor, 176);
+        let proj2 = s.projection(false);
+        let win_cur2 = proj2["browseFileCursor"].as_i64().unwrap();
+        let files2 = proj2["browseFiles"].as_array().unwrap();
+        assert_eq!(files2[win_cur2 as usize]["index"], 176);
+        assert_eq!(files2[win_cur2 as usize]["focused"], true);
     }
 }

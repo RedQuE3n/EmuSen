@@ -56,6 +56,7 @@ fn main() {
             "src/tools_hub.rs",
             "src/desktop.rs",
             "src/eclipse_list_model.rs",
+            "src/cheat_search_model.rs",
             "src/sys_telemetry.rs",
             "src/debug_pictures.rs",
             "src/debug_workbench_model.rs",

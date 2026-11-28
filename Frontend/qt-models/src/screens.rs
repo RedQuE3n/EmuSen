@@ -129,6 +129,7 @@ pub fn tool_screen(key: &str) -> Option<Shown> {
     match key {
         crate::home_card::CORES => Some(Shown::Cores),
         crate::home_card::THEMES => Some(Shown::Themes),
+        "shaders" => Some(Shown::Settings),
         crate::home_card::SCRAPER | crate::home_card::CHEATS => Some(Shown::Tool),
         _ if crate::tools::jobs::tools().iter().any(|t| t == key) => Some(Shown::Tool),
         _ => None,
@@ -430,7 +431,7 @@ pub fn step_in_look_at(eclipse: bool, themed: bool, shown: Shown, at: &str, ask:
         (Shown::Collections, Ask::Open(key)) => Some((Shown::Grid, Some(key.clone()))),
         (Shown::Collections | Shown::Tools, Ask::Back) => Some((Shown::Home, None)),
         (Shown::Collections | Shown::Tools, Ask::Act(key)) if key == HOME => Some((Shown::Home, None)),
-        (Shown::Tools, Ask::Act(key)) if key == THEMES || key == "cards" => Some((Shown::Settings, None)),
+        (Shown::Tools, Ask::Act(key)) if key == THEMES || key == "cards" || key == "shaders" => Some((Shown::Settings, None)),
         (Shown::Tools, Ask::Act(key)) if key == crate::home_card::SETTINGS => Some((Shown::Settings, None)),
         (Shown::Tools, Ask::Act(key)) if console_options(key).is_some() => Some((Shown::Settings, None)),
         (Shown::Tools, Ask::Act(key)) => open_tool(key),
@@ -551,8 +552,10 @@ pub mod qobject {
         #[qproperty(QString, page_at, cxx_name = "pageAt", READ, NOTIFY)]
         /// The console whose page Settings opens at, asked for from Choose a console; empty where Settings opens at its start.
         #[qproperty(QString, settings_at, cxx_name = "settingsAt", READ, NOTIFY)]
-        /// Settings target opened from Tools (`"themes"` or `"cards"`), cleared when leaving Settings.
+        /// Settings target opened from Tools (`"themes"`, `"cards"`, or `"shaders"`), cleared when leaving Settings.
         #[qproperty(QString, settings_tool, cxx_name = "settingsTool", READ, NOTIFY)]
+        /// True when Settings was opened specifically for Tools -> Shaders.
+        #[qproperty(bool, settings_shaders_tool, cxx_name = "settingsShadersTool", READ, NOTIFY)]
         /// The page the List card opens at, a section's (crate::sections), empty for its first.
         #[qproperty(QString, list_page, cxx_name = "listPage", READ, NOTIFY)]
         /// The key of the program's section the shown screen is (crate::sections), empty for a screen that is none.
@@ -694,6 +697,7 @@ pub struct ScreensRust {
     over_tools: bool,
     settings_at: QString,
     settings_tool: QString,
+    settings_shaders_tool: bool,
     tool_trail_depth: usize,
     list_page: QString,
     /// Settings opened at a console's page from Choose a console, whose B returns to it.
@@ -735,6 +739,7 @@ impl Default for ScreensRust {
             over_tools: false,
             settings_at: QString::default(),
             settings_tool: QString::default(),
+            settings_shaders_tool: false,
             tool_trail_depth: 0,
             list_page: QString::default(),
             over_consoles: false,
@@ -908,6 +913,14 @@ impl qobject::Screens {
         }
         // Safety: settings_model is the window's SettingsModel when wired in Main.qml.
         let Some(mut settings) = unsafe { self.settings_model.as_mut() }.map(|p| unsafe { Pin::new_unchecked(p) }) else { return };
+        if self.settings_tool.to_string() == "shaders" {
+            if !*settings.shaders_shown() && settings.view().trail().len() < depth {
+                self.as_mut().rust_mut().tool_trail_depth = 0;
+                settings.as_mut().set_section(0);
+                self.as_mut().back();
+            }
+            return;
+        }
         if settings.view().trail().len() < depth {
             self.as_mut().rust_mut().tool_trail_depth = 0;
             settings.as_mut().set_section(0);
@@ -1017,29 +1030,19 @@ impl qobject::Screens {
         let over_tools = (was == Shown::Tools && shown == Shown::Settings) || (self.over_tools && shown == Shown::Settings);
         self.as_mut().rust_mut().over_tools = over_tools;
         let existing_tool = self.settings_tool.to_string();
-        let next_tool = if shown == Shown::Settings {
-            if was == Shown::Tools {
-                match &ask {
-                    Ask::Act(k) if k == THEMES => THEMES,
-                    Ask::Act(k) if k == "cards" => "cards",
-                    _ => "",
-                }
-                .to_owned()
-            } else if was == Shown::Settings {
-                existing_tool
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        };
+        let next_tool = settings_tool_for(was, shown, &existing_tool, &ask);
         let next_tool_q = QString::from(next_tool.as_str());
         let tool_changed = self.settings_tool != next_tool_q;
+        let prev_shaders_tool = self.settings_shaders_tool;
+        let next_shaders_tool = next_tool == "shaders";
         if tool_changed || next_tool.is_empty() {
             self.as_mut().rust_mut().tool_trail_depth = 0;
         }
         if tool_changed {
             self.as_mut().rust_mut().settings_tool = next_tool_q;
+        }
+        if prev_shaders_tool != next_shaders_tool {
+            self.as_mut().rust_mut().settings_shaders_tool = next_shaders_tool;
         }
         self.as_mut().rust_mut().grid_origin = next_grid_origin(was, shown, &ask, self.grid_origin);
         let search_origin = if shown == Shown::Search && !matches!(was, Shown::Search | Shown::SearchGrid | Shown::Page) {
@@ -1151,10 +1154,29 @@ impl qobject::Screens {
         if tool_changed {
             self.as_mut().settings_tool_changed();
         }
+        if prev_shaders_tool != next_shaders_tool {
+            self.as_mut().settings_shaders_tool_changed();
+        }
         if !next_tool.is_empty() {
             self.as_mut().apply_settings_tool();
         }
     }
+}
+
+fn settings_tool_for(was: Shown, shown: Shown, existing: &str, ask: &Ask) -> String {
+    if shown != Shown::Settings {
+        return String::new();
+    }
+    if matches!(was, Shown::Tools | Shown::HomeCard) {
+        return match ask {
+            Ask::Act(k) if k == THEMES => THEMES,
+            Ask::Act(k) if k == "cards" => "cards",
+            Ask::Act(k) if k == "shaders" => "shaders",
+            _ => "",
+        }
+        .to_owned();
+    }
+    if was == Shown::Settings { existing.to_owned() } else { String::new() }
 }
 
 #[cfg(test)]
@@ -1246,5 +1268,15 @@ mod tests {
         assert_eq!(next_grid_origin(Shown::Page, Shown::Grid, &Ask::Back, origin), Some(Shown::Collections));
         assert_eq!(next_grid_origin(Shown::Page, Shown::Grid, &Ask::Open("snes".into()), origin), Some(Shown::Consoles));
         assert_eq!(next_grid_origin(Shown::Game, Shown::Home, &Ask::Closed, in_game), None);
+    }
+
+    #[test]
+    fn home_card_and_tools_shaders_route_to_settings_and_set_settings_tool() {
+        assert_eq!(step(Shown::HomeCard, &Ask::Act("shaders".into())), Some((Shown::Settings, None)));
+        assert_eq!(settings_tool_for(Shown::HomeCard, Shown::Settings, "", &Ask::Act("shaders".into())), "shaders");
+        assert_eq!(settings_tool_for(Shown::Tools, Shown::Settings, "", &Ask::Act("shaders".into())), "shaders");
+        assert_eq!(settings_tool_for(Shown::HomeCard, Shown::Settings, "", &Ask::Act(crate::home_card::SETTINGS.into())), "");
+        assert_eq!(settings_tool_for(Shown::Settings, Shown::Settings, "shaders", &Ask::Back), "shaders");
+        assert_eq!(settings_tool_for(Shown::Settings, Shown::Home, "shaders", &Ask::Back), "");
     }
 }

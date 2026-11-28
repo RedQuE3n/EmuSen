@@ -3,10 +3,9 @@
 
 use crate::common::{sandbox, wait_for};
 use crate::eclipse_board::{painted, read};
-use crate::eclipse_pad::{focused, press};
-use crate::eclipse_settings_oracle::{at, centre, settings, settle};
+use crate::eclipse_settings_oracle::centre;
 use emusen_client_fixture::library;
-use emusen_kit_core::input::{PadControl, UiButton};
+use emusen_kit_core::input::UiButton;
 use emusen_kit_core::tokens::Colour;
 use emusen_qt::MAIN_URL;
 use emusen_qt_test::virtual_pad::Sdl;
@@ -42,6 +41,7 @@ fn write_light_eclipse_theme(root: &Path) -> PathBuf {
         ("inputSurface", "#ECE5D8"),
         ("surfaceRaised", "#E2D9C8"),
         ("text", "#181512"),
+        ("textStrong", "#181512"),
         ("muted", "#5A5248"),
         ("accent", "#C85A32"),
         ("overAccent", "#FFFFFF"),
@@ -170,46 +170,14 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&tools_tree, "toolCardLine.0", "#FF39342D", "ToolsEclipse");
     assert_light_paint(&tools_tree, "toolsHelp", "#FF39342D", "ToolsEclipse");
 
-    // ShadersEclipse via Tools -> RB (Home) -> Menu (Home Card) -> Settings -> Display -> Shaders.
+    // ShadersEclipse opened directly from Tools -> Shaders under light Eclipse tokens.
     assert!(scene.set_property("settingsModel", "world", WORLD_JSON));
     wait_for(&mut scene, "settingsModel", "ready", "true", 5000);
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Home", 3000);
-    scene.wait(200);
-    scene.pad(UiButton::Menu);
-    wait_for(&mut scene, "screens", "shown", "HomeCard", 2000);
-    scene.wait(250);
-    for _ in 0..12 {
-        let tree = scene.tree();
-        let is_settings = scene.focus(&tree).is_some_and(|i| {
-            let row_id = &tree.nodes[i as usize].id;
-            tree.nodes.iter().any(|n| n.parent == *row_id && n.name == "label" && n.text.as_deref() == Some("Settings"))
-        });
-        if is_settings {
-            break;
-        }
-        scene.pad(UiButton::Down);
-        scene.wait(40);
-    }
-    scene.pad(UiButton::Accept);
-    scene.run_pad_clock();
-    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
-    for _ in 0..40 {
-        if scene.property("theme", "settings") == "true" && focused(&mut scene).starts_with("row.") {
-            break;
-        }
-        scene.wait(50);
-    }
-    press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
-    settle(&mut scene);
-    assert_eq!(at(&mut scene).1, "display");
-    let shaders_row = settings(&mut scene).shown_rows().iter().position(|r| r.id == "shaders").expect("shaders row");
-    while (at(&mut scene).0 as usize) < shaders_row {
-        press(&mut scene, &sdl, &pad, PadControl::Down);
-        settle(&mut scene);
-    }
-    press(&mut scene, &sdl, &pad, PadControl::South);
+    let (sx, sy) = centre(&mut scene, "toolCard.8");
+    scene.click(sx, sy);
     wait_for(&mut scene, "settingsModel", "shadersShown", "true", 3000);
+    assert_eq!(scene.property("screens", "settingsShadersTool"), "true");
+    assert_eq!(scene.property("settingsModel", "shadersShown"), "true");
     for _ in 0..40 {
         let t = scene.tree();
         if t.nodes.iter().any(|n| n.name == "shadersEclipseCanvas" && n.visible) {
@@ -223,6 +191,8 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "shadersMark", "#FFC85A32", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "crumbSettings", "#FF5A5248", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "crumbScreenFilter", "#FF181512", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "consoleSidebar", "#FFECE5D8", "ShadersEclipse");
+    assert_light_border(&shaders_tree, "consoleSidebar", "#619A8F82", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "sourceSwitch", "#FFECE5D8", "ShadersEclipse");
     assert_light_border(&shaders_tree, "sourceSwitch", "#619A8F82", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "packCard", "#FFECE5D8", "ShadersEclipse");
@@ -230,7 +200,8 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "packStatus", "#FF39342D", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "searchBar", "#FFECE5D8", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "searchText", "#FF5A5248", "ShadersEclipse");
-    assert_light_paint(&shaders_tree, "scopeSwitch", "#FFECE5D8", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "paramSearchBar", "#FFECE5D8", "ShadersEclipse");
+    assert_light_paint(&shaders_tree, "paramResetButton", "#FFE2D9C8", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "previewGlow", "#38C85A32", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "previewDivider", "#FFC85A32", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "previewHandle", "#FFF6F1E7", "ShadersEclipse");
@@ -239,6 +210,14 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&shaders_tree, "presetHeading", "#FF181512", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "presetSubtitle", "#FF39342D", "ShadersEclipse");
     assert_light_paint(&shaders_tree, "help", "#FF39342D", "ShadersEclipse");
+
+    // Return to Home before opening ResumeEclipse so accepting resumes straight to Game.
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "settingsModel", "shadersShown", "false", 3000);
+    scene.wait(100);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+    scene.wait(150);
 
     // ResumeEclipse under contrasting light Eclipse tokens.
     crate::eclipse_resume_oracle::attach_resume_session(&mut scene, rt_resume, sid_resume, &rom_resume);
@@ -249,6 +228,52 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&resume_tree, "eclipseResumeAnswerLabel.1", "#FF181512", "ResumeEclipse");
     assert_light_paint(&resume_tree, "eclipseResumePromptTitle", "#FFC85A32", "ResumeEclipse");
     assert_light_paint(&resume_tree, "eclipseResumeStageMetaPill", "#FFF6F1E7", "ResumeEclipse");
+
+    // Pause Drawer, RewindWindowEclipse, and CheatSearchEclipse under light Eclipse tokens.
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Game", 5000);
+    wait_for(&mut scene, "session", "resumeAsked", "false", 5000);
+    wait_for(&mut scene, "game", "activeFocus", "true", 5000);
+    scene.pad(UiButton::Guide);
+    wait_for(&mut scene, "screens", "shown", "Pause", 5000);
+    wait_for(&mut scene, "cardCanvas", "slide", "0", 3000);
+    scene.wait(100);
+    let pause_tree = scene.tree();
+    assert_light_paint(&pause_tree, "cardTitle", "#FF181512", "PauseDrawer");
+    assert_light_paint(&pause_tree, "quickSlot.1", "#FFECE5D8", "PauseDrawer");
+
+    let rewind_facts = emusen_qt_models::pause::Facts {
+        path: rom_resume.to_string_lossy().into_owned(),
+        system: "test".into(),
+        slot: 1,
+        speed: 100,
+        rewind_seconds: 2.0,
+        held: vec![1000, 1030, 1060],
+        now: 1090,
+        hz: 60.0,
+        ..Default::default()
+    };
+    assert!(scene.set_property("pause", "facts", &rewind_facts.to_json()));
+    scene.wait(80);
+    for _ in 0..3 {
+        scene.pad(UiButton::Down);
+    }
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "pause", "rewindWindowOpen", "true", 3000);
+    scene.wait(100);
+    let rw_tree = scene.tree();
+    assert_light_paint(&rw_tree, "rewindWindow", "#FFF6F1E7", "RewindWindowEclipse");
+    assert_light_paint(&rw_tree, "rewindMainFrame", "#FFECE5D8", "RewindWindowEclipse");
     scene.pad(UiButton::Back);
-    wait_for(&mut scene, "session", "resumeAsked", "false", 2000);
+    wait_for(&mut scene, "pause", "rewindWindowOpen", "false", 3000);
+
+    scene.pad(UiButton::Down);
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "cheatSearch", "shown", "true", 3000);
+    scene.wait(100);
+    let cs_tree = scene.tree();
+    assert_light_paint(&cs_tree, "cheatSearchStage", "#FFF6F1E7", "CheatSearchEclipse");
+    assert_light_paint(&cs_tree, "csTitle", "#FF181512", "CheatSearchEclipse");
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "cheatSearch", "shown", "false", 3000);
 }

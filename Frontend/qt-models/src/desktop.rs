@@ -2240,8 +2240,21 @@ impl qobject::DesktopModel {
                 self.as_mut().set_settings_tool(-1);
                 if let Some(settings) = unsafe { self.settings.as_mut() } {
                     let mut s = unsafe { Pin::new_unchecked(settings) };
-                    if let Some(row) = s.as_mut().focus_section_row(1, "levers") {
-                        s.as_mut().choose(row as i32);
+                    let console = s
+                        .view()
+                        .facts["system"]
+                        .as_str()
+                        .filter(|c| !c.is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| s.view().consoles("televisions").into_iter().next());
+                    if let Some(console) = console {
+                        let consoles_sec = s.view().section_of("consoles") as i32;
+                        if let Some(row) = s.as_mut().focus_section_row(consoles_sec, &format!("console:{console}")) {
+                            s.as_mut().choose(row as i32);
+                            if let Some(levers_row) = s.shown_rows().iter().position(|r| r.id == "consolelevers") {
+                                s.as_mut().choose(levers_row as i32);
+                            }
+                        }
                     }
                 }
                 self.refresh();

@@ -98,11 +98,12 @@ fn s7_59_levers_orders_board_seven_first_formats_percent_and_resets_keeping_qual
         "ShaderParameters": {"SNES": {"CRT": {"quality": "2", "curvature": "0.24", "maskDepth": "0.8"}}}
     });
     let mut v = view_for(g, true);
-    let display = v.sections().iter().position(|s| s == "Display").unwrap();
-    v.choose_section(display);
-    let levers_idx = v.rows().iter().position(|r| r.id == "levers").unwrap();
+    let consoles = v.sections().iter().position(|s| s == "Consoles").unwrap();
+    v.choose_section(consoles);
+    let snes_idx = v.rows().iter().position(|r| r.id == "console:SNES").unwrap();
+    assert_eq!(v.choose(snes_idx), Outcome::Opened);
+    let levers_idx = v.rows().iter().position(|r| r.id == "consolelevers").unwrap();
     assert_eq!(v.choose(levers_idx), Outcome::Opened);
-    assert_eq!(v.choose(0), Outcome::Opened);
     assert_eq!(v.page(), Some(&Page::Levers("SNES".into())));
 
     let labels: Vec<String> = v.rows().into_iter().map(|r| r.label).collect();
@@ -118,7 +119,7 @@ fn s7_59_levers_orders_board_seven_first_formats_percent_and_resets_keeping_qual
     assert_eq!(board_rows[8].value, "2.4");
 
     let aside = aside_of(&v, 2);
-    assert_eq!(aside.trail_line, "Display");
+    assert_eq!(aside.trail_line, "Consoles  ›  Super Nintendo");
     assert_eq!(aside.heading, "Shader levers");
     assert_eq!(v.pane(2).preview, Preview::Picture);
     assert!(aside.sentence.starts_with("Curvature at 24%."));
@@ -141,13 +142,7 @@ fn s7_60_shader_params_supports_search_bool_toggle_and_reset_all() {
         "ShaderParameters": {"SNES": {"slang:crt/CRT_Royale.slangp": {"scanline_weight": "0.45", "curvature": "1", "brightness_boost": "1.2"}}}
     });
     let mut v = view_for(g, true);
-    let display = v.sections().iter().position(|s| s == "Display").unwrap();
-    v.choose_section(display);
-    let shaders_idx = v.rows().iter().position(|r| r.id == "shaders").unwrap();
-    v.choose(shaders_idx);
-    v.choose(0);
-    let params_idx = v.rows().iter().position(|r| r.id == "shaders:params").unwrap();
-    assert_eq!(v.choose(params_idx), Outcome::Opened);
+    assert_eq!(v.open_shader_params("SNES"), Outcome::Opened);
     assert_eq!(v.page(), Some(&Page::ShaderParams("SNES".into())));
 
     let rows = v.rows();

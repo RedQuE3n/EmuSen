@@ -652,8 +652,37 @@ impl qobject::SessionModel {
     }
 
     /// The open game's name as the status line says it: its title, or the console started empty.
-    fn title(self: Pin<&mut Self>) -> String {
+    fn active_title(&self) -> String {
         if self.console.is_empty() { crate::library::title_of(&self.game.to_string()) } else { crate::session::console_session_name(&self.console.to_string()) }
+    }
+
+    /// The open game's name as the status line says it: its title, or the console started empty.
+    fn title(self: Pin<&mut Self>) -> String {
+        self.active_title()
+    }
+
+    /// Returns the platform handle, session service, and active session id for sibling models.
+    pub fn active_session_service(mut self: Pin<&mut Self>) -> Option<(Arc<Platform>, emusen_crystal_client::SessionService, u32)> {
+        let session = self.opened?;
+        let runtime = self.runtime.clone()?;
+        let platform = self.as_mut().platform().ok()?;
+        let service = runtime.session_service(session, 0).ok()?;
+        Some((platform, service, session))
+    }
+
+    /// Returns `(game_path, display_title, console_id)` for the open session.
+    pub fn active_session_context(&self) -> (String, String, String) {
+        let path = self.game.to_string();
+        let title = self.active_title();
+        let console = self
+            .runtime
+            .as_ref()
+            .zip(self.opened)
+            .and_then(|(rt, sid)| rt.session_info(sid).ok())
+            .map(|i| i.console)
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| self.console.to_string());
+        (path, title, console)
     }
 
     fn set_status(mut self: Pin<&mut Self>, words: String) {
@@ -1000,6 +1029,7 @@ impl qobject::SessionModel {
             self.as_mut().game_changed();
         }
         self.as_mut().set_resume_subject(QString::from(resume::subject(game).as_str()));
+        *self.shown.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((runtime.clone(), session));
         self.as_mut().rust_mut().runtime = Some(runtime);
         self.as_mut().rust_mut().opened = Some(session);
         self.as_mut().rust_mut().holding = Some(resume::Setting::Ask);
@@ -1206,6 +1236,9 @@ impl qobject::SessionModel {
             session.set_paused(true);
             self.as_mut().set_paused(true);
             self.read_card_facts();
+        } else if self.opened.is_some() {
+            self.as_mut().set_paused(true);
+            self.read_card_facts();
         }
     }
 
@@ -1274,6 +1307,8 @@ impl qobject::SessionModel {
             session.set_paused(false);
             self.as_mut().set_paused(false);
             self.as_mut().read_picture();
+        } else if self.opened.is_some() {
+            self.as_mut().set_paused(false);
         }
         self.unstep();
     }

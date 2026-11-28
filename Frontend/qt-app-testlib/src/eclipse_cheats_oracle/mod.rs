@@ -276,10 +276,18 @@ pub fn cheats_oracle(backend: &str) {
     click_named(&mut scene, "cheatEditorSave");
     until(&mut scene, "added cheat appears in list", 2000, |s| view_json(s)["activeSummary"] == "4 of 7 active" && view_json(s)["editorOpen"] == false);
 
-    // 6. Browse .cht file (Y) -> list all 6 entries -> close overlay without leaving #21.
+    // 6. Libretro Cheats Browser (Y) -> systems/mode/search/selective import -> close cleanly.
     scene.pad(UiButton::Search);
     until(&mut scene, "browse overlay opened", 2000, |s| view_json(s)["browseOpen"] == true);
     assert_eq!(view_json(&mut scene)["browseRows"].as_array().unwrap().len(), 6);
+    assert!(scene.tree().nodes.iter().any(|n| n.name == "browseSystemsList" && n.visible));
+    assert!(scene.tree().nodes.iter().any(|n| n.name == "browseFilesList" && n.visible));
+    assert!(crate::eclipse_board::painted(&scene.tree(), "browseModeAll").is_some());
+    assert!(crate::eclipse_board::painted(&scene.tree(), "browseTargetTitle").is_some());
+    click_named(&mut scene, "browseModeAll");
+    until(&mut scene, "Full Database mode selected", 2000, |s| view_json(s)["browseMatchedOnly"] == false);
+    click_named(&mut scene, "browseModeMatched");
+    until(&mut scene, "Library Matches mode restored", 2000, |s| view_json(s)["browseMatchedOnly"] == true);
     click_named(&mut scene, "browseCloseButton");
     until(&mut scene, "browse overlay closed cleanly", 2000, |s| view_json(s)["browseOpen"] == false && s.property("screens", "shown") == "Tool");
 

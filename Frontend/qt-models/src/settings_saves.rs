@@ -8,7 +8,6 @@ use emusen_crystal_client::consts::{CARDS_COPY, CARDS_DELETE, CARDS_IMPORT, CARD
 use emusen_kit_core::settings::RowKind;
 use serde_json::{json, Value};
 
-const CARD_HINT: &str = "A card in the drawer, or a game's own.";
 const SAVE_HINT: &str = "Choose a save to copy, move or delete it.";
 const IMPORT: &str = "Import Every Game's Saves";
 const IMPORT_HINT: &str = "Every save on every game's own card copied onto the chosen card, all or none; each game's own card stays as it is.";

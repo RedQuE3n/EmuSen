@@ -99,10 +99,10 @@ fn qt_7_7_settings_opens_from_home_steps_saves_and_holds_its_states() {
     assert!(!words.iter().any(|w| w == "Big picture"), "no Big picture row: {words:?}");
     hold(&mut scene, "SettingsEmuSen", &mockup::Mockup::default(), &mut excuses, &mut report);
     // The shoulders wrap from EmuSen to Controllers, then on to Display.
-    reach(&mut scene, 1, 5);
+    reach(&mut scene, 1, 3);
     assert_eq!(scene.property("settingsModel", "preview"), "4", "Text size's pane holds a line at each size");
     hold(&mut scene, "SettingsTextSize", &mockup::Mockup::default(), &mut excuses, &mut report);
-    for _ in 0..4 {
+    for _ in 0..2 {
         scene.pad(UiButton::Up);
     }
     wait_for(&mut scene, "settingsModel", "focused", "1", 1000);
@@ -110,10 +110,10 @@ fn qt_7_7_settings_opens_from_home_steps_saves_and_holds_its_states() {
     hold(&mut scene, "SettingsDisplay", &mockup::Mockup::default(), &mut excuses, &mut report);
 
     // Light or dark stepped to Light: saved, and the whole program drawn in the light variant at once.
-    for _ in 0..8 {
+    for _ in 0..6 {
         scene.pad(UiButton::Down);
     }
-    wait_for(&mut scene, "settingsModel", "focused", "9", 1000);
+    wait_for(&mut scene, "settingsModel", "focused", "7", 1000);
     scene.pad(UiButton::Right);
     wait_for(&mut scene, "settingsModel", "light", "true", 1000);
     assert_eq!(stored(&platform, "Appearance"), "light");

@@ -278,15 +278,16 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         let mut differences = Vec::new();
         let page_help = &["Value", "Change", "Back", "Home"];
 
-        // Board #59: Display -> Shader levers -> Super Nintendo.
-        press(scene, sdl, pad, PadControl::RightShoulder);
-        settle(scene);
-        assert_eq!(at(scene).1, "display");
-        focus_id(scene, sdl, pad, "levers");
+        // Board #59: Consoles -> Super Nintendo -> Shader levers.
+        for _ in 0..3 {
+            press(scene, sdl, pad, PadControl::RightShoulder);
+            settle(scene);
+        }
+        assert_eq!(at(scene).1, "consoles");
+        focus_id(scene, sdl, pad, "console:SNES");
         press(scene, sdl, pad, PadControl::South);
         settle(scene);
-        assert_eq!(at(scene).1, "leverConsoles");
-        focus_id(scene, sdl, pad, "shaders:SNES");
+        focus_id(scene, sdl, pad, "consolelevers");
         press(scene, sdl, pad, PadControl::South);
         settle(scene);
         assert_eq!(at(scene), (0, "levers:SNES".to_owned()));
@@ -305,7 +306,7 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         assert_eq!(at(scene).0, 2);
 
         let levers_words = vec![
-            ("settingsCrumb".into(), "Display".into()),
+            ("settingsCrumb".into(), "Consoles  ›  Super Nintendo".into()),
             ("settingsHeading".into(), "Shader levers".into()),
             ("settingsPlace".into(), "3 of 29".into()),
             ("asideCaption".into(), "Aurora Drift · live preview".into()),
@@ -364,113 +365,17 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         if read(&scene.tree(), "rowWords.2", "text") == "15%" || read(&scene.tree(), "rowWords.7", "text") != "Accurate" {
             differences.push(format!("Reset levers mismatch: curvature={:?} quality={:?}", read(&scene.tree(), "rowWords.2", "text"), read(&scene.tree(), "rowWords.7", "text")));
         }
-        press(scene, sdl, pad, PadControl::East);
-        settle(scene);
-        press(scene, sdl, pad, PadControl::East);
-        settle(scene);
-        assert_eq!(at(scene).1, "display");
-
-        // Board #60: Display -> Shaders (#20) -> CRT Royale -> All 4 settings -> Parameters (#60).
-        focus_id(scene, sdl, pad, "shaders");
-        press_handoff(scene, sdl, pad, "#20 shaders opens", |s| s.property("settingsModel", "shadersShown") == "true" && shown(s, "shadersEclipseCanvas"));
-        let (sx, sy) = centre(scene, "sourceTab.1");
-        scene.click(sx, sy);
-        until(scene, "libretro CRT_Royale shown", |s| read(&s.tree(), "shaderRowName.0", "text") == "CRT Royale");
-        let (rx, ry) = centre(scene, "shaderRow.0");
-        scene.click(rx, ry);
-        until(scene, "All 4 parameters link ready", |s| read(&s.tree(), "allSettingsWords", "text") == "All 4 parameters \u{203A}");
-        let (ax, ay) = centre(scene, "allSettingsWords");
-        scene.click(ax, ay);
-        until(scene, "#60 Parameters page open", |s| s.property("settingsModel", "shadersShown") == "false" && at(s) == (0, "shaderParams:SNES".to_owned()));
-        assert_eq!(at(scene), (0, "shaderParams:SNES".to_owned()));
-
-        press(scene, sdl, pad, PadControl::Down);
-        press(scene, sdl, pad, PadControl::Down);
-        settle(scene);
-        assert_eq!(at(scene).0, 2);
-
-        let params_words = vec![
-            ("settingsCrumb".into(), "Display  ›  Shaders  ›  Super Nintendo".into()),
-            ("settingsHeading".into(), "Parameters".into()),
-            ("settingsPlace".into(), "3 of 6".into()),
-            ("asideCaption".into(), "Aurora Drift · live preview".into()),
-            ("asideSentence".into(), "The parameters of CRT Royale, for the Super Nintendo.".into()),
-            ("rowName.0".into(), "Search parameters".into()),
-            ("rowAbout.0".into(), "Words in a parameter's name.".into()),
-            ("rowWords.0".into(), "…".into()),
-            ("rowName.1".into(), "Reset all".into()),
-            ("rowAbout.1".into(), "Every parameter back to the shader's own value.".into()),
-            ("rowName.2".into(), "Scanline weight".into()),
-            ("rowAbout.2".into(), "Scanline weight, for the Super Nintendo; 0.3 is the shader's own.".into()),
-            ("rowWords.2".into(), "0.45".into()),
-            ("rowName.3".into(), "Mask strength".into()),
-            ("rowAbout.3".into(), "Mask strength, for the Super Nintendo; 0.5 is the shader's own.".into()),
-            ("rowWords.3".into(), "0.5".into()),
-            ("rowName.4".into(), "Curvature".into()),
-            ("rowAbout.4".into(), "Curvature, for the Super Nintendo; Off is the shader's own.".into()),
-            ("rowWords.4".into(), "On".into()),
-            ("rowName.5".into(), "Brightness boost".into()),
-            ("rowAbout.5".into(), "Brightness boost, for the Super Nintendo; 1 is the shader's own.".into()),
-            ("rowWords.5".into(), "1.2".into()),
-        ];
-        check_board(
-            scene,
-            PARAMS_BOARD,
-            PARAMS_LINES,
-            "#6A4CF0",
-            page_help,
-            &params_words,
-            &[(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1)],
-            &mut differences,
-        );
-        pictures(scene, backend, "shader-params");
-
-        // Interactive #60: bool toggle On <-> Off, live Search parameters typing overlay, and Reset all.
-        focus_id(scene, sdl, pad, "lever:curvature");
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        if read(&scene.tree(), "rowWords.4", "text") != "Off" {
-            differences.push(format!("ShaderParams bool toggle gave {:?}", read(&scene.tree(), "rowWords.4", "text")));
-        }
-        focus_id(scene, sdl, pad, "params:search");
-        press_handoff(scene, sdl, pad, "Search parameters typing opens", |s| s.property("settingsModel", "typing") == "true" && shown(s, "settingsTyping"));
-        type_and_submit(scene, "mask");
-        until(scene, "Search filters to Mask strength", |s| settings(s).shown_rows().len() == 3 && read(&s.tree(), "rowName.2", "text") == "Mask strength");
-        until(scene, "Settings row regains focus", |s| focused(s).starts_with("row."));
-        press_handoff(scene, sdl, pad, "Search reopen", |s| s.property("settingsModel", "typing") == "true");
-        until(scene, "settingsKeyboard focused on reopen", |s| s.property("settingsKeyboard", "activeFocus") == "true");
-        for _ in 0..4 {
-            scene.key(KEY_BACKSPACE, 0);
-            scene.wait(15);
-        }
-        scene.pad(UiButton::Screensaver);
-        until(scene, "Search cleared to 6 rows", |s| settings(s).shown_rows().len() == 6);
-        until(scene, "Settings row regains focus after clear", |s| focused(s).starts_with("row."));
-        focus_id(scene, sdl, pad, "params:reset");
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        if read(&scene.tree(), "rowWords.2", "text") != "0.3" || read(&scene.tree(), "rowWords.5", "text") != "1" {
-            differences.push(format!("ShaderParams Reset all gave scanline={:?} brightness={:?}", read(&scene.tree(), "rowWords.2", "text"), read(&scene.tree(), "rowWords.5", "text")));
-        }
         paused_frame(scene, false);
-        scene.run_pad_clock();
-        let back = sdl_button(PadControl::East).unwrap();
-        sdl.press(pad, back, true);
-        until(scene, "B returns from #60 to #20", |s| s.property("settingsModel", "shadersShown") == "true");
-        sdl.press(pad, back, false);
+        press(scene, sdl, pad, PadControl::East);
         settle(scene);
-        sdl.press(pad, back, true);
-        until(scene, "B returns from #20 to display", |s| s.property("settingsModel", "shadersShown") == "false" && at(s).1 == "display");
-        sdl.press(pad, back, false);
+        press(scene, sdl, pad, PadControl::East);
         settle(scene);
-        assert_eq!(at(scene).1, "display");
+        assert_eq!(at(scene).1, "consoles");
 
         // Board #62: Library -> Account and run (seed 12 real queued games in emusen.scrape first).
         seed_queued_scrape(platform, roms);
-        for _ in 0..3 {
-            press(scene, sdl, pad, PadControl::RightShoulder);
-            settle(scene);
-        }
+        press(scene, sdl, pad, PadControl::RightShoulder);
+        settle(scene);
         assert_eq!(at(scene).1, "library");
         focus_id(scene, sdl, pad, "scraperun");
         press(scene, sdl, pad, PadControl::South);

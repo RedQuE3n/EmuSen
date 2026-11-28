@@ -80,6 +80,10 @@ mod eclipse_packages;
 mod eclipse_pause;
 #[path = "eclipse_soft/eclipse_resume.rs"]
 mod eclipse_resume;
+#[path = "eclipse_soft/eclipse_rewind.rs"]
+mod eclipse_rewind;
+#[path = "eclipse_soft/eclipse_cheat_search.rs"]
+mod eclipse_cheat_search;
 #[path = "eclipse_soft/eclipse_settings.rs"]
 mod eclipse_settings;
 #[path = "eclipse_soft/eclipse_settings_cards.rs"]

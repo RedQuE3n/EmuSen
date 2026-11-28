@@ -5,7 +5,7 @@ import EmuSen.Kit as Kit
 import EmuSen.Models
 import EmuSen.App
 
-// Eclipse Tools hub (#9): blue/magenta corner glows, top nav, "Tools" heading, 3x2 tool cards, footer.
+// Eclipse Tools hub (#9): blue/magenta corner glows, top nav, "Tools" heading, 3x3 tool cards, footer.
 Kit.NormalizedCanvas {
     id: canvas
     objectName: "toolsCanvas"
@@ -167,10 +167,10 @@ Kit.NormalizedCanvas {
             Grid {
                 objectName: "toolsGrid"
                 x: 96 * canvas.boardUnit
-                y: 330 * canvas.boardUnit
+                y: 292 * canvas.boardUnit
                 columns: 3
                 columnSpacing: 28 * canvas.boardUnit
-                rowSpacing: 28 * canvas.boardUnit
+                rowSpacing: 22 * canvas.boardUnit
 
                 Repeater {
                     model: canvas.view.cards ?? []
@@ -182,7 +182,7 @@ Kit.NormalizedCanvas {
 
                         objectName: card.modelData.objectName ?? ""
                         width: canvas.cardWidth
-                        height: 312 * canvas.boardUnit
+                        height: 248 * canvas.boardUnit
 
                         Kit.FocusRing {
                             objectName: "toolCardRing." + card.index
@@ -208,16 +208,16 @@ Kit.NormalizedCanvas {
 
                         Item {
                             anchors.fill: parent
-                            anchors.margins: 32 * canvas.boardUnit
+                            anchors.margins: 26 * canvas.boardUnit
 
                             Item {
                                 objectName: "toolIconDisc." + card.index
-                                width: 84 * canvas.boardUnit
-                                height: 84 * canvas.boardUnit
+                                width: 72 * canvas.boardUnit
+                                height: 72 * canvas.boardUnit
 
                                 Kit.FocusRing {
                                     anchors.fill: parent
-                                    radius: 42 * canvas.boardUnit
+                                    radius: 36 * canvas.boardUnit
                                     gap: 0
                                     thickness: 2 * canvas.boardUnit
                                     glowColor: ThemeInk.coronaGlowSoft
@@ -229,18 +229,18 @@ Kit.NormalizedCanvas {
                                 Rectangle {
                                     objectName: "toolIconCircle." + card.index
                                     anchors.fill: parent
-                                    radius: 42 * canvas.boardUnit
+                                    radius: 36 * canvas.boardUnit
                                     color: Kit.Tokens.surface
                                 }
 
                                 Item {
                                     anchors.centerIn: parent
-                                    width: 38 * canvas.boardUnit
-                                    height: 38 * canvas.boardUnit
+                                    width: 34 * canvas.boardUnit
+                                    height: 34 * canvas.boardUnit
                                     Shape {
                                         width: 24
                                         height: 24
-                                        scale: 38 * canvas.boardUnit / 24
+                                        scale: 34 * canvas.boardUnit / 24
                                         transformOrigin: Item.TopLeft
                                         preferredRendererType: Shape.CurveRenderer
                                         ShapePath {
@@ -259,9 +259,9 @@ Kit.NormalizedCanvas {
                                 visible: (card.modelData.badge ?? "").length > 0
                                 anchors.right: parent.right
                                 anchors.top: parent.top
-                                width: badgeLabel.width + 32 * canvas.boardUnit
-                                height: 38 * canvas.boardUnit
-                                radius: 19 * canvas.boardUnit
+                                width: badgeLabel.width + 28 * canvas.boardUnit
+                                height: 34 * canvas.boardUnit
+                                radius: 17 * canvas.boardUnit
                                 color: ThemeInk.rose
 
                                 CardLine {
@@ -271,7 +271,7 @@ Kit.NormalizedCanvas {
                                     unit: canvas.boardUnit
                                     boardLine: true
                                     text: card.modelData.badge ?? ""
-                                    size: 17
+                                    size: 16
                                     weight: Font.Bold
                                     color: Kit.Tokens.overAccent
                                 }
@@ -281,7 +281,7 @@ Kit.NormalizedCanvas {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
-                                spacing: 10 * canvas.boardUnit
+                                spacing: 8 * canvas.boardUnit
 
                                 CardLine {
                                     objectName: "toolCardTitle." + card.index
@@ -289,7 +289,7 @@ Kit.NormalizedCanvas {
                                     unit: canvas.boardUnit
                                     boardLine: true
                                     text: card.modelData.name ?? ""
-                                    size: 34
+                                    size: 30
                                     weight: Font.DemiBold
                                     color: Kit.Tokens.text
                                     elide: Text.ElideRight
@@ -300,10 +300,10 @@ Kit.NormalizedCanvas {
                                     width: parent.width
                                     unit: canvas.boardUnit
                                     text: card.modelData.line ?? ""
-                                    size: 20
+                                    size: 18
                                     weight: Font.Normal
                                     color: ThemeInk.body
-                                    lineHeight: 1.4
+                                    lineHeight: 1.35
                                     lineHeightMode: Text.ProportionalHeight
                                     wrapMode: Text.WordWrap
                                     maximumLineCount: 2

@@ -167,7 +167,6 @@ pub mod qobject {
         #[qproperty(bool, shaders_confirm_open, cxx_name = "shadersConfirmOpen", READ, NOTIFY = shaders_scalar_changed)]
         #[qproperty(i32, shaders_source_idx, cxx_name = "shadersSourceIdx", READ, NOTIFY = shaders_scalar_changed)]
         #[qproperty(i32, shaders_category_idx, cxx_name = "shadersCategoryIdx", READ, NOTIFY = shaders_scalar_changed)]
-        #[qproperty(i32, shaders_scope_idx, cxx_name = "shadersScopeIdx", READ, NOTIFY = shaders_scalar_changed)]
         #[qproperty(QString, shaders_counter, cxx_name = "shadersCounter", READ, NOTIFY = shaders_scalar_changed)]
         #[qproperty(u64, shader_preview_feed, cxx_name = "shaderPreviewFeed", READ, NOTIFY = shader_preview_changed)]
         #[qproperty(QString, shader_preview_source, cxx_name = "shaderPreviewSource", READ, NOTIFY = shader_preview_changed)]
@@ -478,20 +477,12 @@ pub mod qobject {
         fn shaders_focus_preset(self: Pin<&mut SettingsModel>, index: i32, activate: bool);
 
         #[qinvokable]
-        #[cxx_name = "shadersScope"]
-        fn shaders_scope(self: Pin<&mut SettingsModel>, index: i32);
-
-        #[qinvokable]
         #[cxx_name = "shadersToggleFavourite"]
         fn shaders_toggle_favourite(self: Pin<&mut SettingsModel>, index: i32);
 
         #[qinvokable]
         #[cxx_name = "shadersSearch"]
         fn shaders_search(self: Pin<&mut SettingsModel>);
-
-        #[qinvokable]
-        #[cxx_name = "shadersAllSettings"]
-        fn shaders_all_settings(self: Pin<&mut SettingsModel>);
 
         #[qinvokable]
         #[cxx_name = "shadersAskRemove"]
@@ -520,6 +511,26 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "shadersHoldCompare"]
         fn shaders_hold_compare(self: Pin<&mut SettingsModel>, down: bool);
+
+        #[qinvokable]
+        #[cxx_name = "shadersChooseConsole"]
+        fn shaders_choose_console(self: Pin<&mut SettingsModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "shadersSearchParams"]
+        fn shaders_search_params(self: Pin<&mut SettingsModel>);
+
+        #[qinvokable]
+        #[cxx_name = "shadersSetParamSearch"]
+        fn shaders_set_param_search(self: Pin<&mut SettingsModel>, query: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "shadersResetParams"]
+        fn shaders_reset_params(self: Pin<&mut SettingsModel>);
+
+        #[qinvokable]
+        #[cxx_name = "shadersOpenFolder"]
+        fn shaders_open_folder(self: Pin<&mut SettingsModel>);
 
         #[qinvokable]
         #[cxx_name = "shadersBack"]
@@ -663,7 +674,6 @@ pub struct SettingsModelRust {
     shaders_confirm_open: bool,
     shaders_source_idx: i32,
     shaders_category_idx: i32,
-    shaders_scope_idx: i32,
     shaders_counter: QString,
     shaders_meta_json: String,
     shaders_open_gen: u64,
@@ -671,6 +681,7 @@ pub struct SettingsModelRust {
     shader_preview_feed: u64,
     shader_preview_source: QString,
     shader_preview_pending: bool,
+    shaders_search_is_params: bool,
     shaders_state: Option<crate::settings_shaders::ShadersBoard>,
     shader_preview: crate::shader_preview::ShaderPreview,
     clients: ConsolesClients,
@@ -802,7 +813,6 @@ impl Default for SettingsModelRust {
             shaders_confirm_open: false,
             shaders_source_idx: 0,
             shaders_category_idx: 1,
-            shaders_scope_idx: 1,
             shaders_counter: QString::default(),
             shaders_meta_json: String::new(),
             shaders_open_gen: 0,
@@ -810,6 +820,7 @@ impl Default for SettingsModelRust {
             shader_preview_feed: 0,
             shader_preview_source: QString::default(),
             shader_preview_pending: false,
+            shaders_search_is_params: false,
             shaders_state: None,
             shader_preview: crate::shader_preview::ShaderPreview::default(),
             clients: ConsolesClients::default(),
@@ -1731,14 +1742,20 @@ impl qobject::SettingsModel {
     pub fn typed(mut self: Pin<&mut Self>, words: &QString) {
         let Some(typed) = self.as_mut().rust_mut().typed_for.take() else { return };
         if self.shaders_shown && matches!(typed, crate::settings_controllers::Typed::SearchParameters) {
+            let is_params = self.shaders_search_is_params;
             {
                 let mut r = self.as_mut().rust_mut();
                 r.type_asked = r.type_asked.wrapping_add(1);
                 r.typing = false;
                 r.typing_secret = false;
+                r.shaders_search_is_params = false;
             }
             self.as_mut().asked();
-            self.shaders_apply_search(words.to_string());
+            if is_params {
+                self.shaders_set_param_search(words);
+            } else {
+                self.shaders_apply_search(words.to_string());
+            }
             return;
         }
         let outcome = self.as_mut().rust_mut().view.typed(&typed, &words.to_string());
@@ -2377,10 +2394,20 @@ impl qobject::SettingsModel {
         self.shown_rows().iter().position(|r| r.id == row_id)
     }
 
-    /// Opens the Eclipse #20 Shaders board directly from Desktop Settings regardless of `themed_settings`.
-    pub(crate) fn open_shaders_door(mut self: Pin<&mut Self>) {
-        let return_row = self.as_mut().focus_section_row(1, "shaders").unwrap_or(0);
-        self.open_shaders_board(return_row);
+    /// Opens `ShaderConsoles` directly (used by Tools -> Shaders on Reference UI).
+    pub(crate) fn open_shader_consoles(mut self: Pin<&mut Self>, levers: bool) {
+        let outcome = self.as_mut().rust_mut().view.open_shader_consoles(levers);
+        let disp_sec = self.view.section_of("display") as i32;
+        if self.section != disp_sec {
+            self.as_mut().rust_mut().section = disp_sec;
+            self.as_mut().section_changed();
+        }
+        self.outcome(outcome);
+    }
+
+    /// Opens the Eclipse #20 Shaders board directly from Tools -> Shaders or Desktop Settings.
+    pub(crate) fn open_shaders_door(self: Pin<&mut Self>) {
+        self.open_shaders_board(0);
     }
 
     fn close_shaders_state(mut self: Pin<&mut Self>) {
@@ -2421,7 +2448,7 @@ impl qobject::SettingsModel {
 
     fn sync_shaders_scalars(mut self: Pin<&mut Self>) {
         let Some(board) = self.shaders_state.as_ref() else { return };
-        let (split, comparing, zone, preset, slider, confirm, src, cat, scope) = (
+        let (split, comparing, zone, preset, slider, confirm, src, cat) = (
             board.split,
             board.comparing,
             board.focus_zone as i32,
@@ -2430,7 +2457,6 @@ impl qobject::SettingsModel {
             board.confirm_remove,
             board.source as i32,
             board.category as i32,
-            board.scope as i32,
         );
         let changed = (self.shaders_split - split).abs() > 1e-6
             || self.shaders_comparing != comparing
@@ -2439,8 +2465,7 @@ impl qobject::SettingsModel {
             || self.shaders_focused_slider != slider
             || self.shaders_confirm_open != confirm
             || self.shaders_source_idx != src
-            || self.shaders_category_idx != cat
-            || self.shaders_scope_idx != scope;
+            || self.shaders_category_idx != cat;
         if changed {
             let mut r = self.as_mut().rust_mut();
             r.shaders_split = split;
@@ -2451,7 +2476,6 @@ impl qobject::SettingsModel {
             r.shaders_confirm_open = confirm;
             r.shaders_source_idx = src;
             r.shaders_category_idx = cat;
-            r.shaders_scope_idx = scope;
             self.as_mut().shaders_scalar_changed();
         }
     }
@@ -2480,7 +2504,6 @@ impl qobject::SettingsModel {
                 board.confirm_remove,
                 board.source as i32,
                 board.category as i32,
-                board.scope as i32,
             );
             r.shaders_state = Some(board);
             (shown, parts, scalar_snap)
@@ -2507,7 +2530,6 @@ impl qobject::SettingsModel {
             || self.shaders_confirm_open != board_ref.5
             || self.shaders_source_idx != board_ref.6
             || self.shaders_category_idx != board_ref.7
-            || self.shaders_scope_idx != board_ref.8
             || self.shaders_counter != counter_q;
         let meta_dirty = self.shaders_meta_json != meta_str;
         let view_changed = self.shaders_shown != shown || self.shaders_board != board_q || self.shaders_help != help_q || meta_dirty;
@@ -2523,8 +2545,8 @@ impl qobject::SettingsModel {
             let mut r = self.as_mut().rust_mut();
             (r.shaders_split, r.shaders_comparing, r.shaders_focus_zone, r.shaders_focused_preset, r.shaders_focused_slider) =
                 (board_ref.0, board_ref.1, board_ref.2, board_ref.3, board_ref.4);
-            (r.shaders_confirm_open, r.shaders_source_idx, r.shaders_category_idx, r.shaders_scope_idx, r.shaders_counter) =
-                (board_ref.5, board_ref.6, board_ref.7, board_ref.8, counter_q);
+            (r.shaders_confirm_open, r.shaders_source_idx, r.shaders_category_idx, r.shaders_counter) =
+                (board_ref.5, board_ref.6, board_ref.7, counter_q);
             self.as_mut().shaders_scalar_changed();
         }
         if view_changed {
@@ -2600,7 +2622,17 @@ impl qobject::SettingsModel {
                 self.as_mut().carry(out);
             }
             ShadersOutcome::Search { title, prompt, start } => {
+                self.as_mut().rust_mut().shaders_search_is_params = false;
                 self.as_mut().carry(Outcome::Type { title, prompt, start, typed: crate::settings_controllers::Typed::SearchParameters });
+                return;
+            }
+            ShadersOutcome::SearchParams { title, prompt, start } => {
+                self.as_mut().rust_mut().shaders_search_is_params = true;
+                self.as_mut().carry(Outcome::Type { title, prompt, start, typed: crate::settings_controllers::Typed::SearchParameters });
+                return;
+            }
+            ShadersOutcome::OpenFolder => {
+                self.shaders_open_folder();
                 return;
             }
             ShadersOutcome::OpenSettingsPage { console, stored, return_row } => {
@@ -2776,7 +2808,7 @@ impl qobject::SettingsModel {
 
     pub fn shaders_category(self: Pin<&mut Self>, index: i32) {
         self.mutate_shaders(true, |board, view, _| {
-            board.focus_zone = 1;
+            board.focus_zone = 8;
             board.set_category_in_memory(view, index.max(0) as usize);
             crate::settings_shaders::ShadersOutcome::Changed
         });
@@ -2797,14 +2829,6 @@ impl qobject::SettingsModel {
             } else {
                 crate::settings_shaders::ShadersOutcome::Changed
             }
-        });
-    }
-
-    pub fn shaders_scope(self: Pin<&mut Self>, index: i32) {
-        self.mutate_shaders(true, |board, view, _| {
-            board.focus_zone = 5;
-            board.set_scope_in_memory(view, index.max(0) as usize);
-            crate::settings_shaders::ShadersOutcome::Changed
         });
     }
 
@@ -2840,16 +2864,10 @@ impl qobject::SettingsModel {
         });
     }
 
-    pub fn shaders_all_settings(self: Pin<&mut Self>) {
-        self.mutate_shaders(false, |board, view, library| {
-            board.focus_zone = 7;
-            board.accept(view, library)
-        });
-    }
-
     pub fn shaders_ask_remove(self: Pin<&mut Self>) {
         self.mutate_shaders(false, |board, view, library| {
             board.focus_zone = 2;
+            board.pack_btn = 1;
             board.accept(view, library)
         });
     }
@@ -2978,6 +2996,67 @@ impl qobject::SettingsModel {
                 true
             }
         });
+    }
+
+    pub fn shaders_choose_console(self: Pin<&mut Self>, index: i32) {
+        self.mutate_shaders(true, |board, view, _| {
+            board.focus_zone = 1;
+            if board.set_console_in_memory(view, index.max(0) as usize) {
+                crate::settings_shaders::ShadersOutcome::Changed
+            } else {
+                crate::settings_shaders::ShadersOutcome::None
+            }
+        });
+    }
+
+    pub fn shaders_search_params(self: Pin<&mut Self>) {
+        self.mutate_shaders(false, |board, _, _| {
+            board.focus_zone = 5;
+            board.param_btn = 0;
+            crate::settings_shaders::ShadersOutcome::SearchParams {
+                title: "Search parameters".to_owned(),
+                prompt: "Words in a parameter's name.".to_owned(),
+                start: board.param_search.clone(),
+            }
+        });
+    }
+
+    pub fn shaders_set_param_search(self: Pin<&mut Self>, query: &QString) {
+        let q = query.to_string();
+        self.mutate_shaders(false, |board, _, _| {
+            board.param_search = q;
+            board.focused_slider = 0;
+            crate::settings_shaders::ShadersOutcome::Changed
+        });
+    }
+
+    pub fn shaders_reset_params(self: Pin<&mut Self>) {
+        self.mutate_shaders(true, |board, view, _| {
+            board.focus_zone = 5;
+            board.param_btn = 1;
+            let out = board.reset_params_in_memory(view);
+            if out == Outcome::Nothing {
+                crate::settings_shaders::ShadersOutcome::Changed
+            } else {
+                crate::settings_shaders::ShadersOutcome::Saved(out)
+            }
+        });
+    }
+
+    pub fn shaders_open_folder(mut self: Pin<&mut Self>) {
+        let library = self.platform_library.to_string();
+        let dir = if !library.is_empty() {
+            self.clients
+                .platform(&library)
+                .ok()
+                .and_then(|p| p.directory(emusen_platform_client::galaxia::consts::DIR_SHADERS).ok().flatten())
+        } else {
+            None
+        }
+        .or_else(|| self.shaders_state.as_ref().and_then(|b| b.pack_dir.as_ref().and_then(|p| p.parent().map(std::path::Path::to_path_buf))));
+        let Some(path) = dir else { return };
+        let _ = std::fs::create_dir_all(&path);
+        self.as_mut().open_folder(QString::from(path.to_string_lossy().as_ref()));
     }
 
     pub fn shaders_back(self: Pin<&mut Self>) {

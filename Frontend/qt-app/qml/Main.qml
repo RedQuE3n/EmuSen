@@ -133,6 +133,7 @@ Window {
     // An ES-DE theme is the library's look, as the start read the settings, and its navigation sounds are on (EmuSen_Qt.md §4.15).
     property bool esdeChosen: false
     property bool navigationSounds: true
+    property bool splashMoonrise: false
     readonly property Esde.View esdeView: esdeLoader.item as Esde.View
     readonly property bool esdeWanted: program.esdeChosen || library.themed
     // A theme that failed to load, or loaded with nothing to show, gives way to the own look.
@@ -146,12 +147,22 @@ Window {
     // opened (resumed where it is the one suspended) and shown.
     signal play(string path)
     onPlay: (path) => {
+        player.session.forceFresh = false
+        player.session.startState = ""
+        launch.prepare(path)
+    }
+    signal playFresh(string path)
+    onPlayFresh: (path) => {
+        if (player.session.running && player.game === path)
+            player.session.close()
+        player.session.forceFresh = true
         player.session.startState = ""
         launch.prepare(path)
     }
     // A game chosen with a saved state to start from, by its file: a game's page's Resume or state (EmuSen_Qt.md §7.8).
     signal playFrom(string path, string state)
     onPlayFrom: (path, state) => {
+        player.session.forceFresh = false
         player.session.startState = state
         launch.prepare(path)
     }
@@ -318,7 +329,7 @@ Window {
             objectName: "library"
             platformLibrary: program.platformLibrary
             // The grid's Year and Rating sort by the scraper's facts, read for the own look only while one of them is chosen.
-            byFacts: games.byFacts || (!program.bigScreen && desktopShell.active)
+            byFacts: games.byFacts || chosenTheme.active || (!program.bigScreen && desktopShell.active)
         }
         PadReader {
             id: pads
@@ -761,6 +772,10 @@ Window {
                     }
                     desktopModel.view = 2
                 }
+                onDesktopDebugRequested: screens.library()
+                onSplashSkipped: themeSplash.skipAsked()
+                onFreshPlayed: (path) => program.playFresh(path)
+                onConsoleStarted: (key) => player.session.openConsole(key)
                 onToolRequested: (key) => screens.openTool(key)
                 onFullScreenToggleRequested: {
                     program.fullScreenAsked = program.visibility !== Window.FullScreen
@@ -787,6 +802,7 @@ Window {
                 splashLeading: program.led && program.splashShown
                 splashTime: themeSplash.time
                 splashEase: themeSplash.ease
+                splashMoonrise: program.splashMoonrise
                 settingsModel: settingsModel
                 pageModel: pageScreen.page
                 desktopModel: desktopModel

@@ -490,6 +490,10 @@ pub fn resume_stage_meta(width: i32, height: i32) -> String {
 /// Desktop Mode workspace labels, one owner shared between DesktopModel and Words.
 pub const DESKTOP_NAV_TABS: [&str; 4] = ["Library", "Table", "Settings", "Debug"];
 pub const DESKTOP_VIEW_MODES: [&str; 4] = ["Grid", "Table", "Settings", "Debug"];
+pub const BIG_PICTURE_ART_MODES: [&str; 3] = ["2D Box", "3D Box", "Miximage"];
+pub const BIG_PICTURE_PLAY_FRESH: &str = "Play fresh";
+pub const BIG_PICTURE_PATCHED_LABEL: &str = "Patched";
+pub const BIG_PICTURE_DISC_LABEL: &str = "Discs";
 pub const DESKTOP_SORT_LABELS: [&str; 7] = ["Title", "Console", "Core", "Year", "Genre", "Played", "States"];
 pub const DESKTOP_TABLE_COLUMNS: [&str; 9] = ["Title", "Console", "Core", "Year", "Genre", "Time Played", "States", "Format", "Status"];
 pub const DESKTOP_DRAWER_TABS: [&str; 4] = ["Shaders", "States", "Cheats", "Options"];

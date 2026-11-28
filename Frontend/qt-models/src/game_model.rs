@@ -190,6 +190,8 @@ pub struct GameModelRust {
     not_played_in: std::collections::HashSet<String>,
     /// The sections narrowed to a collection, by the collection's key.
     collection_in: std::collections::HashMap<String, String>,
+    /// The sections narrowed to a genre, by genre filter string.
+    genre_in: std::collections::HashMap<String, String>,
     /// The collections as `collections` last gave them, each with its members as a set, made once per change of it.
     listed: Vec<(crate::list_card::Listed, std::sync::Arc<std::collections::BTreeSet<String>>)>,
     collections_read: i32,
@@ -204,6 +206,8 @@ pub struct Read {
     pub letters: Vec<(String, usize)>,
     /// The Filter page's choices, each counted over the section's games (`listing::choices`).
     pub choices: Vec<crate::listing::Choice>,
+    /// Distinct genres over the section's games (`listing::genres`).
+    pub genres: Vec<crate::listing::Choice>,
 }
 
 impl cxx_qt::Initialize for qobject::GameModel {
@@ -325,12 +329,13 @@ impl qobject::GameModel {
             let rows = crate::games::without(crate::games::from_json(&text), &leave_out);
             let (rows, read) = if section.is_empty() {
                 let all = rows.len();
-                (rows, Read { all, letters: Vec::new(), choices: Vec::new() })
+                (rows, Read { all, letters: Vec::new(), choices: Vec::new(), genres: Vec::new() })
             } else {
                 let shown = crate::listing::shown(&rows, &section, &listing);
                 let letters = crate::listing::letter_rows(&shown);
                 let choices = crate::listing::choices(&rows, &section, &collections);
-                (shown, Read { all: rows.len(), letters, choices })
+                let genres = crate::listing::genres(&rows);
+                (shown, Read { all: rows.len(), letters, choices, genres })
             };
             let _ = qt.queue(move |model| model.take(asked, rows, read));
         });
@@ -340,7 +345,8 @@ impl qobject::GameModel {
     fn listing(&self) -> crate::listing::Listing {
         let section = self.section.to_string();
         let collection = self.collection().map(|(_, members)| members.clone());
-        crate::listing::Listing { sort: self.sort, favourites_only: self.favourites_in.contains(&section), not_played: self.not_played_in.contains(&section), search: self.search.to_string(), collection }
+        let genre = self.genre_in.get(&section).cloned().unwrap_or_default();
+        crate::listing::Listing { sort: self.sort, favourites_only: self.favourites_in.contains(&section), not_played: self.not_played_in.contains(&section), search: self.search.to_string(), genre, collection }
     }
 
     /// The collection the section is narrowed to, while it still is one of the player's.
@@ -412,6 +418,7 @@ impl qobject::GameModel {
         } else if self.as_mut().rust_mut().favourites_in.remove(&section)
             | self.as_mut().rust_mut().not_played_in.remove(&section)
             | self.as_mut().rust_mut().collection_in.remove(&section).is_some()
+            | self.as_mut().rust_mut().genre_in.remove(&section).is_some()
         {
             self.read();
         } else {
@@ -472,6 +479,42 @@ impl qobject::GameModel {
     /// The Filter page's choices as the last read counted them.
     pub fn choices(&self) -> &[crate::listing::Choice] {
         &self.read.choices
+    }
+
+    /// Distinct genres in the current section (`listing::genres`).
+    pub fn genres(&self) -> &[crate::listing::Choice] {
+        &self.read.genres
+    }
+
+    /// Active genre filter key for the current section; empty when unfiltered.
+    pub fn genre_filter(&self) -> String {
+        self.genre_in.get(&self.section.to_string()).cloned().unwrap_or_default()
+    }
+
+    /// Sets the active genre filter for the current section ("all" or empty clears it).
+    pub fn set_genre(mut self: Pin<&mut Self>, genre: &str) -> bool {
+        let trimmed = genre.trim();
+        let next = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") { String::new() } else { trimmed.to_owned() };
+        let section = self.section.to_string();
+        if next.is_empty() {
+            self.as_mut().rust_mut().genre_in.remove(&section);
+        } else {
+            self.as_mut().rust_mut().genre_in.insert(section, next);
+        }
+        self.read();
+        true
+    }
+
+    /// Steps the active genre filter across `self.read.genres` by `by`, wrapping at ends.
+    pub fn step_genre(self: Pin<&mut Self>, by: i32) -> bool {
+        if self.read.genres.is_empty() {
+            return false;
+        }
+        let cur = self.genre_filter();
+        let at = self.read.genres.iter().position(|g| g.key.eq_ignore_ascii_case(&cur)).unwrap_or(0) as i32;
+        let next_idx = (at + by).rem_euclid(self.read.genres.len() as i32) as usize;
+        let next = self.read.genres[next_idx].key.clone();
+        self.set_genre(&next)
     }
 
     /// The sort in force, in the List card's words.

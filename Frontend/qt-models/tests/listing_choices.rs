@@ -93,7 +93,7 @@ fn the_triggers_step_letters_where_the_bar_asks_and_keep_their_meaning_elsewhere
 #[test]
 fn a_collections_key_is_never_read_as_a_step_whatever_its_id() {
     // games.db's collection ids are any i64: a negative one puts '-' in the key, which a step's reading split.
-    let text = list_card::collections_text(&[emusen_qt_models::gamelists::Collection { id: -3, name: "Couch".into(), members: vec![] }]);
+    let text = list_card::collections_text(&[emusen_qt_models::gamelists::Collection { id: -3, name: "Couch".into(), members: vec![], pinned: false }]);
     let key = list_card::collections_of(&text)[0].key.clone();
     assert_eq!(action_of(&key), (key.as_str(), 0));
     assert_eq!(action_of(&list_card::stepped(list_card::JUMP, -1)), (list_card::JUMP, -1), "a step is still a step");
@@ -117,4 +117,25 @@ fn eclipses_games_board_names_its_chips_its_order_and_its_foot() {
     let named: Vec<(UiButton, &str)> = foot.iter().map(|e| (e.0, e.1)).collect();
     assert_eq!(named, [(UiButton::Accept, words::START), (UiButton::Back, help::BACK.1), (UiButton::Search, "Favourite")]);
     assert_eq!(foot[2].2, Some(help::FAVOURITE));
+}
+
+#[test]
+fn genres_collects_distinct_genres_and_narrows_listing() {
+    let mut rows = games();
+    rows[0].genre = "RPG".into();
+    rows[1].genre = "Action".into();
+    rows[2].genre = "RPG".into();
+    let list = emusen_qt_models::listing::genres(&rows);
+    assert_eq!(
+        list,
+        [
+            Choice { key: String::new(), name: words::ALL.to_owned(), count: 4 },
+            Choice { key: "Action".into(), name: "Action".into(), count: 1 },
+            Choice { key: "RPG".into(), name: "RPG".into(), count: 2 },
+        ]
+    );
+    let listing = Listing { genre: "rpg".into(), ..Listing::default() };
+    let titles: Vec<String> = shown(&rows, "all", &listing).into_iter().map(|g| g.title).collect();
+    assert_eq!(titles, ["brass", "cobalt"]);
+    assert!(listing.narrowed());
 }

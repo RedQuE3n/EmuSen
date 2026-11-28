@@ -15,6 +15,8 @@ pub mod qobject {
         #[qproperty(f64, time, READ, NOTIFY)]
         /// From 1.10 (decided 2026-11-23): the hand-over's length in ms, from Home whole to the sound's last sample; 0 without a sound.
         #[qproperty(f64, ease, READ, NOTIFY)]
+        /// Moonrise nocturnal splash styling when enabled by platform settings (1.25).
+        #[qproperty(bool, moonrise, READ, NOTIFY)]
         type ThemeSplash = super::ThemeSplashRust;
     }
 }
@@ -24,14 +26,19 @@ pub struct ThemeSplashRust {
     shown: bool,
     time: f64,
     ease: f64,
+    moonrise: bool,
 }
 
 impl qobject::ThemeSplash {
     /// The host's feed; each property notifies only when it changed.
-    pub fn show(mut self: Pin<&mut Self>, shown: bool, time: f64, ease: f64) {
+    pub fn show(mut self: Pin<&mut Self>, shown: bool, time: f64, ease: f64, moonrise: bool) {
         if self.ease != ease {
             self.as_mut().rust_mut().ease = ease;
             self.as_mut().ease_changed();
+        }
+        if self.moonrise != moonrise {
+            self.as_mut().rust_mut().moonrise = moonrise;
+            self.as_mut().moonrise_changed();
         }
         if self.shown != shown {
             self.as_mut().rust_mut().shown = shown;

@@ -17,6 +17,16 @@ use emusen_platform_client::{Lent, Platform};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+/// Process-wide live `ClientSource` scraper owners and the active handle serial they share.
+struct ScraperRegistry {
+    live: usize,
+    next_id: u64,
+    latest_serial: u64,
+    store_owner: Option<u64>,
+}
+
+static SCRAPER_REGISTRY: Mutex<ScraperRegistry> = Mutex::new(ScraperRegistry { live: 0, next_id: 0, latest_serial: 0, store_owner: None });
+
 /// The back end as the library view reads it.
 pub struct ClientSource {
     pub runtime: Runtime,
@@ -30,18 +40,32 @@ pub struct ClientSource {
     walked: Mutex<Option<(String, MediaIndex)>>,
 }
 
-/// The process's one scraper as a source holds it: its table, what it was opened with for its sources alone, and the
-/// serial of the open it made last, which a scrape changes (emusen_scrape_service.h).
+/// The process's one scraper as a source holds it: its owner id, table, and sources-alone config.
 struct Scraper {
+    id: u64,
     service: ScrapeService,
     config: ScraperConfig,
-    serial: Mutex<u64>,
 }
 
 impl Drop for ClientSource {
     fn drop(&mut self) {
-        if let Some(scraper) = &self.scraper {
-            let _ = self.platform.scraper_close(*scraper.serial.lock().unwrap_or_else(|p| p.into_inner()));
+        let Some(scraper) = &self.scraper else { return };
+        let mut reg = SCRAPER_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
+        reg.live = reg.live.saturating_sub(1);
+        if reg.live == 0 {
+            reg.store_owner = None;
+            let serial = std::mem::take(&mut reg.latest_serial);
+            if serial != 0 {
+                let _ = self.platform.scraper_close(serial);
+            }
+        } else if reg.store_owner == Some(scraper.id) {
+            let running = scraper.service.progress(0).ok().is_some_and(|v| v["state"] == "running");
+            if !running {
+                if let Ok(serial) = self.platform.scraper_open(&scraper.config, Some(&self._sqlite)) {
+                    reg.latest_serial = serial;
+                    reg.store_owner = None;
+                }
+            }
         }
     }
 }
@@ -68,7 +92,7 @@ impl ClientSource {
         if let Some(test) = test {
             config.settings["test"] = test.clone();
         }
-        self.reopen(scraper, &config)
+        self.reopen(scraper, &config, true)
     }
 
     /// Starts a run on the already-open scraper store so prior `search` picks stay intact.
@@ -102,10 +126,12 @@ impl ClientSource {
         self.scrape_start_open(request)
     }
 
-    /// The scraper opened again on `config`, closing the one this source opened.
-    fn reopen(&self, scraper: &Scraper, config: &ScraperConfig) -> Result<(), String> {
-        let mut serial = scraper.serial.lock().unwrap_or_else(|p| p.into_inner());
-        *serial = self.platform.scraper_open(config, Some(&self._sqlite)).map_err(words)?;
+    /// Opens the scraper again on `config`, keeping the shared registry serial current.
+    fn reopen(&self, scraper: &Scraper, config: &ScraperConfig, store_open: bool) -> Result<(), String> {
+        let mut reg = SCRAPER_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
+        let serial = self.platform.scraper_open(config, Some(&self._sqlite)).map_err(words)?;
+        reg.latest_serial = serial;
+        reg.store_owner = store_open.then_some(scraper.id);
         Ok(())
     }
 
@@ -132,7 +158,7 @@ impl ClientSource {
     /// The run over: the scraper opened again for its sources alone, its store let go for the Scraper tool and DianaSh.
     pub fn scrape_end(&self) -> Result<(), String> {
         let scraper = self.scraper.as_ref().ok_or(NO_SCRAPER)?;
-        self.reopen(scraper, &scraper.config)
+        self.reopen(scraper, &scraper.config, false)
     }
 
     /// The scan's request: the player's ROM folder, the shelves' systems, and the packages and compressed folders.
@@ -297,7 +323,8 @@ impl LibrarySource for ClientSource {
             let Some(id) = c.get("id").and_then(Value::as_i64) else { continue };
             let members = self.library.get(&json!({ "what": "members", "id": id })).map_err(words)?;
             let members = members.as_array().map(|m| m.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-            out.push(Collection { id, name: c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(), members });
+            let pinned = c.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            out.push(Collection { id, name: c.get("name").and_then(Value::as_str).unwrap_or("").to_owned(), members, pinned });
         }
         Ok(out)
     }
@@ -313,6 +340,18 @@ impl LibrarySource for ClientSource {
 
     fn state_count(&self, game: &GameFile) -> Result<usize, String> {
         Ok(self.states(game, &app_settings(&self.platform)?)?.len())
+    }
+
+    fn state_counts(&self, games: &[GameFile]) -> Result<Vec<(String, usize)>, String> {
+        let settings = app_settings(&self.platform)?;
+        let mut out = Vec::new();
+        for g in games {
+            let n = self.states(g, &settings)?.len();
+            if n > 0 {
+                out.push((g.path.clone(), n));
+            }
+        }
+        Ok(out)
     }
 
     fn states(&self, game: &GameFile) -> Result<Vec<crate::game_page::State>, String> {
@@ -456,8 +495,18 @@ fn open_scraper(platform: &Arc<Platform>, runtime: &Runtime, games_db: &str, sql
         }),
         ..ScraperConfig::default()
     };
-    let serial = platform.scraper_open(&config, Some(sqlite)).ok()?;
-    Some(Scraper { service: platform.scrape_service().ok()?, config, serial: Mutex::new(serial) })
+    let service = platform.scrape_service().ok()?;
+    let mut reg = SCRAPER_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
+    let id = reg.next_id + 1;
+    let active_store_or_run = reg.live > 0 && (reg.store_owner.is_some() || service.progress(0).ok().is_some_and(|v| v["state"] == "running"));
+    if reg.live == 0 || !active_store_or_run {
+        let serial = platform.scraper_open(&config, Some(sqlite)).ok()?;
+        reg.latest_serial = serial;
+        reg.store_owner = None;
+    }
+    reg.next_id = id;
+    reg.live += 1;
+    Some(Scraper { id, service, config })
 }
 
 /// A path with its `.` and `..` resolved by name alone, as .NET's GetFullPath resolves a folder link.

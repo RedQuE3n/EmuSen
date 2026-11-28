@@ -14,11 +14,16 @@ ThemeScreen {
         required property string key
         required property string title
         required property string cover
+        required property string box3d
+        required property string miximage
         required property string consoleName
         required property real consoleHue
         required property int year
         required property bool played
         required property string lastPlayedWords
+        required property int statesCount
+        required property int discCount
+        required property bool patched
     }
     // A fact's chip as the board draws it (EclipseLibrary:41-42): its words 16 px in, 38 high, a 2 px line, no fill.
     component Chip: Rectangle {
@@ -69,7 +74,9 @@ ThemeScreen {
             readonly property real reach: (4 + 3 + 40 + 10) * root.px
             // The filter in force's place among the chips, for the walk up from the tiles.
             property int filterAt: 0
+            property int viewMode: 0
             property string lastLetter: ""
+            property Item activeConsoleStart: null
             // The help's words this board draws: A's and X's on the buttons, B's on the path, the triggers' at the right.
             property string startWords
             property string pageWords
@@ -253,7 +260,15 @@ ThemeScreen {
                         width: crumbHere.x + crumbHere.width
                         height: crumbBack.height
                         onActivated: Actions.back()
-                        Keys.onDownPressed: filterChips.itemAt(Math.max(0, root.filterAt))?.forceActiveFocus()
+                        Keys.onDownPressed: (event) => {
+                            const chip = filterChips.itemAt(Math.max(0, root.filterAt))
+                            const target = (chip && chip.visible) ? chip : (genrePill.visible ? genrePill : (viewModePill.visible ? viewModePill : (sortPill.visible ? sortPill : null)))
+                            if (target && target.visible)
+                                target.forceActiveFocus()
+                            else
+                                (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
+                            event.accepted = true
+                        }
                         Line {
                             id: crumbBack
                             objectName: "gamesPathBack"
@@ -298,7 +313,7 @@ ThemeScreen {
                         pixelScale: canvas.unit
                         x: root.width - root.margin - width
                         y: 80 * root.px - height / 2
-                        below: sortPill.visible ? sortPill : (cells.count > 0 ? cells : startPill)
+                        below: sortPill.visible ? sortPill : (viewModePill.visible ? viewModePill : (cells.count > 0 ? cells : (root.activeConsoleStart ?? startPill)))
                     }
 
                     // The focused game's column: its console and year, its name, its genre and players, its description, its plays and states, and A and X as buttons (EclipseLibrary:37-53); a fact the game has none of is left out.
@@ -471,6 +486,7 @@ ThemeScreen {
                                 KeyNavigation.right: pagePill
                                 // Up from the column reaches the header above it.
                                 KeyNavigation.up: root.topLevel ? status.search : crumb
+                                KeyNavigation.down: freshPill.visible ? freshPill : null
                             }
                             Pill {
                                 id: pagePill
@@ -493,12 +509,36 @@ ThemeScreen {
                                 KeyNavigation.left: startPill
                                 Keys.onRightPressed: cells.forceActiveFocus()
                                 KeyNavigation.up: root.topLevel ? status.search : crumb
+                                KeyNavigation.down: freshPill.visible ? freshPill : null
                             }
+                        }
+                        Pill {
+                            id: freshPill
+                            objectName: "gamesPlayFresh"
+                            visible: root.focusedCell !== null && root.focusedCell.statesCount > 0
+                            controller: frame.controller
+                            unit: root.px
+                            button: PadGlyph.Random
+                            label: Words.bigPicturePlayFresh
+                            outline: ink.pillLine
+                            tall: 56
+                            glyphSide: 36
+                            letterSize: 16
+                            labelSize: 20
+                            lead: 12
+                            trail: 24
+                            gap: 10
+                            place: 2
+                            pixelScale: canvas.unit
+                            onActivated: Actions.playFresh(root.focusedCell?.key ?? "")
+                            KeyNavigation.up: startPill
+                            Keys.onRightPressed: cells.forceActiveFocus()
                         }
                     }
 
                     // The chips: every game, the favourites and those not played, each with its count, the one in force filled (EclipseLibrary:55-57).
                     Row {
+                        id: filtersRow
                         objectName: "gamesFilters"
                         visible: !root.noLibrary
                         x: root.gridX
@@ -529,16 +569,28 @@ ThemeScreen {
                                 width: chipWords.width + 2 * (22 * root.px + chip.line)
                                 height: 48 * root.px
                                 onActivated: Actions.setFilter(chip.key)
-                                Keys.onLeftPressed: if (chip.index > 0) filterChips.itemAt(chip.index - 1).forceActiveFocus()
-                                Keys.onRightPressed: {
+                                Keys.onLeftPressed: (event) => {
+                                    if (chip.index > 0)
+                                        filterChips.itemAt(chip.index - 1).forceActiveFocus()
+                                    event.accepted = true
+                                }
+                                Keys.onRightPressed: (event) => {
                                     const next = filterChips.itemAt(chip.index + 1)
                                     if (next && next.visible)
                                         next.forceActiveFocus()
+                                    else if (genrePill.visible)
+                                        genrePill.forceActiveFocus()
+                                    else if (viewModePill.visible)
+                                        viewModePill.forceActiveFocus()
                                     else
                                         sortPill.forceActiveFocus()
+                                    event.accepted = true
                                 }
                                 KeyNavigation.up: root.topLevel ? status.search : crumb
-                                Keys.onDownPressed: cells.forceActiveFocus()
+                                Keys.onDownPressed: (event) => {
+                                    (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
+                                    event.accepted = true
+                                }
                                 Rectangle {
                                     objectName: "gamesFilterFill." + chip.index
                                     anchors.fill: parent
@@ -566,6 +618,108 @@ ThemeScreen {
                             }
                         }
                     }
+                    Walkable {
+                        id: genrePill
+                        objectName: "gamesGenre"
+                        readonly property real rightEdge: (viewModePill.visible ? viewModePill.x : (sortPill.visible ? sortPill.x : root.width - root.margin + 14 * root.px)) - 14 * root.px
+                        readonly property real availWidth: Math.max(0, rightEdge - x)
+                        visible: !root.noLibrary && Browse.genres.count > 1 && availWidth >= 96 * root.px
+                        controller: frame.controller
+                        Accessible.name: genreWords.text
+                        x: filtersRow.x + filtersRow.width + 14 * root.px
+                        y: 150 * root.px
+                        width: Math.min(genreWords.implicitWidth + 2 * 22 * root.px, availWidth)
+                        height: 48 * root.px
+                        onActivated: Actions.stepGenre(1)
+                        Keys.onLeftPressed: (event) => {
+                            let target = null
+                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
+                                if (filterChips.itemAt(i).visible)
+                                    target = filterChips.itemAt(i)
+                            }
+                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
+                            event.accepted = target !== null
+                            target?.forceActiveFocus()
+                        }
+                        Keys.onRightPressed: (event) => {
+                            (viewModePill.visible ? viewModePill : sortPill).forceActiveFocus()
+                            event.accepted = true
+                        }
+                        KeyNavigation.up: root.topLevel ? status.search : crumb
+                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: Browse.genreFilter.length > 0 ? Tokens.accent : own.chipGround
+                            border.width: Browse.genreFilter.length > 0 ? 0 : 2 * root.px
+                            border.color: ink.chipLine
+                        }
+                        Line {
+                            id: genreWords
+                            objectName: "gamesGenreWords"
+                            unit: root.px
+                            x: 22 * root.px
+                            y: (parent.height - height) / 2
+                            width: Math.max(0, genrePill.width - 2 * 22 * root.px)
+                            elide: Text.ElideRight
+                            text: Words.line([Words.desktopFactGenre, Browse.genreFilter.length > 0 ? Browse.genreFilter : Words.consoleShows[0]])
+                            color: Browse.genreFilter.length > 0 ? Tokens.overAccent : ink.tileFacts
+                            size: 20
+                            weight: Browse.genreFilter.length > 0 ? Font.DemiBold : Font.Normal
+                        }
+                        FocusRing {
+                            visible: genrePill.activeFocus
+                            anchors.fill: parent
+                            radius: height / 2
+                        }
+                    }
+                    Walkable {
+                        id: viewModePill
+                        objectName: "gamesViewMode"
+                        visible: !root.noLibrary && Words.bigPictureArtModes.length > 0
+                        controller: frame.controller
+                        Accessible.name: viewModeWords.text
+                        x: (sortPill.visible ? sortPill.x - 14 * root.px : root.width - root.margin) - width
+                        y: 150 * root.px
+                        width: viewModeWords.implicitWidth + 2 * 18 * root.px
+                        height: 48 * root.px
+                        onActivated: root.viewMode = (root.viewMode + 1) % Words.bigPictureArtModes.length
+                        Keys.onLeftPressed: (event) => {
+                            let target = genrePill.visible ? genrePill : null
+                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
+                                if (filterChips.itemAt(i).visible)
+                                    target = filterChips.itemAt(i)
+                            }
+                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
+                            event.accepted = target !== null
+                            target?.forceActiveFocus()
+                        }
+                        KeyNavigation.right: sortPill.visible ? sortPill : null
+                        KeyNavigation.up: root.topLevel ? status.search : crumb
+                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: own.chipGround
+                            border.width: 2 * root.px
+                            border.color: ink.chipLine
+                        }
+                        Line {
+                            id: viewModeWords
+                            objectName: "gamesViewModeWords"
+                            unit: root.px
+                            x: 18 * root.px
+                            y: (parent.height - height) / 2
+                            text: Words.bigPictureArtModes.length > 0 ? Words.bigPictureArtModes[root.viewMode % Words.bigPictureArtModes.length] : ""
+                            color: ink.tileFacts
+                            size: 20
+                        }
+                        FocusRing {
+                            visible: viewModePill.activeFocus
+                            anchors.fill: parent
+                            radius: height / 2
+                        }
+                    }
                     // The order in force on its glass, View its button: pressed, it opens the List card as View does (EclipseLibrary:59-62).
                     Walkable {
                         id: sortPill
@@ -578,14 +732,19 @@ ThemeScreen {
                         width: sortWords.x + sortWords.width + 18 * root.px
                         height: 48 * root.px
                         onActivated: frame.controller.offer(PadGlyph.Options)
-                        Keys.onLeftPressed: {
-                            for (let i = filterChips.count - 1; i >= 0; --i) {
+                        KeyNavigation.left: viewModePill.visible ? viewModePill : (genrePill.visible ? genrePill : null)
+                        Keys.onLeftPressed: (event) => {
+                            let target = viewModePill.visible ? viewModePill : (genrePill.visible ? genrePill : null)
+                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
                                 if (filterChips.itemAt(i).visible)
-                                    return filterChips.itemAt(i).forceActiveFocus()
+                                    target = filterChips.itemAt(i)
                             }
+                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
+                            event.accepted = target !== null
+                            target?.forceActiveFocus()
                         }
                         KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: cells.forceActiveFocus()
+                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
                         Rectangle {
                             objectName: "gamesSortFill"
                             anchors.fill: parent
@@ -610,6 +769,8 @@ ThemeScreen {
                             unit: root.px
                             x: sortGlyph.x + sortGlyph.width + 12 * root.px
                             y: (parent.height - height) / 2
+                            width: Math.min(sortWords.implicitWidth, 240 * root.px)
+                            elide: Text.ElideRight
                             text: Browse.sortLine
                             color: ink.help
                             size: 21
@@ -661,13 +822,20 @@ ThemeScreen {
                             else
                                 event.accepted = false;
                         }
-                        // Up from the first row reaches the chip in force.
+                        // Up from the first row reaches the chip in force or view mode control.
                         Keys.onUpPressed: (event) => {
+                            if (cells.currentIndex >= root.columns) {
+                                event.accepted = false
+                                return
+                            }
                             const chip = filterChips.itemAt(Math.max(0, root.filterAt))
-                            if (cells.currentIndex < root.columns && chip)
-                                chip.forceActiveFocus();
-                            else
-                                event.accepted = false;
+                            const target = (chip && chip.visible) ? chip : (genrePill.visible ? genrePill : (viewModePill.visible ? viewModePill : (sortPill.visible ? sortPill : crumb)))
+                            if (target && target.visible) {
+                                target.forceActiveFocus()
+                                event.accepted = true
+                            } else {
+                                event.accepted = false
+                            }
                         }
                         // The rows shown move only when the focus leaves them, a whole row at a time.
                         property int firstRow: 0
@@ -717,12 +885,33 @@ ThemeScreen {
                                 id: picture
                                 objectName: "gamesTileCover." + cell.index
                                 readonly property bool drawn: picture.status === Image.Ready
+                                readonly property string chosenArt: root.viewMode % 3 === 1 && cell.box3d.length > 0 ? cell.box3d : (root.viewMode % 3 === 2 && cell.miximage.length > 0 ? cell.miximage : cell.cover)
                                 anchors.fill: parent
-                                visible: cell.cover.length > 0
-                                source: cell.cover
-                                crop: true
+                                visible: picture.chosenArt.length > 0
+                                source: picture.chosenArt
+                                crop: root.viewMode % 3 !== 1
                                 radius: 16 * root.px
                                 pixelScale: canvas.unit
+                            }
+                            Rectangle {
+                                objectName: "gamesTileBadge." + cell.index
+                                visible: cell.statesCount > 0 || cell.discCount > 1
+                                x: 10 * root.px
+                                y: 10 * root.px
+                                width: tileBadgeWords.implicitWidth + 16 * root.px
+                                height: 24 * root.px
+                                radius: height / 2
+                                color: ink.glass
+                                Line {
+                                    id: tileBadgeWords
+                                    unit: root.px
+                                    x: 8 * root.px
+                                    y: (parent.height - height) / 2
+                                    text: Words.line([cell.statesCount > 0 ? Words.count(cell.statesCount) : "", cell.discCount > 1 ? Words.count(cell.discCount) : ""])
+                                    color: Tokens.textStrong
+                                    size: 13
+                                    weight: Font.DemiBold
+                                }
                             }
                             // The tile's foot (EclipseLibrary:67-68): the 84 px shade, the title 12 px over the foot, inset 14, wrapped whole.
                             TileWords {
@@ -925,6 +1114,46 @@ ThemeScreen {
                             weight: Font.Light
                             lineHeightMode: Text.FixedHeight
                             lineHeight: 25 * 1.45
+                        }
+                        Repeater {
+                            model: Library.consoles
+                            delegate: Pill {
+                                id: consoleBoot
+                                required property string key
+                                required property string name
+                                required property string engineName
+                                required property int count
+                                required property bool startsEmpty
+                                objectName: "gamesStartConsole." + consoleBoot.key
+                                visible: !root.noLibrary && cells.count === 0 && consoleBoot.key === Browse.section && consoleBoot.startsEmpty && consoleBoot.engineName.length > 0 && consoleBoot.count === 0
+                                focus: visible && cells.count === 0
+                                controller: frame.controller
+                                unit: root.px
+                                button: PadGlyph.Menu
+                                label: Words.line([Words.desktopPlayLabel, consoleBoot.name])
+                                outline: ink.pillLine
+                                tall: 64
+                                glyphSide: 40
+                                letterSize: 18
+                                labelSize: 23
+                                lead: 12
+                                trail: 26
+                                gap: 12
+                                place: 3
+                                pixelScale: canvas.unit
+                                onActivated: Actions.startConsole(consoleBoot.key)
+                                Binding {
+                                    when: consoleBoot.visible
+                                    target: root
+                                    property: "activeConsoleStart"
+                                    value: consoleBoot
+                                }
+                                Keys.onUpPressed: (event) => {
+                                    const target = root.topLevel ? status.search : (filterChips.count > 0 && filterChips.itemAt(0).visible ? filterChips.itemAt(0) : crumb)
+                                    event.accepted = target !== null
+                                    target?.forceActiveFocus()
+                                }
+                            }
                         }
                     }
                 }

@@ -428,6 +428,7 @@ pub struct Collection {
     pub id: i64,
     pub name: String,
     pub members: Vec<String>,
+    pub pinned: bool,
 }
 
 /// ES-DE's collection and gamelist settings, Galaxia's `BigPictureCollections`.

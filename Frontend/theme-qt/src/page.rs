@@ -113,6 +113,10 @@ pub mod qobject {
         #[qproperty(f64, crop_top, cxx_name = "cropTop", READ, NOTIFY = shown)]
         #[qproperty(f64, crop_bottom, cxx_name = "cropBottom", READ, NOTIFY = shown)]
         #[qproperty(i32, crop_edge, cxx_name = "cropEdge", READ, NOTIFY = shown)]
+        /// 1.25: occupied save-state count (excluding empty slot), disc count, and soft-patch status.
+        #[qproperty(i32, state_count, cxx_name = "stateCount", READ, NOTIFY = shown)]
+        #[qproperty(i32, disc_count, cxx_name = "discCount", READ, NOTIFY = shown)]
+        #[qproperty(bool, patched, READ, NOTIFY = shown)]
         type ThemePage = super::ThemePageRust;
     }
 
@@ -205,6 +209,9 @@ pub struct PageFacts {
     pub crop_top: f64,
     pub crop_bottom: f64,
     pub crop_edge: i32,
+    pub state_count: i32,
+    pub disc_count: i32,
+    pub patched: bool,
 }
 
 /// The board's buttons' rows: each with the place among the actions of the action it is.
@@ -377,6 +384,9 @@ pub struct ThemePageRust {
     crop_top: f64,
     crop_bottom: f64,
     crop_edge: i32,
+    state_count: i32,
+    disc_count: i32,
+    patched: bool,
     last: PageFacts,
 }
 
@@ -442,7 +452,10 @@ impl Default for ThemePageRust {
             crop_top: 0.0,
             crop_bottom: 0.0,
             crop_edge: -1,
-            last: PageFacts { focused: (-1, 0), help: -1, board_help: -1, crop_edge: -1, ..PageFacts::default() },
+            state_count: 0,
+            disc_count: 1,
+            patched: false,
+            last: PageFacts { focused: (-1, 0), help: -1, board_help: -1, crop_edge: -1, disc_count: 1, ..PageFacts::default() },
         }
     }
 }
@@ -540,6 +553,9 @@ impl qobject::ThemePage {
         me.crop_top = facts.crop_top;
         me.crop_bottom = facts.crop_bottom;
         me.crop_edge = facts.crop_edge;
+        me.state_count = facts.state_count;
+        me.disc_count = facts.disc_count;
+        me.patched = facts.patched;
         me.last = facts.clone();
         drop(me);
         fill(self.actions, &facts.actions);

@@ -40,8 +40,11 @@ ThemeScreen {
             readonly property real gridWidth: root.asideX - root.asideGap - root.gridX
             readonly property int columns: Math.max(1, Math.floor((root.gridWidth + root.plateGap) / (root.plateWidth + root.plateGap)))
             // Only whole rows of plates and makers between the list's top and the foot (EmuSen_Qt.md §3.4.9).
-            readonly property real platesHeight: Math.max(1, Math.floor((root.foot - root.listTop + root.plateGap) / (root.plateHeight + root.plateGap))) * (root.plateHeight + root.plateGap) - root.plateGap
-            readonly property real makersHeight: Math.max(1, Math.floor((root.foot - root.listTop + root.makerPitch - root.makerHeight) / root.makerPitch)) * root.makerPitch - (root.makerPitch - root.makerHeight)
+            readonly property bool hasPinned: root.listing.count > 0 && pinnedCollections.childrenRect.width > 0
+            readonly property real listFoot: root.hasPinned ? 1036 * root.px : root.foot
+            readonly property real platesHeight: Math.max(1, Math.floor((root.listFoot - root.listTop + root.plateGap) / (root.plateHeight + root.plateGap))) * (root.plateHeight + root.plateGap) - root.plateGap
+            readonly property real makersHeight: Math.max(1, Math.floor((root.listFoot - root.listTop + root.makerPitch - root.makerHeight) / root.makerPitch)) * root.makerPitch - (root.makerPitch - root.makerHeight)
+            property Item firstPinned: null
             // The chip pressed (Words.consoleShows' order) and the order in force (Words.consoleSorts'), the theme's own.
             property int show: 0
             property int order: 0
@@ -137,12 +140,12 @@ ThemeScreen {
             // The two colour fields behind, the board's lines 19 and 20 in the focused console's hue (R-20261115-28).
             FieldInk {
                 id: field0
-                board: "#5B3FD6"
+                board: Qt.rgba(0x5B / 255, 0x3F / 255, 0xD6 / 255, 1)
                 hue: root.shown ? Qt.color(root.shown.glow).hslHue * 360 : NaN
             }
             FieldInk {
                 id: field1
-                board: "#C0486F"
+                board: Qt.rgba(0xC0 / 255, 0x48 / 255, 0x6F / 255, 1)
                 hue: root.shown ? Qt.color(root.shown.glow).hslHue * 360 : NaN
             }
             Backdrop {
@@ -383,7 +386,7 @@ ThemeScreen {
                                 Keys.onPressed: (event) => {
                                     const at = [Qt.Key_Right, Qt.Key_Home, Qt.Key_End, Qt.Key_Up, Qt.Key_Down].indexOf(event.key)
                                     const to = at >= 0 && at < 3 ? [maker.first, maker.before, maker.after][at] : -1
-                                    const item = to >= 0 ? plates.itemAt(to) : (at === 3 ? (makers.itemAt(maker.before) ?? chipRow.itemAt(root.show)) : (at === 4 ? makers.itemAt(maker.after) : null))
+                                    const item = to >= 0 ? plates.itemAt(to) : (at === 3 ? (makers.itemAt(maker.before) ?? chipRow.itemAt(root.show)) : (at === 4 ? (makers.itemAt(maker.after) ?? root.firstPinned) : null))
                                     event.accepted = item !== null
                                     item?.forceActiveFocus()
                                 }
@@ -456,6 +459,7 @@ ThemeScreen {
                                 required property string engineKind
                                 required property string engineMark
                                 required property string screen
+                                required property bool startsEmpty
                                 required property int group
                                 required property int groupIndex
                                 required property int groupSize
@@ -486,7 +490,7 @@ ThemeScreen {
                                     const at = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key)
                                     const below = plate.downIndex >= 0 ? plate.downIndex : (plate.rowOf + 1 >= plate.rows ? plate.nextFirst : -1)
                                     const to = at >= 0 ? [plate.leftIndex, plate.rightIndex, plate.upIndex, below, plate.previousFirst, plate.nextFirst][at] : -1
-                                    const item = to >= 0 ? plates.itemAt(to) : ([makers.itemAt(layout.firsts[plate.group] ?? -1), openButton, chipRow.itemAt(root.show), null, null, null][at] ?? null)
+                                    const item = to >= 0 ? plates.itemAt(to) : ([makers.itemAt(layout.firsts[plate.group] ?? -1), openButton, chipRow.itemAt(root.show), root.firstPinned, null, null][at] ?? null)
                                     event.accepted = item !== null
                                     item?.forceActiveFocus()
                                 }
@@ -757,6 +761,7 @@ ThemeScreen {
                                     place: 0
                                     Keys.onLeftPressed: root.lastPlate?.forceActiveFocus()
                                     KeyNavigation.right: optionsButton
+                                    KeyNavigation.down: startButton.visible ? startButton : root.firstPinned
                                     onActivated: Actions.openConsole(root.shown?.key ?? "")
                                 }
                                 // Options, X: Settings' page of the console (board line 93).
@@ -777,8 +782,31 @@ ThemeScreen {
                                     gap: 12
                                     place: 1
                                     KeyNavigation.left: openButton
+                                    KeyNavigation.down: startButton.visible ? startButton : root.firstPinned
                                     onActivated: root.invoked(root.optionsAction)
                                 }
+                            }
+                            Pill {
+                                id: startButton
+                                objectName: "consoleStart"
+                                controller: frame.controller
+                                unit: root.px
+                                visible: root.shown !== null && root.shown.startsEmpty && root.shown.count === 0 && root.shown.engineName.length > 0
+                                button: PadGlyph.Menu
+                                label: Words.desktopPlayLabel
+                                outline: ink.pillLine
+                                tall: 64
+                                glyphSide: 40
+                                letterSize: 18
+                                labelSize: 23
+                                lead: 12
+                                trail: 26
+                                gap: 12
+                                place: 2
+                                Keys.onLeftPressed: root.lastPlate?.forceActiveFocus()
+                                KeyNavigation.up: openButton
+                                KeyNavigation.down: root.firstPinned
+                                onActivated: Actions.startConsole(root.shown?.key ?? "")
                             }
                             // The A and X entries' words, read from the help's own lists.
                             Repeater {
@@ -846,6 +874,79 @@ ThemeScreen {
                             weight: Font.Light
                             lineHeightMode: Text.FixedHeight
                             lineHeight: 1.45 * 25
+                        }
+                    }
+                    Flow {
+                        id: pinnedCollections
+                        objectName: "pinnedCollections"
+                        x: root.margin
+                        y: 1054 * root.px
+                        width: root.width - 2 * root.margin
+                        spacing: 10 * root.px
+                        visible: root.listing.count > 0 && Library.collections.count > 0
+                        height: root.hasPinned ? 36 * root.px : 0
+                        Repeater {
+                            id: pinnedRepeater
+                            model: Library.collections
+                            onItemAdded: (index, item) => root.firstPinned = (item.visible && (!root.firstPinned || !root.firstPinned.visible || index === 0)) ? item : root.firstPinned
+                            Walkable {
+                                id: colChip
+                                required property int index
+                                required property string key
+                                required property string name
+                                required property int count
+                                required property bool pinned
+                                controller: frame.controller
+                                objectName: "pinnedCollection." + colChip.index
+                                visible: colChip.pinned && colChip.index < 6
+                                width: visible ? (colWords.implicitWidth + 24 * root.px) : 0
+                                height: visible ? 36 * root.px : 0
+                                Accessible.name: colChip.name
+                                onActivated: Actions.openPlace(colChip.key)
+                                KeyNavigation.up: root.focusedMaker ?? root.lastPlate ?? chipRow.itemAt(root.show)
+                                Keys.onLeftPressed: (event) => {
+                                    let target = null
+                                    for (let i = colChip.index - 1; i >= 0 && !target; i--) {
+                                        const c = pinnedRepeater.itemAt(i)
+                                        if (c && c.visible)
+                                            target = c
+                                    }
+                                    event.accepted = target !== null
+                                    target?.forceActiveFocus()
+                                }
+                                Keys.onRightPressed: (event) => {
+                                    let target = null
+                                    for (let i = colChip.index + 1; i < Math.min(6, pinnedRepeater.count) && !target; i++) {
+                                        const c = pinnedRepeater.itemAt(i)
+                                        if (c && c.visible)
+                                            target = c
+                                    }
+                                    event.accepted = target !== null
+                                    target?.forceActiveFocus()
+                                }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: height / 2
+                                    color: ink.glass
+                                    border.width: colChip.activeFocus ? 0 : 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                Line {
+                                    id: colWords
+                                    unit: root.px
+                                    x: 12 * root.px
+                                    y: (parent.height - height) / 2
+                                    text: Words.line([colChip.name, Words.count(colChip.count)])
+                                    color: Tokens.text
+                                    size: 14
+                                    weight: Font.Medium
+                                }
+                                FocusRing {
+                                    visible: colChip.visible && colChip.activeFocus
+                                    anchors.fill: parent
+                                    radius: height / 2
+                                }
+                            }
                         }
                     }
                 }

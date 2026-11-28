@@ -3,6 +3,16 @@
 The theme API is the QML module `EmuSen.Theme` and the `theme.json` schema (EmuSen_Qt.md §3.2–§3.4). A minor adds and
 never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 
+## 1.25, an addition: Eclipse 2.0 Big Picture & Desktop Debug surfaces (2026-11-28)
+
+- **`Actions`**: `skipSplash()`, `playFresh(game)`, `startConsole(console)`, `stepGenre(by)`, `setGenre(genre)`, and `workspaceDebug()`.
+- **`Browse`**: `genreFilter` string property and `genres` constant list (`GENRE_ROLES = ["key", "name", "count"]`).
+- **`Splash`**: `moonrise` boolean property bound via `ThemeHost.splashMoonrise`.
+- **`Page`**: `stateCount`, `discCount`, and `patched` properties (occupied save-state count excluding the empty slot, disc count, and soft-patch flag).
+- **`Words`**: `desktopStripDebug`, `bigPictureArtModes`, and `bigPicturePlayFresh` constant labels.
+- **`CONSOLE_ROLES`, `GAME_ROLES` & `COLLECTION_ROLES`** (tail appends): `CONSOLE_ROLES` appends `startsEmpty`; `GAME_ROLES` appends `statesCount`, `discCount`, `box3d`, `miximage`, and `patched`; `COLLECTION_ROLES` appends `pinned` (`Library.collections` driven by collection metadata and `BigPictureCollections.HiddenCustomCollections`).
+- The module is 1.25 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.25.*`.
+
 ## 1.24, an addition: Desktop Mode Library/Shaders doors, `Workspace.themesDoorKey`, and `SortColumn.SaveStates` (2026-11-28)
 
 - **`Actions.workspaceLibrary()`** and **`Actions.workspaceShaders()`**: literal-free Desktop Mode doors returning to Library while pausing the running game session or opening the Eclipse `#20` Shaders dialog cleanly across Library, Table, Settings, and Playing drawer.

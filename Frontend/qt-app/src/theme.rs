@@ -73,6 +73,7 @@ pub mod qobject {
         #[qproperty(f64, splash_time, cxx_name = "splashTime")]
         /// The hand-over's length in ms after Home whole, the theme's `Splash.ease` (1.10).
         #[qproperty(f64, splash_ease, cxx_name = "splashEase")]
+        #[qproperty(bool, splash_moonrise, cxx_name = "splashMoonrise")]
         #[qproperty(bool, big_screen, cxx_name = "bigScreen")]
         type ThemeFeed = super::ThemeFeedRust;
     }
@@ -200,6 +201,18 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "desktopShadersRequested"]
         fn desktop_shaders_requested(self: Pin<&mut ThemeFeed>);
+        #[qsignal]
+        #[cxx_name = "desktopDebugRequested"]
+        fn desktop_debug_requested(self: Pin<&mut ThemeFeed>);
+        #[qsignal]
+        #[cxx_name = "splashSkipped"]
+        fn splash_skipped(self: Pin<&mut ThemeFeed>);
+        #[qsignal]
+        #[cxx_name = "freshPlayed"]
+        fn fresh_played(self: Pin<&mut ThemeFeed>, game: QString);
+        #[qsignal]
+        #[cxx_name = "consoleStarted"]
+        fn console_started(self: Pin<&mut ThemeFeed>, key: QString);
     }
 
     impl cxx_qt::Initialize for ThemeFeed {}
@@ -316,6 +329,7 @@ pub struct ThemeFeedRust {
     splash_shown: bool,
     splash_time: f64,
     splash_ease: f64,
+    splash_moonrise: bool,
     big_screen: bool,
     /// The engine's `Splash` and the generation it was found in, looked up again only in a new engine: fed every frame, a name's lookup allocates.
     splash: Cell<(i32, *mut emusen_theme_qt::splash::qobject::ThemeSplash)>,
@@ -364,6 +378,7 @@ impl Default for ThemeFeedRust {
             splash_shown: false,
             splash_time: 0.0,
             splash_ease: 0.0,
+            splash_moonrise: false,
             big_screen: true,
             splash: Cell::new((-1, std::ptr::null_mut())),
             me: Rc::new(Cell::new(std::ptr::null_mut())),
@@ -411,6 +426,9 @@ pub enum Carried {
     Listed(String),
     /// A game's favourite turned, by its file; empty for the game in hand, as the help's Y names no game.
     Favourite(String),
+    SkipSplash,
+    PlayFresh(String),
+    StartConsole(String),
 }
 
 /// The signal an action becomes, `suspended` being the game a session holds and `rows` the library's rows' keys; none
@@ -441,6 +459,10 @@ pub fn carried(action: &Action, suspended: Option<&str>, rows: &[&str]) -> Optio
         Action::SetFilter(key) => Carried::Listed(key.clone()),
         Action::StepSort(by) => Carried::Listed(format!("{}{by:+}", list_card::SORT)),
         Action::StepLetter(by) => Carried::Listed(format!("{}{by:+}", list_card::JUMP)),
+        Action::SkipSplash => Carried::SkipSplash,
+        Action::PlayFresh(key) => Carried::PlayFresh(key.clone()),
+        Action::StartConsole(key) => Carried::StartConsole(key.clone()),
+        Action::StepGenre(_) | Action::SetGenre(_) => return None,
         Action::Focus(key) => match rows.iter().position(|r| r == key) {
             Some(i) => Carried::Selected(i as i32),
             None => Carried::Focused(key.clone()),
@@ -483,6 +505,17 @@ impl ActionSink for Sink {
                 _ => false,
             });
         }
+        if matches!(action, Action::StepGenre(_) | Action::SetGenre(_)) {
+            let games = feed.section.as_ref().map(|s| s.games as *mut GameModel).unwrap_or(std::ptr::null_mut());
+            return unsafe { games.as_mut() }.is_some_and(|g| {
+                let gm = unsafe { Pin::new_unchecked(g) };
+                match action {
+                    Action::StepGenre(by) => gm.step_genre(*by),
+                    Action::SetGenre(genre) => gm.set_genre(genre),
+                    _ => false,
+                }
+            });
+        }
         let mut feed = unsafe { Pin::new_unchecked(feed) };
         let suspended = feed.session.as_ref().filter(|s| s.running).map(|s| s.game.clone());
         let rows: Vec<String> = feed.library().map(|l| l.view().rows.rows().iter().map(|r| r.key.clone()).collect()).unwrap_or_default();
@@ -514,6 +547,9 @@ impl ActionSink for Sink {
                 }
                 feed.as_mut().favourite(QString::from(game.as_str()));
             }
+            Carried::SkipSplash => feed.as_mut().splash_skipped(),
+            Carried::PlayFresh(game) => feed.as_mut().fresh_played(QString::from(game.as_str())),
+            Carried::StartConsole(console) => feed.as_mut().console_started(QString::from(console.as_str())),
         }
         true
     }
@@ -761,6 +797,20 @@ impl ActionSink for Sink {
                     false
                 }
             }
+            WorkspaceAction::OpenDebug => {
+                desktop.as_mut().set_drawer_open(false);
+                let in_game = *desktop.game_shown();
+                if in_game {
+                    if let Some(sm) = unsafe { feed.session_model.as_mut() } {
+                        unsafe { Pin::new_unchecked(sm) }.pause();
+                    }
+                }
+                desktop.open_debug();
+                if in_game {
+                    unsafe { Pin::new_unchecked(feed) }.desktop_debug_requested();
+                }
+                true
+            }
         }
     }
 
@@ -932,6 +982,7 @@ impl cxx_qt::Initialize for qobject::ThemeFeed {
         self.as_mut().on_splash_shown_changed(|feed| feed.feed_splash()).release();
         self.as_mut().on_splash_time_changed(|feed| feed.feed_splash()).release();
         self.as_mut().on_splash_ease_changed(|feed| feed.feed_splash()).release();
+        self.as_mut().on_splash_moonrise_changed(|feed| feed.feed_splash()).release();
         self.as_mut().on_now_changed(|feed| {
             feed.feed_words();
             feed.feed_browse();
@@ -1032,6 +1083,7 @@ impl qobject::ThemeFeed {
         facts.sort = games.sort_words().to_owned();
         facts.sort_ascending = games.sort_ascending();
         facts.letter = letter;
+        facts.genre_filter = games.genre_filter();
         let cache_key = (host_gen, self.library_gen.get(), *games.revision(), section.key.clone(), self.now);
         let rebuild = *self.browse_key.borrow() != Some(cache_key.clone());
         let focused = usize::try_from(*games.focused()).ok().and_then(|i| games.rows().get(i)).map(|g| g.path.clone()).unwrap_or_default();
@@ -1040,9 +1092,9 @@ impl qobject::ThemeFeed {
             if rebuild {
                 let mut rows = view::games(library.view(), games.rows(), self.at());
                 view::map_game_urls(&mut rows, &|u| self.thumb_or_url(u));
-                let (filters, letters) = (view::filters(games.choices()), view::letters(&letters));
+                let (filters, letters, genres) = (view::filters(games.choices()), view::letters(&letters), view::genres(games.genres()));
                 browse.as_mut().show_games(rows);
-                browse.as_mut().show_listing(filters, letters);
+                browse.as_mut().show_listing(filters, letters, genres);
                 *self.browse_key.borrow_mut() = Some(cache_key);
             }
             browse.show(&facts);
@@ -1336,7 +1388,13 @@ impl qobject::ThemeFeed {
         let words = |l: &QStringList| QList::<QString>::from(l).iter().map(|w| w.to_string()).collect::<Vec<_>>();
         let (row_sentence, row_place) = page.board_aside();
         let (crop_picture, crop_ratios, crop_edge) = page.crop_preview();
-        let mut cards = card_rows(&page.cards());
+        let page_cards = page.cards();
+        let state_count = page_cards.iter().filter(|c| c.key != emusen_qt_models::game_page::EMPTY_CARD).count() as i32;
+        let (disc_count, patched) = self
+            .library()
+            .and_then(|l| l.view().game(page.game_key()))
+            .map_or((1, false), |g| (g.disc_count.max(1) as i32, g.patched));
+        let mut cards = card_rows(&page_cards);
         // ThemeRows `cards` places `picture` at column 3 (page::PAGE_CARD_ROLES).
         for row in &mut cards {
             if let Some(view::Cell::Text(u)) = row.get_mut(3) {
@@ -1418,6 +1476,9 @@ impl qobject::ThemeFeed {
             crop_top: crop_ratios[2],
             crop_bottom: crop_ratios[3],
             crop_edge,
+            state_count,
+            disc_count,
+            patched,
         };
         if let Some(view) = self.engine().and_then(host::page) {
             view.show(&facts);
@@ -1507,7 +1568,7 @@ impl qobject::ThemeFeed {
         };
         // Safety: as above.
         if let Some(splash) = unsafe { splash.as_mut() } {
-            unsafe { Pin::new_unchecked(splash) }.show(self.splash_shown, self.splash_time, self.splash_ease);
+            unsafe { Pin::new_unchecked(splash) }.show(self.splash_shown, self.splash_time, self.splash_ease, self.splash_moonrise);
         }
     }
 

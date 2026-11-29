@@ -258,22 +258,7 @@ pub fn packages(backend: &str) {
     scene.wait(300);
 
     // Navigate Home -> HomeCard -> Tools -> Packages.
-    scene.pad(UiButton::Menu);
-    wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
-    scene.wait(250);
-    for want in ["Tools", "Packages"] {
-        for _ in 0..14 {
-            let tree = scene.tree();
-            let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
-            if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some(want)) {
-                break;
-            }
-            scene.pad(UiButton::Down);
-            scene.wait(60);
-        }
-        scene.pad(UiButton::Accept);
-        scene.wait(300);
-    }
+    crate::common::pick_card_rows(&mut scene, &["Tools", "Packages"]);
     wait_for(&mut scene, "screens", "shown", "Tool", 4000);
     assert_eq!(scene.property("screens", "tool"), "packages");
     wait_present(&mut scene, "packageRow.0", 10000);

@@ -288,6 +288,7 @@ pub struct ToolModelRust {
     open: bool,
     busy: bool,
     problem: QString,
+    source_problem_shown: bool,
     title: QString,
     facts: QString,
     sections: QStringList,
@@ -379,6 +380,7 @@ impl Default for ToolModelRust {
             open: false,
             busy: false,
             problem: QString::default(),
+            source_problem_shown: false,
             title: QString::default(),
             facts: QString::from("[]"),
             sections: QStringList::default(),
@@ -1044,7 +1046,11 @@ impl qobject::ToolModel {
         let closed = self.card_open && card.is_none();
         put!(self, card_open, card.is_some(), card_open_changed);
         if let Some(err) = source_problem {
+            self.as_mut().rust_mut().source_problem_shown = true;
             put!(self, problem, QString::from(err.as_str()), problem_changed);
+        } else if self.source_problem_shown {
+            self.as_mut().rust_mut().source_problem_shown = false;
+            put!(self, problem, QString::default(), problem_changed);
         }
         let closed_typing = self.typing && prompt.is_none();
         match prompt {

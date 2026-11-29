@@ -62,24 +62,7 @@ fn confirm_question(scene: &mut Scene<'_>) {
 }
 
 fn open_eclipse_tool(scene: &mut Scene<'_>, want_tool: &str) {
-    scene.pad(UiButton::Menu);
-    wait_for(scene, "screens", "shown", "HomeCard", 3000);
-    scene.wait(300);
-    let mut pick = |want: &str| {
-        for _ in 0..12 {
-            let tree = scene.tree();
-            let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
-            if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some(want)) {
-                break;
-            }
-            scene.pad(UiButton::Down);
-            scene.wait(60);
-        }
-        scene.pad(UiButton::Accept);
-        scene.wait(300);
-    };
-    pick("Tools");
-    pick(want_tool);
+    crate::common::pick_card_rows(scene, &["Tools", want_tool]);
     wait_for(scene, "screens", "shown", "Tool", 4000);
     wait_for(scene, "jobsModel", "title", want_tool, 4000);
     scene.wait(200);

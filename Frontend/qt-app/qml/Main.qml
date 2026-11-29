@@ -198,6 +198,8 @@ Window {
                 player.forceActiveFocus()
             else
                 shell.forceActiveFocus()
+        } else if (settingsThemeTypingScope.active && settingsThemeTypingScope.focus) {
+            settingsThemeTypingScope.forceActiveFocus()
         } else if (debugLoader.active && debugLoader.focus) {
             debugLoader.forceActiveFocus()
         } else if (player.focus) {
@@ -1068,6 +1070,7 @@ Window {
             active: !program.splashShown && settingsModel.typing && (program.bigScreen ? (screens.shown === Screens.Pause || (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings)) : (desktopModel.view === 2 && !desktopModel.gameShown))
             focus: active
             onFocusChanged: if (focus) program.settleFocus()
+            onLoaded: if (focus) settingsThemeTypingScope.forceActiveFocus()
             onActiveChanged: if (!active) program.settleFocus()
             sourceComponent: Kit.NormalizedCanvas {
                 id: settingsThemeTypingCanvas

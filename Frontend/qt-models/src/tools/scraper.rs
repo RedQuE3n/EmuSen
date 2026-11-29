@@ -23,6 +23,10 @@ pub const STOP: &str = "stop";
 pub const ALL: &str = crate::library::ALL;
 
 /// What the run's thread tells: a progress, or its end with what went wrong.
+fn fetch_kinds(source: &ClientSource) -> Result<Value, String> {
+    source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.get(&json!({ "what": "kinds" })).map_err(|e| e.to_string()))
+}
+
 enum Told {
     Progress(Value),
     Ended(Result<(), String>),
@@ -85,7 +89,7 @@ impl Scraper {
                     Ok(s) => s,
                     Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
                 };
-                let kinds = match source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.get(&json!({ "what": "kinds" })).map_err(|e| e.to_string())) {
+                let kinds = match fetch_kinds(&source) {
                     Ok(k) => k,
                     Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
                 };
@@ -116,7 +120,7 @@ impl Scraper {
                             obj.insert("ScrapeRefresh".to_owned(), json!(o));
                         }
                     }
-                    let kinds = match source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.get(&json!({ "what": "kinds" })).map_err(|e| e.to_string())) {
+                    let kinds = match fetch_kinds(&source) {
                         Ok(k) => k,
                         Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
                     };

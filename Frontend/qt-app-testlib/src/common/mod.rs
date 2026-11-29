@@ -296,3 +296,24 @@ pub fn eclipse_reference() -> std::path::PathBuf {
     std::fs::write(folder.join("theme.json"), manifest.to_string()).unwrap();
     folder
 }
+
+/// Navigates Home -> HomeCard -> sequences of focused menu rows via Down + Accept.
+#[allow(dead_code)]
+pub fn pick_card_rows(scene: &mut Scene<'_>, wants: &[&str]) {
+    scene.pad(UiButton::Menu);
+    wait_for(scene, "screens", "shown", "HomeCard", 3000);
+    scene.wait(300);
+    for want in wants {
+        for _ in 0..14 {
+            let tree = scene.tree();
+            let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
+            if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some(*want)) {
+                break;
+            }
+            scene.pad(UiButton::Down);
+            scene.wait(60);
+        }
+        scene.pad(UiButton::Accept);
+        scene.wait(300);
+    }
+}

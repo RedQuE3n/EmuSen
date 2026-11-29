@@ -146,19 +146,7 @@ fn with_shaders_world(tag: &str, with_host: bool, f: impl FnOnce(&mut Scene<'_>,
     assert!(scene.set_property("program", "theme", &themes::built_in_folder("eclipse")));
     wait_for(&mut scene, "host.theme", "ready", "true", 5000);
     until(&mut scene, "Eclipse draws Home", |s| s.property("theme", "home") == "true");
-    scene.pad(emusen_kit_core::input::UiButton::Menu);
-    wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
-    scene.wait(300);
-    for _ in 0..10 {
-        let tree = scene.tree();
-        let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
-        if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some("Settings & Tools")) {
-            break;
-        }
-        scene.pad(emusen_kit_core::input::UiButton::Down);
-        scene.wait(60);
-    }
-    scene.pad(emusen_kit_core::input::UiButton::Accept);
+    crate::common::pick_card_rows(&mut scene, &["Settings & Tools"]);
     wait_for(&mut scene, "screens", "shown", "Settings", 3000);
     until(&mut scene, "Eclipse draws Settings", |s| s.property("theme", "settings") == "true");
     scene.wait(150);

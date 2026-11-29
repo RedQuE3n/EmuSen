@@ -172,7 +172,7 @@ Item {
                                 text: root.view.heading ?? ""
                                 size: 28
                                 weight: Font.DemiBold
-                                color: Kit.Tokens.text
+                                color: ThemeInk.body
                             }
                         }
 
@@ -278,7 +278,7 @@ Item {
                                     objectName: "searchInputBg"
                                     anchors.fill: parent
                                     radius: 16 * root.unit
-                                    color: Qt.alpha(Kit.Tokens.surface, 0.72)
+                                    color: Kit.Tokens.inputSurface
                                     border.width: Math.max(1, 2 * root.unit)
                                     border.color: root.onKeys ? ThemeInk.corona : ThemeInk.hairline
                                 }
@@ -463,7 +463,7 @@ Item {
                                             objectName: "searchResultBg." + card.index
                                             anchors.fill: parent
                                             radius: 14 * root.unit
-                                            color: card.focusedCard ? Qt.alpha(ThemeInk.corona, 0.14) : Kit.Tokens.surfaceRaised
+                                            color: card.focusedCard ? Qt.alpha(ThemeInk.corona, 0.14) : Kit.Tokens.inputSurface
                                             border.width: Math.max(1, 1 * root.unit)
                                             border.color: card.focusedCard ? ThemeInk.corona : ThemeInk.hairline
                                         }

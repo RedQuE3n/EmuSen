@@ -44,6 +44,8 @@ FocusScope {
     property real pixelScale: 1
     readonly property real boardHeight: 1200
     readonly property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
+    readonly property bool isPauseRoot: root.pauseDrawer && (root.drawerLabels?.isPauseRoot ?? false)
+    readonly property bool isDisplayPage: root.pauseDrawer && (root.drawerLabels?.isDisplayPage ?? false)
     readonly property bool isSlotGridPage: root.pauseDrawer && (root.drawerLabels?.isSlotGrid ?? false)
     readonly property bool isCtrlPage: root.pauseDrawer && (root.drawerLabels?.isControllers ?? false)
     readonly property bool paneShown: !root.pauseDrawer && !root.menu && ((root.paneLines?.length ?? 0) > 0 || root.paneCore.length > 0 || root.paneStatus.length > 0 || root.panePicture.length > 0 || root.paneCaption.length > 0 || root.paneDrawn)
@@ -57,8 +59,13 @@ FocusScope {
     signal quickSlotSaved(int slot)
     signal quickSlotLoaded(int slot)
     onCurrentChanged: {
-        if (list.currentIndex !== root.current) list.currentIndex = root.current
-        if (slotGrid.currentIndex !== root.current) slotGrid.currentIndex = root.current
+        if (root.isPauseRoot) {
+            const it = pauseRootRep.itemAt(root.current)
+            if (it && root.visible && !quickStripControl.activeFocus) it.forceActiveFocus()
+        } else {
+            if (list.currentIndex !== root.current) list.currentIndex = root.current
+            if (slotGrid.currentIndex !== root.current) slotGrid.currentIndex = root.current
+        }
     }
     onQuickStripChanged: {
         const n = (root.quickStrip?.slots ?? []).length
@@ -75,6 +82,10 @@ FocusScope {
                 slotGrid.forceLayout()
                 if (slotGrid.currentItem) slotGrid.currentItem.forceActiveFocus()
                 else slotGrid.forceActiveFocus()
+            } else if (root.isPauseRoot) {
+                const it = pauseRootRep.itemAt(root.current)
+                if (it) it.forceActiveFocus()
+                else pauseRootArea.forceActiveFocus()
             } else {
                 if (list.currentIndex !== root.current) list.currentIndex = root.current
                 list.forceLayout()
@@ -85,6 +96,7 @@ FocusScope {
     }
     onVisibleChanged: if (root.visible) focusTimer.restart()
     onIsSlotGridPageChanged: if (root.visible) focusTimer.restart()
+    onIsPauseRootChanged: if (root.visible) focusTimer.restart()
     onPauseDrawerChanged: if (!root.pauseDrawer && quickStripControl.activeFocus) {
         list.focus = true
         list.forceActiveFocus()
@@ -261,8 +273,9 @@ FocusScope {
                         Rectangle {
                             id: quickMenuPill
                             objectName: "quickMenuTag"
-                            visible: root.pauseDrawer && !(root.drawerLabels?.showBack ?? false) && (root.drawerLabels?.quickMenuTag ?? "").length > 0
-                            anchors.right: parent.right
+                            visible: root.pauseDrawer && (root.isPauseRoot || root.isDisplayPage) && (root.drawerLabels?.quickMenuTag ?? "").length > 0
+                            anchors.right: backPill.visible ? backPill.left : parent.right
+                            anchors.rightMargin: backPill.visible ? 8 * root.unit : 0
                             anchors.verticalCenter: parent.verticalCenter
                             height: 26 * root.unit
                             width: quickMenuWords.width + 20 * root.unit
@@ -272,6 +285,7 @@ FocusScope {
                             border.color: Qt.alpha(ThemeInk.rose, 0.42)
                             CardLine {
                                 id: quickMenuWords
+                                objectName: "quickMenuWords"
                                 unit: root.unit
                                 boardLine: true
                                 anchors.centerIn: parent
@@ -340,268 +354,318 @@ FocusScope {
                         lineHeightMode: Text.FixedHeight
                     }
                 }
-                Column {
-                    id: quickStateStrip
-                    objectName: "quickStateStrip"
-                    visible: root.pauseDrawer && (root.quickStrip?.visible ?? false)
-                    x: 0
-                    y: standardHeader.height + 10 * root.unit
-                    width: section.width
-                    spacing: 8 * root.unit
-                    property int stripSlot: 0
-                    property int stripRow: 0
-                    Kit.Walkable {
-                        id: quickStripControl
-                        objectName: "quickStripFocus"
-                        controller: root.controller
-                        width: 0
-                        height: 0
-                        onActivated: {
-                            const slots = root.quickStrip?.slots ?? []
-                            const s = slots[quickStateStrip.stripSlot]
-                            if (!s) return
-                            if (quickStateStrip.stripRow === 0) root.quickSlotSaved(s.slot)
-                            else if (s.exists) root.quickSlotLoaded(s.slot)
-                        }
-                        Keys.onLeftPressed: {
-                            if (quickStateStrip.stripSlot > 0) {
-                                quickStateStrip.stripSlot -= 1
-                            } else {
-                                root.quickStripStepped(-1)
-                                const n = (root.quickStrip?.slots ?? []).length
-                                quickStateStrip.stripSlot = n > 0 ? n - 1 : 0
-                            }
-                        }
-                        Keys.onRightPressed: {
-                            const n = (root.quickStrip?.slots ?? []).length
-                            if (quickStateStrip.stripSlot + 1 < n) {
-                                quickStateStrip.stripSlot += 1
-                            } else {
-                                quickStateStrip.stripSlot = 0
-                                root.quickStripStepped(1)
-                            }
-                        }
-                        Keys.onUpPressed: {
-                            if (quickStateStrip.stripRow > 0) quickStateStrip.stripRow = 0
-                        }
-                        Keys.onDownPressed: {
-                            if (quickStateStrip.stripRow === 0) {
-                                quickStateStrip.stripRow = 1
-                            } else {
-                                list.focus = true
-                                list.currentIndex = 0
-                                list.forceActiveFocus()
-                            }
-                        }
-                    }
-                    Rectangle {
-                        width: parent.width
-                        height: 1 * root.unit
-                        color: ThemeInk.hairline
-                    }
-                    Item {
-                        width: parent.width
-                        height: 24 * root.unit
-                        CardLine {
-                            objectName: "quickStripHeader"
-                            unit: root.unit
-                            boardLine: true
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.quickStrip?.header ?? ""
-                            color: ThemeInk.body
-                            size: 13
-                            weight: Font.DemiBold
-                            spacing: 1.4
-                        }
-                        Row {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 6 * root.unit
-                            Rectangle {
-                                objectName: "quickStripPrev"
-                                width: 24 * root.unit
-                                height: 22 * root.unit
-                                radius: 6 * root.unit
-                                color: Kit.Tokens.inputSurface
-                                border.width: 1 * root.unit
-                                border.color: ThemeInk.hairline
-                                CardChevron {
-                                    unit: root.unit
-                                    back: true
-                                    side: 12
-                                    ink: Kit.Tokens.textStrong
-                                    anchors.centerIn: parent
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: root.quickStripStepped(-1)
-                                }
-                            }
-                            CardLine {
-                                objectName: "quickStripRange"
-                                unit: root.unit
-                                boardLine: true
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.quickStrip?.rangeLabel ?? ""
-                                color: Kit.Tokens.muted
-                                size: 13
-                                weight: Font.DemiBold
-                            }
-                            Rectangle {
-                                objectName: "quickStripNext"
-                                width: 24 * root.unit
-                                height: 22 * root.unit
-                                radius: 6 * root.unit
-                                color: Kit.Tokens.inputSurface
-                                border.width: 1 * root.unit
-                                border.color: ThemeInk.hairline
-                                CardChevron {
-                                    unit: root.unit
-                                    side: 12
-                                    ink: Kit.Tokens.textStrong
-                                    anchors.centerIn: parent
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: root.quickStripStepped(1)
-                                }
-                            }
-                        }
-                    }
-                    Row {
-                        width: parent.width
-                        height: 112 * root.unit
-                        spacing: 8 * root.unit
-                        Repeater {
-                            model: root.quickStrip ? root.quickStrip.slots : null
-                            Rectangle {
-                                id: qSlot
-                                required property int index
-                                required property var modelData
-                                objectName: "quickSlot." + qSlot.modelData.slot
-                                width: (quickStateStrip.width - 16 * root.unit) / 3
-                                height: 112 * root.unit
-                                radius: 10 * root.unit
-                                color: Kit.Tokens.inputSurface
-                                border.width: (qSlot.modelData.selected ? 2 : 1) * root.unit
-                                border.color: qSlot.modelData.selected ? Kit.Tokens.accent : ThemeInk.hairline
-                                Rectangle {
-                                    x: 6 * root.unit
-                                    y: 5 * root.unit
-                                    width: parent.width - 12 * root.unit
-                                    height: 48 * root.unit
-                                    radius: 7 * root.unit
-                                    color: Kit.Tokens.surface
-                                    clip: true
-                                    Image {
-                                        anchors.fill: parent
-                                        visible: qSlot.modelData.exists && qSlot.modelData.picture.length > 0
-                                        source: qSlot.modelData.picture
-                                        fillMode: Image.PreserveAspectCrop
-                                        asynchronous: true
-                                    }
-                                    CardLine {
-                                        visible: !qSlot.modelData.exists || qSlot.modelData.picture.length === 0
-                                        unit: root.unit
-                                        boardLine: true
-                                        anchors.centerIn: parent
-                                        text: qSlot.modelData.label
-                                        color: Kit.Tokens.muted
-                                        size: 14
-                                    }
-                                }
-                                CardLine {
-                                    x: 8 * root.unit
-                                    y: 58 * root.unit
-                                    width: parent.width - 16 * root.unit
-                                    unit: root.unit
-                                    boardLine: true
-                                    text: qSlot.modelData.exists ? (qSlot.modelData.caption ?? qSlot.modelData.label) : qSlot.modelData.label
-                                    color: Kit.Tokens.textStrong
-                                    size: 13
-                                    weight: Font.DemiBold
-                                    elide: Text.ElideRight
-                                }
-                                Row {
-                                    x: 6 * root.unit
-                                    y: 82 * root.unit
-                                    width: parent.width - 12 * root.unit
-                                    height: 22 * root.unit
-                                    spacing: 4 * root.unit
-                                    Rectangle {
-                                        objectName: "quickSlotSave." + qSlot.modelData.slot
-                                        width: (parent.width - 4 * root.unit) / 2
-                                        height: parent.height
-                                        radius: 6 * root.unit
-                                        color: Qt.alpha(Kit.Tokens.accent, 0.22)
-                                        border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 0 ? 2 : 0) * root.unit
-                                        border.color: Kit.Tokens.accent
-                                        CardLine {
-                                            unit: root.unit
-                                            boardLine: true
-                                            anchors.centerIn: parent
-                                            text: root.quickStrip?.saveLabel ?? ""
-                                            color: Kit.Tokens.textStrong
-                                            size: 13
-                                            weight: Font.DemiBold
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: root.quickSlotSaved(qSlot.modelData.slot)
-                                        }
-                                    }
-                                    Rectangle {
-                                        objectName: "quickSlotLoad." + qSlot.modelData.slot
-                                        width: (parent.width - 4 * root.unit) / 2
-                                        height: parent.height
-                                        radius: 6 * root.unit
-                                        opacity: qSlot.modelData.exists ? 1.0 : 0.4
-                                        color: qSlot.modelData.exists ? Kit.Tokens.accent : ThemeInk.rowSurface
-                                        border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 1 ? 2 : 0) * root.unit
-                                        border.color: Kit.Tokens.accent
-                                        CardLine {
-                                            unit: root.unit
-                                            boardLine: true
-                                            anchors.centerIn: parent
-                                            text: root.quickStrip?.loadLabel ?? ""
-                                            color: qSlot.modelData.exists ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                                            size: 13
-                                            weight: Font.DemiBold
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            enabled: qSlot.modelData.exists
-                                            onClicked: root.quickSlotLoaded(qSlot.modelData.slot)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Rectangle {
-                        width: parent.width
-                        height: 1 * root.unit
-                        color: ThemeInk.hairline
-                    }
-                }
                 Item {
                     id: rowsArea
                     objectName: "AdaptiveCardRows"
                     x: 0
                     y: root.pauseDrawer
-                        ? (quickStateStrip.visible ? quickStateStrip.y + quickStateStrip.height + 10 * root.unit : standardHeader.height + 16 * root.unit)
+                        ? standardHeader.height + 12 * root.unit
                         : (root.menu ? menuHeader.height + 16 * root.unit : standardHeader.height + 16 * root.unit)
                     width: section.width
                     height: Math.max(80 * root.unit, section.height - y
                         - (root.pauseDrawer ? (root.isCtrlPage ? 276 * root.unit : 36 * root.unit) : ((root.paneShown ? detailCard.height + 14 * root.unit : 0) + (root.footer.length > 0 ? 34 * root.unit : 0) + 42 * root.unit)))
+                    FocusScope {
+                        id: pauseRootArea
+                        objectName: "pauseRootLayout"
+                        visible: root.isPauseRoot
+                        anchors.fill: parent
+                        focus: root.isPauseRoot
+                        Column {
+                            id: quickStateStrip
+                            objectName: "quickStateStrip"
+                            visible: root.isPauseRoot && (root.quickStrip?.visible ?? false)
+                            x: 0
+                            y: 60 * root.unit
+                            width: pauseRootArea.width
+                            spacing: 6 * root.unit
+                            property int stripSlot: 0
+                            property int stripRow: 0
+                            Kit.Walkable {
+                                id: quickStripControl
+                                objectName: "quickStripFocus"
+                                controller: root.controller
+                                width: 0
+                                height: 0
+                                onActivated: {
+                                    const slots = root.quickStrip?.slots ?? []
+                                    const s = slots[quickStateStrip.stripSlot]
+                                    if (!s) return
+                                    if (quickStateStrip.stripRow === 0) root.quickSlotSaved(s.slot)
+                                    else if (s.exists) root.quickSlotLoaded(s.slot)
+                                }
+                                Keys.onLeftPressed: {
+                                    if (quickStateStrip.stripSlot > 0) {
+                                        quickStateStrip.stripSlot -= 1
+                                    } else {
+                                        root.quickStripStepped(-1)
+                                        const n = (root.quickStrip?.slots ?? []).length
+                                        quickStateStrip.stripSlot = n > 0 ? n - 1 : 0
+                                    }
+                                }
+                                Keys.onRightPressed: {
+                                    const n = (root.quickStrip?.slots ?? []).length
+                                    if (quickStateStrip.stripSlot + 1 < n) {
+                                        quickStateStrip.stripSlot += 1
+                                    } else {
+                                        quickStateStrip.stripSlot = 0
+                                        root.quickStripStepped(1)
+                                    }
+                                }
+                                Keys.onUpPressed: {
+                                    if (quickStateStrip.stripRow > 0) {
+                                        quickStateStrip.stripRow = 0
+                                    } else {
+                                        root.focused(0)
+                                        const first = pauseRootRep.itemAt(0)
+                                        if (first) first.forceActiveFocus()
+                                    }
+                                }
+                                Keys.onDownPressed: {
+                                    if (quickStateStrip.stripRow === 0) {
+                                        quickStateStrip.stripRow = 1
+                                    } else {
+                                        root.focused(1)
+                                        const second = pauseRootRep.itemAt(1)
+                                        if (second) second.forceActiveFocus()
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: parent.width
+                                height: 122 * root.unit
+                                radius: 14 * root.unit
+                                color: Kit.Tokens.inputSurface
+                                border.width: 1 * root.unit
+                                border.color: ThemeInk.hairline
+                                Column {
+                                    anchors.fill: parent
+                                    anchors.margins: 8 * root.unit
+                                    spacing: 6 * root.unit
+                                    Item {
+                                        width: parent.width
+                                        height: 22 * root.unit
+                                        CardLine {
+                                            objectName: "quickStripHeader"
+                                            unit: root.unit
+                                            boardLine: true
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.quickStrip?.header ?? ""
+                                            color: Kit.Tokens.textStrong
+                                            size: 13
+                                            weight: Font.DemiBold
+                                        }
+                                        Row {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 6 * root.unit
+                                            Rectangle {
+                                                objectName: "quickStripPrev"
+                                                width: 22 * root.unit
+                                                height: 20 * root.unit
+                                                radius: 10 * root.unit
+                                                color: Kit.Tokens.surface
+                                                border.width: 1 * root.unit
+                                                border.color: ThemeInk.hairline
+                                                CardChevron {
+                                                    unit: root.unit
+                                                    back: true
+                                                    side: 11
+                                                    ink: Kit.Tokens.textStrong
+                                                    anchors.centerIn: parent
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: root.quickStripStepped(-1)
+                                                }
+                                            }
+                                            Rectangle {
+                                                objectName: "quickStripNext"
+                                                width: 22 * root.unit
+                                                height: 20 * root.unit
+                                                radius: 10 * root.unit
+                                                color: Kit.Tokens.surface
+                                                border.width: 1 * root.unit
+                                                border.color: ThemeInk.hairline
+                                                CardChevron {
+                                                    unit: root.unit
+                                                    side: 11
+                                                    ink: Kit.Tokens.textStrong
+                                                    anchors.centerIn: parent
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: root.quickStripStepped(1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Row {
+                                        width: parent.width
+                                        height: 78 * root.unit
+                                        spacing: 6 * root.unit
+                                        Repeater {
+                                            model: root.quickStrip ? root.quickStrip.slots : null
+                                            Rectangle {
+                                                id: qSlot
+                                                required property int index
+                                                required property var modelData
+                                                objectName: "quickSlot." + qSlot.modelData.slot
+                                                width: (parent.width - 12 * root.unit) / 3
+                                                height: 78 * root.unit
+                                                radius: 8 * root.unit
+                                                color: Kit.Tokens.inputSurface
+                                                border.width: (qSlot.modelData.selected ? 2 : 1) * root.unit
+                                                border.color: qSlot.modelData.selected ? Kit.Tokens.accent : ThemeInk.hairline
+                                                Rectangle {
+                                                    x: 5 * root.unit
+                                                    y: 4 * root.unit
+                                                    width: parent.width - 10 * root.unit
+                                                    height: 44 * root.unit
+                                                    radius: 6 * root.unit
+                                                    color: Kit.Tokens.surface
+                                                    clip: true
+                                                    Image {
+                                                        anchors.fill: parent
+                                                        visible: qSlot.modelData.exists && qSlot.modelData.picture.length > 0
+                                                        source: qSlot.modelData.picture
+                                                        fillMode: Image.PreserveAspectCrop
+                                                        asynchronous: true
+                                                    }
+                                                    CardLine {
+                                                        visible: !qSlot.modelData.exists || qSlot.modelData.picture.length === 0
+                                                        unit: root.unit
+                                                        boardLine: true
+                                                        anchors.centerIn: parent
+                                                        text: qSlot.modelData.label
+                                                        color: Kit.Tokens.muted
+                                                        size: 12
+                                                    }
+                                                }
+                                                Row {
+                                                    x: 5 * root.unit
+                                                    y: 52 * root.unit
+                                                    width: parent.width - 10 * root.unit
+                                                    height: 20 * root.unit
+                                                    spacing: 4 * root.unit
+                                                    Rectangle {
+                                                        objectName: "quickSlotSave." + qSlot.modelData.slot
+                                                        width: (parent.width - 4 * root.unit) / 2
+                                                        height: parent.height
+                                                        radius: 5 * root.unit
+                                                        color: Qt.alpha(Kit.Tokens.accent, 0.22)
+                                                        border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 0 ? 2 : 0) * root.unit
+                                                        border.color: Kit.Tokens.accent
+                                                        CardLine {
+                                                            unit: root.unit
+                                                            boardLine: true
+                                                            anchors.centerIn: parent
+                                                            text: root.quickStrip?.saveLabel ?? ""
+                                                            color: Kit.Tokens.textStrong
+                                                            size: 11
+                                                            weight: Font.DemiBold
+                                                        }
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            onClicked: root.quickSlotSaved(qSlot.modelData.slot)
+                                                        }
+                                                    }
+                                                    Rectangle {
+                                                        objectName: "quickSlotLoad." + qSlot.modelData.slot
+                                                        width: (parent.width - 4 * root.unit) / 2
+                                                        height: parent.height
+                                                        radius: 5 * root.unit
+                                                        opacity: qSlot.modelData.exists ? 1.0 : 0.4
+                                                        color: qSlot.modelData.exists ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                                        border.width: (quickStripControl.activeFocus && quickStateStrip.stripSlot === qSlot.index && quickStateStrip.stripRow === 1 ? 2 : 0) * root.unit
+                                                        border.color: Kit.Tokens.accent
+                                                        CardLine {
+                                                            unit: root.unit
+                                                            boardLine: true
+                                                            anchors.centerIn: parent
+                                                            text: root.quickStrip?.loadLabel ?? ""
+                                                            color: qSlot.modelData.exists ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                            size: 11
+                                                            weight: Font.DemiBold
+                                                        }
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            enabled: qSlot.modelData.exists
+                                                            onClicked: root.quickSlotLoaded(qSlot.modelData.slot)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Repeater {
+                            id: pauseRootRep
+                            model: root.isPauseRoot ? root.rows : null
+                            onCountChanged: if (root.isPauseRoot && root.visible) focusTimer.restart()
+                            delegate: MenuRowEclipse {
+                                id: pRow
+                                required property int index
+                                required property var model
+                                objectName: "cardRow." + pRow.index
+                                x: pRow.index === 2 ? (pauseRootArea.width + 8 * root.unit) / 2 : 0
+                                y: pRow.index === 0
+                                    ? 0
+                                    : (pRow.index === 1 || pRow.index === 2
+                                        ? quickStateStrip.y + quickStateStrip.height + 10 * root.unit
+                                        : quickStateStrip.y + quickStateStrip.height + 64 * root.unit + (pRow.index - 3) * 64 * root.unit)
+                                width: (pRow.index === 1 || pRow.index === 2) ? (pauseRootArea.width - 8 * root.unit) / 2 : pauseRootArea.width
+                                unit: root.unit
+                                pixelScale: root.pixelScale
+                                rowIndex: pRow.index
+                                padFamily: root.padFamily
+                                controller: root.controller
+                                menu: false
+                                compactDrawer: true
+                                continueCard: false
+                                label: pRow.model.label
+                                value: pRow.model.value
+                                icon: pRow.model.icon ?? ""
+                                steps: pRow.model.steps ?? false
+                                opens: pRow.model.opens ?? false
+                                dimmed: pRow.model.dimmed ?? false
+                                sectionEnd: false
+                                rowMeta: root.drawerLabels?.rowMeta?.[pRow.index] ?? null
+                                current: root.current === pRow.index
+                                focus: root.isPauseRoot && root.current === pRow.index
+                                onActivated: root.chosen(pRow.index)
+                                onActiveFocusChanged: if (pRow.activeFocus && root.isPauseRoot && root.current !== pRow.index) root.focused(pRow.index)
+                                Keys.onUpPressed: (event) => {
+                                    if (pRow.index > 0) {
+                                        root.focused(pRow.index - 1)
+                                        const prev = pauseRootRep.itemAt(pRow.index - 1)
+                                        if (prev) prev.forceActiveFocus()
+                                    }
+                                    event.accepted = true
+                                }
+                                Keys.onDownPressed: (event) => {
+                                    if (pRow.index + 1 < pauseRootRep.count) {
+                                        root.focused(pRow.index + 1)
+                                        const next = pauseRootRep.itemAt(pRow.index + 1)
+                                        if (next) next.forceActiveFocus()
+                                    }
+                                    event.accepted = true
+                                }
+                                Keys.onLeftPressed: (event) => root.stepped(pRow.index, -1, event.isAutoRepeat)
+                                Keys.onRightPressed: (event) => root.stepped(pRow.index, 1, event.isAutoRepeat)
+                                Keys.onPressed: (event) => root.keyed(event.key)
+                            }
+                        }
+                    }
                     ListView {
                         id: list
                         objectName: "PadMenuList"
-                        visible: !root.isSlotGridPage
+                        visible: !root.isSlotGridPage && !root.isPauseRoot
                         anchors.fill: parent
-                        model: root.rows
-                        focus: !root.isSlotGridPage
+                        model: root.isPauseRoot ? null : root.rows
+                        focus: !root.isSlotGridPage && !root.isPauseRoot
                         interactive: false
                         cacheBuffer: 0
                         clip: list.contentHeight > list.height
@@ -611,8 +675,8 @@ FocusScope {
                         highlightMoveDuration: Kit.Tokens.instant
                         highlightResizeDuration: Kit.Tokens.instant
                         Accessible.role: Accessible.List
-                        onCurrentIndexChanged: if (!root.isSlotGridPage && list.activeFocus && list.currentIndex !== root.current) root.focused(list.currentIndex)
-                        onCountChanged: if (!root.isSlotGridPage && root.visible) {
+                        onCurrentIndexChanged: if (!root.isSlotGridPage && !root.isPauseRoot && list.activeFocus && list.currentIndex !== root.current) root.focused(list.currentIndex)
+                        onCountChanged: if (!root.isSlotGridPage && !root.isPauseRoot && root.visible) {
                             list.currentIndex = root.current
                             focusTimer.restart()
                         }
@@ -645,18 +709,37 @@ FocusScope {
                             focus: ListView.isCurrentItem
                             onActivated: root.chosen(row.index)
                             onActiveFocusChanged: if (row.activeFocus && list.visible) list.currentIndex = row.index
-                            Keys.onUpPressed: (event) => {
-                                if (root.pauseDrawer && quickStateStrip.visible && row.index === 0) {
-                                    quickStateStrip.stripRow = 0
-                                    quickStripControl.forceActiveFocus()
-                                    event.accepted = true
-                                } else {
-                                    event.accepted = false
-                                }
-                            }
                             Keys.onLeftPressed: (event) => root.stepped(row.index, -1, event.isAutoRepeat)
                             Keys.onRightPressed: (event) => root.stepped(row.index, 1, event.isAutoRepeat)
                             Keys.onPressed: (event) => root.keyed(event.key)
+                        }
+                    }
+                    Rectangle {
+                        id: pauseOpenShadersBtn
+                        objectName: "pauseOpenShadersBtn"
+                        visible: root.isDisplayPage && (root.drawerLabels?.openShadersLabel ?? "").length > 0
+                        x: 0
+                        y: Math.min(rowsArea.height - height - 8 * root.unit, list.contentHeight + 14 * root.unit)
+                        width: rowsArea.width
+                        height: 44 * root.unit
+                        radius: 22 * root.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * root.unit
+                        border.color: ThemeInk.hairline
+                        CardLine {
+                            objectName: "pauseOpenShadersLabel"
+                            unit: root.unit
+                            boardLine: true
+                            anchors.centerIn: parent
+                            text: root.drawerLabels?.openShadersLabel ?? ""
+                            color: Kit.Tokens.textStrong
+                            size: 15
+                            weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.rows.openShaders()
                         }
                     }
                     GridView {

@@ -228,6 +228,7 @@ pub fn assert_resume_layout(scene: &mut Scene<'_>, big_screen: bool, stage_kind:
     let pill0 = node_box(&map, "eclipseResumeAnswer.0");
     let pill1 = node_box(&map, "eclipseResumeAnswer.1");
     let pill2 = node_box(&map, "eclipseResumeAnswer.2");
+    let pill3 = node_box(&map, "eclipseResumeAnswer.3");
     let foot = node_box(&map, "eclipseResumeStageFoot");
     let card = node_box(&map, "eclipseResumeCard");
 
@@ -240,9 +241,10 @@ pub fn assert_resume_layout(scene: &mut Scene<'_>, big_screen: bool, stage_kind:
     assert!(pill0.y >= actions_slot.y - 0.5, "pill0 above actions slot: {pill0:?} vs {actions_slot:?}");
     assert!(pill0.y + pill0.h <= pill1.y + 0.5, "pill0 overlaps pill1: {pill0:?} vs {pill1:?}");
     assert!(pill1.y + pill1.h <= pill2.y + 0.5, "pill1 overlaps pill2: {pill1:?} vs {pill2:?}");
-    assert!(pill2.y + pill2.h <= actions_slot.y + actions_slot.h + 0.5, "pill2 overflows actions slot bottom: {pill2:?} vs {actions_slot:?}");
+    assert!(pill2.y + pill2.h <= pill3.y + 0.5, "pill2 overlaps pill3: {pill2:?} vs {pill3:?}");
+    assert!(pill3.y + pill3.h <= actions_slot.y + actions_slot.h + 0.5, "pill3 overflows actions slot bottom: {pill3:?} vs {actions_slot:?}");
     assert!(actions_slot.y + actions_slot.h <= caption_block.y + 0.5, "actions slot overlaps caption block: {actions_slot:?} vs {caption_block:?}");
-    assert!(pill2.y + pill2.h <= caption_block.y + 0.5, "pill2 overlaps caption block: {pill2:?} vs {caption_block:?}");
+    assert!(pill3.y + pill3.h <= caption_block.y + 0.5, "pill3 overlaps caption block: {pill3:?} vs {caption_block:?}");
     assert!(caption.y + caption.h <= dock.y + dock.h + 0.5, "caption overflows dock bottom: {caption:?} vs {dock:?}");
     assert!(choices.h <= actions_slot.h + 0.5, "choices list ({0:.2}) exceeded actionsSlot height ({1:.2})", choices.h, actions_slot.h);
     assert!(stage.y + stage.h < foot.y + 0.5, "stage well overlaps stage foot: {stage:?} vs {foot:?}");
@@ -263,6 +265,7 @@ pub fn assert_resume_layout(scene: &mut Scene<'_>, big_screen: bool, stage_kind:
     assert!(pill0.h >= 47.9, "Continue pill height {0:.2}px below 48px floor", pill0.h);
     assert!(pill1.h >= 47.9, "Start again pill height {0:.2}px below 48px floor", pill1.h);
     assert!(pill2.h >= 47.9, "Pick State Slot pill height {0:.2}px below 48px floor", pill2.h);
+    assert!(pill3.h >= 47.9, "Cancel pill height {0:.2}px below 48px floor", pill3.h);
 
     if !big_screen {
         assert!(card.w <= 1160.5, "desktop card width {} exceeded 1160px", card.w);
@@ -270,6 +273,7 @@ pub fn assert_resume_layout(scene: &mut Scene<'_>, big_screen: bool, stage_kind:
         assert!(pill0.h <= 52.0, "desktop Continue pill height {} doubled above 52px", pill0.h);
         assert!(pill1.h <= 52.0, "desktop Start again pill height {} doubled above 52px", pill1.h);
         assert!(pill2.h <= 52.0, "desktop Pick State Slot pill height {} doubled above 52px", pill2.h);
+        assert!(pill3.h <= 52.0, "desktop Cancel pill height {} doubled above 52px", pill3.h);
         assert!(saved.h >= 27.9 && saved.h <= 34.0, "desktop saved pill height {} out of 28..34px bounds", saved.h);
         assert!(dock.x >= card.x && dock.y >= card.y && dock.x + dock.w <= card.x + card.w);
         assert!(stage.x + stage.w <= card.x + card.w + 0.5);
@@ -290,11 +294,13 @@ pub fn assert_resume_layout(scene: &mut Scene<'_>, big_screen: bool, stage_kind:
     assert!(eyebrow_core.ends_with(" CORE") && !eyebrow_core.contains("ENGINE") && !eyebrow_core.contains("Engine"), "bad core eyebrow: {eyebrow_core:?}");
     assert_eq!(read(&tree, "eclipseResumeHeaderTitle", "text"), "Launch");
     assert_eq!(read(&tree, "eclipseResumePromptTitle", "text"), "Continue where you left off?");
-    assert_eq!(read(&tree, "eclipseResumeAnswerLabel.0", "text"), "Continue");
-    assert_eq!(read(&tree, "eclipseResumeAnswerLabel.1", "text"), "Start again");
+    assert_eq!(read(&tree, "eclipseResumeAnswerLabel.0", "text"), "Resume Where You Left Off");
+    assert_eq!(read(&tree, "eclipseResumeAnswerLabel.1", "text"), "Start From Beginning");
     assert_eq!(read(&tree, "eclipseResumeAnswerSub.1", "text"), "From the beginning");
     assert_eq!(read(&tree, "eclipseResumeAnswerLabel.2", "text"), "Pick State Slot (1\u{2013}8)");
     assert_eq!(read(&tree, "eclipseResumeAnswerSub.2", "text"), "Choose slot");
+    assert_eq!(read(&tree, "eclipseResumeAnswerLabel.3", "text"), "Cancel");
+    assert_eq!(read(&tree, "eclipseResumeAnswerSub.3", "text"), "Back to library");
 
     match stage_kind {
         StageKind::Picture => {
@@ -322,99 +328,124 @@ pub fn assert_resume_layout(scene: &mut Scene<'_>, big_screen: bool, stage_kind:
     }
 }
 
-/// Exercises D-pad, directional, Tab/Backtab, single-step bounds, and pointer hover focus across all 3 choices.
+/// Exercises D-pad, directional, Tab/Backtab, single-step bounds, and pointer hover focus across all 4 choices.
 pub fn assert_resume_navigation(scene: &mut Scene<'_>, with_pad_and_mouse: bool) {
-    assert_eq!(focused_name(scene), "eclipseResumeAnswer.0", "Continue must be focused on open");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+    assert_eq!(focused_name(scene), "eclipseResumeAnswer.0", "Resume must be focused on open");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
 
     // Non-wrapping directional upper bound: Up from index 0 keeps index 0.
     scene.pad(UiButton::Up);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.0");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
 
     scene.pad(UiButton::Down);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.1");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
 
     scene.pad(UiButton::Down);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.2");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 4");
 
-    // Non-wrapping directional lower bound: Down from index 2 keeps index 2.
     scene.pad(UiButton::Down);
     scene.wait(60);
+    assert_eq!(focused_name(scene), "eclipseResumeAnswer.3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "4 of 4");
+
+    // Non-wrapping directional lower bound: Down from index 3 keeps index 3.
+    scene.pad(UiButton::Down);
+    scene.wait(60);
+    assert_eq!(focused_name(scene), "eclipseResumeAnswer.3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "4 of 4");
+
+    scene.pad(UiButton::Up);
+    scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.2");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 4");
 
     scene.pad(UiButton::Up);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.1");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
 
     scene.pad(UiButton::Up);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.0");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
 
     scene.pad(UiButton::Right);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.1");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
 
     scene.pad(UiButton::Left);
     scene.wait(60);
     assert_eq!(focused_name(scene), "eclipseResumeAnswer.0");
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
 
     if with_pad_and_mouse {
         // Tab and Backtab wrap cleanly one step at a time without double dispatch.
         scene.key(0x01000001, 0);
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.1");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
 
         scene.key(0x01000001, 0);
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.2");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 4");
+
+        scene.key(0x01000001, 0);
+        scene.wait(60);
+        assert_eq!(focused_name(scene), "eclipseResumeAnswer.3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "4 of 4");
 
         scene.key(0x01000001, 0);
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.0");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
+
+        scene.key(0x01000002, 0x02000000);
+        scene.wait(60);
+        assert_eq!(focused_name(scene), "eclipseResumeAnswer.3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "4 of 4");
 
         scene.key(0x01000002, 0x02000000);
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.2");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 4");
 
         scene.key(0x01000002, 0x02000000);
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.1");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
 
         scene.key(0x01000002, 0x02000000);
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.0");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
 
         // Pointer hover focuses each answer pill directly.
+        hover_named(scene, "eclipseResumeAnswer.3");
+        scene.wait(60);
+        assert_eq!(focused_name(scene), "eclipseResumeAnswer.3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "4 of 4");
+
         hover_named(scene, "eclipseResumeAnswer.2");
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.2");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "3 of 4");
 
         hover_named(scene, "eclipseResumeAnswer.1");
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.1");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
 
         hover_named(scene, "eclipseResumeAnswer.0");
         scene.wait(60);
         assert_eq!(focused_name(scene), "eclipseResumeAnswer.0");
-        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 3");
+        assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "1 of 4");
     }
 }

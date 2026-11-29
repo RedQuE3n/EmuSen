@@ -134,7 +134,7 @@ Item {
                 id: eclipseFpsText
                 objectName: "playFpsText"
                 anchors.centerIn: parent
-                text: (session.fpsWords.length > 0 ? session.fpsWords + " · " : "") + session.speed + "%" + (session.activeCore.length > 0 ? " · " + session.activeCore + " Core" : "")
+                text: session.hudFpsPill
                 color: Kit.Tokens.success
                 font.family: Kit.Tokens.faceCode
                 font.pixelSize: Math.max(10, Math.round(13 * lines.hudUnit))
@@ -165,7 +165,7 @@ Item {
                 Text {
                     id: guidePillText
                     anchors.centerIn: parent
-                    text: "Guide+Up Save · Guide+Down Load · Guide+R1 Shot ✕"
+                    text: session.hudGuidePill
                     color: Kit.Tokens.muted
                     font.family: Kit.Tokens.faceText
                     font.pixelSize: Math.max(9, Math.round(12 * lines.hudUnit))
@@ -187,7 +187,7 @@ Item {
                 Text {
                     id: rewindPillText
                     anchors.centerIn: parent
-                    text: "Rewind (R / Select)"
+                    text: session.hudRewindPill
                     color: Kit.Tokens.textStrong
                     font.family: Kit.Tokens.faceText
                     font.pixelSize: Math.max(9, Math.round(12 * lines.hudUnit))
@@ -211,7 +211,7 @@ Item {
                 Text {
                     id: pausePillText
                     anchors.centerIn: parent
-                    text: "Pause Menu"
+                    text: session.hudPausePill
                     color: Kit.Tokens.overAccent
                     font.family: Kit.Tokens.faceText
                     font.pixelSize: Math.max(9, Math.round(12 * lines.hudUnit))

@@ -124,6 +124,10 @@ pub struct Facts {
     pub cheats: Vec<Switch>,
     /// Whether the session's master cheat switch is enabled.
     pub master_cheats: bool,
+    /// Active shader display name for the Pause Drawer top-right badge.
+    pub active_shader: String,
+    /// Friendly active core name for the Pause Drawer subtitle.
+    pub active_core: String,
 }
 
 /// The running console's cards as the card manager lists them, with the schema's rows for their mode and slots.
@@ -190,6 +194,8 @@ impl Default for Facts {
             cards: CardFacts::default(),
             cheats: Vec::new(),
             master_cheats: true,
+            active_shader: String::new(),
+            active_core: String::new(),
         }
     }
 }
@@ -204,6 +210,8 @@ impl Facts {
                 "path": self.path, "system": self.system, "secondPlayer": self.second_player, "cards": self.cards.to_json(),
                 "cheats": self.cheats.iter().map(|c| json!({ "description": c.description, "on": c.on })).collect::<Vec<_>>(),
                 "masterCheats": self.master_cheats,
+                "activeShader": self.active_shader,
+                "activeCore": self.active_core,
                 "discs": { "count": self.discs.count, "index": self.discs.index, "unread": self.discs.unread, "canChange": self.discs.can_change, "lidOpen": self.discs.lid_open } })
         .to_string()
     }
@@ -249,6 +257,8 @@ impl Facts {
                 a.iter().map(|c| Switch { description: words(&c["description"]), on: c["on"].as_bool().unwrap_or(false) }).collect()
             }),
             master_cheats: v["masterCheats"].as_bool().unwrap_or(true),
+            active_shader: words(&v["activeShader"]),
+            active_core: words(&v["activeCore"]),
         }
     }
 
@@ -1473,7 +1483,7 @@ impl Card {
             .collect();
         json!({
             "visible": self.eclipse && self.page == Page::First,
-            "header": "QUICK SAVE STATES",
+            "header": format!("Quick State Strip (Slots {base}\u{2013}{last})"),
             "rangeLabel": format!("Slots {base}\u{2013}{last}"),
             "saveLabel": "Save",
             "loadLabel": "Load",
@@ -1556,7 +1566,18 @@ impl Card {
         };
         let sys = if !console.is_empty() { console } else { &self.facts.cards.console };
         let sys_tag = if sys.is_empty() { self.facts.system.to_uppercase() } else { sys.to_string() };
-        let shader_tag = self.display_mode().unwrap_or("Quick Menu");
+        let shader_tag = self
+            .display_mode()
+            .map(str::to_owned)
+            .or_else(|| (!self.facts.active_shader.is_empty()).then(|| self.facts.active_shader.clone()))
+            .unwrap_or_else(|| "Serenity CRT".to_string());
+        let is_pause_root = self.eclipse && self.page == Page::First;
+        let is_display_page = self.eclipse && self.page == Page::Settings(CardPage::Display) && self.settings.title.is_empty();
+        let open_shaders_label = if sys_tag.is_empty() {
+            "Open Shaders \u{203a}".to_string()
+        } else {
+            format!("Open Shaders ({sys_tag}) \u{203a}")
+        };
         let row_meta: Vec<Value> = self
             .rows()
             .iter()
@@ -1572,7 +1593,30 @@ impl Card {
                 } else {
                     -1.0
                 };
-                json!({ "isToggle": is_toggle, "toggleOn": toggle_on, "percent": percent })
+                let description = if is_pause_root {
+                    match r.key {
+                        REWIND => "Preview captured states & scrub timeline",
+                        CHEAT_SEARCH => "Find HP, gold, or timers in live console RAM",
+                        SPEED => "Step 25% / 100% / 300% fast forward",
+                        SCREENSHOT => "Save current frame to Game Media",
+                        CHANGE_DISC => "Swap discs, insert another game, or eject",
+                        SWAP => "Swap controller assignments for Player 1 and 2",
+                        OPTIONS => "Cheats, Controllers, Display Levers, Sound",
+                        LEAVE => "Back to Library, Restart, or Quit EmuSen",
+                        _ => "",
+                    }
+                } else {
+                    ""
+                };
+                json!({
+                    "isToggle": is_toggle,
+                    "toggleOn": toggle_on,
+                    "percent": percent,
+                    "description": description,
+                    "isDanger": is_pause_root && r.key == LEAVE,
+                    "isPrimaryAction": is_pause_root && r.key == RESUME,
+                    "isCompactPair": is_pause_root && matches!(r.key, SAVE | LOAD),
+                })
             })
             .collect();
         json!({
@@ -1581,6 +1625,9 @@ impl Card {
             "closeHint": "[B] Close Pause Menu",
             "autoSaveLabel": "Auto-Save Enabled",
             "pageKind": page_kind,
+            "isPauseRoot": is_pause_root,
+            "isDisplayPage": is_display_page,
+            "openShadersLabel": open_shaders_label,
             "isSlotGrid": matches!(self.page, Page::SaveSlots | Page::LoadSlots),
             "isControllers": self.page == Page::Controllers,
             "showBack": self.page != Page::First,

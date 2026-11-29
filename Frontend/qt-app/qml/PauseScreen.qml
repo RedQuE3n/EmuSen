@@ -73,6 +73,7 @@ Kit.NormalizedCanvas {
         onRewindWindowAsked: cardCanvas.rewindWindowAsked()
         onCheatSearchAsked: cardCanvas.cheatSearchAsked()
         onSystemDebugAsked: cardCanvas.systemDebugAsked()
+        onShadersAsked: cardCanvas.screens.openTool(card.model.shadersToolKey)
         onQuitGame: cardCanvas.session.close()
         onQuitAll: cardCanvas.screens.quit()
         onGone: if (cardCanvas.gameShown) cardCanvas.session.resume()

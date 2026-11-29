@@ -31,19 +31,24 @@ Kit.Walkable {
     readonly property bool isToggleOn: root.rowMeta?.toggleOn ?? false
     readonly property real percentRatio: root.compactDrawer ? (root.rowMeta?.percent ?? -1) : -1
     readonly property bool isSlider: root.percentRatio >= 0
-    readonly property real boxHeightPx: root.continueCard ? 96 : (root.compactDrawer ? (root.current ? 52 : 48) : (root.current ? 60 : 56))
+    readonly property string description: root.compactDrawer ? (root.rowMeta?.description ?? "") : ""
+    readonly property bool isDanger: root.compactDrawer && (root.rowMeta?.isDanger ?? false)
+    readonly property bool isPrimaryAction: root.compactDrawer && (root.rowMeta?.isPrimaryAction ?? false)
+    readonly property bool isCompactPair: root.compactDrawer && (root.rowMeta?.isCompactPair ?? false)
+    readonly property bool hasDesc: root.description.length > 0 && !root.continueCard && !root.isCompactPair
+    readonly property real boxHeightPx: root.continueCard ? 96 : (root.compactDrawer ? (root.isCompactPair ? 44 : (root.hasDesc ? 58 : (root.isPrimaryAction ? 52 : (root.current ? 52 : 48)))) : (root.current ? 60 : 56))
     readonly property real boxH: root.boxHeightPx * root.unit
     readonly property real pillRadius: (root.continueCard ? 18 : 14) * root.unit
     readonly property bool showGlow: root.current
-    readonly property bool showGlyph: !root.menu && !root.continueCard && root.current && !root.dimmed && !root.isBoolToggle && !root.isSlider
-    readonly property bool showSteps: !root.menu && !root.continueCard && root.steps && !root.isBoolToggle && !root.isSlider
+    readonly property bool showGlyph: !root.menu && !root.continueCard && (root.current || root.isPrimaryAction) && !root.dimmed && !root.isBoolToggle && !root.isSlider && !root.isCompactPair
+    readonly property bool showSteps: !root.menu && !root.continueCard && root.steps && !root.isBoolToggle && !root.isSlider && !root.isCompactPair
     readonly property bool showChevron: !root.menu && !root.continueCard && root.opens && !root.isBoolToggle && !root.isSlider
-    readonly property color ink: root.current ? (root.dimmed ? ThemeInk.overAccentMuted : Kit.Tokens.overAccent) : (root.dimmed ? Kit.Tokens.muted : Kit.Tokens.textStrong)
+    readonly property color ink: root.current ? (root.dimmed ? ThemeInk.overAccentMuted : Kit.Tokens.overAccent) : (root.isDanger ? ThemeInk.rose : (root.dimmed ? Kit.Tokens.muted : Kit.Tokens.textStrong))
     readonly property color mutedInk: root.current ? ThemeInk.overAccentMuted : Kit.Tokens.muted
-    readonly property real labelLeft: (root.menu ? 56 : (root.showGlyph ? 58 : 18)) * root.unit
-    readonly property real valueRight: root.isBoolToggle ? root.width - 74 * root.unit : (root.showSteps ? root.width - 44 * root.unit : (root.showChevron ? root.width - 42 * root.unit : root.width - 18 * root.unit))
-    readonly property real rightEdge: root.isSlider ? sliderTrack.x - 12 * root.unit : (root.isBoolToggle ? togglePill.x - 12 * root.unit : (root.showSteps ? stepPrev.x - 10 * root.unit : (root.value.length > 0 ? valueText.x - 12 * root.unit : (root.showChevron ? chevronMark.x - 10 * root.unit : root.width - 18 * root.unit))))
-    implicitHeight: root.boxH + (root.continueCard ? 14 * root.unit : (root.sectionEnd ? 14 * root.unit : 0))
+    readonly property real labelLeft: (root.menu ? 56 : (root.isCompactPair ? 14 : (root.showGlyph && !root.isPrimaryAction ? 58 : 18))) * root.unit
+    readonly property real valueRight: root.isBoolToggle ? root.width - 74 * root.unit : (root.showSteps ? root.width - 44 * root.unit : (root.showChevron ? root.width - (root.isCompactPair ? 30 : 42) * root.unit : root.width - 18 * root.unit))
+    readonly property real rightEdge: root.isPrimaryAction ? root.width - 60 * root.unit : (root.isSlider ? sliderTrack.x - 12 * root.unit : (root.isBoolToggle ? togglePill.x - 12 * root.unit : (root.showSteps ? stepPrev.x - 10 * root.unit : (root.value.length > 0 ? valueText.x - 10 * root.unit : (root.showChevron ? chevronMark.x - 10 * root.unit : root.width - 18 * root.unit)))))
+    implicitHeight: root.boxH + (root.continueCard ? 14 * root.unit : (root.sectionEnd && !root.compactDrawer ? 14 * root.unit : 0))
     Accessible.role: Accessible.ListItem
     Accessible.name: root.continueCard ? root.continueTitle : root.label
     Kit.Glow {
@@ -76,9 +81,9 @@ Kit.Walkable {
         width: root.width
         height: root.boxH
         radius: root.pillRadius
-        color: root.current ? Kit.Tokens.accent : ThemeInk.rowSurface
+        color: root.current ? Kit.Tokens.accent : (root.isDanger ? Qt.alpha(ThemeInk.rose, 0.09) : ThemeInk.rowSurface)
         border.width: root.current ? 0 : 1 * root.unit
-        border.color: ThemeInk.hairline
+        border.color: root.isDanger ? Qt.alpha(ThemeInk.rose, 0.45) : ThemeInk.hairline
     }
     Item {
         id: continueGroup
@@ -154,16 +159,16 @@ Kit.Walkable {
         objectName: "rowGlyph." + root.rowIndex
         visible: root.showGlyph
         unit: root.unit
-        x: 12 * root.unit
+        x: root.isPrimaryAction ? root.width - height - 14 * root.unit : 12 * root.unit
         y: (root.boxH - height) / 2
         button: Kit.Pad.Accept
         family: root.padFamily
-        lead: true
-        side: 34
-        leadLetterSize: 16
+        lead: root.current || root.isPrimaryAction
+        side: 32
+        leadLetterSize: 15
         leadWeight: Font.DemiBold
-        leadFill: Kit.Tokens.overAccent
-        leadInk: Kit.Tokens.accent
+        leadFill: root.current ? Kit.Tokens.overAccent : Kit.Tokens.accent
+        leadInk: root.current ? Kit.Tokens.accent : Kit.Tokens.overAccent
     }
     Item {
         id: rowIconBox
@@ -205,22 +210,38 @@ Kit.Walkable {
         text: root.label
         color: root.ink
         font.family: Kit.Tokens.faceText
-        font.pixelSize: root.compactDrawer ? 17 : 20
-        font.weight: root.current ? Font.DemiBold : Font.Medium
+        font.pixelSize: root.isCompactPair ? 16 : (root.compactDrawer ? 17 : 20)
+        font.weight: root.current || root.isPrimaryAction ? Font.DemiBold : Font.Medium
         elide: Text.ElideRight
         x: root.labelLeft
-        y: ((root.boxHeightPx - (Math.round(labelMetrics.ascent) + Math.round(labelMetrics.descent))) / 2 + Math.round(labelMetrics.ascent) - labelText.baselineOffset) * root.unit
+        y: root.hasDesc
+            ? 9 * root.unit
+            : ((root.boxHeightPx - (Math.round(labelMetrics.ascent) + Math.round(labelMetrics.descent))) / 2 + Math.round(labelMetrics.ascent) - labelText.baselineOffset) * root.unit
         width: Math.max(0, (root.rightEdge - root.labelLeft) / root.unit)
         scale: root.unit
         transformOrigin: Item.TopLeft
+    }
+    CardLine {
+        objectName: "rowDesc." + root.rowIndex
+        visible: root.hasDesc
+        unit: root.unit
+        boardLine: true
+        x: root.labelLeft
+        y: 34 * root.unit
+        width: Math.max(0, root.rightEdge - root.labelLeft)
+        text: root.description
+        color: root.mutedInk
+        size: 12.5
+        weight: Font.Normal
+        elide: Text.ElideRight
     }
     Item {
         id: sliderTrack
         objectName: "rowSlider." + root.rowIndex
         visible: !root.continueCard && root.isSlider
-        x: root.width - 216 * root.unit
+        x: root.width - (root.hasDesc ? 184 : 216) * root.unit
         y: (root.boxH - height) / 2
-        width: 140 * root.unit
+        width: (root.hasDesc ? 108 : 140) * root.unit
         height: 16 * root.unit
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter
@@ -304,14 +325,14 @@ Kit.Walkable {
         objectName: "rowChevron." + root.rowIndex
         visible: root.showChevron
         unit: root.unit
-        side: 18
+        side: root.isCompactPair ? 14 : 18
         ink: root.ink
-        x: root.width - 32 * root.unit
+        x: root.width - (root.isCompactPair ? 24 : 32) * root.unit
         y: (root.boxH - height) / 2
     }
     Rectangle {
         objectName: "rowDivider." + root.rowIndex
-        visible: !root.continueCard && root.sectionEnd
+        visible: !root.continueCard && root.sectionEnd && !root.compactDrawer
         x: 16 * root.unit
         y: root.boxH + 7 * root.unit
         width: root.width - 32 * root.unit

@@ -136,24 +136,22 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&search_tree, "searchKeyText.33", "#FFFFFFFF", "SearchEclipse");
     assert_light_paint(&search_tree, "searchHelp", "#FF39342D", "SearchEclipse");
 
-    // CollectionsEclipse via Back x4 (erasing "AUR" then closing Search) -> Home -> Consoles -> RB.
+    // CollectionsEclipse via Back x4 (erasing "AUR" then closing Search) -> Home -> Collections tab.
     for _ in 0..4 {
         scene.pad(UiButton::Back);
         scene.wait(80);
     }
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
-    click_named(&mut scene, "nav.consoles");
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
-    scene.wait(200);
-    scene.pad(UiButton::PageDown);
+    click_named(&mut scene, "nav.collections");
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);
+    assert_eq!(scene.property("screens", "shown"), "Collections");
     scene.wait(200);
     let collections_tree = scene.tree();
-    assert_light_paint(&collections_tree, "collectionCardBg.0", "#FFECE5D8", "CollectionsEclipse");
-    assert_light_border(&collections_tree, "collectionCardBg.0", "#619A8F82", "CollectionsEclipse");
+    assert_light_paint(&collections_tree, "collectionCardBg.0", "#FFE2D9C8", "CollectionsEclipse");
+    assert_light_border(&collections_tree, "collectionCardBg.0", "#FFC85A32", "CollectionsEclipse");
     assert_light_paint(&collections_tree, "collectionCardTitle.0", "#FF181512", "CollectionsEclipse");
     assert_light_paint(&collections_tree, "collectionCardMeta.0", "#FF5A5248", "CollectionsEclipse");
-    assert_light_paint(&collections_tree, "newCollectionLabel", "#FF39342D", "CollectionsEclipse");
+    assert_light_paint(&collections_tree, "newCollectionLabel", "#FFFFFFFF", "CollectionsEclipse");
     assert_light_paint(&collections_tree, "collectionsHelp", "#FF39342D", "CollectionsEclipse");
 
     // ShadersEclipse opened via Home -> HomeCard -> Settings & Tools -> Tools -> Shaders under light Eclipse tokens.
@@ -280,7 +278,7 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     scene.wait(100);
     let rw_tree = scene.tree();
     assert_light_paint(&rw_tree, "rewindWindow", "#FFF6F1E7", "RewindWindowEclipse");
-    assert_light_paint(&rw_tree, "rewindMainFrame", "#FFECE5D8", "RewindWindowEclipse");
+    assert_light_border(&rw_tree, "rewindMainFrame", "#FFC85A32", "RewindWindowEclipse");
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "pause", "rewindWindowOpen", "false", 3000);
 

@@ -951,11 +951,13 @@ impl EclipseLibrary {
                 *console_counts.entry(r.console.clone()).or_default() += 1;
             }
         }
+        let system_count = console_counts.len();
         let active_con = if self.active_console.is_empty() { "all" } else { self.active_console.as_str() };
         let mut console_filters = vec![json!({
             "key": "all",
             "label": "All Systems",
             "chipLabel": format!("All Systems ({})", self.rows.len()),
+            "countText": grouped(self.rows.len()),
             "count": self.rows.len(),
             "active": active_con == "all",
             "objectName": "libConsoleFilter.all",
@@ -965,6 +967,7 @@ impl EclipseLibrary {
                 "key": con,
                 "label": con,
                 "chipLabel": format!("{con} ({cnt})"),
+                "countText": grouped(cnt),
                 "count": cnt,
                 "active": active_con == con,
                 "objectName": format!("libConsoleFilter.{idx}"),
@@ -977,6 +980,7 @@ impl EclipseLibrary {
             "scanLabel": "Scan New Files",
             "sortButtonLabel": format!("Sort: {sort_label}"),
             "readOnlyLabel": "ROM Library Read-Only",
+            "systemsRailHeading": format!("SYSTEMS ({system_count})"),
         });
         json!({
             "mode": "library",

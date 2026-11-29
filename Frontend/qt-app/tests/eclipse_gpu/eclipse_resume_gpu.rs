@@ -138,9 +138,10 @@ fn eclipse_resume_card_renders_and_captures_on_vulkan() {
     // Start again plays cleanly with advancing GPU frames.
     assert!(scene.set_property("game", "game", &main_str));
     wait_for(&mut scene, "session", "resumeAsked", "true", 5000);
+    assert_eq!(read(&scene.tree(), "eclipseResumeAnswerLabel.3", "text"), "Cancel");
     scene.pad(UiButton::Down);
     scene.wait(80);
-    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 2");
+    assert_eq!(read(&scene.tree(), "eclipseResumeCounter", "text"), "2 of 4");
     scene.pad(UiButton::Accept);
     assert_playing_advances(&mut scene);
 

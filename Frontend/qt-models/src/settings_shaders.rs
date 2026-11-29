@@ -2266,10 +2266,11 @@ impl ShadersBoard {
             json!({ "button": emusen_kit_core::input::UiButton::Back.index() as i32, "label": "Back", "pair": -1 }),
         ];
         let labels = json!({
-            "settings": "Tools",
+            "settings": "Settings & Tools",
             "slash": "/",
-            "picture": "",
+            "picture": "Tools",
             "filter": "Shaders",
+            "foldersPrefix": "Folders:",
             "tvHeading": format!("TV Consoles ({tv_count})"),
             "hhHeading": format!("Handheld Consoles ({hh_count})"),
             "applyAllTv": "Apply to All TV Consoles",
@@ -2316,6 +2317,13 @@ impl ShadersBoard {
             { "index": 3, "text": format!("Recent ({recent_total})"), "pillName": "sourceTab.3" },
             { "index": 4, "text": format!("\u{2605} Favorites ({fav_total})"), "pillName": "sourceTab.4" },
         ]);
+        let all_sources_meta = json!([
+            { "index": 2, "text": format!("All ({})", crate::words::grouped(all_total)), "pillName": "sourceTab.2", "ringName": "sourceRing.2", "textName": "sourceWords.2" },
+            { "index": 3, "text": format!("Recent ({recent_total})"), "pillName": "sourceTab.3", "ringName": "sourceRing.3", "textName": "sourceWords.3" },
+            { "index": 0, "text": format!("EmuSen's · {}", crate::words::grouped(emusen_total)), "pillName": "sourceTab.0", "ringName": "sourceRing.0", "textName": "sourceWords.0" },
+            { "index": 1, "text": format!("libretro · {}", crate::words::grouped(managed_total)), "pillName": "sourceTab.1", "ringName": "sourceRing.1", "textName": "sourceWords.1" },
+            { "index": 4, "text": format!("\u{2605} Favorites ({fav_total})"), "pillName": "sourceTab.4", "ringName": "sourceRing.4", "textName": "sourceWords.4" },
+        ]);
         let active_console_meta = json!({
             "index": self.console_index,
             "console": active_console,
@@ -2347,6 +2355,7 @@ impl ShadersBoard {
         let meta = json!({
             "labels": labels,
             "sources": sources_meta,
+            "allSources": all_sources_meta,
             "extraSources": extra_sources_meta,
             "folders": folders_meta,
             "consoles": consoles_rows,

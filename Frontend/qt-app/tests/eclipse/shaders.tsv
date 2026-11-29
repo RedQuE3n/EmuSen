@@ -5,9 +5,11 @@
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 backdropGround	17	the ground, #07080F	ShadersEclipse Kit.Backdrop ground	Rectangle	0	0	right:0	1200	-	Tokens.surface	-	built	-
 shadersMark	21	the crescent mark, 34 px	ShadersEclipse crescent Shape	Shape	96	mid:72	34	34	-	Tokens.accent	-	built	-
-crumbSettings	23	"Tools", 28 px after mark	ShadersEclipse breadcrumb link	CardLine	after:shadersMark:28	mid:72	-	-	-	Tokens.muted	24	built	400 0 none
-crumbSlash.0	24	"/", 14 px after Tools	ShadersEclipse breadcrumb slash	CardLine	after:crumbSettings:14	mid:72	-	-	-	#C7B9BED0	24	built	400 0 none
-crumbScreenFilter	27	"Shaders", 14 px after /	ShadersEclipse breadcrumb current	CardLine	after:crumbSlash.0:14	mid:72	-	-	-	Tokens.text	24	built	600 0 none
+crumbSettings	23	"Settings & Tools", 28 px after mark	ShadersEclipse breadcrumb link	CardLine	after:shadersMark:28	mid:72	-	-	-	Tokens.muted	24	built	400 0 none
+crumbSlash.0	24	"/", 14 px after Settings & Tools	ShadersEclipse breadcrumb slash	CardLine	after:crumbSettings:14	mid:72	-	-	-	#C7B9BED0	24	built	400 0 none
+crumbPicture	25	"Tools", 14 px after /	ShadersEclipse breadcrumb link	CardLine	after:crumbSlash.0:14	mid:72	-	-	-	Tokens.muted	24	built	400 0 none
+crumbSlash.1	26	"/", 14 px after Tools	ShadersEclipse breadcrumb slash	CardLine	after:crumbPicture:14	mid:72	-	-	-	#C7B9BED0	24	built	400 0 none
+crumbScreenFilter	27	"Shaders", 14 px after /	ShadersEclipse breadcrumb current	CardLine	after:crumbSlash.1:14	mid:72	-	-	-	Tokens.text	24	built	600 0 none
 battery	30	"82%"	Device.battery as Words.percent	CardLine	before:clock:22	mid:72	-	-	-	Tokens.text	22	built	400 0 none
 clock	30	"9:41 PM"	Device.shortTime	CardLine	-	mid:72	right:96	-	-	Tokens.text	22	built	600 0 none
 consoleSidebar	33	Console list sidebar	ShadersEclipse console sidebar	Rectangle	96	130	380	720	18	Tokens.inputSurface	-	built	line 1 #615E647B
@@ -21,20 +23,21 @@ removePackButton	48	"Remove the pack" action pill	ShadersEclipse remove pill	Rec
 removePackLabel	48	"Remove the pack", 15 px	ShadersEclipse remove label	CardLine	in:removePackButton:12	mid:removePackButton	-	-	-	#FFD7D8DE	15	built	400 0 none
 packActionButton	49	"Update pack" action pill	ShadersEclipse download/update pill	Rectangle	in:packCard:18	below:openShadersFolderButton:10	fit:packActionLabel:12	36	18	Tokens.accent	-	built	-
 packActionLabel	49	"Update pack", 15 px	ShadersEclipse download/update label	CardLine	in:packActionButton:12	mid:packActionButton	-	-	-	Tokens.overAccent	15	built	600 0 none
-sourceSwitch	34	Source toggle container	ShadersEclipse source pill	Rectangle	504	130	462	56	28	Tokens.inputSurface	-	built	line 1 #615E647B
-sourceTab.0	35	EmuSen source tab inactive	ShadersEclipse source tab	Rectangle	in:sourceSwitch:6	top:sourceSwitch:6	225	44	22	#00000000	-	built	-
-sourceWords.0	35	"EmuSen's · N", 18 px	ShadersEclipse source text	CardLine	-	mid:sourceTab.0	-	-	-	#FFD7D8DE	18	built	400 0 none
-sourceTab.1	36	libretro source tab active	ShadersEclipse source tab	Rectangle	after:sourceTab.0:0	top:sourceSwitch:6	225	44	22	Tokens.accent	-	built	-
-sourceWords.1	36	"libretro · N", 18 px semibold	ShadersEclipse source text	CardLine	-	mid:sourceTab.1	-	-	-	Tokens.overAccent	18	built	600 0 none
-searchBar	54	Filter search bar pill	ShadersEclipse search pill	Rectangle	504	198	462	52	26	Tokens.inputSurface	-	built	line 1 #615E647B
-searchText	56	Search placeholder text, 18 px	ShadersEclipse search text	CardLine	in:searchBar:48	mid:searchBar	394	-	-	Tokens.muted	18	built	400 0 none
-shaderCat.0	39	Category 0: Favourites	ShadersEclipse category chip	Rectangle	504	262	-	40	20	Tokens.inputSurface	-	built	-
+sourceSwitch	34	Source toggle container	ShadersEclipse source pill	Rectangle	504	130	462	46	23	Tokens.inputSurface	-	built	line 1 #615E647B
+sourceTab.0	35	EmuSen source tab inactive	ShadersEclipse source tab	Rectangle	-	top:sourceSwitch:5	fit:sourceWords.0:8	36	18	#00000000	-	built	-
+sourceWords.0	35	"EmuSen's · N", 12 px	ShadersEclipse source text	CardLine	-	mid:sourceTab.0	-	-	-	#FFD7D8DE	12	built	400 0 none
+sourceTab.1	36	libretro source tab active	ShadersEclipse source tab	Rectangle	after:sourceTab.0:5	top:sourceSwitch:5	fit:sourceWords.1:8	36	18	Tokens.accent	-	built	-
+sourceWords.1	36	"libretro · N", 12 px semibold	ShadersEclipse source text	CardLine	-	mid:sourceTab.1	-	-	-	Tokens.overAccent	12	built	600 0 none
+shaderFolderStrip	37	Folders filter strip at top of middle column	ShadersEclipse folder strip	Flickable	504	184	462	34	-	-	-	built	-
+searchBar	54	Filter search bar pill	ShadersEclipse search pill	Rectangle	504	226	462	44	22	Tokens.inputSurface	-	built	line 1 #615E647B
+searchText	56	Search placeholder text, 16 px	ShadersEclipse search text	CardLine	in:searchBar:46	mid:searchBar	396	-	-	Tokens.muted	16	built	400 0 none
+shaderCat.0	39	Category 0: Favourites	ShadersEclipse category chip	Rectangle	504	278	-	36	18	Tokens.inputSurface	-	built	-
 shaderCatName.0	40	Category 0 name	ShadersEclipse category label	CardLine	in:shaderCat.0:14	mid:shaderCat.0	-	-	-	#FFD7D8DE	15	built	400 0 none
 shaderCatCount.0	40	Category 0 count	ShadersEclipse category count	CardLine	after:shaderCatName.0:8	mid:shaderCat.0	-	-	-	Tokens.muted	13	built	400 0 none
-shaderCat.1	39	Category 1: All active	ShadersEclipse category chip	Rectangle	after:shaderCat.0:8	262	-	40	20	Tokens.accent	-	built	-
+shaderCat.1	39	Category 1: All active	ShadersEclipse category chip	Rectangle	after:shaderCat.0:8	278	-	36	18	Tokens.accent	-	built	-
 shaderCatName.1	40	Category 1 name semibold	ShadersEclipse category label	CardLine	in:shaderCat.1:14	mid:shaderCat.1	-	-	-	Tokens.overAccent	15	built	600 0 none
 shaderCatCount.1	40	Category 1 count	ShadersEclipse category count	CardLine	after:shaderCatName.1:8	mid:shaderCat.1	-	-	-	Tokens.overAccent	13	built	400 0 none
-shaderRow.0	60	First preset row focused	ShadersEclipse preset row	Rectangle	504	318	462	88	16	Tokens.surfaceRaised	-	built	-
+shaderRow.0	60	First preset row focused	ShadersEclipse preset row	Rectangle	504	324	462	88	16	Tokens.surfaceRaised	-	built	-
 shaderRowName.0	67	First preset name, 21 px semibold	ShadersEclipse preset name	CardLine	in:shaderRow.0:114	top:shaderRow.0:18.5	-	-	-	Tokens.text	21	built	600 0 none
 shaderRowMeta.0	68	First preset metadata, 16 px	ShadersEclipse preset meta	CardLine	in:shaderRow.0:114	top:shaderRow.0:48.5	-	-	-	Tokens.muted	16	built	400 0 none
 shadersConsoleBanner	77	Active console and shader header	ShadersEclipse console banner	Item	994	130	830	40	-	-	-	built	-

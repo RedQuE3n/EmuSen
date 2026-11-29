@@ -259,6 +259,13 @@ FocusScope {
                 ground: Kit.Tokens.surface
                 pixelScale: canvas.unit
             }
+            EclipseLimbBackdrop {
+                objectName: "shadersLimbBackdrop"
+                anchors.fill: parent
+                unit: root.px
+                pixelScale: canvas.unit
+                opacity: ThemeInk.isLight ? 0.55 : 0.72
+            }
             // Top header bar (left 96, top 40, height 64).
             Item {
                 id: headerBar
@@ -368,43 +375,6 @@ FocusScope {
                 Item {
                     objectName: "shadersStatus"
                     anchors.fill: parent
-                    // Extra source pills (All / Recent / Favorites) aligned over the preset column.
-                    Row {
-                        objectName: "extraSourceBar"
-                        x: 408 * root.px
-                        y: (headerBar.height - height) / 2
-                        spacing: 8 * root.px
-                        Repeater {
-                            model: root.model?.extraSources ?? []
-                            Rectangle {
-                                id: extraSrc
-                                required property var modelData
-                                readonly property bool active: canvas.settings.shadersSourceIdx === (extraSrc.modelData.index ?? -1)
-                                objectName: extraSrc.modelData.pillName ?? ""
-                                width: extraSrcTxt.width + 24 * root.px
-                                height: 36 * root.px
-                                radius: 18 * root.px
-                                color: extraSrc.active ? Kit.Tokens.accent : ThemeInk.glassPill
-                                border.width: 1 * root.px
-                                border.color: extraSrc.active ? Kit.Tokens.accent : ThemeInk.hairline
-                                CardLine {
-                                    id: extraSrcTxt
-                                    anchors.centerIn: parent
-                                    unit: root.px
-                                    boardLine: true
-                                    size: 14
-                                    weight: extraSrc.active ? Font.Bold : Font.Normal
-                                    color: extraSrc.active ? Kit.Tokens.overAccent : ThemeInk.body
-                                    text: extraSrc.modelData.text ?? ""
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: canvas.settings.shadersSource(extraSrc.modelData.index ?? 2)
-                                }
-                            }
-                        }
-                    }
                     // Bulk apply & reset controls aligned over the preview column.
                     Row {
                         objectName: "shaderBulkActions"
@@ -939,75 +909,143 @@ FocusScope {
                     }
                 }
             }
-            // Middle column: source switch (x 504, y 130, w 462, h 56).
+            // Middle column top: unified 5 source pills (All | Recent | EmuSen's | libretro | ★ Favorites) (x 504, y 130, w 462, h 46).
             Rectangle {
                 id: sourceSwitch
                 objectName: "sourceSwitch"
                 x: 504 * root.px
                 y: 130 * root.px
                 width: 462 * root.px
-                height: 56 * root.px
-                radius: 28 * root.px
+                height: 46 * root.px
+                radius: 23 * root.px
                 color: Kit.Tokens.inputSurface
                 border.width: 1 * root.px
                 border.color: ThemeInk.hairline
-                Repeater {
-                    model: root.sources
-                    Rectangle {
-                        id: srcTab
-                        required property int index
-                        required property var modelData
-                        readonly property bool isActive: canvas.settings.shadersSourceIdx === srcTab.index
-                        readonly property bool isFocused: canvas.settings.shadersFocusZone === 0 && canvas.settings.shadersSourceIdx === srcTab.index
-                        objectName: srcTab.modelData.pillName ?? ""
-                        x: (6 + srcTab.index * 225) * root.px
-                        y: 6 * root.px
-                        width: 225 * root.px
-                        height: 44 * root.px
-                        radius: 22 * root.px
-                        color: srcTab.isActive ? Kit.Tokens.accent : "transparent"
-                        Kit.FocusRing {
-                            objectName: srcTab.modelData.ringName ?? ""
-                            visible: srcTab.isFocused
-                            anchors.fill: parent
-                            radius: 22 * root.px
-                            gap: 3 * root.px
-                            thickness: 3 * root.px
-                            bandRadius: 28 * root.px
-                            glowColor: Kit.Tokens.glowColor
-                            glowBlur: 34 * root.px
-                            glowSpread: 8 * root.px
-                            pixelScale: canvas.unit
-                        }
-                        CardLine {
-                            id: srcWords
-                            objectName: srcTab.modelData.textName ?? ""
-                            x: (srcTab.width - srcWords.width) / 2
-                            y: (srcTab.height - srcWords.height) / 2
-                            unit: root.px
-                            boardLine: true
-                            size: 18
-                            weight: srcTab.isActive ? Font.DemiBold : Font.Normal
-                            color: srcTab.isActive ? Kit.Tokens.overAccent : ThemeInk.body
-                            text: srcTab.modelData.text ?? ""
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: canvas.settings.shadersSource(srcTab.modelData.index ?? srcTab.index)
+                Flickable {
+                    anchors.fill: parent
+                    anchors.margins: 5 * root.px
+                    contentWidth: sourceRow.width
+                    contentHeight: height
+                    clip: contentWidth > width
+                    boundsBehavior: Flickable.StopAtBounds
+                    Row {
+                        id: sourceRow
+                        spacing: 5 * root.px
+                        Repeater {
+                            model: root.model?.allSources ?? []
+                            Rectangle {
+                                id: srcTab
+                                required property var modelData
+                                readonly property int srcIdx: srcTab.modelData.index ?? -1
+                                readonly property bool isActive: canvas.settings.shadersSourceIdx === srcTab.srcIdx
+                                readonly property bool isFocused: canvas.settings.shadersFocusZone === 0 && canvas.settings.shadersSourceIdx === srcTab.srcIdx
+                                objectName: srcTab.modelData.pillName ?? ""
+                                width: srcWords.width + 16 * root.px
+                                height: 36 * root.px
+                                radius: 18 * root.px
+                                color: srcTab.isActive ? Kit.Tokens.accent : "transparent"
+                                Kit.FocusRing {
+                                    objectName: srcTab.modelData.ringName ?? ""
+                                    visible: srcTab.isFocused
+                                    anchors.fill: parent
+                                    radius: 18 * root.px
+                                    gap: 2 * root.px
+                                    thickness: 2.5 * root.px
+                                    bandRadius: 22 * root.px
+                                    glowColor: Kit.Tokens.glowColor
+                                    glowBlur: 24 * root.px
+                                    glowSpread: 5 * root.px
+                                    pixelScale: canvas.unit
+                                }
+                                CardLine {
+                                    id: srcWords
+                                    objectName: srcTab.modelData.textName ?? ""
+                                    x: (srcTab.width - srcWords.width) / 2
+                                    y: (srcTab.height - srcWords.height) / 2
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 12
+                                    weight: srcTab.isActive ? Font.DemiBold : Font.Normal
+                                    color: srcTab.isActive ? Kit.Tokens.overAccent : ThemeInk.body
+                                    text: srcTab.modelData.text ?? ""
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: canvas.settings.shadersSource(srcTab.srcIdx)
+                                }
+                            }
                         }
                     }
                 }
             }
-            // Middle column: search pill (x 504, y 198, w 462, h 52).
+            // Middle column top: Folders filter row directly below the 5 source pills (x 504, y 184, w 462, h 34).
+            Flickable {
+                id: folderStrip
+                objectName: "shaderFolderStrip"
+                x: 504 * root.px
+                y: 184 * root.px
+                width: 462 * root.px
+                height: 34 * root.px
+                contentWidth: folderRowWrap.width
+                contentHeight: height
+                clip: contentWidth > width
+                boundsBehavior: Flickable.StopAtBounds
+                Row {
+                    id: folderRowWrap
+                    spacing: 6 * root.px
+                    CardLine {
+                        objectName: "shaderFoldersLabel"
+                        anchors.verticalCenter: parent.verticalCenter
+                        unit: root.px
+                        boardLine: true
+                        size: 13
+                        weight: Font.Medium
+                        color: Kit.Tokens.muted
+                        text: root.labels?.foldersPrefix ?? ""
+                    }
+                    Repeater {
+                        model: root.model?.folders ?? []
+                        Rectangle {
+                            id: fldPill
+                            required property var modelData
+                            readonly property bool isActive: fldPill.modelData.active === true
+                            objectName: fldPill.modelData.pillName ?? ""
+                            width: fldTxt.width + 18 * root.px
+                            height: 30 * root.px
+                            radius: 15 * root.px
+                            color: fldPill.isActive ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                            border.width: fldPill.isActive ? 0 : 1 * root.px
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: fldTxt
+                                anchors.centerIn: parent
+                                unit: root.px
+                                boardLine: true
+                                size: 12
+                                family: Kit.Tokens.faceCode
+                                weight: fldPill.isActive ? Font.Bold : Font.Normal
+                                color: fldPill.isActive ? Kit.Tokens.overAccent : ThemeInk.body
+                                text: fldPill.modelData.label ?? ""
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: canvas.settings.shadersCategory(fldPill.modelData.code ?? 200)
+                            }
+                        }
+                    }
+                }
+            }
+            // Middle column: search pill (x 504, y 226, w 462, h 44).
             Rectangle {
                 id: searchPill
                 objectName: "searchBar"
                 x: 504 * root.px
-                y: 198 * root.px
+                y: 226 * root.px
                 width: 462 * root.px
-                height: 52 * root.px
-                radius: 26 * root.px
+                height: 44 * root.px
+                radius: 22 * root.px
                 color: Kit.Tokens.inputSurface
                 border.width: 1 * root.px
                 border.color: ThemeInk.hairline
@@ -1016,10 +1054,10 @@ FocusScope {
                     objectName: "searchRing"
                     visible: searchPill.isFocused
                     anchors.fill: parent
-                    radius: 26 * root.px
+                    radius: 22 * root.px
                     gap: 3 * root.px
                     thickness: 3 * root.px
-                    bandRadius: 32 * root.px
+                    bandRadius: 28 * root.px
                     glowColor: Kit.Tokens.glowColor
                     glowBlur: 34 * root.px
                     glowSpread: 8 * root.px
@@ -1027,8 +1065,8 @@ FocusScope {
                 }
                 Shape {
                     id: searchIcon
-                    x: 18 * root.px
-                    y: 16 * root.px
+                    x: 16 * root.px
+                    y: 12 * root.px
                     readonly property real box: 24
                     width: searchIcon.box
                     height: searchIcon.box
@@ -1048,12 +1086,12 @@ FocusScope {
                 CardLine {
                     id: searchWord
                     objectName: "searchText"
-                    x: 48 * root.px
+                    x: 46 * root.px
                     y: (searchPill.height - searchWord.height) / 2
-                    width: searchPill.width - 68 * root.px
+                    width: searchPill.width - 66 * root.px
                     unit: root.px
                     boardLine: true
-                    size: 18
+                    size: 16
                     weight: Font.Normal
                     color: (root.search?.hasText === true) ? Kit.Tokens.text : Kit.Tokens.muted
                     elide: Text.ElideRight
@@ -1065,14 +1103,14 @@ FocusScope {
                     onClicked: canvas.settings.shadersSearch()
                 }
             }
-            // Middle column: category filter strip (x 504, y 262, w 462, h 44).
+            // Middle column: category filter strip (x 504, y 278, w 462, h 38).
             Flickable {
                 id: categoryStrip
                 objectName: "categoryList"
                 x: 504 * root.px
-                y: 262 * root.px
+                y: 278 * root.px
                 width: 462 * root.px
-                height: 44 * root.px
+                height: 38 * root.px
                 contentWidth: catRowWrap.width
                 contentHeight: height
                 clip: contentWidth > width
@@ -1091,8 +1129,8 @@ FocusScope {
                             readonly property bool isFocused: canvas.settings.shadersFocusZone === 8 && canvas.settings.shadersCategoryIdx === catRow.index
                             objectName: catRow.itemData.rowName ?? ""
                             width: catName.width + catCount.width + 36 * root.px
-                            height: 40 * root.px
-                            radius: 20 * root.px
+                            height: 36 * root.px
+                            radius: 18 * root.px
                             color: catRow.isActive ? Kit.Tokens.accent : (catRow.isFocused ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface)
                             border.width: catRow.isActive ? 0 : 1 * root.px
                             border.color: ThemeInk.hairline
@@ -1100,7 +1138,7 @@ FocusScope {
                                 objectName: catRow.itemData.ringName ?? ""
                                 visible: catRow.isFocused
                                 anchors.fill: parent
-                                radius: 20 * root.px
+                                radius: 18 * root.px
                                 gap: 2 * root.px
                                 thickness: 2 * root.px
                                 glowColor: Kit.Tokens.glowColor
@@ -1142,14 +1180,14 @@ FocusScope {
                     }
                 }
             }
-            // Middle column: preset list (x 504, y 318, w 462, row h 88, gap 8).
+            // Middle column: preset list (x 504, y 324, w 462, row h 88, gap 8).
             ListView {
                 id: presetFlick
                 objectName: "presetList"
                 x: 504 * root.px - root.reach
-                y: 318 * root.px - root.reach
+                y: 324 * root.px - root.reach
                 width: 462 * root.px + 2 * root.reach
-                height: 716 * root.px + 2 * root.reach
+                height: 764 * root.px + 2 * root.reach
                 topMargin: root.reach
                 bottomMargin: root.reach
                 spacing: 8 * root.px
@@ -1358,54 +1396,6 @@ FocusScope {
                     color: Kit.Tokens.muted
                     wrapMode: Text.WordWrap
                     text: root.model?.emptyListText ?? ""
-                }
-            }
-            // Middle column bottom: .slangp folder filter pills (x 504, y 1044, w 462, h 42).
-            Flickable {
-                id: folderStrip
-                objectName: "shaderFolderStrip"
-                x: 504 * root.px
-                y: 1044 * root.px
-                width: 462 * root.px
-                height: 42 * root.px
-                contentWidth: folderRowWrap.width
-                contentHeight: height
-                clip: contentWidth > width
-                boundsBehavior: Flickable.StopAtBounds
-                Row {
-                    id: folderRowWrap
-                    spacing: 6 * root.px
-                    Repeater {
-                        model: root.model?.folders ?? []
-                        Rectangle {
-                            id: fldPill
-                            required property var modelData
-                            readonly property bool isActive: fldPill.modelData.active === true
-                            objectName: fldPill.modelData.pillName ?? ""
-                            width: fldTxt.width + 20 * root.px
-                            height: 34 * root.px
-                            radius: 17 * root.px
-                            color: fldPill.isActive ? Kit.Tokens.accent : Kit.Tokens.inputSurface
-                            border.width: fldPill.isActive ? 0 : 1 * root.px
-                            border.color: ThemeInk.hairline
-                            CardLine {
-                                id: fldTxt
-                                anchors.centerIn: parent
-                                unit: root.px
-                                boardLine: true
-                                size: 13
-                                family: Kit.Tokens.faceCode
-                                weight: fldPill.isActive ? Font.Bold : Font.Normal
-                                color: fldPill.isActive ? Kit.Tokens.overAccent : ThemeInk.body
-                                text: fldPill.modelData.label ?? ""
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: canvas.settings.shadersCategory(fldPill.modelData.code ?? 200)
-                            }
-                        }
-                    }
                 }
             }
             // Right column header: active console & preset summary (x 994, y 130, w 830, h 40).

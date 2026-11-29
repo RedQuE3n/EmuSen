@@ -38,4 +38,17 @@ QtObject {
     readonly property color swatch1: "#1FA890"
     readonly property color swatch2: "#B0487A"
     readonly property color swatch3: "#B8862B"
+    // Display Night / Dawn / Dusk appearance swatch gradients and foreground text.
+    readonly property color nightTop: "#080C1B"
+    readonly property color nightMid: "#131730"
+    readonly property color nightBot: "#1E1D44"
+    readonly property color nightFg: "#F4F1EC"
+    readonly property color dawnTop: "#5B3466"
+    readonly property color dawnMid: "#DF8A7D"
+    readonly property color dawnBot: "#F6C596"
+    readonly property color dawnFg: "#FFF9F4"
+    readonly property color duskTop: "#301944"
+    readonly property color duskMid: "#9E4463"
+    readonly property color duskBot: "#ED9E73"
+    readonly property color duskFg: "#FFF9F4"
 }

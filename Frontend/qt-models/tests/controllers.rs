@@ -750,3 +750,98 @@ fn eclipse_pad_board_clear_navigation_and_overflow_scroll_work_without_breaking_
     assert!(!view.binding_nav(0));
     assert!(!view.binding_settings());
 }
+
+#[test]
+fn eclipse_v2_controllers_3col_workspace_4_players_variants_wizard_hotkeys_tester() {
+    let mut view = view();
+    view.read.consoles.consoles.push(console(
+        "N64",
+        "Nintendo 64",
+        1996,
+        pad(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], &[0, 1], &["n64.pad", "n64.pad", "n64.pad", "n64.pad"]),
+        true,
+    ));
+    view.read.consoles.consoles.push(console(
+        "Genesis",
+        "Sega Genesis",
+        1988,
+        pad(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], &[], &["md.6btn", "md.6btn"]),
+        false,
+    ));
+    view.choose_section(0);
+    // Open Controllers 3-col workspace on mapping sub-view and verify 4+ players without min(2) clamp.
+    assert_eq!(view.choose(index(&view, "bindings")), Outcome::Opened);
+    assert!(view.binding_console("N64"));
+    let n64 = view.pad_board().expect("n64 board");
+    assert_eq!(n64["sub"], "bindings");
+    assert_eq!(n64["players"].as_array().unwrap().len(), 4);
+    assert!(view.binding_player(4));
+    assert_eq!(view.pad_board().unwrap()["players"][3]["active"], true);
+
+    // Genesis 6-button / 3-button and PS1 DualShock / Digital variant switching.
+    assert!(view.binding_console("Genesis"));
+    let md6 = view.pad_board().unwrap();
+    assert_eq!(md6["activeVariant"], "md6");
+    let md6_count = md6["controlCount"].as_u64().unwrap();
+    assert!(view.binding_set_variant("md3"));
+    let md3 = view.pad_board().unwrap();
+    assert_eq!(md3["activeVariant"], "md3");
+    assert!(md3["controlCount"].as_u64().unwrap() < md6_count);
+    assert!(view.binding_console("PlayStation"));
+    let psx_ds = view.pad_board().unwrap();
+    assert_eq!(psx_ds["activeVariant"], "psx_ds");
+    let psx_ds_count = psx_ds["controlCount"].as_u64().unwrap();
+    assert!(view.binding_set_variant("psx_digital"));
+    let psx_dig = view.pad_board().unwrap();
+    assert_eq!(psx_dig["activeVariant"], "psx_digital");
+    assert!(psx_dig["controlCount"].as_u64().unwrap() < psx_ds_count);
+
+    // Step-Through wizard captures and auto-advances, and Reset All clears/restores bindings.
+    assert!(view.binding_start_wizard());
+    let wiz0 = view.pad_board().unwrap();
+    assert_eq!(wiz0["wizard"], true);
+    assert_eq!(wiz0["capturing"], true);
+    assert_eq!(wiz0["focus"], 0);
+    let _ = view.heard_pad(Some(0), Some("A"));
+    let wiz1 = view.pad_board().unwrap();
+    assert_eq!(wiz1["focus"], 1);
+    assert_eq!(wiz1["wizard"], true);
+    assert!(matches!(view.binding_reset_all(), Outcome::Bindings(_)));
+    assert_eq!(view.pad_board().unwrap()["wizard"], false);
+
+    // Hotkey Guide-chord editor cycles chords and persists, and Tester steps seats & triggers rumble.
+    assert!(view.binding_set_sub("hotkeys"));
+    assert_eq!(view.pad_board().unwrap()["sub"], "hotkeys");
+    let chord_of = |v: &mut SettingsView, action: &str| {
+        let board = v.pad_board().unwrap();
+        board["hotkeysList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["id"] == action)
+            .unwrap()["chord"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let before_chord = chord_of(&mut view, "TogglePause");
+    assert!(view.binding_cycle_hotkey_chord("TogglePause"));
+    let after_chord = chord_of(&mut view, "TogglePause");
+    assert_ne!(before_chord, after_chord);
+
+    assert!(view.binding_set_sub("tester"));
+    let t0 = view.pad_board().unwrap();
+    assert_eq!(t0["sub"], "tester");
+    assert!(t0["tester"]["deadzonePct"].as_i64().unwrap() > 0);
+    let p_before = t0["tester"]["seat"].as_i64().unwrap();
+    assert!(view.binding_step_tester_seat());
+    assert_ne!(view.pad_board().unwrap()["tester"]["seat"].as_i64().unwrap(), p_before);
+    assert!(view.binding_test_rumble("Strong"));
+    assert!(view.pad_board().unwrap()["tester"]["lastRumbleTest"].as_str().unwrap().contains("Strong"));
+
+    // Players sub-view supports toggling 4 -> 8 seats.
+    assert!(view.binding_set_sub("players"));
+    assert_eq!(view.pad_board().unwrap()["playersSeats"].as_array().unwrap().len(), 4);
+    assert!(view.binding_toggle_all_seats());
+    assert_eq!(view.pad_board().unwrap()["playersSeats"].as_array().unwrap().len(), 8);
+}

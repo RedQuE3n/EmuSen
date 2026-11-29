@@ -2,16 +2,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import EmuSen.Theme
 
-// Settings Consoles' 2-column grid of 652 by 116 console cards, 6 rows visible, with baseline-aligned subtitle (EclipseSettingsConsoles:39-59; R-20261123-13).
+// Settings Consoles' 2-column grid with All/With Games & Maker visual filter pills beside the Console spec aside.
 FocusScope {
     id: root
     required property real unit
     required property var controller
     property real pixelScale: 1
-    // Six rows of 116 px cards separated by 12 px gaps (EclipseSettingsConsoles:44-46).
     readonly property int visibleRows: 6
-    readonly property real cardWidth: 652
-    readonly property real cardHeight: 116
+    readonly property real cardWidth: 400
+    readonly property real cardHeight: 112
     readonly property real colGap: 20
     readonly property real rowGap: 12
     readonly property int totalRows: Math.ceil(Settings.count / 2)
@@ -21,10 +20,13 @@ FocusScope {
     objectName: "consolesSection"
     x: 500 * root.unit
     y: 150 * root.unit
-    width: 1324 * root.unit
-    height: (56 + 22 + root.visibleRows * root.cardHeight + (root.visibleRows - 1) * root.rowGap) * root.unit
+    width: 820 * root.unit
+    height: (56 + 48 + 22 + root.visibleRows * root.cardHeight + (root.visibleRows - 1) * root.rowGap) * root.unit
     SettingsInk {
         id: own
+    }
+    Ink {
+        id: shared
     }
     Connections {
         target: Settings
@@ -49,15 +51,65 @@ FocusScope {
         boardLine: true
         x: root.width - width
         y: heading.y + (heading.boardBaseline - subtitle.boardBaseline) * root.unit
+        width: Math.min(implicitWidth, root.width - heading.width - 18 * root.unit)
+        elide: Text.ElideRight
         text: Settings.consolesSubtitle
         color: Tokens.muted
-        size: 20
+        size: 18
+    }
+    // All / With Games and Maker visual filter pills.
+    Row {
+        id: filterPills
+        objectName: "consolesFilterPills"
+        x: 0
+        y: heading.height + 12 * root.unit
+        height: 36 * root.unit
+        spacing: 8 * root.unit
+        Repeater {
+            model: Settings.inlinePills
+            delegate: Rectangle {
+                id: fpill
+                required property int index
+                required property string modelData
+                readonly property bool isScope: fpill.index < 2
+                readonly property bool active: fpill.index === 0 ? !Settings.consolesFiltered : (fpill.index === 1 ? Settings.consolesFiltered : fpill.index === Settings.inlinePill)
+                readonly property bool enabledPill: fpill.index !== 1 || Settings.hasConsolesWithGames
+                objectName: "consolesPill." + fpill.index
+                height: 36 * root.unit
+                width: fpillLabel.implicitWidth + 26 * root.unit
+                radius: 18 * root.unit
+                opacity: fpill.enabledPill ? 1.0 : 0.45
+                color: fpill.active ? Tokens.accent : (fpillHover.hovered ? shared.glass : own.row)
+                border.width: fpill.active ? 0 : 1 * root.unit
+                border.color: fpillHover.hovered ? Tokens.accent : own.rowLine
+                HoverHandler {
+                    id: fpillHover
+                    cursorShape: fpill.enabledPill ? Qt.PointingHandCursor : Qt.ArrowCursor
+                }
+                Line {
+                    id: fpillLabel
+                    objectName: "consolesPillWords." + fpill.index
+                    unit: root.unit
+                    boardLine: true
+                    anchors.centerIn: parent
+                    text: fpill.modelData
+                    size: 16
+                    weight: fpill.active ? Tokens.weightTitle : Font.Normal
+                    color: fpill.active ? Tokens.overAccent : Tokens.text
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: fpill.enabledPill
+                    onClicked: Actions.settingsInlinePill(fpill.index)
+                }
+            }
+        }
     }
     Item {
         id: grid
         objectName: "consolesGrid"
         x: 0
-        y: heading.height + (12 + 10) * root.unit
+        y: filterPills.y + filterPills.height + 16 * root.unit
         width: root.width
         height: (root.visibleRows * root.cardHeight + (root.visibleRows - 1) * root.rowGap) * root.unit
         WheelHandler {

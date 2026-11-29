@@ -201,28 +201,32 @@ fn qt_7_7_emusens_panes_and_values_name_other_keys_and_the_version() {
     let source = fake(json!({"ResumeOnLaunch": "Restart", "BigScreen": true}), json!({}));
     let mut view = view(&source);
     section(&mut view, "EmuSen");
-    let pane = view.pane(0);
+    let labels: Vec<String> = shown(&view).into_iter().map(|(label, _)| label).collect();
+    assert_eq!(labels, ["Big picture", "Saves and states", "Pause in the background", "About"]);
+    assert_eq!(view.rows()[0].value, "On startup");
+    let pane = view.pane(1);
     assert_eq!(pane.sentence, "States and saves are kept in EmuSen's own Saves folder, with one resume point per game.");
     assert_eq!(pane.muted, ["Resume · Always restart"]);
-    // Big Picture is the program on every machine (the tester decided, 2026-11-13): no Big picture row, whatever the base holds.
-    let labels: Vec<String> = shown(&view).into_iter().map(|(label, _)| label).collect();
-    assert_eq!(labels, ["Saves and states", "Pause in the background", "About"]);
-    assert_eq!(view.rows()[2].value, env!("EMUSEN_VERSION"));
-    let about_pane = view.pane(2);
+    assert_eq!(view.rows()[3].value, env!("EMUSEN_VERSION"));
+    let about_pane = view.pane(3);
     assert_eq!(about_pane.preview, Preview::Mark);
     assert_eq!(about_pane.lines, [env!("EMUSEN_VERSION")]);
-    assert_eq!(view.rows()[2].kind, RowKind::Action);
-    assert_eq!(view.choose(2), Outcome::Nothing);
+    assert_eq!(view.rows()[3].kind, RowKind::Opens);
+    assert_eq!(view.choose(3), Outcome::Opened);
+    assert_eq!(view.page_key(), "about");
+    assert!(view.rows().len() >= 6, "About telemetry subpage lists runtime/version rows");
+    assert_eq!(view.rows()[0].value, env!("EMUSEN_VERSION"));
+    assert_eq!(view.back(), Some(3));
 }
 
 #[test]
 fn emusen_lists_neither_logging_nor_shell_until_their_screens_are_built() {
-    // Decided by the tester, 2026-11-13: the two doors wait for their screens.
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
     section(&mut view, "EmuSen");
     let ids: Vec<String> = view.rows().into_iter().map(|r| r.id).collect();
-    assert_eq!(ids, ["saves", "background", "about"]);
+    assert_eq!(ids, ["bigscreen", "saves", "background", "about"]);
+    assert!(!ids.iter().any(|id| id == "logging" || id == "shell"));
 }
 
 #[test]
@@ -334,7 +338,10 @@ fn the_cheats_door_is_held_until_the_game_last_played_has_cheats_and_the_discs_d
     view.facts = json!({"last": "/roms/a.sfc", "lastCheats": 2});
     assert!(!view.rows()[cheats].held);
     assert_eq!(view.choose(cheats), Outcome::Door("cheats".into()));
-    assert_eq!(view.choose(index(&view, "discs")), Outcome::Door("compressed".into()), "the Compressed Discs tool's key");
+    assert!(!view.rows().iter().any(|r| r.id == "discs"), "Compressed Discs lives exclusively under Tools, not Library");
+    view.themed_settings = true;
+    section(&mut view, "Tools");
+    assert_eq!(view.choose(index(&view, "discs")), Outcome::Door("compressed".into()), "the Compressed Discs tool's key under Tools");
 }
 
 #[test]
@@ -584,4 +591,64 @@ fn qt_3_4_11_sound_output_opens_device_list_saves_choice_and_projects_board_56()
     assert_eq!(view.rows()[1].value, "");
     assert_eq!(view.back(), Some(out));
     assert_eq!(view.rows()[out].value, "Headphones");
+}
+
+#[test]
+fn eclipse_v2_display_swatches_sound_pipeline_tools_badges_and_saves_workbench() {
+    let source = fake(json!({"Appearance": "dark", "AudioOutput": "Auto", "SoundOutputDevice": "Speakers"}), json!({}));
+    let mut view = view(&source);
+    view.themed_settings = true;
+    view.facts = json!({"coresInstalled": 7, "coresAvailable": 2, "unscraped": 4, "patches": 3, "games": 42, "discs": 6, "themes": 2, "shaderPresets": 5});
+
+    // Display: Night / Dawn / Dusk inline swatches select appearance directly.
+    section(&mut view, "Display");
+    let variant_i = index(&view, "variant");
+    let rows = view.rows();
+    let facets = view.facets();
+    let brows = view.board_rows(&rows, &facets);
+    let aside = view.board_aside(variant_i, &rows, &brows, &view.pane(variant_i));
+    assert_eq!(aside.inline_pills, ["Night", "Dawn", "Dusk"]);
+    assert_eq!(aside.inline_pill, 0);
+    assert!(matches!(view.handle_inline_pill(1), Outcome::Saved(Model::App, _)));
+    assert_eq!(view.appearance_tone(), "dawn");
+    assert!(matches!(view.handle_inline_pill(2), Outcome::Saved(Model::App, _)));
+    assert_eq!(view.appearance_tone(), "dusk");
+    assert!(matches!(view.handle_inline_pill(0), Outcome::Saved(Model::App, _)));
+    assert_eq!(view.appearance_tone(), "night");
+
+    // Sound: Audio Pipeline lines and Play Test Cue trigger.
+    section(&mut view, "Sound");
+    let srows = view.rows();
+    let sfacets = view.facets();
+    let sbrows = view.board_rows(&srows, &sfacets);
+    let saside = view.board_aside(0, &srows, &sbrows, &view.pane(0));
+    assert_eq!(saside.inline_pills, ["Play Test Cue [Planned]"]);
+    assert!(saside.lines.iter().any(|l| l.contains("Active Sink:")));
+    assert!(saside.lines.iter().any(|l| l.contains("Display Resampler:")));
+    assert!(matches!(view.handle_inline_pill(0), Outcome::TestCue(_)));
+
+    // Tools: live status badges and Quick Actions dispatch.
+    section(&mut view, "Tools");
+    let trows = view.rows();
+    let tfacets = view.facets();
+    let tbrows = view.board_rows(&trows, &tfacets);
+    assert!(tbrows.iter().any(|r| r.chip == "42 Games"));
+    assert!(tbrows.iter().any(|r| r.chip == "42 Indexed"));
+    let taside = view.board_aside(0, &trows, &tbrows, &view.pane(0));
+    assert_eq!(taside.card_subtitle, "QUICK ACTIONS");
+    assert_eq!(taside.inline_pills, ["Scan Library for Changes", "Update Cores", "Open Scraper"]);
+    assert_eq!(view.handle_inline_pill(0), Outcome::Door("library".into()));
+    assert_eq!(view.handle_inline_pill(1), Outcome::Door("cores".into()));
+    assert_eq!(view.handle_inline_pill(2), Outcome::Door("scraper".into()));
+
+    // Memory Cards & Saves 3-column workbench opens from Tools -> Memory Cards & Saves in Eclipse.
+    let cards_i = index(&view, "cards");
+    assert_eq!(view.choose(cards_i), Outcome::Shown);
+    assert!(view.saves_workbench_shown());
+    let board = view.saves_board();
+    assert!(board["filters"].as_array().unwrap().len() >= 5);
+    assert!(view.saves_set_filter("psx"));
+    assert_eq!(view.saves_board()["sysFilter"], "psx");
+    assert!(view.close_saves_workbench());
+    assert!(!view.saves_workbench_shown());
 }

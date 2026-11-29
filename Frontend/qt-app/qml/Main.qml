@@ -25,6 +25,7 @@ Window {
     // The game picture's feed, which the program's start names after adopting Serenity's device; 0 draws no game.
     property double feed: 0
     property bool splash: true
+    property bool launchMarquee: program.splash
     property bool reducedMotion: false
     // Steam's Game Mode holds the session, as the start read it: the Guide chords' default, and the Home card's fact.
     property bool gameMode: false
@@ -81,7 +82,7 @@ Window {
     readonly property bool pauseShown: screens.shown === Screens.Pause
     property bool debugOpen: false
     readonly property bool bigDebugShown: program.bigScreen && (program.debugOpen || screens.shown === Screens.Debug)
-    readonly property bool debugShortcutReady: !program.splashShown && !launch.asking && !resumeDialog.sheetOpen && !player.session.resumeAsked && !settingsModel.typing && !settingsModel.listening && !settingsModel.listeningPad && !settingsModel.bindingsShown && !settingsModel.shadersShown && !program.rewindOverlayOpen && !program.cheatSearchOpen && !debugWorkbench.cliTyping
+    readonly property bool debugShortcutReady: !program.splashShown && !launch.asking && !launch.marqueeShown && !resumeDialog.sheetOpen && !player.session.resumeAsked && !settingsModel.typing && !settingsModel.listening && !settingsModel.listeningPad && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.savesShown && !program.rewindOverlayOpen && !program.cheatSearchOpen && !debugWorkbench.cliTyping
     property bool rewindOverlayOpen: false
     property bool cheatSearchOpen: false
     property bool closingFromOverlay: false
@@ -168,15 +169,37 @@ Window {
     // Every notice is raised here, and words that say nothing (a model's cleared problem) raise none (EmuSen_Qt.md §7.9).
     signal said(string words, bool attention, bool overGame)
     onSaid: (words, attention, overGame) => { if (words.length > 0) notices.raise(words, attention, overGame) }
+    // Completes session handoff after pre-launch prompts and optional 3-second Launch Marquee.
+    signal handoffGame(string path)
+    onHandoffGame: (path) => {
+        if (program.feed === 0)
+            library.started(path)
+        if (player.session.running && player.game !== path)
+            player.session.close()
+        screens.play()
+        player.game = path
+        player.session.resume()
+    }
+    signal startConsoleFlow(string key)
+    onStartConsoleFlow: (key) => {
+        if (screens.eclipse && program.bigScreen && program.launchMarquee && launch.marqueeDurationMs > 0) {
+            const meta = settingsModel.marqueeMetaFor(key)
+            launch.beginMarquee(key, meta.biosTitle ?? key, meta.system ?? key, meta.planet ?? 0, meta.core ?? "", meta.face ?? "", meta.shader ?? "", meta.biosSlot ?? "", "", "", true)
+            return
+        }
+        player.session.openConsole(key)
+    }
     signal settleFocus()
     onSettleFocus: {
-        if (program.splashShown || player.session.resumeAsked || resumeDialog.sheetOpen || launch.asking)
+        if (program.splashShown || player.session.resumeAsked || resumeDialog.sheetOpen || launch.asking || launch.marqueeShown)
             return
         if (!program.bigScreen) {
             if (settingsEclipseBindings.focus)
                 settingsEclipseBindings.forceActiveFocus()
             else if (settingsEclipseShaders.focus)
                 settingsEclipseShaders.forceActiveFocus()
+            else if (settingsEclipseSaves.focus)
+                settingsEclipseSaves.forceActiveFocus()
             else if (settingsThemeTypingScope.active && settingsThemeTypingScope.focus)
                 settingsThemeTypingScope.forceActiveFocus()
             else if (settingsThemeListener.focus)
@@ -207,6 +230,8 @@ Window {
             settingsEclipseBindings.forceActiveFocus()
         } else if (settingsEclipseShaders.focus) {
             settingsEclipseShaders.forceActiveFocus()
+        } else if (settingsEclipseSaves.focus) {
+            settingsEclipseSaves.forceActiveFocus()
         } else if (rewindWindowLoader.active && rewindWindowLoader.focus) {
             rewindWindowLoader.forceActiveFocus()
         } else if (cheatSearchLoader.active && cheatSearchLoader.focus) {
@@ -260,14 +285,20 @@ Window {
             platformLibrary: program.platformLibrary
             cores: library.cores
             onReady: (path) => {
-                if (program.feed === 0)
-                    library.started(path)
-                if (player.session.running && player.game !== path)
-                    player.session.close()
-                // The game's screen asked for first, so an open that fails at once gives way to the library after it.
-                screens.play()
-                player.game = path
-                player.session.resume()
+                if (screens.eclipse && program.bigScreen && program.launchMarquee && launch.marqueeDurationMs > 0) {
+                    const consoleKey = library.consoleOf(path)
+                    const meta = settingsModel.marqueeMetaFor(consoleKey)
+                    const title = library.titleOf(path)
+                    const cover = library.coverOf(path)
+                    const slot = player.session.startState.length > 0 ? (meta.slotResume ?? "") : (player.session.forceFresh ? (meta.slotFresh ?? "") : (meta.slotAuto ?? ""))
+                    launch.beginMarquee(path, title.length > 0 ? title : path, meta.system ?? consoleKey, meta.planet ?? 0, meta.core ?? "", meta.face ?? "", meta.shader ?? "", slot, cover, "", false)
+                    return
+                }
+                program.handoffGame(path)
+            }
+            onHandoff: (target, emptyBios) => {
+                if (emptyBios) player.session.openConsole(target)
+                else program.handoffGame(target)
             }
             onDropped: {
                 player.session.startState = ""
@@ -292,7 +323,7 @@ Window {
             // The suspended game resumes as its screen comes back: the Home card's Continue, or resume() (a library's Continue, Exit to Library over the library).
             onResumed: player.session.resume()
             // Start Console's row: the console starts with nothing in it, and its screen follows the session's start.
-            onConsoleStarted: (key) => player.session.openConsole(key)
+            onConsoleStarted: (key) => program.startConsoleFlow(key)
         }
         PowerModel {
             id: power
@@ -355,7 +386,7 @@ Window {
                     referenceHost.feed.push(button, false)
                     Kit.PadRouter.push(button, false)
                 }
-                settingsModel.listeningPad ? undefined : settingsModel.testing ? (settingsModel.testerButton(button, down, Kit.PadRouter.swapAcceptBack) ? Kit.PadRouter.push(button, down) : undefined) : (!(settingsModel.typing || screens.shown === Screens.Search) && down && noticePresenter.takePad(button)) ? undefined : program.themeHost?.holdsFocus ? program.themeHost.feed.push(button, down) : referenceHost.holdsFocus ? referenceHost.feed.push(button, down) : Kit.PadRouter.push(button, down)
+                settingsModel.listeningPad ? undefined : settingsModel.testing ? (settingsModel.testerButton(button, down, Kit.PadRouter.swapAcceptBack) ? Kit.PadRouter.push(button, down) : undefined) : (launch.marqueeShown || settingsModel.savesShown) ? Kit.PadRouter.push(button, down) : (!(settingsModel.typing || screens.shown === Screens.Search) && down && noticePresenter.takePad(button)) ? undefined : program.themeHost?.holdsFocus ? program.themeHost.feed.push(button, down) : referenceHost.holdsFocus ? referenceHost.feed.push(button, down) : Kit.PadRouter.push(button, down)
             }
             onSeatsChanged: settingsModel.seatsChanged()
             // A pad come or gone, told where Controller notices is on, over a game too (EmuSen_Input.md §8.13.5).
@@ -782,7 +813,7 @@ Window {
                 onDesktopDebugRequested: screens.library()
                 onSplashSkipped: themeSplash.skipAsked()
                 onFreshPlayed: (path) => program.playFresh(path)
-                onConsoleStarted: (key) => player.session.openConsole(key)
+                onConsoleStarted: (key) => program.startConsoleFlow(key)
                 onToolRequested: (key) => screens.openTool(key)
                 onFullScreenToggleRequested: {
                     program.fullScreenAsked = program.visibility !== Window.FullScreen
@@ -805,7 +836,7 @@ Window {
                 variant: Kit.Tokens.variant
                 tone: Kit.Tokens.tone
                 swap: Kit.PadRouter.swapAcceptBack
-                inputs: !program.splashShown && !program.desktopOverlayShown
+                inputs: !program.splashShown && !program.desktopOverlayShown && !launch.marqueeShown && !settingsModel.savesShown
                 splashShown: program.splashShown
                 splashLayer: splashLayer
                 splashLeading: program.led && program.splashShown
@@ -1058,6 +1089,24 @@ Window {
                 clockText: clock.shortTime
                 inputs: !program.splashShown && !player.session.resumeAsked
                 rightStickX: pads.rightStickX
+            }
+        }
+        // Tool 7: Eclipse 2.0 3-column Memory Cards & Saves workbench.
+        Loader {
+            id: settingsEclipseSaves
+            objectName: "settingsEclipseSaves"
+            anchors.fill: parent
+            active: !program.splashShown && settingsModel.savesShown && screens.eclipse && (program.bigScreen ? (((program.themeHost?.settings ?? false) || screens.shown === Screens.Settings) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
+            focus: active && !settingsModel.typing && !player.session.resumeAsked
+            onFocusChanged: if (settingsEclipseSaves.focus) settingsEclipseSaves.forceActiveFocus()
+            onLoaded: if (settingsEclipseSaves.focus) settingsEclipseSaves.forceActiveFocus()
+            onActiveChanged: if (!active) program.settleFocus()
+            sourceComponent: MemoryCardsEclipse {
+                settings: settingsModel
+                padFamily: program.padFamily
+                battery: machineBattery.level
+                clockText: clock.shortTime
+                inputs: !program.splashShown && !player.session.resumeAsked
             }
         }
         // Docked keyboard overlay for Profiles, Shader parameters search and ScreenScraper log-in while Eclipse draws Settings.
@@ -1480,6 +1529,12 @@ Window {
         Connections {
             target: settingsModel
             function onProblemChanged() { program.said(settingsModel.problem, true, false) }
+            function onTestCueAsked(notice) { program.said(notice, false, false) }
+        }
+        Connections {
+            target: settingsModel
+            enabled: cues.on
+            function onTestCueAsked() { cues.launch() }
         }
         // The pads unread: opening them or a tick failed, said once until they read again (EmuSen_Qt.md §7.7.H5).
         Connections {

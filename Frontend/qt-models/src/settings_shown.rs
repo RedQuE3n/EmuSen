@@ -160,6 +160,7 @@ impl Page {
             Page::Themes => ("themes", vec![]),
             Page::ScrapeRun => ("scrapeRun", vec![]),
             Page::Output => ("output", vec![]),
+            Page::About => ("about", vec![]),
         };
         std::iter::once(kind).chain(of).collect::<Vec<_>>().join(":")
     }
@@ -238,13 +239,22 @@ impl SettingsView {
                 let games = words::games(self.games_of(c));
                 out.runs = c.runs();
                 out.planet = planet_of(&engine.name, engine.libretro, c.runs());
-                out.subtitle = format!("{games} · {}", if c.runs() { engine.name.as_str() } else { "no core yet" });
+                out.subtitle = if c.runs() { format!("{games} · {}", engine.name) } else { games };
                 if !c.runs() {
                     out.chip = "Not supported yet".to_owned();
                 } else if c.starts_empty && c.needs().iter().any(|n| n.missing()) {
                     out.chip = "Needs firmware".to_owned();
                     out.chip_attention = true;
                 }
+            }
+            return out;
+        }
+        if self.page().is_none() && self.section_keys().get(self.section).map(String::as_str) == Some("tools") {
+            let (badge, attention) = self.tool_row_badge(&row.id);
+            if !badge.is_empty() {
+                out.value = badge.clone();
+                out.chip = badge;
+                out.chip_attention = attention;
             }
             return out;
         }
@@ -420,9 +430,66 @@ impl SettingsView {
         out
     }
 
+    /// Live status badge and attention flag for each Settings -> Tools row.
+    pub(crate) fn tool_row_badge(&self, id: &str) -> (String, bool) {
+        let systems = self.read.consoles.consoles.iter().filter(|c| c.runs()).count();
+        let missing_fw = self.read.consoles.consoles.iter().filter(|c| c.runs() && c.needs().iter().any(|n| n.missing())).count();
+        let total_games = self.facts["games"].as_u64().unwrap_or(0) as usize;
+        match id {
+            "cores" => {
+                if missing_fw > 0 {
+                    (format!("{missing_fw} BIOS Needed"), true)
+                } else if systems > 0 {
+                    (format!("{systems} Systems Clean"), false)
+                } else {
+                    ("Ready".to_owned(), false)
+                }
+            }
+            "scraper" => {
+                if total_games > 0 {
+                    (format!("{} Games", words::grouped(total_games)), false)
+                } else {
+                    ("Ready".to_owned(), false)
+                }
+            }
+            "packages" => ("Self-Contained / Linked".to_owned(), false),
+            "librarymanager" => {
+                if total_games > 0 {
+                    (format!("{} Indexed", words::grouped(total_games)), false)
+                } else {
+                    ("Read-Only Audit".to_owned(), false)
+                }
+            }
+            "discs" => ("CHD Lossless".to_owned(), false),
+            "themes" => {
+                let active = self
+                    .themes
+                    .as_ref()
+                    .and_then(|t| t.rows.iter().find(|r| r.current || r.id == t.chosen).map(|r| r.name.clone()))
+                    .unwrap_or_else(|| "Eclipse".to_owned());
+                (active, false)
+            }
+            "cards" => {
+                let cards: usize = self.read.consoles.consoles.iter().flat_map(|c| c.media.iter()).map(|m| m.cards.len()).sum();
+                (if cards > 0 { words::counted(cards, "Virtual Card", "Virtual Cards") } else { "PS1 · PS2 · N64 · MCD".to_owned() }, false)
+            }
+            "toolcheats" => ("13 Codecs".to_owned(), false),
+            "shaders" => {
+                let active = SettingsView::shader_name(&self.shader_of("SNES"));
+                let pack = self.read.pack.iter().filter(|p| crate::settings_shaders::is_managed_pack_rel(p)).count();
+                let label = if pack > 0 { format!("{active} · {pack} .slangp") } else { format!("{active} · Built-in") };
+                (label, false)
+            }
+            "debug" => ("Telemetry · CLI".to_owned(), false),
+            _ => (String::new(), false),
+        }
+    }
+
     /// Eclipse's board-exact page heading, glow, About panel, core card and firmware list (boards #27-#29, #57, #58, #63, #64).
     pub fn board_aside(&self, focused: usize, rows: &[Row], board_rows: &[BoardRow], pane: &Pane) -> BoardAside {
-        let on_consoles = self.section_keys().get(self.section).map(String::as_str) == Some("consoles");
+        let sec_keys = self.section_keys();
+        let sec_key = sec_keys.get(self.section).map(String::as_str).unwrap_or_default();
+        let on_consoles = sec_key == "consoles";
         let heading = match self.page() {
             Some(Page::Engine(_)) => "Core".to_owned(),
             _ => self.heading(),
@@ -525,6 +592,100 @@ impl SettingsView {
             }
             Some(Page::Output) => {
                 out.about_heading = self.heading();
+                out.lines = self.sound_pipeline_lines();
+                out.inline_pills = vec!["Play Test Cue [Planned]".to_owned()];
+                out.inline_pill = -1;
+                return out;
+            }
+            Some(Page::About) => {
+                out.about_heading = "EMUSEN".to_owned();
+                return out;
+            }
+            None if sec_key == "display" => {
+                if rows.get(focused).is_some_and(|r| r.id == "variant") {
+                    out.inline_pills = vec!["Night".to_owned(), "Dawn".to_owned(), "Dusk".to_owned()];
+                    out.inline_pill = match self.appearance_tone() {
+                        "dawn" => 1,
+                        "dusk" => 2,
+                        _ => 0,
+                    };
+                }
+                return out;
+            }
+            None if sec_key == "sound" => {
+                out.lines = self.sound_pipeline_lines();
+                out.inline_pills = vec!["Play Test Cue [Planned]".to_owned()];
+                out.inline_pill = -1;
+                return out;
+            }
+            None if sec_key == "consoles" => {
+                let total = self.read.consoles.consoles.len();
+                out.inline_pills = vec![
+                    format!("All ({total})"),
+                    "With Games".to_owned(),
+                    "All".to_owned(),
+                    "Nintendo".to_owned(),
+                    "Sony".to_owned(),
+                    "Sega".to_owned(),
+                ];
+                out.inline_pill = match self.consoles_maker() {
+                    "Nintendo" => 3,
+                    "Sony" => 4,
+                    "Sega" => 5,
+                    _ => 2,
+                };
+                if let Some(c) = self.listed_consoles().get(focused).copied() {
+                    let engine = clients::engine_shown(&c.engine(), &self.read.consoles.cores);
+                    let maker = SettingsView::console_maker(c);
+                    let tv = self.television(&c.console);
+                    let save_media = c.media.first().map(|m| m.noun_in_text().to_owned()).unwrap_or_else(|| "Cartridge Battery".to_owned());
+                    let fw_health = if c.needs().iter().any(|n| n.missing()) {
+                        "Missing Required"
+                    } else if !c.firmware.is_empty() {
+                        "Ready / Open"
+                    } else {
+                        "None Needed"
+                    };
+                    out.card_planet = planet_of(&engine.name, engine.libretro, c.runs());
+                    out.card_title = c.name.clone();
+                    out.card_subtitle = format!("{maker} · {}", words::games(self.games_of(c)));
+                    out.about_heading = c.name.clone();
+                    out.meta = format!("Configure {} ›", c.name);
+                    out.sentence = format!("Per-console defaults inherited by every {} game unless overridden.", c.name);
+                    out.lines = vec![
+                        format!("Active Core: {}", if c.runs() { engine.name.as_str() } else { "Not supported yet" }),
+                        format!("Display Hardware: {}", if tv { "Television (4:3 / 16:9 · Overscan)" } else { "Handheld Console" }),
+                        format!("Save Media: {save_media}"),
+                        format!("Firmware Health: {fw_health}"),
+                    ];
+                }
+                return out;
+            }
+            None if sec_key == "tools" => {
+                out.inline_pills = vec!["Scan Library for Changes".to_owned(), "Update Cores".to_owned(), "Open Scraper".to_owned()];
+                out.inline_pill = -1;
+                out.card_subtitle = "QUICK ACTIONS".to_owned();
+                if let Some(br) = board_rows.get(focused) {
+                    if !br.chip.is_empty() {
+                        out.muted = vec![br.chip.clone()];
+                    }
+                    if let Some(r) = rows.get(focused) {
+                        out.meta = format!("Open {} ›", r.label);
+                        out.lines = vec![match r.id.as_str() {
+                            "cores" => "Native & Libretro Cores".to_owned(),
+                            "scraper" => "ScreenScraper + OpenEmu Fallback".to_owned(),
+                            "packages" => "IPS / BPS / UPS Soft-Patch Layers".to_owned(),
+                            "librarymanager" => "SHA-1 Audit · ROMs Read-Only".to_owned(),
+                            "discs" => "Lossless MAME CHD Conversion".to_owned(),
+                            "themes" => "Built-in Eclipse & ES-DE Themes".to_owned(),
+                            "cards" => "PS1 · PS2 · N64 · Sega CD".to_owned(),
+                            "toolcheats" => "13 Console Codecs · Live Pause Sync".to_owned(),
+                            "shaders" => "Built-in · Libretro .slangp Pack".to_owned(),
+                            "debug" => "Hardware Telemetry · DianaSh CLI".to_owned(),
+                            _ => String::new(),
+                        }];
+                    }
+                }
                 return out;
             }
             _ => {}

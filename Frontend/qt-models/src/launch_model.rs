@@ -40,6 +40,24 @@ pub mod qobject {
         #[qproperty(QString, notice, READ, NOTIFY)]
         /// Whether that notice says something was not done.
         #[qproperty(bool, notice_attention, cxx_name = "noticeAttention", READ, NOTIFY)]
+        /// 3-second skippable Eclipse 2.0 Launch Marquee state and metadata.
+        #[qproperty(bool, marquee_shown, cxx_name = "marqueeShown", READ, NOTIFY = marquee_changed)]
+        #[qproperty(i32, marquee_duration_ms, cxx_name = "marqueeDurationMs")]
+        #[qproperty(i32, marquee_elapsed_ms, cxx_name = "marqueeElapsedMs", READ, NOTIFY = marquee_changed)]
+        #[qproperty(f64, marquee_progress, cxx_name = "marqueeProgress", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_title, cxx_name = "marqueeTitle", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_system, cxx_name = "marqueeSystem", READ, NOTIFY = marquee_changed)]
+        #[qproperty(i32, marquee_planet, cxx_name = "marqueePlanet", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_core, cxx_name = "marqueeCore", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_face, cxx_name = "marqueeFace", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_shader, cxx_name = "marqueeShader", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_slot, cxx_name = "marqueeSlot", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_summary, cxx_name = "marqueeSummary", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_cover, cxx_name = "marqueeCover", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_logo, cxx_name = "marqueeLogo", READ, NOTIFY = marquee_changed)]
+        #[qproperty(bool, marquee_empty_bios, cxx_name = "marqueeEmptyBios", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_skip_label, cxx_name = "marqueeSkipLabel", READ, NOTIFY = marquee_changed)]
+        #[qproperty(QString, marquee_cancel_label, cxx_name = "marqueeCancelLabel", READ, NOTIFY = marquee_changed)]
         type LaunchModel = super::LaunchModelRust;
     }
 
@@ -50,12 +68,52 @@ pub mod qobject {
         /// The question answered by the choice's index; -1 for B with no answer.
         #[qinvokable]
         fn answer(self: Pin<&mut LaunchModel>, index: i32);
+        /// Starts the 3-second skippable Launch Marquee card before session handoff.
+        #[qinvokable]
+        #[cxx_name = "beginMarquee"]
+        fn begin_marquee(
+            self: Pin<&mut LaunchModel>,
+            target: &QString,
+            title: &QString,
+            system: &QString,
+            planet: i32,
+            core: &QString,
+            face: &QString,
+            shader: &QString,
+            slot: &QString,
+            cover: &QString,
+            logo: &QString,
+            empty_bios: bool,
+        );
+        /// Advances the Launch Marquee timer by `delta_ms`, emitting `handoff` once complete.
+        #[qinvokable]
+        #[cxx_name = "tickMarquee"]
+        fn tick_marquee(self: Pin<&mut LaunchModel>, delta_ms: i32);
+        /// Immediately skips the Launch Marquee and hands off to the session.
+        #[qinvokable]
+        #[cxx_name = "skipMarquee"]
+        fn skip_marquee(self: Pin<&mut LaunchModel>);
+        /// Cancels the Launch Marquee and returns to the previous screen without starting.
+        #[qinvokable]
+        #[cxx_name = "cancelMarquee"]
+        fn cancel_marquee(self: Pin<&mut LaunchModel>);
+        /// Routes pad buttons on the Launch Marquee (`Accept` skips, `Back` cancels).
+        #[qinvokable]
+        #[cxx_name = "handleMarqueePad"]
+        fn handle_marquee_pad(self: Pin<&mut LaunchModel>, button: i32, repeat: bool);
         /// Every question answered: the game opens.
         #[qsignal]
         fn ready(self: Pin<&mut LaunchModel>, path: QString);
-        /// The game given up on a question: nothing opens.
+        /// The game given up on a question or cancelled on the Launch Marquee: nothing opens.
         #[qsignal]
         fn dropped(self: Pin<&mut LaunchModel>, path: QString);
+        /// Launch Marquee state or progress changed.
+        #[qsignal]
+        #[cxx_name = "marqueeChanged"]
+        fn marquee_changed(self: Pin<&mut LaunchModel>);
+        /// Launch Marquee completed or skipped: hand off to game or empty console BIOS session.
+        #[qsignal]
+        fn handoff(self: Pin<&mut LaunchModel>, target: QString, empty_bios: bool);
     }
 
     impl cxx_qt::Threading for LaunchModel {}
@@ -67,7 +125,6 @@ enum Asked {
     Firmware(Vec<FirmwareNeed>),
 }
 
-#[derive(Default)]
 pub struct LaunchModelRust {
     platform_library: QString,
     cores: QString,
@@ -80,12 +137,71 @@ pub struct LaunchModelRust {
     help: i32,
     notice: QString,
     notice_attention: bool,
+    marquee_shown: bool,
+    marquee_duration_ms: i32,
+    marquee_elapsed_ms: i32,
+    marquee_progress: f64,
+    marquee_title: QString,
+    marquee_system: QString,
+    marquee_planet: i32,
+    marquee_core: QString,
+    marquee_face: QString,
+    marquee_shader: QString,
+    marquee_slot: QString,
+    marquee_summary: QString,
+    marquee_cover: QString,
+    marquee_logo: QString,
+    marquee_empty_bios: bool,
+    marquee_skip_label: QString,
+    marquee_cancel_label: QString,
+    marquee_target: String,
     runtime: Option<Runtime>,
     folder: String,
     path: String,
     asked: Option<Asked>,
     /// Counts the games prepared, so an answer that comes back after another game was chosen is dropped.
     serial: u64,
+}
+
+impl Default for LaunchModelRust {
+    fn default() -> Self {
+        LaunchModelRust {
+            platform_library: QString::default(),
+            cores: QString::default(),
+            asking: false,
+            title: QString::default(),
+            sentences: QStringList::default(),
+            caption: QString::default(),
+            choices: QStringList::default(),
+            back_index: -1,
+            help: 0,
+            notice: QString::default(),
+            notice_attention: false,
+            marquee_shown: false,
+            marquee_duration_ms: launch::DEFAULT_MARQUEE_MS,
+            marquee_elapsed_ms: 0,
+            marquee_progress: 0.0,
+            marquee_title: QString::default(),
+            marquee_system: QString::default(),
+            marquee_planet: 0,
+            marquee_core: QString::default(),
+            marquee_face: QString::default(),
+            marquee_shader: QString::default(),
+            marquee_slot: QString::default(),
+            marquee_summary: QString::default(),
+            marquee_cover: QString::default(),
+            marquee_logo: QString::default(),
+            marquee_empty_bios: false,
+            marquee_skip_label: QString::from("Start Now"),
+            marquee_cancel_label: QString::from("Cancel"),
+            marquee_target: String::new(),
+            runtime: None,
+            folder: String::new(),
+            path: String::new(),
+            asked: None,
+            serial: 0,
+        }
+    }
 }
 
 fn list(words: &[String]) -> QStringList {
@@ -271,5 +387,127 @@ impl qobject::LaunchModel {
         self.as_mut().rust_mut().asked = Some(asked);
         self.as_mut().rust_mut().asking = true;
         self.asking_changed();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_marquee(
+        mut self: Pin<&mut Self>,
+        target: &QString,
+        title: &QString,
+        system: &QString,
+        planet: i32,
+        core: &QString,
+        face: &QString,
+        shader: &QString,
+        slot: &QString,
+        cover: &QString,
+        logo: &QString,
+        empty_bios: bool,
+    ) {
+        let info = launch::MarqueeInfo {
+            title: title.to_string(),
+            system: system.to_string(),
+            planet,
+            core: core.to_string(),
+            face: face.to_string(),
+            shader: shader.to_string(),
+            slot: slot.to_string(),
+            cover: cover.to_string(),
+            logo: logo.to_string(),
+            empty_bios,
+        };
+        let summary = launch::marquee_summary(&info);
+        let duration = self.marquee_duration_ms;
+        {
+            let mut me = self.as_mut().rust_mut();
+            me.marquee_target = target.to_string();
+            me.marquee_title = title.clone();
+            me.marquee_system = system.clone();
+            me.marquee_planet = planet;
+            me.marquee_core = core.clone();
+            me.marquee_face = face.clone();
+            me.marquee_shader = shader.clone();
+            me.marquee_slot = slot.clone();
+            me.marquee_summary = QString::from(summary.as_str());
+            me.marquee_cover = cover.clone();
+            me.marquee_logo = logo.clone();
+            me.marquee_empty_bios = empty_bios;
+            me.marquee_elapsed_ms = 0;
+            me.marquee_progress = 0.0;
+        }
+        if duration <= 0 {
+            self.as_mut().rust_mut().marquee_shown = false;
+            self.as_mut().marquee_changed();
+            self.handoff(target.clone(), empty_bios);
+            return;
+        }
+        self.as_mut().rust_mut().marquee_shown = true;
+        self.as_mut().marquee_changed();
+    }
+
+    pub fn tick_marquee(mut self: Pin<&mut Self>, delta_ms: i32) {
+        if !self.marquee_shown {
+            return;
+        }
+        let duration = self.marquee_duration_ms.max(1);
+        let elapsed = (self.marquee_elapsed_ms + delta_ms.max(0)).min(duration);
+        let progress = (f64::from(elapsed) / f64::from(duration)).clamp(0.0, 1.0);
+        {
+            let mut me = self.as_mut().rust_mut();
+            me.marquee_elapsed_ms = elapsed;
+            me.marquee_progress = progress;
+        }
+        if elapsed >= duration {
+            self.finish_marquee();
+        } else {
+            self.marquee_changed();
+        }
+    }
+
+    pub fn skip_marquee(self: Pin<&mut Self>) {
+        if self.marquee_shown {
+            self.finish_marquee();
+        }
+    }
+
+    pub fn cancel_marquee(mut self: Pin<&mut Self>) {
+        if !self.marquee_shown {
+            return;
+        }
+        let target = QString::from(self.marquee_target.as_str());
+        {
+            let mut me = self.as_mut().rust_mut();
+            me.marquee_shown = false;
+            me.marquee_elapsed_ms = 0;
+            me.marquee_progress = 0.0;
+            me.marquee_target.clear();
+        }
+        self.as_mut().marquee_changed();
+        self.dropped(target);
+    }
+
+    pub fn handle_marquee_pad(self: Pin<&mut Self>, button: i32, repeat: bool) {
+        if repeat || !self.marquee_shown {
+            return;
+        }
+        match button {
+            4 => self.skip_marquee(),
+            5 => self.cancel_marquee(),
+            _ => {}
+        }
+    }
+
+    fn finish_marquee(mut self: Pin<&mut Self>) {
+        let target = QString::from(self.marquee_target.as_str());
+        let empty_bios = self.marquee_empty_bios;
+        {
+            let mut me = self.as_mut().rust_mut();
+            me.marquee_shown = false;
+            me.marquee_elapsed_ms = 0;
+            me.marquee_progress = 1.0;
+            me.marquee_target.clear();
+        }
+        self.as_mut().marquee_changed();
+        self.handoff(target, empty_bios);
     }
 }

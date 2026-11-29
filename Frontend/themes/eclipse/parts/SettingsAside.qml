@@ -17,8 +17,12 @@ FocusScope {
     property string focusedAbout
     // Settings.preview's numbers, the theme API's (EmuSen_Qt.md §3.2): 1 picture, 2 meter, 3 variants, 4 text sizes, 6 face buttons, 7 folder count, 8 eclipse mark, 9 scraping chips.
     readonly property bool pictured: Settings.preview === 1
-    readonly property bool sampled: Settings.preview === 3 || Settings.preview === 4
+    readonly property bool variantsPicker: Settings.preview === 3
+    readonly property bool sampled: Settings.preview === 4
     readonly property bool marked: Settings.preview === 8
+    readonly property bool isConsoles: Settings.consolesSubtitle.length > 0
+    readonly property bool isSound: !root.isConsoles && !root.variantsPicker && Settings.inlinePills.length === 1
+    readonly property bool isTools: !root.isConsoles && !root.variantsPicker && Settings.boardTrailLine.length === 0 && Settings.inlinePills.length > 1
     objectName: "settingsAside"
     width: 424 * root.unit
     height: column.height
@@ -159,7 +163,63 @@ FocusScope {
         lineHeight: 1.5 * 18
         size: 18
     }
-    // The program's samples, as the text sizes and the variants show them, each a line in the panel's own form (R-20261123-21).
+    // 3-column Night / Dawn / Dusk visual swatch picker cards for Display -> Appearance.
+    Row {
+        id: appearanceSwatches
+        objectName: "appearanceSwatches"
+        visible: root.variantsPicker
+        width: root.width
+        spacing: 10 * root.unit
+        Repeater {
+            model: root.variantsPicker ? Settings.inlinePills : []
+            delegate: Rectangle {
+                id: swatchCard
+                required property int index
+                required property string modelData
+                readonly property bool selected: swatchCard.index === Settings.inlinePill
+                objectName: "appearanceSwatch." + swatchCard.index
+                width: (root.width - 20 * root.unit) / 3
+                height: 104 * root.unit
+                radius: 16 * root.unit
+                border.width: swatchCard.selected ? 3 * root.unit : 1 * root.unit
+                border.color: swatchCard.selected ? Tokens.accent : own.facesLine
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: swatchCard.index === 0 ? own.nightTop : (swatchCard.index === 1 ? own.dawnTop : own.duskTop) }
+                    GradientStop { position: 0.65; color: swatchCard.index === 0 ? own.nightMid : (swatchCard.index === 1 ? own.dawnMid : own.duskMid) }
+                    GradientStop { position: 1.0; color: swatchCard.index === 0 ? own.nightBot : (swatchCard.index === 1 ? own.dawnBot : own.duskBot) }
+                }
+                Column {
+                    anchors.centerIn: parent
+                    width: parent.width - 16 * root.unit
+                    spacing: 8 * root.unit
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 18 * root.unit
+                        height: 18 * root.unit
+                        radius: 9 * root.unit
+                        color: swatchCard.selected ? Tokens.accent : (swatchCard.index === 0 ? own.nightFg : (swatchCard.index === 1 ? own.dawnFg : own.duskFg))
+                        opacity: swatchCard.selected ? 1.0 : 0.72
+                    }
+                    Line {
+                        objectName: "asideSample." + swatchCard.index
+                        unit: root.unit
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: swatchCard.modelData
+                        color: swatchCard.index === 0 ? own.nightFg : (swatchCard.index === 1 ? own.dawnFg : own.duskFg)
+                        size: 19
+                        weight: Tokens.weightTitle
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Actions.settingsInlinePill(swatchCard.index)
+                }
+            }
+        }
+    }
+    // The program's text-size samples, each a line scaled by its type scale.
     Repeater {
         model: root.sampled ? Settings.samples : []
         delegate: Line {
@@ -196,7 +256,7 @@ FocusScope {
     Line {
         objectName: "asideMeta"
         unit: root.unit
-        visible: text.length > 0
+        visible: !root.isConsoles && !root.isTools && text.length > 0
         width: root.width
         text: Settings.boardMeta
         color: Tokens.muted
@@ -259,6 +319,126 @@ FocusScope {
         pixelScale: root.pixelScale
         visible: Settings.preview === 9
         focus: Settings.preview === 9
+    }
+    // Sound Audio Pipeline trigger button.
+    Rectangle {
+        objectName: "soundTestCueBtn"
+        visible: root.isSound && Settings.inlinePills.length > 0
+        width: root.width
+        height: 52 * root.unit
+        radius: 26 * root.unit
+        color: cueHover.hovered ? Tokens.accent : own.facesGround
+        border.width: 2 * root.unit
+        border.color: Tokens.accent
+        HoverHandler {
+            id: cueHover
+            cursorShape: Qt.PointingHandCursor
+        }
+        Line {
+            unit: root.unit
+            anchors.centerIn: parent
+            text: Settings.inlinePills.length > 0 ? Settings.inlinePills[0] : ""
+            color: cueHover.hovered ? Tokens.overAccent : Tokens.text
+            size: 18
+            weight: Tokens.weightTitle
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: Actions.settingsInlinePill(0)
+        }
+    }
+    // Consoles spec aside primary CTA.
+    Rectangle {
+        objectName: "consoleConfigureBtn"
+        visible: root.isConsoles && Settings.boardMeta.length > 0
+        width: root.width
+        height: 52 * root.unit
+        radius: 26 * root.unit
+        color: Tokens.accent
+        Line {
+            unit: root.unit
+            anchors.centerIn: parent
+            text: Settings.boardMeta
+            color: Tokens.overAccent
+            size: 18
+            weight: Tokens.weightTitle
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: Actions.settingsChoose(Settings.focused)
+        }
+    }
+    // Tools Hub Open CTA and Quick Actions.
+    Column {
+        objectName: "toolsQuickActions"
+        visible: root.isTools
+        width: root.width
+        spacing: 12 * root.unit
+        Rectangle {
+            objectName: "toolsOpenFocusedBtn"
+            visible: Settings.boardMeta.length > 0
+            width: parent.width
+            height: 52 * root.unit
+            radius: 26 * root.unit
+            color: Tokens.accent
+            Line {
+                unit: root.unit
+                anchors.centerIn: parent
+                text: Settings.boardMeta
+                color: Tokens.overAccent
+                size: 18
+                weight: Tokens.weightTitle
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: Actions.settingsChoose(Settings.focused)
+            }
+        }
+        Rectangle {
+            width: parent.width
+            height: 1 * root.unit
+            color: own.facesLine
+        }
+        Line {
+            unit: root.unit
+            text: Settings.cardSubtitle
+            color: Tokens.muted
+            size: 14
+            weight: Tokens.weightTitle
+        }
+        Repeater {
+            model: root.isTools ? Settings.inlinePills : []
+            delegate: Rectangle {
+                id: qaBtn
+                required property int index
+                required property string modelData
+                objectName: "toolsQuickAction." + qaBtn.index
+                width: root.width
+                height: 46 * root.unit
+                radius: 23 * root.unit
+                color: qaHover.hovered ? Tokens.surfaceRaised : own.facesGround
+                border.width: 1 * root.unit
+                border.color: qaHover.hovered ? Tokens.accent : own.facesLine
+                HoverHandler {
+                    id: qaHover
+                    cursorShape: Qt.PointingHandCursor
+                }
+                Line {
+                    unit: root.unit
+                    anchors.centerIn: parent
+                    text: qaBtn.modelData
+                    color: Tokens.text
+                    size: 17
+                    weight: Tokens.weightTitle
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: Actions.settingsInlinePill(qaBtn.index)
+                }
+            }
+        }
     }
     }
 }

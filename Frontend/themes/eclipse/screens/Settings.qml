@@ -57,7 +57,7 @@ ThemeScreen {
                 help: root.help
                 padFamily: Device.family
                 focus: true
-                controller.navigationShown: true
+                controller.navigationShown: false
                 Connections {
                     target: frame.controller
                     function onActionInvoked(key) { Actions.act(key) }
@@ -88,10 +88,16 @@ ThemeScreen {
                         x: 96 * design.unit
                         y: 80 * design.unit - height / 2
                     }
+                    QtObject {
+                        id: navSink
+                        property var sections
+                        property string selectedSection
+                        signal sectionChosen(string key)
+                    }
                     Nav {
                         id: nav
                         unit: design.unit
-                        controller: frame.controller
+                        controller: navSink
                         x: brand.x + brand.width + 46 * design.unit
                         y: 80 * design.unit - height / 2
                     }
@@ -147,7 +153,7 @@ ThemeScreen {
                         Row {
                             id: inlinePills
                             objectName: "settingsInlinePills"
-                            visible: Settings.inlinePills.length > 0
+                            visible: Settings.inlinePills.length > 0 && Settings.preview !== 2
                             spacing: 8 * design.unit
                             Repeater {
                                 model: Settings.inlinePills
@@ -314,7 +320,7 @@ ThemeScreen {
                         unit: design.unit
                         controller: frame.controller
                         pixelScale: canvas.unit
-                        visible: !root.isConsoles
+                        visible: true
                         heading: Settings.boardAboutHeading
                         x: parent.width - 96 * design.unit - width
                         y: 236 * design.unit

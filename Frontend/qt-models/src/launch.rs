@@ -176,3 +176,43 @@ pub fn firmware_answer(index: i32) -> FirmwareAnswer {
         _ => FirmwareAnswer::Back,
     }
 }
+
+/// Default 3-second Launch Marquee duration in milliseconds.
+pub const DEFAULT_MARQUEE_MS: i32 = 3000;
+
+/// Metadata shown on the Eclipse 2.0 3-second skippable Launch Marquee card.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MarqueeInfo {
+    pub title: String,
+    pub system: String,
+    pub planet: i32,
+    pub core: String,
+    pub face: String,
+    pub shader: String,
+    pub slot: String,
+    pub cover: String,
+    pub logo: String,
+    pub empty_bios: bool,
+}
+
+/// Formats the Launch Marquee metadata summary line (`System · Core (Face) · Shader · Slot`).
+pub fn marquee_summary(info: &MarqueeInfo) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !info.system.is_empty() {
+        parts.push(info.system.clone());
+    }
+    if !info.core.is_empty() {
+        if !info.face.is_empty() {
+            parts.push(format!("{} Core ({})", info.core, info.face));
+        } else {
+            parts.push(format!("{} Core", info.core));
+        }
+    }
+    if !info.shader.is_empty() {
+        parts.push(info.shader.clone());
+    }
+    if !info.slot.is_empty() {
+        parts.push(info.slot.clone());
+    }
+    parts.join(" · ")
+}

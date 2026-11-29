@@ -23,6 +23,37 @@ pub struct Seated {
     pub deadzone: f64,
 }
 
+/// Default Guide-button chord assignments per global hotkey action.
+pub fn default_hotkey_chords() -> std::collections::BTreeMap<String, String> {
+    [
+        ("FastForward", "Guide + R2"),
+        ("Rewind", "Guide + L2"),
+        ("SaveState", "Guide + Up"),
+        ("LoadState", "Guide + Down"),
+        ("TogglePause", "Guide + Start"),
+        ("ToggleFullscreen", "None"),
+        ("ExitToLibrary", "Guide + Back"),
+        ("Screenshot", "Guide + R1"),
+        ("FrameAdvance", "Guide + Right"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect()
+}
+
+const GUIDE_CHORD_CHOICES: [&str; 10] = [
+    "Guide + Up",
+    "Guide + Down",
+    "Guide + Left",
+    "Guide + Right",
+    "Guide + L1",
+    "Guide + R1",
+    "Guide + L2",
+    "Guide + R2",
+    "Guide + Start",
+    "None",
+];
+
 /// The bindings page's state: the console, the profile and player whose bindings it shows, the control focused, and
 /// whether A listens for a press, the tester runs, or it is the keyboard's page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +65,10 @@ pub struct Binding {
     pub capturing: bool,
     pub testing: bool,
     pub keys: bool,
+    pub sub: String,
+    pub variant: String,
+    pub wizard: bool,
+    pub show_all_seats: bool,
 }
 
 /// Endymion's choice of a player's map (`bindings_choose`), over the models as they stand; and the gamepad button each
@@ -283,6 +318,7 @@ impl SettingsView {
                 return row(label(), value, RowKind::Opens, console.is_none());
             }
             Some("hotkeys") => return row(label(), String::new(), RowKind::Opens, false),
+            Some("tester") => return row(label(), "Live Test".to_owned(), RowKind::Opens, false),
             Some("reset") => return row(label(), String::new(), RowKind::Action, false),
             _ => {}
         }
@@ -512,6 +548,7 @@ impl SettingsView {
             Some("keys") => return Some(self.open_bindings(None, true, label, index)),
             Some("profiles") if self.pad_console().is_some() => return Some(self.open(Page::Profiles, label, index)),
             Some("hotkeys") => return Some(self.open(Page::Hotkeys, label, index)),
+            Some("tester") => return Some(self.open_tester(label, index)),
             Some("reset") => return Some(Outcome::Bindings(self.read.bindings.reset_all())),
             // Rumble is a Galaxia switch shown only where a console shakes: A turns it as A turns every switch.
             Some("rumble") => {}
@@ -609,11 +646,84 @@ impl SettingsView {
         let Some((console, profile)) = on.or_else(|| self.pad_console().map(|c| (c.clone(), self.read.bindings.console_default(&c)))) else {
             return Outcome::Nothing;
         };
+        let variant = Self::default_variant_for(&console).to_owned();
         self.pad_scroll = [0, 0];
         self.header_focus = -1;
-        self.binding = Some(Binding { console, profile, player: 1, focus: 0, capturing: false, testing: false, keys });
+        self.binding = Some(Binding {
+            console,
+            profile,
+            player: 1,
+            focus: 0,
+            capturing: false,
+            testing: false,
+            keys,
+            sub: "bindings".to_owned(),
+            variant,
+            wizard: false,
+            show_all_seats: false,
+        });
         let title = if keys { self.cw("keys_title") } else { label };
         self.open(Page::Bindings, title, index)
+    }
+
+    /// Opens the Controllers workspace directly on the Input & Rumble Tester subview.
+    fn open_tester(&mut self, label: String, index: usize) -> Outcome {
+        let console = self.pad_console().unwrap_or_else(|| "SNES".to_owned());
+        let profile = self.read.bindings.console_default(&console);
+        let variant = Self::default_variant_for(&console).to_owned();
+        self.pad_scroll = [0, 0];
+        self.header_focus = -1;
+        self.held.clear();
+        self.pushes.clear();
+        self.keys_held.clear();
+        self.binding = Some(Binding {
+            console,
+            profile,
+            player: 1,
+            focus: 0,
+            capturing: false,
+            testing: true,
+            keys: false,
+            sub: "tester".to_owned(),
+            variant,
+            wizard: false,
+            show_all_seats: false,
+        });
+        self.open(Page::Bindings, label, index)
+    }
+
+    /// Default layout variant key for consoles with switchable controller variants.
+    pub(crate) fn default_variant_for(console: &str) -> &'static str {
+        let lower = console.to_ascii_lowercase();
+        if lower.contains("genesis") || lower.contains("mega drive") || lower == "md" {
+            "md6"
+        } else if lower.contains("playstation") && !lower.contains("2") || lower == "psx" || lower == "ps1" {
+            "psx_ds"
+        } else {
+            ""
+        }
+    }
+
+    /// Switchable controller variants for a console, if any (`(key, label)` pairs).
+    pub(crate) fn variants_for(console: &str) -> &'static [(&'static str, &'static str)] {
+        let lower = console.to_ascii_lowercase();
+        if lower.contains("genesis") || lower.contains("mega drive") || lower == "md" {
+            &[("md6", "6-Btn"), ("md3", "3-Btn")]
+        } else if lower.contains("playstation") && !lower.contains("2") || lower == "psx" || lower == "ps1" {
+            &[("psx_ds", "DualShock"), ("psx_digital", "Digital")]
+        } else {
+            &[]
+        }
+    }
+
+    /// Controls visible for the active console and layout variant (filters 3-Btn Genesis / Digital PS1).
+    pub(crate) fn variant_controls(&self, console: &str, variant: &str) -> Vec<String> {
+        let all = self.controls_of(console);
+        match variant {
+            "md3" => all.into_iter().filter(|c| !matches!(c.as_str(), "X" | "Y" | "Z" | "Mode" | "L" | "R")).collect(),
+            "psx_digital" => all.into_iter().filter(|c| !c.starts_with("Left") && !c.starts_with("Right") && c != "L3" && c != "R3").collect(),
+            _ => all,
+        }
     }
 
     /// The bindings page closed with its page, or a listening row's press let go: whether B was taken here.
@@ -622,8 +732,12 @@ impl SettingsView {
             return Some(true);
         }
         let b = self.binding.as_mut()?;
-        if b.capturing || b.testing {
+        if b.capturing {
             b.capturing = false;
+            b.wizard = false;
+            return Some(true);
+        }
+        if b.testing && b.sub != "tester" {
             b.testing = false;
             self.held.clear();
             self.pushes.clear();
@@ -908,7 +1022,7 @@ impl SettingsView {
                 self.header_focus = -1;
                 return true;
             }
-            let count = (self.players_of(&b.console).min(2).max(1) + 1) as i32;
+            let count = (self.players_of(&b.console).max(1) + 1) as i32;
             if dx != 0 && !b.keys {
                 self.header_focus = (self.header_focus + dx).rem_euclid(count);
                 return true;
@@ -929,7 +1043,7 @@ impl SettingsView {
     pub fn binding_enter(&mut self) -> (bool, bool) {
         let Some(b) = self.binding.as_ref().filter(|b| !b.capturing && !b.testing).cloned() else { return (false, false) };
         if self.header_focus >= 0 && !b.keys {
-            let max_players = self.players_of(&b.console).min(2).max(1) as i32;
+            let max_players = self.players_of(&b.console).max(1) as i32;
             let changed = if self.header_focus < max_players {
                 self.binding_player((self.header_focus + 1) as u32)
             } else {
@@ -947,17 +1061,30 @@ impl SettingsView {
         let at = consoles.iter().position(|c| *c == b.console).unwrap_or(0);
         let Some(next) = consoles.get((at as i64 + i64::from(by)).rem_euclid(consoles.len().max(1) as i64) as usize).cloned() else { return false };
         let profile = self.read.bindings.console_default(&next);
-        let players = self.players_of(&next);
+        let players = self.players_of(&next).max(1);
+        let variant = Self::default_variant_for(&next).to_owned();
         let b = self.binding.as_mut().expect("a bindings page");
-        *b = Binding { player: b.player.min(players), profile, console: next, focus: 0, capturing: false, testing: false, keys: b.keys };
+        *b = Binding {
+            player: b.player.min(players),
+            profile,
+            console: next,
+            focus: 0,
+            capturing: false,
+            testing: false,
+            keys: b.keys,
+            sub: b.sub.clone(),
+            variant,
+            wizard: false,
+            show_all_seats: b.show_all_seats,
+        };
         self.pad_scroll = [0, 0];
         true
     }
 
-    /// Selects a player seat (`1..=players`) on Controller bindings (`#12`).
+    /// Selects a player seat (`1..=players`) on Controller bindings (`#12`), supporting 4+ player consoles.
     pub fn binding_player(&mut self, player: u32) -> bool {
         let Some(b) = self.binding.as_ref().filter(|b| !b.keys && !b.capturing && !b.testing) else { return false };
-        let max = self.players_of(&b.console).min(2).max(1);
+        let max = self.players_of(&b.console).max(1);
         if player < 1 || player > max || b.player == player {
             return false;
         }
@@ -974,11 +1101,263 @@ impl SettingsView {
             return false;
         }
         let profile = self.read.bindings.console_default(console);
-        let players = self.players_of(console);
+        let players = self.players_of(console).max(1);
+        let variant = Self::default_variant_for(console).to_owned();
         let b = self.binding.as_mut().expect("a bindings page");
-        *b = Binding { player: b.player.min(players), profile, console: console.to_owned(), focus: 0, capturing: false, testing: false, keys: b.keys };
+        *b = Binding {
+            player: b.player.min(players),
+            profile,
+            console: console.to_owned(),
+            focus: 0,
+            capturing: false,
+            testing: false,
+            keys: b.keys,
+            sub: b.sub.clone(),
+            variant,
+            wizard: false,
+            show_all_seats: b.show_all_seats,
+        };
         self.pad_scroll = [0, 0];
         self.header_focus = -1;
+        true
+    }
+
+    /// Switches the Controllers 3-col workspace subview (`"players"`, `"bindings"`, `"hotkeys"`, `"tester"`).
+    pub fn binding_set_sub(&mut self, sub: &str) -> bool {
+        let Some(b) = self.binding.as_mut() else { return false };
+        let target = match sub {
+            "players" | "bindings" | "hotkeys" | "tester" => sub,
+            _ => return false,
+        };
+        b.capturing = false;
+        b.wizard = false;
+        self.listening = None;
+        b.sub = target.to_owned();
+        b.testing = target == "tester";
+        if !b.testing {
+            self.held.clear();
+            self.pushes.clear();
+            self.keys_held.clear();
+        }
+        true
+    }
+
+    /// Switches between Gamepad (`false`) and Keyboard (`true`) mapping modes in the Controllers workspace.
+    pub fn binding_set_mode(&mut self, keys: bool) -> bool {
+        let Some(b) = self.binding.as_mut().filter(|b| !b.capturing) else { return false };
+        b.keys = keys;
+        b.sub = "bindings".to_owned();
+        b.testing = false;
+        b.focus = 0;
+        b.wizard = false;
+        self.pad_scroll = [0, 0];
+        self.header_focus = -1;
+        true
+    }
+
+    /// Switches the controller hardware variant (e.g. Genesis `md6`/`md3`, PS1 `psx_ds`/`psx_digital`).
+    pub fn binding_set_variant(&mut self, variant: &str) -> bool {
+        let Some(console) = self.binding.as_ref().map(|b| b.console.clone()) else { return false };
+        let allowed = Self::variants_for(&console);
+        if !allowed.iter().any(|(k, _)| *k == variant) {
+            return false;
+        }
+        let count = self.variant_controls(&console, variant).len();
+        if let Some(b) = self.binding.as_mut() {
+            b.variant = variant.to_owned();
+            if b.focus >= count {
+                b.focus = 0;
+            }
+            b.capturing = false;
+            b.wizard = false;
+        }
+        true
+    }
+
+    /// Selects a named profile for the active console in the Controllers workspace.
+    pub fn binding_set_profile(&mut self, name: &str) -> bool {
+        let Some(console) = self.binding.as_ref().map(|b| b.console.clone()) else { return false };
+        if !self.read.bindings.profiles(&console).iter().any(|p| p == name) {
+            return false;
+        }
+        if let Some(b) = self.binding.as_mut() {
+            b.profile = name.to_owned();
+            b.capturing = false;
+            b.wizard = false;
+        }
+        true
+    }
+
+    /// Prompts for a new profile name cloned from the active console profile.
+    pub fn binding_new_profile(&mut self) -> Outcome {
+        let Some(b) = self.binding.as_ref() else { return Outcome::Nothing };
+        let console = b.console.clone();
+        let from = b.profile.clone();
+        let prompt = fill(&self.cw("new_prompt"), &[("console", &self.console_name(&console))]);
+        Outcome::Type { title: self.cw("new_title"), prompt, start: String::new(), typed: Typed::NewProfile { console, from } }
+    }
+
+    /// Makes the currently selected profile the console's default profile.
+    pub fn binding_make_default_profile(&mut self) -> Outcome {
+        let Some(b) = self.binding.as_ref() else { return Outcome::Nothing };
+        let (console, profile) = (b.console.clone(), b.profile.clone());
+        Outcome::Bindings(vec![self.read.bindings.choose_default(&console, &profile)])
+    }
+
+    /// Deletes the currently selected non-default profile and switches back to the console default.
+    pub fn binding_delete_profile(&mut self) -> Outcome {
+        let Some(b) = self.binding.as_ref() else { return Outcome::Nothing };
+        if b.profile == self.read.bindings.default_profile {
+            return Outcome::Nothing;
+        }
+        let (console, profile) = (b.console.clone(), b.profile.clone());
+        let file = self.read.bindings.delete(&console, &profile);
+        let fallback = self.read.bindings.console_default(&console);
+        if let Some(page) = self.binding.as_mut() {
+            page.profile = fallback;
+        }
+        Outcome::Bindings(vec![file])
+    }
+
+    /// Starts Step-Through rebind wizard from the first bindable control of the active console.
+    pub fn binding_start_wizard(&mut self) -> bool {
+        let Some(b) = self.binding.as_ref().filter(|b| !b.testing).cloned() else { return false };
+        let controls = self.variant_controls(&b.console, &b.variant);
+        let first = controls.iter().position(|c| b.keys || controllers::is_button(c));
+        let Some(idx) = first else { return false };
+        if let Some(page) = self.binding.as_mut() {
+            page.focus = idx;
+            page.capturing = true;
+            page.wizard = true;
+        }
+        true
+    }
+
+    /// Resets all controls for the active console/mode back to defaults.
+    pub fn binding_reset_all(&mut self) -> Outcome {
+        let Some(b) = self.binding.clone() else { return Outcome::Nothing };
+        if let Some(page) = self.binding.as_mut() {
+            page.capturing = false;
+            page.wizard = false;
+        }
+        let controls = self.variant_controls(&b.console, &b.variant);
+        let mut files = Vec::new();
+        if b.keys {
+            for c in &controls {
+                if let Some(word) = self.file_control(c) {
+                    let f = self.read.bindings.reset_key(&b.console, &word);
+                    if !files.contains(&f) {
+                        files.push(f);
+                    }
+                }
+            }
+        } else if let Ok(choice) = self.choice(&b.console, b.player, &b.profile) {
+            for c in &controls {
+                if controllers::is_button(c) {
+                    let f = self.read.bindings.reset_button(&b.console, b.player, &choice, c);
+                    if !files.contains(&f) {
+                        files.push(f);
+                    }
+                }
+            }
+        }
+        if files.is_empty() {
+            Outcome::Bindings(self.read.bindings.reset_all())
+        } else {
+            Outcome::Bindings(files)
+        }
+    }
+
+    /// Toggles expanded Players 5-8 seats in the Players & Seats subview.
+    pub fn binding_toggle_all_seats(&mut self) -> bool {
+        let Some(b) = self.binding.as_mut() else { return false };
+        b.show_all_seats = !b.show_all_seats;
+        true
+    }
+
+    /// Cycles the connected controller on `seat` to the next player seat (1..=8).
+    pub fn binding_swap_seat(&mut self, seat: usize) -> Outcome {
+        let max_seats = if self.binding.as_ref().is_some_and(|b| b.show_all_seats) { 8 } else { 4 };
+        if let Some(pad) = self.seats.pads.iter().find(|p| p.player == seat).cloned() {
+            let next = (seat % max_seats) + 1;
+            return Outcome::Seat(Ask::Move { key: pad.key, player: next });
+        }
+        if let Some(pad) = self.seats.pads.first().cloned() {
+            return Outcome::Seat(Ask::Move { key: pad.key, player: seat.clamp(1, 8) });
+        }
+        Outcome::Nothing
+    }
+
+    /// Forgets a disconnected controller's reserved seat.
+    pub fn binding_forget_seat(&mut self, seat: usize) -> Outcome {
+        Outcome::Seat(Ask::Forget { player: seat.clamp(1, 8) })
+    }
+
+    /// Steps KeyboardPlayer setting (1..=8) from the Players & Seats subview.
+    pub fn binding_step_keyboard_player(&mut self, by: i32) -> Outcome {
+        let cur = self.app_setting("AppSettings KeyboardPlayer", "1").parse::<i32>().unwrap_or(1);
+        let next = ((cur - 1 + by).rem_euclid(8)) + 1;
+        crate::settings::set_at(&mut self.read.app, "KeyboardPlayer", json!(next));
+        Outcome::Saved(crate::settings::Model::App, self.read.app.clone())
+    }
+
+    /// Begins listening for a new keyboard key for global hotkey `action`.
+    pub fn binding_listen_hotkey(&mut self, action: &str) -> bool {
+        if !self.actions().iter().any(|(a, _)| a == action) {
+            return false;
+        }
+        self.listening = if self.listening.as_deref() == Some(action) { None } else { Some(action.to_owned()) };
+        true
+    }
+
+    /// Cycles the Guide-button chord for global hotkey `action`, or cycles GuideChords mode when `action == "__mode__"`.
+    pub fn binding_cycle_hotkey_chord(&mut self, action: &str) -> bool {
+        if action == "__mode__" {
+            let cur = self.app_setting("AppSettings GuideChords", "Auto");
+            let next = match cur.as_str() {
+                "Auto" => "On",
+                "On" => "Off",
+                _ => "Auto",
+            };
+            self.read.app["GuideChords"] = json!(next);
+            return true;
+        }
+        if !self.actions().iter().any(|(a, _)| a == action) {
+            return false;
+        }
+        let cur = self.hotkey_chords.get(action).map(String::as_str).unwrap_or("None");
+        let idx = GUIDE_CHORD_CHOICES.iter().position(|c| *c == cur).unwrap_or(GUIDE_CHORD_CHOICES.len() - 1);
+        let next = GUIDE_CHORD_CHOICES[(idx + 1) % GUIDE_CHORD_CHOICES.len()];
+        self.hotkey_chords.insert(action.to_owned(), next.to_owned());
+        true
+    }
+
+    /// Resets global hotkeys and Guide-button chords to defaults.
+    pub fn binding_reset_hotkeys(&mut self) -> Outcome {
+        self.listening = None;
+        self.hotkey_chords = default_hotkey_chords();
+        self.read.bindings.hotkeys = self.read.bindings.hotkey_defaults.clone();
+        Outcome::Bindings(vec![File::Hotkeys])
+    }
+
+    /// Steps which player seat is under inspection in the Input & Rumble Tester.
+    pub fn binding_step_tester_seat(&mut self) -> bool {
+        let Some(console) = self.binding.as_ref().map(|b| b.console.clone()) else { return false };
+        let max_p = self.players_of(&console).max(4);
+        if let Some(b) = self.binding.as_mut() {
+            b.player = (b.player % max_p) + 1;
+            return true;
+        }
+        false
+    }
+
+    /// Records a haptic motor test pulse request (`"Strong"` or `"Weak"`) when rumble is enabled.
+    pub fn binding_test_rumble(&mut self, motor: &str) -> bool {
+        if self.app_setting("AppSettings Rumble", "true") != "true" {
+            return false;
+        }
+        let m = if motor.eq_ignore_ascii_case("weak") { "Weak" } else { "Strong" };
+        self.last_rumble_test = format!("{m} motor test pulse [Planned]");
         true
     }
 
@@ -1114,6 +1493,27 @@ impl SettingsView {
         }
     }
 
+    /// Advances Step-Through wizard to the next bindable control, or finishes the wizard when done.
+    fn advance_wizard(&mut self) {
+        let Some(b) = self.binding.as_ref().filter(|b| b.wizard).cloned() else { return };
+        let controls = self.variant_controls(&b.console, &b.variant);
+        let next = controls
+            .iter()
+            .enumerate()
+            .skip(b.focus + 1)
+            .find(|(_, c)| b.keys || controllers::is_button(c))
+            .map(|(i, _)| i);
+        if let Some(page) = self.binding.as_mut() {
+            if let Some(idx) = next {
+                page.focus = idx;
+                page.capturing = true;
+            } else {
+                page.capturing = false;
+                page.wizard = false;
+            }
+        }
+    }
+
     /// The gamepad button heard while the pad's page listens, by SDL's number, or a trigger (L2 or R2 for the left or
     /// right) pulled: the focused button bound to it in the profile's map for the player.
     pub fn heard_pad(&mut self, pad: Option<i32>, trigger: Option<&str>) -> Outcome {
@@ -1126,12 +1526,16 @@ impl SettingsView {
             Ok(choice) => choice,
             Err(words) => return Outcome::Failed(words),
         };
-        match (pad, trigger) {
+        let outcome = match (pad, trigger) {
             // A trigger pulled for L2 or R2 binds it alone, as the trigger is always read (EmuSen_Input.md §7.3).
             (_, Some(t)) if t == control => Outcome::Bindings(vec![self.read.bindings.unbind(&b.console, b.player, &choice, &control)]),
             (Some(button), _) => Outcome::Bindings(vec![self.read.bindings.rebind(&b.console, b.player, &choice, &control, button)]),
             _ => Outcome::Shown,
+        };
+        if b.wizard && matches!(outcome, Outcome::Bindings(_)) {
+            self.advance_wizard();
         }
+        outcome
     }
 
     /// The key heard while the keyboard's page or a hotkey listens, in the binding files' word for it; none for Escape,
@@ -1147,14 +1551,21 @@ impl SettingsView {
         let Some(b) = self.binding.clone().filter(|b| b.capturing && b.keys) else { return Outcome::Nothing };
         if let Some(page) = self.binding.as_mut() {
             page.capturing = false;
+            if key.is_none() {
+                page.wizard = false;
+            }
         }
-        match key {
+        let outcome = match key {
             Some(k) => match self.file_control(&control) {
                 Some(word) => Outcome::Bindings(self.read.bindings.rebind_key(&b.console, &word, k)),
                 None => Outcome::Failed(unworded(&control)),
             },
             None => Outcome::Shown,
+        };
+        if b.wizard && key.is_some() && matches!(outcome, Outcome::Bindings(_)) {
+            self.advance_wizard();
         }
+        outcome
     }
 
     /// X on a hotkey's row: its key cleared.
@@ -1383,7 +1794,20 @@ impl SettingsView {
         self.choose_section(0);
         self.pad_scroll = [0, 0];
         self.header_focus = -1;
-        self.binding = Some(Binding { console: console.to_owned(), profile, player: 1, focus: 0, capturing: false, testing: false, keys: false });
+        let variant = Self::default_variant_for(console).to_owned();
+        self.binding = Some(Binding {
+            console: console.to_owned(),
+            profile,
+            player: 1,
+            focus: 0,
+            capturing: false,
+            testing: false,
+            keys: false,
+            sub: "bindings".to_owned(),
+            variant,
+            wizard: false,
+            show_all_seats: false,
+        });
         self.pages.push((Page::Bindings, self.cw("bindings_title"), 0));
         self.from_card = true;
         Ok(())
@@ -1402,12 +1826,13 @@ impl SettingsView {
             .unwrap_or_else(|| fallback.to_owned())
     }
 
-    /// Computes Eclipse `#12` (Buttons) and `#75` (Keyboard keys) geometry, labels, and state in Rust.
+    /// Computes Eclipse 2.0 Controllers 3-column workspace model (Players, Mapping, Hotkeys, Tester) plus SVG diagram.
     pub fn pad_board(&mut self) -> Option<Value> {
         let b = self.binding.as_ref().filter(|_| matches!(self.page(), Some(Page::Bindings)))?.clone();
         let (controls, file, cname) = {
             let console = self.read.consoles.console(&b.console)?;
-            (controllers::controls(&console.controllers), controllers::drawing_on(console, b.player).map(str::to_owned), console.name.clone())
+            let ctrls = self.variant_controls(&b.console, &b.variant);
+            (ctrls, controllers::drawing_on(console, b.player).map(str::to_owned), console.name.clone())
         };
         let (drawing, _) = emusen_kit_core::controller::drawing_for(file.as_deref(), &controls);
         let scale = f64::min(640.0 / drawing.width.max(1.0), 440.0 / drawing.height.max(1.0));
@@ -1439,7 +1864,7 @@ impl SettingsView {
         let (left_slot, left_over, left_h, left_scroll_y, left_cards) = self.pad_column(&b, &controls, &left_items, true, pad_x, b.focus, self.pad_scroll[0]);
         let (right_slot, right_over, right_h, right_scroll_y, right_cards) = self.pad_column(&b, &controls, &right_items, false, pad_x + pad_w, b.focus, self.pad_scroll[1]);
         self.pad_scroll = [left_slot, right_slot];
-        let max_players = self.players_of(&b.console).min(2).max(1);
+        let max_players = self.players_of(&b.console).max(1);
         let players: Vec<Value> = (1..=max_players)
             .map(|p| {
                 let pad_name = self
@@ -1451,16 +1876,252 @@ impl SettingsView {
                     .filter(|n| !n.is_empty())
                     .or_else(|| self.seats.players.iter().find(|s| s.player == p as usize && !s.kept).and_then(|s| s.pad.as_deref()))
                     .unwrap_or("None");
-                json!({ "player": p, "label": format!("Player {p} · {pad_name}"), "active": p == b.player })
+                json!({ "player": p, "label": format!("Player {p} · {pad_name}"), "short": format!("P{p}"), "active": p == b.player })
             })
             .collect();
         let consoles = self.pad_consoles();
         let at = consoles.iter().position(|c| c.console == b.console).unwrap_or(0);
-        let console_pills: Vec<Value> = consoles[at..]
-            .iter()
-            .chain(consoles[..at].iter())
-            .map(|c| json!({ "key": c.console, "name": c.name }))
+        let pill_of = |c: &&crate::consoles::Console| {
+            let engine = crate::clients::engine_shown(&c.engine(), &self.read.consoles.cores);
+            let planet = crate::settings_shown::planet_of(&engine.name, engine.libretro, c.runs());
+            let cnt = controllers::controls(&c.controllers).len();
+            json!({ "key": c.console, "name": c.name, "planet": planet, "count": cnt, "active": c.console == b.console })
+        };
+        let console_pills: Vec<Value> = consoles[at..].iter().chain(consoles[..at].iter()).map(pill_of).collect();
+        let all_consoles: Vec<Value> = consoles.iter().map(pill_of).collect();
+        let default_prof = self.read.bindings.console_default(&b.console);
+        let profiles: Vec<Value> = self
+            .read
+            .bindings
+            .profiles(&b.console)
+            .into_iter()
+            .map(|p| json!({ "name": p, "isDefault": p == default_prof, "active": p == b.profile, "deletable": p != self.read.bindings.default_profile }))
             .collect();
+        let variants: Vec<Value> = Self::variants_for(&b.console)
+            .iter()
+            .map(|(k, lbl)| json!({ "key": *k, "label": *lbl, "active": b.variant == *k }))
+            .collect();
+        let control_rows: Vec<Value> = controls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let name = self.control_words(c);
+                let group = if c.starts_with("Up") || c.starts_with("Down") || c.starts_with("Left") && !c.starts_with("LeftX") && !c.starts_with("LeftY") || c.starts_with("Right") && !c.starts_with("RightX") && !c.starts_with("RightY") {
+                    "D-Pad"
+                } else if matches!(c.as_str(), "Start" | "Select" | "Mode" | "Guide") {
+                    "System"
+                } else if matches!(c.as_str(), "L" | "R" | "L1" | "R1" | "L2" | "R2" | "Z") {
+                    "Shoulders & Triggers"
+                } else if c.starts_with("LeftX") || c.starts_with("LeftY") || c.starts_with("RightX") || c.starts_with("RightY") || c == "L3" || c == "R3" {
+                    "Analog Sticks"
+                } else {
+                    "Face Buttons"
+                };
+                let bound = if b.keys {
+                    if b.capturing && i == b.focus {
+                        "Press Key…".to_owned()
+                    } else {
+                        self.file_control(c).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_else(|| "Unbound".to_owned())
+                    }
+                } else if b.capturing && i == b.focus && controllers::is_button(c) {
+                    "Press Input…".to_owned()
+                } else if !controllers::is_button(c) {
+                    "Stick".to_owned()
+                } else {
+                    self.bound_pad(&b, c).unwrap_or_else(|| "Unbound".to_owned())
+                };
+                let clash = b.keys
+                    && self
+                        .file_control(c)
+                        .and_then(|w| self.read.bindings.key(&b.console, &w))
+                        .is_some_and(|k| self.read.bindings.hotkey_of(&k).is_some());
+                json!({
+                    "index": i,
+                    "id": c,
+                    "label": name,
+                    "group": group,
+                    "bound": bound,
+                    "focused": i == b.focus,
+                    "listening": b.capturing && i == b.focus,
+                    "clash": clash,
+                    "bindable": b.keys || controllers::is_button(c),
+                })
+            })
+            .collect();
+        let seat_count = if b.show_all_seats { 8 } else { 4 };
+        let players_seats: Vec<Value> = (1..=seat_count)
+            .map(|seat| {
+                let conn = self.seats.pads.iter().find(|p| p.player == seat);
+                let slot = self.seats.players.iter().find(|p| p.player == seat);
+                let connected = conn.is_some();
+                let reserved = !connected && slot.is_some_and(|s| s.kept && s.pad.is_some());
+                let pressed = conn.is_some_and(|p| p.pressed);
+                let device_name = conn
+                    .map(|p| p.name.clone())
+                    .or_else(|| slot.and_then(|s| s.pad.clone()))
+                    .unwrap_or_else(|| "Waiting for controller plug-in".to_owned());
+                let status_label = if connected {
+                    if pressed { "Pressed now" } else { "Connected" }
+                } else if reserved {
+                    "Reserved seat"
+                } else {
+                    "Empty"
+                };
+                json!({
+                    "seat": seat,
+                    "seatTitle": format!("Player {seat}"),
+                    "short": format!("P{seat}"),
+                    "connected": connected,
+                    "reserved": reserved,
+                    "pressed": pressed,
+                    "statusLabel": status_label,
+                    "deviceName": device_name,
+                })
+            })
+            .collect();
+        let hotkeys_list: Vec<Value> = self
+            .actions()
+            .into_iter()
+            .map(|(action, label)| {
+                let held_mode = Hotkey::named(&action).is_some_and(Hotkey::held);
+                let key_val = self.read.bindings.hotkey(&action).unwrap_or_else(|| "Unbound".to_owned());
+                let clash = self.read.bindings.hotkey(&action).is_some_and(|k| !self.consoles_holding(&k).is_empty());
+                let chord = self.hotkey_chords.get(&action).cloned().unwrap_or_else(|| "None".to_owned());
+                json!({
+                    "id": action,
+                    "label": label,
+                    "mode": if held_mode { "Held" } else { "Edge" },
+                    "key": key_val,
+                    "chord": chord,
+                    "listening": self.listening.as_deref() == Some(action.as_str()),
+                    "clash": clash,
+                })
+            })
+            .collect();
+        let dz = self.app_setting("AppSettings StickDeadzone", "0.5").parse::<f64>().unwrap_or(0.5);
+        let tester_pad = self.tester_pad(&self.seats, b.player);
+        let (lx, ly, rx, ry) = tester_pad.map_or((0.0, 0.0, 0.0, 0.0), |p| {
+            (
+                p.axes.first().copied().unwrap_or(0.0),
+                p.axes.get(1).copied().unwrap_or(0.0),
+                p.axes.get(2).copied().unwrap_or(0.0),
+                p.axes.get(3).copied().unwrap_or(0.0),
+            )
+        });
+        let dz_pct = (dz * 100.0).round() as i32;
+        let rumble_enabled = self.app_setting("AppSettings Rumble", "true") == "true";
+        let l_active = (lx * lx + ly * ly).sqrt() > dz;
+        let r_active = (rx * rx + ry * ry).sqrt() > dz;
+        let tester = json!({
+            "seat": b.player,
+            "seatLabel": format!("Seat: Player {} ◀▶", b.player),
+            "lx": lx,
+            "ly": ly,
+            "rx": rx,
+            "ry": ry,
+            "leftCoords": format!("X: {lx:+.2} · Y: {ly:+.2}"),
+            "rightCoords": format!("X: {rx:+.2} · Y: {ry:+.2}"),
+            "leftDeadzoneLine": format!("Deadzone: {dz_pct}% · {}", if l_active { "Active" } else { "Inside Deadzone" }),
+            "rightDeadzoneLine": format!("Deadzone: {dz_pct}% · {}", if r_active { "Active" } else { "Inside Deadzone" }),
+            "leftActive": l_active,
+            "rightActive": r_active,
+            "deadzone": dz,
+            "deadzonePct": dz_pct,
+            "held": self.held,
+            "rumbleEnabled": rumble_enabled,
+            "rumblePill": format!("Rumble: {}", if rumble_enabled { "On" } else { "Off" }),
+            "lastRumbleTest": self.last_rumble_test,
+        });
+        let active_sub = if b.testing { "tester" } else if b.sub.is_empty() { "bindings" } else { b.sub.as_str() };
+        let sub_index: i32 = match active_sub {
+            "players" => 0,
+            "hotkeys" => 2,
+            "tester" => 3,
+            _ => 1,
+        };
+        let side_nav = vec![
+            json!({ "id": "players", "label": "Players & Seats (1–8)", "active": sub_index == 0 }),
+            json!({ "id": "bindings", "label": "Button & Key Mapping", "active": sub_index == 1 }),
+            json!({ "id": "hotkeys", "label": "Global Hotkeys", "active": sub_index == 2 }),
+            json!({ "id": "tester", "label": "Input & Rumble Tester", "active": sub_index == 3 }),
+        ];
+        let tester_buttons = vec![
+            json!({ "label": "A", "bit": 0 }), json!({ "label": "B", "bit": 1 }),
+            json!({ "label": "X", "bit": 2 }), json!({ "label": "Y", "bit": 3 }),
+            json!({ "label": "L1", "bit": 4 }), json!({ "label": "R1", "bit": 5 }),
+            json!({ "label": "Select", "bit": 6 }), json!({ "label": "Start", "bit": 7 }),
+            json!({ "label": "D-Up", "bit": 8 }), json!({ "label": "D-Down", "bit": 9 }),
+            json!({ "label": "D-Left", "bit": 10 }), json!({ "label": "D-Right", "bit": 11 }),
+        ];
+        let kb_player = self.app_setting("AppSettings KeyboardPlayer", "1").parse::<i32>().unwrap_or(1);
+        let kb_seats: Vec<Value> = [1, 2, 3, 4].iter().map(|s| json!({ "seat": *s, "label": format!("P{s}"), "active": *s == kb_player })).collect();
+        let connected_n = self.seats.pads.len();
+        let prompt_type = self.app_setting("AppSettings ControllerType", "Automatic");
+        let guide_chords_mode = self.app_setting("AppSettings GuideChords", "Auto");
+        let ui_a = json!({
+            "crumbSub": match sub_index { 0 => "Players", 2 => "Hotkeys", 3 => "Tester", _ => "Mapping" },
+            "backOverview": "← Controllers Overview",
+            "setupHeading": "CONTROLLER SETUP",
+            "gamepadTab": "Gamepad",
+            "keyboardTab": "Keyboard",
+            "profileHeading": format!("PROFILE ({})", profiles.len()),
+            "startsBadge": "● Starts",
+            "newBtn": "+ New",
+            "defaultBtn": "Default",
+            "delBtn": "Del",
+            "seatHeading": format!("PLAYER SEAT (MAX {max_players})"),
+            "allConsolesHeading": "ALL CONSOLES",
+            "connectedPill": format!("{connected_n} {} Connected", if connected_n == 1 { "Controller" } else { "Controllers" }),
+            "promptsPill": format!("Prompts: {prompt_type}"),
+            "deadzonePill": format!("Deadzone: {dz_pct}%"),
+            "mappingSubline": if b.keys { "Keyboard Map · Shared across seats".to_owned() } else { format!("Player {} · Profile: {}", b.player, b.profile) },
+            "wizardStop": "Stop Wizard",
+            "wizardStart": "Step-Through Wizard",
+            "resetAll": "Reset All",
+            "colControl": "CONSOLE CONTROL",
+            "colInput": if b.keys { "KEYBOARD KEY" } else { "HOST PAD INPUT" },
+            "colAction": "ACTION",
+            "listeningDots": "Listening…",
+            "rebindBtn": "Rebind",
+            "resetBtn": "Reset",
+        });
+        let ui_b = json!({
+            "playersTitle": "Players & Seats",
+            "playersSubtitle": "Manage active controller seats, reconnect reservations, and keyboard player routing.",
+            "seatsShow8": "Show All 8 Seats",
+            "seatsShow4": "Show Seats 1–4",
+            "kbAssignLabel": "Keyboard Player Assignment",
+            "swapP1": "Swap with P1",
+            "forgetSeat": "Forget Seat",
+            "hotkeysTitle": "Global Hotkeys & Guide Chords",
+            "hotkeysSubtitle": "Single-key desktop shortcuts and controller Guide-chord combinations active in every core.",
+            "guideChordsPill": format!("Guide Chords: {guide_chords_mode} ◀▶"),
+            "resetHotkeys": "Reset Hotkeys",
+            "hkColAction": "ACTION",
+            "hkColKey": "KEYBOARD KEY",
+            "hkColChord": "GUIDE CHORD (CLICK TO CYCLE)",
+            "hkClashWarn": "⚠ Key also used in a console Keyboard Map",
+            "testerTitle": "Input & Rumble Tester",
+            "testerSubtitle": "Live host analog vector scopes, deadzone ring calibration, digital switch matrix, and haptic motors.",
+            "leftStickTitle": "Left Analog Stick",
+            "rightStickTitle": "Right Analog Stick",
+            "matrixHeading": "DIGITAL SWITCH MATRIX",
+            "motorsHeading": "HAPTIC MOTORS",
+            "plannedBadge": "Planned",
+            "motorsDisabledHint": "Rumble is currently Off in Controller Settings.",
+            "strongMotorBtn": "Test Strong Motor (Low-Freq) [Planned]",
+            "weakMotorBtn": "Test Weak Motor (High-Freq) [Planned]",
+            "strongKey": "Strong",
+            "weakKey": "Weak",
+            "clearAct": "clear",
+            "guideModeKey": "__mode__",
+            "helpBack": "Back",
+            "helpNav": "Navigate",
+            "helpRebind": "Rebind",
+            "helpClear": "Clear",
+        });
+        let mut ui_map = match ui_a { Value::Object(m) => m, _ => unreachable!() };
+        if let Value::Object(m) = ui_b { ui_map.extend(m); }
         let control = controls.get(b.focus).cloned().unwrap_or_default();
         let name = self.control_words(&control);
         let (detail_heading, detail_subline, detail_counter, detail_line1, detail_line2, detail_muted, detail_conflict) = if controls.is_empty() {
@@ -1490,20 +2151,34 @@ impl SettingsView {
             let conflict = self.conflict_words(&b.console).map(|c| format!("{} {c}", self.cw("warning_mark"))).unwrap_or_default();
             (name, String::new(), String::new(), line1, line2, muted, conflict)
         };
-        let dz = self.app_setting("AppSettings StickDeadzone", "0.5").parse::<f64>().unwrap_or(0.5);
         let whole = vec![
             json!({ "name": "Swap A and B", "value": self.word(if self.app_setting("AppSettings SwapPadButtons", "false") == "true" { "on" } else { "off" }) }),
             json!({ "name": "Left stick as the D-pad", "value": self.word(if self.app_setting("AppSettings AnalogStickAsDpad", "true") == "true" { "on" } else { "off" }) }),
             json!({ "name": "Stick dead zone", "value": format!("{}%", (dz * 100.0).round() as i32) }),
             json!({ "name": "Rumble", "value": if self.app_setting("AppSettings Rumble", "true") == "true" { "On, where a game asks".to_owned() } else { self.word("off") } }),
         ];
-        Some(json!({
+        let mut out = match json!({
+            "sub": active_sub,
+            "subIndex": sub_index,
+            "sideNav": side_nav,
+            "testerButtons": tester_buttons,
+            "kbSeats": kb_seats,
+            "ui": Value::Object(ui_map),
+            "mode": if b.keys { "key" } else { "pad" },
             "keys": b.keys,
             "fromCard": self.from_card,
             "focus": b.focus,
             "headerFocus": if b.keys { -1 } else { self.header_focus },
             "capturing": b.capturing,
-            "crumbSettings": "Settings",
+            "wizard": b.wizard,
+            "showAllSeats": b.show_all_seats,
+            "maxPlayers": max_players,
+            "connectedCount": connected_n,
+            "promptType": prompt_type,
+            "deadzonePct": dz_pct,
+            "guideChordsMode": guide_chords_mode,
+            "keyboardPlayer": kb_player,
+            "crumbSettings": "Settings & Tools",
             "crumbSlash": "/",
             "crumbControllers": "Controllers",
             "forWord": "For",
@@ -1512,9 +2187,24 @@ impl SettingsView {
             "navTabs": ["Players", "Buttons", "Keyboard keys", "Hotkeys", "Profiles"],
             "navActive": if b.keys { 2 } else { 1 },
             "players": players,
+            "playersSeats": players_seats,
             "console": cname,
+            "consoleKey": b.console,
             "profile": b.profile,
+            "profiles": profiles,
+            "variants": variants,
+            "activeVariant": b.variant,
+        }) {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        };
+        if let Value::Object(rest) = json!({
             "consolePills": console_pills,
+            "allConsoles": all_consoles,
+            "controlsList": control_rows,
+            "controlCount": controls.len(),
+            "hotkeysList": hotkeys_list,
+            "tester": tester,
             "caption": self.cw("caption"),
             "svg": svg,
             "padX": pad_x,
@@ -1537,7 +2227,10 @@ impl SettingsView {
             "detailMuted": detail_muted,
             "detailConflict": detail_conflict,
             "whole": whole,
-        }))
+        }) {
+            out.extend(rest);
+        }
+        Some(Value::Object(out))
     }
 
     fn pad_column(&self, b: &Binding, controls: &[String], items: &[(usize, f64, f64)], left: bool, pad_edge: f64, focused: usize, mut slot: usize) -> (usize, bool, f64, f64, Vec<Value>) {

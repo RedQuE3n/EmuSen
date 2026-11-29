@@ -178,6 +178,9 @@ pub mod qobject {
         #[qproperty(QString, shader_preview_source, cxx_name = "shaderPreviewSource", READ, NOTIFY = shader_preview_changed)]
         #[qproperty(bool, shader_preview_pending, cxx_name = "shaderPreviewPending", READ, NOTIFY = shader_preview_changed)]
         #[qproperty(QString, shaders_pack_url, cxx_name = "shadersPackUrl")]
+        /// Eclipse 2.0 3-column Memory Cards & Saves workbench state.
+        #[qproperty(bool, saves_shown, cxx_name = "savesShown", READ, NOTIFY = saves_changed)]
+        #[qproperty(QVariant, saves_meta, cxx_name = "savesMeta", READ, NOTIFY = saves_changed)]
         /// Why a read or a save failed, in the platform's words; empty when it did not.
         #[qproperty(QString, problem, READ, NOTIFY)]
         type SettingsModel = super::SettingsModelRust;
@@ -380,6 +383,120 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "bindingPadButton"]
         fn binding_pad_button(self: Pin<&mut SettingsModel>, button: PadButton, repeat: bool) -> bool;
+
+        /// Controllers 3-col workspace subview, mode, variant, profile, wizard, hotkeys, and tester controls.
+        #[qinvokable]
+        #[cxx_name = "bindingSetSub"]
+        fn binding_set_sub(self: Pin<&mut SettingsModel>, sub: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingSetMode"]
+        fn binding_set_mode(self: Pin<&mut SettingsModel>, keys: bool) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingSetVariant"]
+        fn binding_set_variant(self: Pin<&mut SettingsModel>, variant: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingSetProfile"]
+        fn binding_set_profile(self: Pin<&mut SettingsModel>, name: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingNewProfile"]
+        fn binding_new_profile(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "bindingMakeDefaultProfile"]
+        fn binding_make_default_profile(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "bindingDeleteProfile"]
+        fn binding_delete_profile(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "bindingStartWizard"]
+        fn binding_start_wizard(self: Pin<&mut SettingsModel>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingResetAll"]
+        fn binding_reset_all(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "bindingToggleAllSeats"]
+        fn binding_toggle_all_seats(self: Pin<&mut SettingsModel>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingSwapSeat"]
+        fn binding_swap_seat(self: Pin<&mut SettingsModel>, seat: i32);
+        #[qinvokable]
+        #[cxx_name = "bindingForgetSeat"]
+        fn binding_forget_seat(self: Pin<&mut SettingsModel>, seat: i32);
+        #[qinvokable]
+        #[cxx_name = "bindingStepKeyboardPlayer"]
+        fn binding_step_keyboard_player(self: Pin<&mut SettingsModel>, by: i32);
+        #[qinvokable]
+        #[cxx_name = "bindingListenHotkey"]
+        fn binding_listen_hotkey(self: Pin<&mut SettingsModel>, action: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingCycleHotkeyChord"]
+        fn binding_cycle_hotkey_chord(self: Pin<&mut SettingsModel>, action: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingResetHotkeys"]
+        fn binding_reset_hotkeys(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "bindingStepTesterSeat"]
+        fn binding_step_tester_seat(self: Pin<&mut SettingsModel>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "bindingTestRumble"]
+        fn binding_test_rumble(self: Pin<&mut SettingsModel>, motor: &QString) -> bool;
+
+        /// Tool 7: Memory Cards & Saves 3-column workbench actions and signals.
+        #[qsignal]
+        #[cxx_name = "savesChanged"]
+        fn saves_changed(self: Pin<&mut SettingsModel>);
+        #[qsignal]
+        #[cxx_name = "testCueAsked"]
+        fn test_cue_asked(self: Pin<&mut SettingsModel>, device: QString);
+        #[qinvokable]
+        #[cxx_name = "openSavesWorkbench"]
+        fn open_saves_workbench(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "savesSetFilter"]
+        fn saves_set_filter(self: Pin<&mut SettingsModel>, filter: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "savesSelectCard"]
+        fn saves_select_card(self: Pin<&mut SettingsModel>, path: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "savesCycleTarget"]
+        fn saves_cycle_target(self: Pin<&mut SettingsModel>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "savesCycleMode"]
+        fn saves_cycle_mode(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "savesCyclePort"]
+        fn saves_cycle_port(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "savesNewCard"]
+        fn saves_new_card(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "savesDuplicateCard"]
+        fn saves_duplicate_card(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "savesAskFormat"]
+        fn saves_ask_format(self: Pin<&mut SettingsModel>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "savesConfirm"]
+        fn saves_confirm(self: Pin<&mut SettingsModel>, yes: bool);
+        #[qinvokable]
+        #[cxx_name = "savesTransfer"]
+        fn saves_transfer(self: Pin<&mut SettingsModel>, save_id: &QString, move_save: bool);
+        #[qinvokable]
+        #[cxx_name = "savesAskDelete"]
+        fn saves_ask_delete(self: Pin<&mut SettingsModel>, save_id: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "savesImportPerGame"]
+        fn saves_import_per_game(self: Pin<&mut SettingsModel>);
+        #[qinvokable]
+        #[cxx_name = "savesClose"]
+        fn saves_close(self: Pin<&mut SettingsModel>) -> bool;
+        #[qinvokable]
+        #[cxx_name = "savesPadButton"]
+        fn saves_pad_button(self: Pin<&mut SettingsModel>, button: i32, repeat: bool);
+
+        /// Resolves active core, planet, execution face, and shader metadata for the Launch Marquee.
+        #[qinvokable]
+        #[cxx_name = "marqueeMetaFor"]
+        fn marquee_meta_for(self: &SettingsModel, system_or_console: &QString) -> QVariant;
 
         /// One of the help bar's declared actions on the bindings page or Hotkeys (reset, player, clear, test); one the
         /// page does not take is `passed` on.
@@ -709,6 +826,9 @@ pub struct SettingsModelRust {
     shaders_pack_job: Option<PackJob>,
     shaders_state: Option<crate::settings_shaders::ShadersBoard>,
     shader_preview: crate::shader_preview::ShaderPreview,
+    saves_shown: bool,
+    saves_meta: QVariant,
+    saves_meta_json: String,
     clients: ConsolesClients,
     /// The page's question waiting for typed words.
     typed_for: Option<crate::settings_controllers::Typed>,
@@ -858,6 +978,9 @@ impl Default for SettingsModelRust {
             shaders_search_is_params: false,
             shaders_pack_url: QString::default(),
             shaders_pack_gen: 0,
+            saves_shown: false,
+            saves_meta: QVariant::default(),
+            saves_meta_json: String::new(),
             shaders_pack_commit_gen: 0,
             shaders_pack_removing: false,
             shaders_pack_job: None,
@@ -1261,6 +1384,10 @@ impl qobject::SettingsModel {
             self.close_shaders_to_display();
             return true;
         }
+        if self.saves_shown && self.as_mut().rust_mut().view.close_saves_workbench() {
+            self.as_mut().shown(true);
+            return true;
+        }
         if self.as_mut().rust_mut().view.back_taken() {
             self.shown(false);
             return true;
@@ -1317,11 +1444,12 @@ impl qobject::SettingsModel {
     }
 
     pub fn choose_inline_pill(mut self: Pin<&mut Self>, index: i32) -> bool {
-        let changed = self.as_mut().rust_mut().view.choose_inline_pill(index);
-        if changed {
+        let outcome = self.as_mut().rust_mut().view.handle_inline_pill(index);
+        if outcome == Outcome::Shown {
             self.shown(true);
+            return true;
         }
-        changed
+        self.outcome(outcome)
     }
 
     fn read_if_named(self: Pin<&mut Self>) {
@@ -1377,6 +1505,10 @@ impl qobject::SettingsModel {
             }
             Outcome::Opened => self.shown(true),
             Outcome::Shown => self.shown(false),
+            Outcome::TestCue(device) => {
+                self.as_mut().test_cue_asked(QString::from(format!("Test cue played on {device} [Planned]")));
+                self.shown(false);
+            }
             Outcome::Door(name) => self.door(QString::from(name.as_str())),
             Outcome::OpenFolder(path) => self.open_folder(QString::from(path.as_str())),
             Outcome::ChooseFolder { key, start } => self.choose_folder(QString::from(key.as_str()), QString::from(start.as_str())),
@@ -1639,7 +1771,24 @@ impl qobject::SettingsModel {
             self.as_mut().help_changed();
         }
         self.as_mut().draw();
+        self.as_mut().sync_saves_view();
         self.pane();
+    }
+
+    /// Synchronizes Eclipse 2.0 3-column Memory Cards & Saves workbench properties.
+    fn sync_saves_view(mut self: Pin<&mut Self>) {
+        let shown = self.view.saves_workbench_shown();
+        let meta_val = if shown { self.view.saves_board() } else { serde_json::json!({}) };
+        let meta_str = meta_val.to_string();
+        let changed = self.saves_shown != shown || self.saves_meta_json != meta_str;
+        if changed {
+            let variant = json_to_variant(&meta_str);
+            let mut r = self.as_mut().rust_mut();
+            r.saves_shown = shown;
+            r.saves_meta = variant;
+            r.saves_meta_json = meta_str;
+            self.as_mut().saves_changed();
+        }
     }
 
     /// The same page's rows grown or shrunk under the focus (a crop's edges, a read or facts landing): only the rows
@@ -1979,6 +2128,267 @@ impl qobject::SettingsModel {
             }
             _ => false,
         }
+    }
+
+    pub fn binding_set_sub(mut self: Pin<&mut Self>, sub: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_set_sub(&sub.to_string());
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_set_mode(mut self: Pin<&mut Self>, keys: bool) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_set_mode(keys);
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_set_variant(mut self: Pin<&mut Self>, variant: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_set_variant(&variant.to_string());
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_set_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_set_profile(&name.to_string());
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_new_profile(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.binding_new_profile();
+        self.outcome(outcome);
+    }
+
+    pub fn binding_make_default_profile(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.binding_make_default_profile();
+        self.outcome(outcome);
+    }
+
+    pub fn binding_delete_profile(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.binding_delete_profile();
+        self.outcome(outcome);
+    }
+
+    pub fn binding_start_wizard(mut self: Pin<&mut Self>) -> bool {
+        let started = self.as_mut().rust_mut().view.binding_start_wizard();
+        if started {
+            self.as_mut().seats_changed();
+            self.shown(false);
+        }
+        started
+    }
+
+    pub fn binding_reset_all(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.binding_reset_all();
+        self.outcome(outcome);
+    }
+
+    pub fn binding_toggle_all_seats(mut self: Pin<&mut Self>) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_toggle_all_seats();
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_swap_seat(mut self: Pin<&mut Self>, seat: i32) {
+        let outcome = self.as_mut().rust_mut().view.binding_swap_seat(seat.max(1) as usize);
+        self.outcome(outcome);
+    }
+
+    pub fn binding_forget_seat(mut self: Pin<&mut Self>, seat: i32) {
+        let outcome = self.as_mut().rust_mut().view.binding_forget_seat(seat.max(1) as usize);
+        self.outcome(outcome);
+    }
+
+    pub fn binding_step_keyboard_player(mut self: Pin<&mut Self>, by: i32) {
+        let outcome = self.as_mut().rust_mut().view.binding_step_keyboard_player(by);
+        self.outcome(outcome);
+    }
+
+    pub fn binding_listen_hotkey(mut self: Pin<&mut Self>, action: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_listen_hotkey(&action.to_string());
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_cycle_hotkey_chord(mut self: Pin<&mut Self>, action: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_cycle_hotkey_chord(&action.to_string());
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_reset_hotkeys(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.binding_reset_hotkeys();
+        self.outcome(outcome);
+    }
+
+    pub fn binding_step_tester_seat(mut self: Pin<&mut Self>) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_step_tester_seat();
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_test_rumble(mut self: Pin<&mut Self>, motor: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_test_rumble(&motor.to_string());
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn open_saves_workbench(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.open_saves_workbench(None);
+        self.outcome(outcome);
+    }
+
+    pub fn saves_set_filter(mut self: Pin<&mut Self>, filter: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.saves_set_filter(&filter.to_string());
+        if changed {
+            self.sync_saves_view();
+        }
+        changed
+    }
+
+    pub fn saves_select_card(mut self: Pin<&mut Self>, path: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.saves_select_card(&path.to_string());
+        if changed {
+            self.sync_saves_view();
+        }
+        changed
+    }
+
+    pub fn saves_cycle_target(mut self: Pin<&mut Self>) -> bool {
+        let changed = self.as_mut().rust_mut().view.saves_cycle_target();
+        if changed {
+            self.sync_saves_view();
+        }
+        changed
+    }
+
+    pub fn saves_cycle_mode(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.saves_cycle_mode();
+        self.outcome(outcome);
+    }
+
+    pub fn saves_cycle_port(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.saves_cycle_port();
+        self.outcome(outcome);
+    }
+
+    pub fn saves_new_card(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.saves_new_card();
+        self.outcome(outcome);
+    }
+
+    pub fn saves_duplicate_card(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.saves_duplicate_card();
+        self.outcome(outcome);
+    }
+
+    pub fn saves_ask_format(mut self: Pin<&mut Self>) -> bool {
+        let changed = self.as_mut().rust_mut().view.saves_ask_format();
+        if changed {
+            self.sync_saves_view();
+        }
+        changed
+    }
+
+    pub fn saves_confirm(mut self: Pin<&mut Self>, yes: bool) {
+        let outcome = self.as_mut().rust_mut().view.saves_confirm(yes);
+        self.outcome(outcome);
+    }
+
+    pub fn saves_transfer(mut self: Pin<&mut Self>, save_id: &QString, move_save: bool) {
+        let outcome = self.as_mut().rust_mut().view.saves_transfer(&save_id.to_string(), move_save);
+        self.outcome(outcome);
+    }
+
+    pub fn saves_ask_delete(mut self: Pin<&mut Self>, save_id: &QString) -> bool {
+        let changed = self.as_mut().rust_mut().view.saves_ask_delete(&save_id.to_string());
+        if changed {
+            self.sync_saves_view();
+        }
+        changed
+    }
+
+    pub fn saves_import_per_game(mut self: Pin<&mut Self>) {
+        let outcome = self.as_mut().rust_mut().view.saves_import_per_game();
+        self.outcome(outcome);
+    }
+
+    pub fn saves_close(mut self: Pin<&mut Self>) -> bool {
+        let changed = self.as_mut().rust_mut().view.close_saves_workbench();
+        if changed {
+            self.shown(true);
+        }
+        changed
+    }
+
+    pub fn saves_pad_button(self: Pin<&mut Self>, button: i32, repeat: bool) {
+        if repeat || !self.saves_shown {
+            return;
+        }
+        if button == 5 {
+            self.saves_close();
+        }
+    }
+
+    pub fn marquee_meta_for(&self, system_or_console: &QString) -> QVariant {
+        let needle = system_or_console.to_string();
+        let found = self
+            .view
+            .read
+            .consoles
+            .console(&needle)
+            .or_else(|| self.view.read.consoles.consoles.iter().find(|c| c.systems.iter().any(|s| s.eq_ignore_ascii_case(&needle)) || c.name.eq_ignore_ascii_case(&needle)));
+        if let Some(c) = found {
+            let engine = crate::clients::engine_shown(&c.engine(), &self.view.read.consoles.cores);
+            let planet = crate::settings_shown::planet_of(&engine.name, engine.libretro, c.runs());
+            let face_raw = c.value("ExecutionFace");
+            let face = if face_raw.eq_ignore_ascii_case("cycle") { "Cycle" } else { "Byte" };
+            let shader = crate::settings::SettingsView::shader_name(&self.view.shader_of(&c.console));
+            let payload = serde_json::json!({
+                "system": c.name,
+                "biosTitle": format!("{} System BIOS", c.name),
+                "biosSlot": "System BIOS",
+                "slotResume": "Saved State",
+                "slotFresh": "Fresh Start",
+                "slotAuto": "Auto-Resume",
+                "planet": planet,
+                "core": engine.name,
+                "face": face,
+                "shader": shader,
+            });
+            return json_to_variant(&payload.to_string());
+        }
+        let fallback = serde_json::json!({
+            "system": needle,
+            "biosTitle": format!("{needle} System BIOS"),
+            "biosSlot": "System BIOS",
+            "slotResume": "Saved State",
+            "slotFresh": "Fresh Start",
+            "slotAuto": "Auto-Resume",
+            "planet": 0,
+            "core": "Native",
+            "face": "Byte",
+            "shader": "Plain",
+        });
+        json_to_variant(&fallback.to_string())
     }
 
     pub fn act(mut self: Pin<&mut Self>, key: &QString) {

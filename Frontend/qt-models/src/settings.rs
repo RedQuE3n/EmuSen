@@ -222,6 +222,8 @@ pub enum Outcome {
     ScrapeCheck,
     ScrapeResume,
     ScrapeCancel,
+    /// Sound test cue requested for the active output device.
+    TestCue(String),
 }
 
 /// A page open under a section.
@@ -263,12 +265,14 @@ pub enum Page {
     ScrapeRun,
     /// Sound ▸ Output: the machine's audio devices as a page of choices (R-20261116-22).
     Output,
+    /// EmuSen ▸ About: release version, ABI versions, stack telemetry, and open-source notices.
+    About,
 }
 
 impl Page {
     fn console(&self) -> Option<&str> {
         match self {
-            Page::Group(_) | Page::Players | Page::Profiles | Page::Profile(..) | Page::Hotkeys | Page::Bindings | Page::ShaderConsoles { .. } | Page::Themes | Page::ScrapeRun | Page::Output => None,
+            Page::Group(_) | Page::Players | Page::Profiles | Page::Profile(..) | Page::Hotkeys | Page::Bindings | Page::ShaderConsoles { .. } | Page::Themes | Page::ScrapeRun | Page::Output | Page::About => None,
             Page::Shaders(c) | Page::Levers(c) | Page::ShaderParams(c) => Some(c),
             Page::Console(c) | Page::Engine(c) | Page::Firmware(c) | Page::Cards(c) | Page::Drawer(c, _) => Some(c),
             Page::Saves(c, _) | Page::Save(c, _, _) | Page::Delete(c, _, _) => Some(c),
@@ -311,6 +315,24 @@ pub struct SettingsView {
     pub(crate) in_card_scope: bool,
     /// Whether Consoles' list is narrowed to consoles holding at least one game (board #27, R-20261116-22).
     pub(crate) consoles_with_games: bool,
+    /// Active console maker filter on Consoles (`"All"`, `"Nintendo"`, `"Sony"`, `"Sega"`).
+    pub(crate) consoles_maker: String,
+    /// Count and last status note for Sound Audio Pipeline test cue triggers.
+    pub sound_test_cue_count: u32,
+    pub sound_test_cue_notice: String,
+    /// Active system filter for the 3-column Memory Cards & Saves workbench (`"all"`, `"psx"`, `"ps2"`, `"n64"`, `"mcd"`).
+    pub(crate) saves_system_filter: String,
+    /// Whether the 3-column Memory Cards & Saves workbench is open via Tools -> Memory Cards.
+    pub(crate) saves_workbench_open: bool,
+    /// Selected console/medium key inside the 3-column Memory Cards & Saves workbench.
+    pub(crate) saves_workbench_console: String,
+    pub(crate) saves_workbench_medium: String,
+    /// Pending destructive confirmation action in the Memory Cards workbench (`"format"`, `"delete:<id>"`, or empty).
+    pub(crate) saves_confirm_action: String,
+    /// Per-hotkey Guide chord assignments for the Controllers Hotkeys workspace.
+    pub(crate) hotkey_chords: std::collections::BTreeMap<String, String>,
+    /// Last haptic motor pulse requested inside Input & Rumble Tester.
+    pub(crate) last_rumble_test: String,
     /// Whether an EmuSen theme (Eclipse) currently draws Settings, enabling board-projected Settings pages.
     pub themed_settings: bool,
     /// Current case-insensitive parameter filter on Page::ShaderParams (board #60).
@@ -454,6 +476,16 @@ impl SettingsView {
             card: Default::default(),
             in_card_scope: false,
             consoles_with_games: false,
+            consoles_maker: "All".to_owned(),
+            sound_test_cue_count: 0,
+            sound_test_cue_notice: String::new(),
+            saves_system_filter: "all".to_owned(),
+            saves_workbench_open: false,
+            saves_workbench_console: String::new(),
+            saves_workbench_medium: String::new(),
+            saves_confirm_action: String::new(),
+            hotkey_chords: crate::settings_controllers::default_hotkey_chords(),
+            last_rumble_test: String::new(),
             themed_settings: false,
             param_search: String::new(),
             themes: None,
@@ -543,13 +575,50 @@ impl SettingsView {
         self.listening = None;
         self.from_card = false;
         self.consoles_with_games = false;
+        self.consoles_maker = "All".to_owned();
+        self.saves_workbench_open = false;
+        self.saves_confirm_action.clear();
         self.param_search.clear();
         self.focused_row = 0;
     }
 
-    /// Resets Consoles' has-games filter when leaving the section or closing Settings (board #27).
+    /// Resets Consoles' has-games and maker filters when leaving the section or closing Settings.
     pub fn reset_consoles_filter(&mut self) {
         self.consoles_with_games = false;
+        self.consoles_maker = "All".to_owned();
+    }
+
+    /// Manufacturer group for a console (`"Nintendo"`, `"Sony"`, `"Sega"`, or `"Other"`).
+    pub fn console_maker(console: &Console) -> &'static str {
+        let lower = console.name.to_ascii_lowercase();
+        let sys = console.systems.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+        if lower.contains("nintendo") || lower.contains("game boy") || lower.contains("famicom") || matches!(sys.as_str(), "nes" | "snes" | "gb" | "gbc" | "gba" | "n64" | "nds" | "gc") {
+            "Nintendo"
+        } else if lower.contains("playstation") || lower.contains("psp") || matches!(sys.as_str(), "psx" | "ps1" | "ps2" | "psp") {
+            "Sony"
+        } else if lower.contains("sega") || lower.contains("genesis") || lower.contains("mega drive") || lower.contains("master system") || lower.contains("saturn") || lower.contains("dreamcast") || lower.contains("game gear") || lower.contains("sg-1000") || matches!(sys.as_str(), "md" | "genesis" | "sms" | "gg" | "mcd" | "segacd" | "32x" | "saturn" | "dc" | "dreamcast" | "sg1000") {
+            "Sega"
+        } else {
+            "Other"
+        }
+    }
+
+    /// Active maker filter on Consoles (`"All"`, `"Nintendo"`, `"Sony"`, `"Sega"`).
+    pub fn consoles_maker(&self) -> &str {
+        &self.consoles_maker
+    }
+
+    /// Sets Consoles' maker filter (`"All"`, `"Nintendo"`, `"Sony"`, `"Sega"`).
+    pub fn set_consoles_maker(&mut self, maker: &str) -> bool {
+        let normalized = match maker {
+            "Nintendo" | "Sony" | "Sega" => maker,
+            _ => "All",
+        };
+        if self.consoles_maker == normalized {
+            return false;
+        }
+        self.consoles_maker = normalized.to_owned();
+        true
     }
 
     /// Whether Consoles' list is currently narrowed to consoles holding at least one game.
@@ -571,9 +640,14 @@ impl SettingsView {
         true
     }
 
-    /// The consoles currently listed in the Consoles section, respecting the has-games filter.
+    /// The consoles currently listed in the Consoles section, respecting has-games and maker filters.
     pub(crate) fn listed_consoles(&self) -> Vec<&Console> {
-        self.read.consoles.consoles.iter().filter(|c| !self.consoles_with_games || self.games_of(c) > 0).collect()
+        self.read
+            .consoles
+            .consoles
+            .iter()
+            .filter(|c| (!self.consoles_with_games || self.games_of(c) > 0) && (self.consoles_maker == "All" || Self::console_maker(c) == self.consoles_maker))
+            .collect()
     }
 
     /// Steps through sorted distinct starting letters of listed consoles and returns the first matching index (LT/RT, board #27).
@@ -678,6 +752,7 @@ impl SettingsView {
                 rows
             }
             Some(Page::Output) => self.output_choices().into_iter().map(|(v, label)| json!({ "id": format!("output:{v}"), "output": v, "output_label": label })).collect(),
+            Some(Page::About) => Self::about_entries(),
             Some(page) => self.console_entries(page),
             None if self.description["sections"][self.section]["from"] == "consoles" => {
                 self.listed_consoles().into_iter().map(|c| json!({ "id": format!("console:{}", c.console), "console": c.console })).collect()
@@ -1055,6 +1130,17 @@ impl SettingsView {
                 code: false,
             };
         }
+        if entry["about_row"] == true {
+            return Row {
+                id: text_of(&entry["id"]),
+                label: text_of(&entry["label"]),
+                value: text_of(&entry["value_text"]),
+                kind: RowKind::Action,
+                held: false,
+                marked: false,
+                code: entry["code"] == true,
+            };
+        }
         let keyed = self.keyed(entry);
         let label = keyed.as_ref().map_or_else(|| text_of(&entry["label"]), |k| text_of(&k.row["label"]));
         let kind = if keyed.is_some() || entry.get("filter").is_some() {
@@ -1204,6 +1290,22 @@ impl SettingsView {
             let label = text_of(&entry["output_label"]);
             let muted = self.output_entry().map(|e| strings(&e["pane"]["muted"])).unwrap_or_default();
             return Pane { sentence: self.output_sentence(&label), muted, ..Pane::default() };
+        }
+        if entry["about_row"] == true {
+            let systems = self.read.consoles.consoles.iter().filter(|c| c.runs()).count();
+            let cores = self.read.consoles.cores.len();
+            let summary = if systems > 0 {
+                format!("{systems} active systems · {cores} registered cores · Two Faces architecture")
+            } else {
+                "Rust native cores & Platform ABI paired with Qt 6 Wayland Big Picture.".to_owned()
+            };
+            return Pane {
+                preview: Preview::Mark,
+                sentence: text_of(&entry["about"]),
+                lines: vec![env!("EMUSEN_VERSION").to_owned()],
+                muted: vec![summary],
+                ..Pane::default()
+            };
         }
         let keyed = self.keyed(&entry);
         let (value, chosen, count) = self.value(&entry);
@@ -1497,6 +1599,9 @@ impl SettingsView {
         if entry["page"] == "output" {
             return self.open(Page::Output, self.row(&entry).label, index);
         }
+        if entry["page"] == "about" {
+            return self.open(Page::About, "About EmuSen".to_owned(), index);
+        }
         if entry["page"] == "ScrapeRun" {
             self.scrape.status_note.clear();
             let opened = self.open(Page::ScrapeRun, "Scraping".to_owned(), index);
@@ -1525,6 +1630,9 @@ impl SettingsView {
             return self.open(Page::Themes, text_of(&entry["label"]), index);
         }
         if entry["door"] == "cards" {
+            if self.themed_settings {
+                return self.open_saves_workbench(None);
+            }
             let chosen_sys = self
                 .read
                 .consoles
@@ -1539,6 +1647,106 @@ impl SettingsView {
             return self.open(Page::Group("Saves and states".to_owned()), text_of(&entry["label"]), index);
         }
         entry["door"].as_str().map_or(Outcome::Nothing, |d| Outcome::Door(d.to_owned()))
+    }
+
+    /// Telemetry rows shown on EmuSen -> About.
+    pub(crate) fn about_entries() -> Vec<Value> {
+        vec![
+            json!({ "id": "about:release", "about_row": true, "label": "EmuSen Release", "value_text": env!("EMUSEN_VERSION"), "code": true, "about": "Installed build version." }),
+            json!({ "id": "about:core_abi", "about_row": true, "label": "Native Core ABI (emusen_core.h)", "value_text": "v1.19", "code": true, "about": "Versioned native core boundary shared by Cycle and Byte faces." }),
+            json!({ "id": "about:platform_abi", "about_row": true, "label": "Platform C ABI (emusen_platform.h)", "value_text": "v50", "code": true, "about": "Platform services boundary for settings, library, pads, and shaders." }),
+            json!({ "id": "about:crystal_api", "about_row": true, "label": "Crystal Frontend API (emusen_crystal.h)", "value_text": "v2.1", "code": true, "about": "Runtime orchestration boundary for sessions, saves, and tools." }),
+            json!({ "id": "about:theme_api", "about_row": true, "label": "Theme Schema API", "value_text": "v1.26", "code": true, "about": "Read-only EmuSen.Theme singleton surface exposed to QML themes." }),
+            json!({ "id": "about:stack", "about_row": true, "label": "Frontend & Compositor Stack", "value_text": "Rust + Qt 6 · Wayland · Vulkan", "code": true, "about": "Native Wayland rendering and Vulkan shader presentation stack." }),
+            json!({ "id": "about:rom_safety", "about_row": true, "label": "ROM Safety Policy", "value_text": "ROM Folder Read-Only", "code": false, "about": "EmuSen never moves, renames, or deletes files in your ROM directory." }),
+            json!({ "id": "about:licences", "about_row": true, "label": "Open Source Licences & Attribution", "value_text": "Viewer [Planned]", "code": false, "about": "Serenity CRT, ES-DE Theme Catalog, Libretro & CheatDevicePS2 credits." }),
+        ]
+    }
+
+    /// Human-readable active sound output device label.
+    pub(crate) fn output_stored_label(&self) -> String {
+        let stored = self.output_stored();
+        self.output_choices()
+            .into_iter()
+            .find(|(v, _)| *v == stored)
+            .map(|(_, label)| label)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "System default".to_owned())
+    }
+
+    /// Audio pipeline telemetry lines for Sound and Sound -> Output.
+    pub(crate) fn sound_pipeline_lines(&self) -> Vec<String> {
+        let sync = self.applies_as("sync_to_display");
+        let resampler = if sync { "DynamicRateControl ±0.5%" } else { "Fixed Rate" };
+        let mut lines = vec![
+            format!("Active Sink: {}", self.output_stored_label()),
+            "Menu Cues: 48 kHz Dedicated Stream".to_owned(),
+            format!("Display Resampler: {resampler}"),
+            "Hot-Unplug Policy: Fallback to System default".to_owned(),
+        ];
+        if !self.sound_test_cue_notice.is_empty() {
+            lines.push(self.sound_test_cue_notice.clone());
+        }
+        lines
+    }
+
+    /// Handles inline pills across Themes, Consoles filters, Display appearance swatches, Sound Test Cue, and Tools Quick Actions.
+    pub fn handle_inline_pill(&mut self, index: i32) -> Outcome {
+        if self.page() == Some(&Page::Themes) {
+            return if self.choose_inline_pill(index) { Outcome::Shown } else { Outcome::Nothing };
+        }
+        let sec_key = self.section_keys().get(self.section).cloned().unwrap_or_default();
+        if self.page().is_none() && sec_key == "consoles" {
+            let changed = match index {
+                0 => {
+                    let prev = self.consoles_with_games;
+                    self.consoles_with_games = false;
+                    prev
+                }
+                1 => {
+                    if self.has_consoles_with_games() && !self.consoles_with_games {
+                        self.consoles_with_games = true;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                2 => self.set_consoles_maker("All"),
+                3 => self.set_consoles_maker("Nintendo"),
+                4 => self.set_consoles_maker("Sony"),
+                5 => self.set_consoles_maker("Sega"),
+                _ => false,
+            };
+            return if changed { Outcome::Shown } else { Outcome::Nothing };
+        }
+        if self.page().is_none() && sec_key == "display" {
+            let mode = match index {
+                0 => "dark",
+                1 => "dawn",
+                2 => "dusk",
+                _ => return Outcome::Nothing,
+            };
+            set_at(&mut self.read.app, "Appearance", json!(mode));
+            return Outcome::Saved(Model::App, self.read.app.clone());
+        }
+        if (self.page().is_none() && sec_key == "sound") || matches!(self.page(), Some(Page::Output)) {
+            if index == 0 {
+                self.sound_test_cue_count = self.sound_test_cue_count.saturating_add(1);
+                let dev = self.output_stored_label();
+                self.sound_test_cue_notice = format!("Test cue played on {dev} [Planned]");
+                return Outcome::TestCue(dev);
+            }
+            return Outcome::Nothing;
+        }
+        if self.page().is_none() && sec_key == "tools" {
+            return match index {
+                0 => Outcome::Door("library".to_owned()),
+                1 => Outcome::Door("cores".to_owned()),
+                2 => Outcome::Door("scraper".to_owned()),
+                _ => Outcome::Nothing,
+            };
+        }
+        Outcome::Nothing
     }
 
     /// The folder chosen in the dialog for a folder row's key, saved as its model's every other value is.
@@ -1768,7 +1976,7 @@ impl SettingsView {
     }
 
     /// A console's key changed in the rows read, then stored through the runtime.
-    fn set(&mut self, console: &str, key: &str, value: Option<String>) -> Outcome {
+    pub(crate) fn set(&mut self, console: &str, key: &str, value: Option<String>) -> Outcome {
         if let Some(c) = self.read.consoles.console_mut(console) {
             match &value {
                 Some(v) => c.values.insert(key.to_owned(), v.clone()),

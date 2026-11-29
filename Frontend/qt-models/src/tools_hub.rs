@@ -1,6 +1,6 @@
 //! Eclipse Tools hub view model (#9) routing to all 10 tool suites.
 
-use crate::search_eclipse::{grid_step, handle_grid_key, help_entry, help_pair, nav_sections, step_section_action};
+use crate::search_eclipse::{handle_grid_key, help_entry, help_pair, nav_sections, step_section_action};
 use crate::words::{counted, games, grouped};
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
@@ -15,6 +15,8 @@ pub struct ToolEntryData {
     pub name: String,
     pub line: String,
     pub badge: String,
+    pub badge_tone: String,
+    pub foot: String,
     pub icon: String,
     pub attention: bool,
     pub running: bool,
@@ -76,6 +78,10 @@ pub fn open_tools_settings(tool: &str, mut settings: Pin<&mut crate::settings_mo
         return (depth >= 2).then_some(depth);
     }
     if tool == "cards" {
+        if settings.view().themed_settings {
+            settings.as_mut().open_saves_workbench();
+            return Some(1);
+        }
         let chosen_sys = {
             let consoles = &settings.view().read.consoles.consoles;
             consoles
@@ -154,6 +160,10 @@ pub mod qobject {
         fn open_tool(self: Pin<&mut ToolsHubModel>, index: i32);
 
         #[qinvokable]
+        #[cxx_name = "quickAction"]
+        fn quick_action(self: Pin<&mut ToolsHubModel>, key: &QString);
+
+        #[qinvokable]
         #[cxx_name = "handleAction"]
         fn handle_action(self: Pin<&mut ToolsHubModel>, key: &QString);
 
@@ -198,7 +208,14 @@ impl cxx_qt::Initialize for qobject::ToolsHubModel {
 
 impl qobject::ToolsHubModel {
     pub fn move_focus(mut self: Pin<&mut Self>, dx: i32, dy: i32) {
-        let next = grid_step(self.focused, TOOL_SPECS.len(), 3, dx, dy);
+        let count = TOOL_SPECS.len() as i32;
+        let next = if dy != 0 {
+            (self.focused + dy).clamp(0, count - 1)
+        } else if dx != 0 {
+            (self.focused + dx).clamp(0, count - 1)
+        } else {
+            self.focused
+        };
         if next >= 0 && next != self.focused {
             self.as_mut().set_focused(next);
         }
@@ -215,6 +232,21 @@ impl qobject::ToolsHubModel {
         }
         let screens = unsafe { Pin::new_unchecked(&mut *self.screens) };
         screens.act(&QString::from(key));
+    }
+
+    pub fn quick_action(self: Pin<&mut Self>, key: &QString) {
+        if self.screens.is_null() {
+            return;
+        }
+        let key_str = key.to_string();
+        let target = match key_str.as_str() {
+            "scan-library" => "library",
+            "update-cores" => "cores",
+            "open-scraper" => "scraper",
+            other => other,
+        };
+        let screens = unsafe { Pin::new_unchecked(&mut *self.screens) };
+        screens.act(&QString::from(target));
     }
 
     pub fn handle_action(self: Pin<&mut Self>, key: &QString) {
@@ -254,12 +286,15 @@ impl qobject::ToolsHubModel {
                 let (line, badge) = self.describe_tool(key, &tools_json, lib, settings);
                 let attention = tools_json.get(*key).and_then(|v| v.get("attention")).and_then(Value::as_bool).unwrap_or(false);
                 let running = tools_json.get(*key).and_then(|v| v.get("running")).and_then(Value::as_bool).unwrap_or(false);
+                let (badge_tone, foot) = Self::tool_meta(key, attention, running, lib, settings);
                 ToolEntryData {
                     index: i as i32,
                     key: (*key).to_owned(),
                     name: (*name).to_owned(),
                     line,
                     badge,
+                    badge_tone,
+                    foot,
                     icon: (*icon).to_owned(),
                     attention,
                     running,
@@ -285,13 +320,26 @@ impl qobject::ToolsHubModel {
             .entries
             .iter()
             .map(|e| {
+                let tone_id = match e.badge_tone.as_str() {
+                    "warn" => 1,
+                    "corona" => 2,
+                    "success" => 3,
+                    "rose" => 4,
+                    _ => 0,
+                };
                 json!({
                     "index": e.index,
                     "key": e.key,
                     "name": e.name,
                     "line": e.line,
                     "badge": e.badge,
+                    "badgeTone": e.badge_tone,
+                    "badgeToneId": tone_id,
+                    "openLabel": format!("Open {} ›", e.name),
+                    "foot": e.foot,
                     "icon": e.icon,
+                    "attention": e.attention,
+                    "running": e.running,
                     "objectName": format!("toolCard.{}", e.index),
                     "badgeName": format!("toolBadge.{}", e.index),
                 })
@@ -303,12 +351,20 @@ impl qobject::ToolsHubModel {
             help_entry(UiButton::Back, "Back", true),
             help_pair(UiButton::PageUp, UiButton::PageDown, "Sections", true),
         ];
+        let quick_actions = vec![
+            json!({ "key": "scan-library", "label": "Scan Library for Changes" }),
+            json!({ "key": "update-cores", "label": "Update Cores" }),
+            json!({ "key": "open-scraper", "label": "Open Scraper" }),
+        ];
         let payload = json!({
-            "navSections": nav_sections("tools"),
+            "navSections": nav_sections("settings"),
             "title": "Tools",
-            "subtitle": snap.summary,
+            "chevron": "›",
+            "quickActionsHeading": "QUICK ACTIONS",
+            "subtitle": "Every helper runs inside EmuSen. Your ROM folder stays strictly read-only.",
             "focused": snap.focused,
             "cards": cards,
+            "quickActions": quick_actions,
             "actionLines": "previous PageUp\nnext PageDown\n",
         });
         let view_str = QString::from(payload.to_string().as_str());
@@ -321,6 +377,48 @@ impl qobject::ToolsHubModel {
             self.as_mut().rust_mut().footer_help = help_str;
             self.as_mut().footer_help_changed();
         }
+    }
+
+    fn tool_meta(
+        key: &str,
+        attention: bool,
+        running: bool,
+        lib: Option<&crate::library_model::qobject::LibraryModel>,
+        settings: Option<&crate::settings_model::qobject::SettingsModel>,
+    ) -> (String, String) {
+        let tone = if running {
+            "corona"
+        } else if attention {
+            "warn"
+        } else {
+            match key {
+                "themes" => "rose",
+                "shaders" | "scraper" | "compressed" => "corona",
+                "cores" | "cheats" => "success",
+                _ => "neutral",
+            }
+        };
+        let total = lib.map_or(0, |l| l.view().catalog.games.len());
+        let foot = match key {
+            "cores" => "Native & Libretro Cores".to_owned(),
+            "scraper" => "ScreenScraper + OpenEmu Fallback".to_owned(),
+            "packages" => "Linked or Self-Contained · IPS/BPS/UPS".to_owned(),
+            "library" => format!("{} Indexed · ROMs Read-Only", grouped(total)),
+            "themes" => {
+                let n = settings.and_then(|s| s.view().themes.as_ref()).map_or(1, |t| t.rows.len());
+                format!("{} Installed · ES-DE Catalog [Planned]", n)
+            }
+            "cards" => "PS1 · PS2 · N64 · Sega CD".to_owned(),
+            "compressed" => "Lossless MAME CHD Conversion".to_owned(),
+            "cheats" => "13 Console Codecs · Live Pause Sync".to_owned(),
+            "shaders" => {
+                let pack = settings.map_or(0, |s| s.view().read.pack.iter().filter(|p| crate::settings_shaders::is_managed_pack_rel(p)).count());
+                if pack > 0 { format!("Built-in · {pack} .slangp Pack") } else { "Built-in Presets Only".to_owned() }
+            }
+            "debug" => "Hardware Telemetry · DianaSh CLI".to_owned(),
+            _ => String::new(),
+        };
+        (tone.to_owned(), foot)
     }
 
     fn describe_tool(
@@ -477,6 +575,7 @@ impl qobject::ToolsHubModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search_eclipse::grid_step;
 
     #[test]
     fn tools_hub_includes_system_and_debug_as_tenth_card() {

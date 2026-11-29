@@ -1,1065 +1,1434 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Shapes
 import EmuSen.Kit as Kit
 import EmuSen.Models
 import EmuSen.App
 
-// Eclipse Controller Bindings (#12) and Keyboard Keys (#75), program-drawn in Eclipse's look (R-20261113-5).
-FocusScope {
-    id: outer
+// Eclipse 2.0 3-column Controllers workspace: Players & Seats (1-8), Button & Key Mapping, Global Hotkeys, Input & Rumble Tester.
+Kit.NormalizedCanvas {
+    id: canvas
+    objectName: "controllersEclipse"
     required property SettingsModel settings
-    property int padFamily: Kit.Families.Generic
+    required property int padFamily
     property int battery: -1
     property string clockText: ""
     property bool inputs: true
-    focus: true
-    Kit.NormalizedCanvas {
-        id: canvas
-        objectName: "controllersEclipseCanvas"
-        readonly property SettingsModel settings: outer.settings
-        readonly property int padFamily: outer.padFamily
-        readonly property int battery: outer.battery
-        readonly property string clockText: outer.clockText
-        readonly property bool inputs: outer.inputs
-        readonly property var pad: outer.settings.padMeta
-        EclipseListModel {
-            id: padLeftModel
-            rows: outer.settings.padLeftRows
-        }
-        EclipseListModel {
-            id: padRightModel
-            rows: outer.settings.padRightRows
-        }
-    component LeaderPass: Repeater {
-        required property bool leftSide
-        required property bool focusPass
+    property real leftStickX: 0
+    property real leftStickY: 0
+    property real rightStickX: 0
+    property real rightStickY: 0
+
+    readonly property var board: canvas.settings.padMeta ?? ({})
+    readonly property var ui: canvas.board.ui ?? ({})
+    readonly property int subIndex: canvas.board.subIndex ?? 1
+    readonly property bool keysMode: canvas.board.keys === true
+    readonly property bool fromCard: canvas.board.fromCard === true
+    readonly property bool capturing: canvas.board.capturing === true
+    readonly property bool wizardActive: canvas.board.wizard === true
+    readonly property var sideNavItems: canvas.board.sideNav ?? []
+    readonly property var playersList: canvas.board.players ?? []
+    readonly property var seatsList: canvas.board.playersSeats ?? []
+    readonly property var kbSeatsList: canvas.board.kbSeats ?? []
+    readonly property var profilesList: canvas.board.profiles ?? []
+    readonly property var variantsList: canvas.board.variants ?? []
+    readonly property var allConsoles: canvas.board.allConsoles ?? []
+    readonly property var controlsList: canvas.board.controlsList ?? []
+    readonly property var hotkeysList: canvas.board.hotkeysList ?? []
+    readonly property var testerInfo: canvas.board.tester ?? ({})
+    readonly property var testerButtons: canvas.board.testerButtons ?? []
+    readonly property real px: Kit.CanvasUnits.designHeight / 1200
+
+    // Live analog stick vector oscilloscope with circular deadzone boundary ring and live vector dot.
+    component StickScope: Rectangle {
+        id: scope
+        required property string title
+        required property string coordsLine
+        required property string deadzoneLine
+        required property real stickX
+        required property real stickY
+        required property real deadzone
+        required property bool activeAxis
         required property real px
-        required property real offsetX
-        required property real scrollPx
-        required property real diagramWidth
-        required property int focusedControl
-        required property int headerFocus
-        required property bool isKeys
-        id: leaderRep
-        Shape {
-            id: leaderShape
-            required property int index
-            required property var model
-            readonly property var itemData: leaderShape.model.item
-            readonly property bool focusedCard: (leaderRep.isKeys || leaderRep.headerFocus < 0) && leaderShape.itemData.index === leaderRep.focusedControl
-            readonly property real cardMid: (leaderShape.itemData.y ?? 0) + 28 - leaderRep.scrollPx
-            readonly property bool inView: leaderShape.cardMid >= 24 && leaderShape.cardMid <= 496
-            objectName: leaderRep.focusPass ? (leaderShape.itemData.leaderFocusedName ?? "") : (leaderShape.itemData.leaderName ?? "")
-            visible: leaderShape.inView && leaderShape.focusedCard === leaderRep.focusPass
-            anchors.fill: parent
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: leaderRep.focusPass ? Kit.Tokens.accent : ThemeInk.pillBorder
-                strokeWidth: (leaderRep.focusPass ? 2.5 : 1.5) * leaderRep.px
-                capStyle: ShapePath.RoundCap
-                joinStyle: ShapePath.RoundJoin
-                startX: ((leaderShape.itemData.ax ?? 0) + leaderRep.offsetX) * leaderRep.px
-                startY: (leaderShape.itemData.ay ?? 0) * leaderRep.px
-                PathLine { x: ((leaderShape.itemData.elbowX ?? 0) + leaderRep.offsetX) * leaderRep.px; y: (leaderShape.itemData.ay ?? 0) * leaderRep.px }
-                PathLine { x: ((leaderShape.itemData.elbowX ?? 0) + leaderRep.offsetX) * leaderRep.px; y: leaderShape.cardMid * leaderRep.px }
-                PathLine { x: leaderRep.leftSide ? 0 : leaderRep.diagramWidth; y: leaderShape.cardMid * leaderRep.px }
+
+        radius: 16 * scope.px
+        color: ThemeInk.rowSurface
+        border.width: 1 * scope.px
+        border.color: ThemeInk.hairline
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 12 * scope.px
+
+            CardLine {
+                anchors.horizontalCenter: parent.horizontalCenter
+                unit: scope.px
+                boardLine: true
+                text: scope.title
+                size: 16
+                weight: Font.DemiBold
+                color: Kit.Tokens.text
             }
-        }
-    }
-    component CalloutCard: Item {
-        id: card
-        required property int rowIndex
-        required property var itemData
-        required property bool leftSide
-        required property real px
-        required property int focusedControl
-        required property int headerFocus
-        required property bool isKeys
-        required property SettingsModel modelSettings
-        readonly property bool focusedCard: (card.isKeys || card.headerFocus < 0) && card.itemData.index === card.focusedControl
-        objectName: card.itemData.cardName ?? ""
-        width: 344 * card.px
-        height: 56 * card.px
-        Kit.FocusRing {
-            objectName: card.itemData.ringName ?? ""
-            visible: card.focusedCard
-            anchors.fill: parent
-            radius: 14 * card.px
-            gap: 3 * card.px
-            thickness: 3 * card.px
-            bandRadius: 20 * card.px
-            glowColor: Kit.Tokens.glowColor
-            glowBlur: 34 * card.px
-            glowSpread: 8 * card.px
-            pixelScale: canvas.unit
-        }
-        Rectangle {
-            objectName: card.itemData.fillName ?? ""
-            anchors.fill: parent
-            radius: 14 * card.px
-            color: card.focusedCard ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
-            border.width: card.focusedCard ? 0 : 1 * card.px
-            border.color: ThemeInk.hairline
-        }
-        CardLine {
-            id: leftText
-            objectName: card.itemData.leftName ?? ""
-            x: 16 * card.px
-            y: (card.height - leftText.height) / 2
-            width: card.leftSide ? Math.min(implicitWidth, Math.max(0, card.width - 32 * card.px - 12 * card.px - rightText.width)) : implicitWidth
-            unit: card.px
-            boardLine: true
-            size: card.leftSide ? 16 : 19
-            weight: card.leftSide ? Font.Normal : Font.DemiBold
-            color: card.leftSide ? Kit.Tokens.muted : Kit.Tokens.text
-            elide: card.leftSide ? Text.ElideRight : Text.ElideNone
-            text: card.itemData.left ?? ""
-        }
-        CardLine {
-            id: rightText
-            objectName: card.itemData.rightName ?? ""
-            x: card.width - rightText.width - 16 * card.px
-            y: (card.height - rightText.height) / 2
-            width: card.leftSide ? implicitWidth : Math.min(implicitWidth, Math.max(0, card.width - 32 * card.px - 12 * card.px - leftText.width))
-            horizontalAlignment: Text.AlignRight
-            unit: card.px
-            boardLine: true
-            size: card.leftSide ? 19 : 16
-            weight: card.leftSide ? Font.DemiBold : Font.Normal
-            color: card.leftSide ? Kit.Tokens.text : Kit.Tokens.muted
-            elide: card.leftSide ? Text.ElideNone : Text.ElideRight
-            text: card.itemData.right ?? ""
-        }
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: card.modelSettings.bindingFocus(card.itemData.index ?? card.rowIndex)
-        }
-    }
-    component CalloutColumn: Item {
-        id: col
-        required property bool leftSide
-        required property real px
-        required property real reach
-        required property bool scrolls
-        required property real scrollTarget
-        required property var cards
-        required property int focusedControl
-        required property int headerFocus
-        required property bool isKeys
-        required property SettingsModel modelSettings
-        readonly property real scrollY: col.scrolls ? (colList.contentY + 4 * col.px) : 0
-        clip: col.scrolls
-        Item {
-            anchors.fill: parent
-            visible: !col.scrolls
-            Repeater {
-                model: col.scrolls ? null : col.cards
-                CalloutCard {
-                    id: flatCard
-                    required property int index
-                    required property var model
-                    rowIndex: flatCard.index
-                    itemData: flatCard.model.item
-                    leftSide: col.leftSide
-                    px: col.px
-                    focusedControl: col.focusedControl
-                    headerFocus: col.headerFocus
-                    isKeys: col.isKeys
-                    modelSettings: col.modelSettings
-                    x: col.reach
-                    y: ((flatCard.itemData.y ?? 0) + 48) * col.px
+
+            Rectangle {
+                id: dial
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 170 * scope.px
+                height: 170 * scope.px
+                radius: 85 * scope.px
+                color: Kit.Tokens.surface
+                border.width: 2 * scope.px
+                border.color: ThemeInk.hairline
+
+                Rectangle { anchors.centerIn: parent; width: parent.width - 12 * scope.px; height: 1 * scope.px; color: ThemeInk.hairline }
+                Rectangle { anchors.centerIn: parent; width: 1 * scope.px; height: parent.height - 12 * scope.px; color: ThemeInk.hairline }
+
+                // Deadzone ring.
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Math.max(12 * scope.px, dial.width * Math.min(0.95, Math.max(0.05, scope.deadzone)))
+                    height: width
+                    radius: width / 2
+                    color: Qt.alpha(ThemeInk.attention, 0.14)
+                    border.width: 1.5 * scope.px
+                    border.color: ThemeInk.attention
+                }
+
+                // Live vector dot.
+                Rectangle {
+                    width: 16 * scope.px
+                    height: 16 * scope.px
+                    radius: 8 * scope.px
+                    color: scope.activeAxis ? ThemeInk.success : Kit.Tokens.accent
+                    x: dial.width / 2 + Math.max(-1, Math.min(1, scope.stickX)) * (dial.width / 2 - 10 * scope.px) - width / 2
+                    y: dial.height / 2 + Math.max(-1, Math.min(1, scope.stickY)) * (dial.height / 2 - 10 * scope.px) - height / 2
                 }
             }
-        }
-        ListView {
-            id: colList
-            anchors.fill: parent
-            visible: col.scrolls
-            interactive: col.scrolls
-            clip: true
-            reuseItems: true
-            boundsBehavior: Flickable.StopAtBounds
-            topMargin: 4 * col.px
-            bottomMargin: 4 * col.px
-            spacing: 6 * col.px
-            model: col.scrolls ? col.cards : null
-            contentY: col.scrollTarget * col.px - 4 * col.px
-            Behavior on contentY {
-                enabled: col.scrolls && !Kit.Tokens.reducedMotion
-                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+
+            CardLine {
+                anchors.horizontalCenter: parent.horizontalCenter
+                unit: scope.px
+                boardLine: true
+                text: scope.coordsLine
+                size: 13
+                family: Kit.Tokens.faceCode
+                color: Kit.Tokens.muted
             }
-            delegate: Item {
-                id: scrollSlot
-                required property int index
-                required property var model
-                width: colList.width
-                height: 56 * col.px
-                CalloutCard {
-                    rowIndex: scrollSlot.index
-                    itemData: scrollSlot.model.item
-                    leftSide: col.leftSide
-                    px: col.px
-                    focusedControl: col.focusedControl
-                    headerFocus: col.headerFocus
-                    isKeys: col.isKeys
-                    modelSettings: col.modelSettings
-                    x: col.reach
-                    y: 0
-                }
+
+            CardLine {
+                anchors.horizontalCenter: parent.horizontalCenter
+                unit: scope.px
+                boardLine: true
+                text: scope.deadzoneLine
+                size: 12
+                color: scope.activeAxis ? ThemeInk.success : ThemeInk.dim
             }
         }
     }
+
     FocusScope {
         id: root
-        objectName: "controllersEclipse"
+        objectName: "controllersBoard"
         anchors.fill: parent
         focus: true
-        readonly property real boardHeight: 1200
-        readonly property real px: canvas.designHeight / root.boardHeight
-        readonly property real reach: 48 * root.px
-        readonly property var model: canvas.pad
-        readonly property bool isKeys: root.model?.keys === true
-        readonly property bool fromCard: root.model?.fromCard === true
-        readonly property int focusedControl: canvas.settings.padFocus
-        readonly property int headerFocus: root.isKeys ? -1 : canvas.settings.padHeaderFocus
-        TapHandler {}
-        HelpModel {
-            id: helpModel
-            screen: canvas.settings.listening
-                ? HelpModel.SettingsListening
-                : (root.isKeys
-                    ? HelpModel.SettingsKeys
-                    : (root.fromCard
-                        ? HelpModel.SettingsEclipseButtonsCard
-                        : HelpModel.SettingsEclipseButtons))
-        }
-        FocusScope {
-            id: navScope
-            objectName: "bindingsNavScope"
-            anchors.fill: parent
-            focus: canvas.inputs && !canvas.settings.listening
-            Keys.onLeftPressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Left, event.isAutoRepeat)
-            Keys.onRightPressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Right, event.isAutoRepeat)
-            Keys.onUpPressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Up, event.isAutoRepeat)
-            Keys.onDownPressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Down, event.isAutoRepeat)
-            Keys.onReturnPressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Accept, event.isAutoRepeat)
-            Keys.onEnterPressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Accept, event.isAutoRepeat)
-            Keys.onEscapePressed: (event) => event.accepted = canvas.settings.bindingPadButton(Kit.Pad.Back, event.isAutoRepeat)
-            Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
-                    event.accepted = canvas.settings.bindingPadButton(event.key === Qt.Key_PageDown ? Kit.Pad.PageDown : Kit.Pad.PageUp, event.isAutoRepeat)
-            }
-            Connections {
-                target: Kit.PadRouter
-                enabled: navScope.activeFocus
-                function onPressed(button, repeat, jump) { canvas.settings.bindingPadButton(button, repeat) }
-            }
-            Timer {
-                interval: 8
-                repeat: true
-                running: navScope.activeFocus && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
-                onTriggered: Kit.PadRouter.pump()
-            }
-        }
-        FocusScope {
-            id: listenScope
-            objectName: "bindingsListener"
-            anchors.fill: parent
-            focus: canvas.inputs && canvas.settings.listening
-            Keys.onPressed: (event) => {
-                if (canvas.settings.listeningPad) {
-                    if (event.key === Qt.Key_Escape) {
-                        canvas.settings.back()
-                        event.accepted = true
-                    }
-                } else {
-                    event.accepted = canvas.settings.heardKey(event.key, event.modifiers)
+
+        readonly property real px: canvas.px
+        readonly property real outerMargin: 64 * root.px
+        readonly property real sideW: 300 * root.px
+        readonly property real colGap: 26 * root.px
+        readonly property real mainW: Math.max(600 * root.px, root.width - root.outerMargin * 2 - root.sideW - root.colGap)
+
+        Keys.onPressed: (event) => {
+            if (canvas.settings.listening) {
+                if (event.isAutoRepeat) {
+                    event.accepted = true
+                    return
                 }
+                event.accepted = canvas.settings.heardKey(event.key, event.modifiers)
+                return
             }
-            Keys.onReleased: (event) => {
-                if (!canvas.settings.listeningPad)
-                    event.accepted = !event.isAutoRepeat && canvas.settings.releasedKey(event.key, event.modifiers)
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+                canvas.settings.back()
+                event.accepted = true
+                return
             }
-            Connections {
-                target: Kit.PadRouter
-                enabled: listenScope.activeFocus && !canvas.settings.listeningPad
-                function onPressed(button, repeat, jump) { canvas.settings.padPressed(button) }
-            }
-            Timer {
-                interval: 8
-                repeat: true
-                running: listenScope.activeFocus && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
-                onTriggered: Kit.PadRouter.pump()
+            if (canvas.subIndex === 1) {
+                if (event.key === Qt.Key_Up) { canvas.settings.bindingMove(0, -1); event.accepted = true; return }
+                if (event.key === Qt.Key_Down) { canvas.settings.bindingMove(0, 1); event.accepted = true; return }
+                if (event.key === Qt.Key_Left) { canvas.settings.bindingMove(-1, 0); event.accepted = true; return }
+                if (event.key === Qt.Key_Right) { canvas.settings.bindingMove(1, 0); event.accepted = true; return }
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    canvas.settings.bindingAccept()
+                    event.accepted = true
+                    return
+                }
+                if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+                    canvas.settings.act(canvas.ui.clearAct ?? "")
+                    event.accepted = true
+                    return
+                }
+                if (event.key === Qt.Key_PageUp) { canvas.settings.bindingPageStep(-1); event.accepted = true; return }
+                if (event.key === Qt.Key_PageDown) { canvas.settings.bindingPageStep(1); event.accepted = true; return }
             }
         }
-        // Five-second timeout leaves pad binding unchanged (Settings.qml:318-322).
-        Timer {
-            id: padTimeout
-            objectName: "padListenTimeout"
-            interval: 5000
-            running: canvas.settings.listeningPad
-            onTriggered: canvas.settings.back()
+
+        Connections {
+            target: Kit.PadRouter
+            enabled: canvas.inputs && canvas.settings.bindingsShown && !canvas.settings.listeningPad && !canvas.settings.testing
+            function onPressed(button, repeat, jump) { canvas.settings.bindingPadButton(button, repeat) }
         }
-        Kit.Backdrop {
-            objectName: "padBackdrop"
+
+        Connections {
+            target: Kit.PadRouter
+            enabled: canvas.inputs && canvas.settings.bindingsShown && canvas.settings.testing
+            function onPressed(button, repeat, jump) { canvas.settings.padPressed(button) }
+        }
+
+        Rectangle {
             anchors.fill: parent
-            ground: Kit.Tokens.surface
-            pixelScale: canvas.unit
+            color: Kit.Tokens.surface
         }
+
         EclipseLimbBackdrop {
+            objectName: "controllersBackdrop"
             anchors.fill: parent
             unit: root.px
             pixelScale: canvas.unit
+            accentOverride: Kit.Tokens.accent
         }
-        // Top header bar (left 96, right 96, top 36, height 60, center y 66).
+
+        // Top Breadcrumb Header
         Item {
             id: headerBar
-            objectName: "padHeader"
-            x: 96 * root.px
+            x: root.outerMargin
             y: 36 * root.px
-            width: root.width - 192 * root.px
-            height: 60 * root.px
-            Shape {
-                id: crescent
-                objectName: "mark"
-                x: 0
-                y: 13 * root.px
-                readonly property real box: 24
-                width: crescent.box
-                height: crescent.box
-                scale: (34 * root.px) / crescent.box
-                transformOrigin: Item.TopLeft
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    fillColor: Kit.Tokens.coronaColor
-                    strokeColor: "transparent"
-                    fillRule: ShapePath.OddEvenFill
-                    PathSvg { path: Marks.crescent }
-                }
-            }
-            Item {
-                objectName: "padCrumbs"
-                x: (34 + 28) * root.px
-                y: 0
-                height: headerBar.height
-                width: crumbCtrl.x + crumbCtrl.width
-                CardLine {
-                    id: crumbSet
-                    objectName: "crumbSettings"
-                    x: 0
-                    y: (headerBar.height - crumbSet.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 24
-                    weight: Font.Normal
-                    color: Kit.Tokens.muted
-                    text: root.model?.crumbSettings ?? ""
-                    MouseArea {
-                        anchors.fill: parent
-                        enabled: !root.fromCard
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: canvas.settings.bindingSettings()
-                    }
-                }
-                CardLine {
-                    id: crumbSl
-                    objectName: "crumbSlash"
-                    x: crumbSet.width + 14 * root.px
-                    y: (headerBar.height - crumbSl.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 24
-                    weight: Font.Normal
-                    color: ThemeInk.dim
-                    text: root.model?.crumbSlash ?? ""
-                }
-                CardLine {
-                    id: crumbCtrl
-                    objectName: "crumbControllers"
-                    x: crumbSl.x + crumbSl.width + 14 * root.px
-                    y: (headerBar.height - crumbCtrl.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 24
-                    weight: Font.DemiBold
-                    color: Kit.Tokens.text
-                    text: root.model?.crumbControllers ?? ""
-                }
-            }
-            Item {
-                objectName: "padStatus"
-                x: 0
-                y: 0
-                width: headerBar.width
-                height: headerBar.height
-                CardLine {
-                    id: battLine
-                    objectName: "battery"
-                    visible: canvas.battery >= 0
-                    x: clkLine.x - battLine.width - 22 * root.px
-                    y: (headerBar.height - battLine.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 22
-                    weight: Font.Normal
-                    color: Kit.Tokens.text
-                    text: canvas.battery >= 0 ? Words.percent(canvas.battery) : ""
-                }
-                CardLine {
-                    id: clkLine
-                    objectName: "clock"
-                    x: headerBar.width - clkLine.width
-                    y: (headerBar.height - clkLine.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 22
-                    weight: Font.DemiBold
-                    color: Kit.Tokens.text
-                    text: canvas.clockText
-                }
-            }
-        }
-        // Five active sub-navigation tabs (top 116, left 96, gap 36; #76 Test omitted).
-        Row {
-            id: nav2
-            objectName: "padNav"
-            x: 96 * root.px
-            y: 116 * root.px
-            height: 42 * root.px
-            spacing: 36 * root.px
-            Repeater {
-                model: root.model?.navTabs ?? null
-                Item {
-                    id: tabItem
-                    required property int index
-                    required property string modelData
-                    readonly property bool active: tabItem.index === (root.model?.navActive ?? 1)
-                    objectName: "navTab." + tabItem.index
-                    width: tabLabel.width
-                    height: 42 * root.px
-                    opacity: root.fromCard && !tabItem.active ? 0.45 : 1
-                    CardLine {
-                        id: tabLabel
-                        objectName: "navTabWords." + tabItem.index
-                        y: 0
-                        unit: root.px
-                        boardLine: true
-                        size: 23
-                        weight: tabItem.active ? Font.DemiBold : Font.Normal
-                        color: tabItem.active ? Kit.Tokens.textStrong : Kit.Tokens.muted
-                        text: tabItem.modelData
-                    }
-                    Rectangle {
-                        objectName: "navTabLine." + tabItem.index
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 3 * root.px
-                        color: tabItem.active ? Kit.Tokens.accent : "transparent"
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        enabled: !root.fromCard
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: canvas.settings.bindingNav(tabItem.index)
-                    }
-                }
-            }
-        }
-        // Control strip under sub-navigation (top 186, height 48).
-        Item {
-            id: stripRow
-            objectName: "padStrip"
-            x: 96 * root.px
-            y: 186 * root.px
-            width: root.width - 192 * root.px
-            height: 48 * root.px
+            width: root.width - root.outerMargin * 2
+            height: 58 * root.px
+
             Row {
-                visible: !root.isKeys
                 anchors.left: parent.left
-                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
                 spacing: 12 * root.px
-                Repeater {
-                    model: root.model?.players ?? null
-                    Rectangle {
-                        id: playerPill
-                        required property int index
-                        required property var modelData
-                        readonly property bool pillActive: playerPill.modelData.active === true
-                        readonly property bool pillFocused: root.headerFocus === playerPill.index
-                        objectName: "playerPill." + playerPill.index
-                        height: 48 * root.px
-                        width: playerWords.width + 40 * root.px
-                        radius: 24 * root.px
-                        color: playerPill.pillActive ? Kit.Tokens.accent : "transparent"
-                        border.width: playerPill.pillActive ? 0 : 2 * root.px
-                        border.color: ThemeInk.pillBorder
-                        Kit.FocusRing {
-                            objectName: "playerPillRing." + playerPill.index
-                            visible: playerPill.pillFocused
-                            anchors.fill: parent
-                            radius: 24 * root.px
-                            gap: 3 * root.px
-                            thickness: 3 * root.px
-                            bandRadius: 30 * root.px
-                            glowColor: Kit.Tokens.glowColor
-                            glowBlur: 34 * root.px
-                            glowSpread: 8 * root.px
-                            pixelScale: canvas.unit
-                        }
-                        CardLine {
-                            id: playerWords
-                            objectName: "playerWords." + playerPill.index
-                            x: (playerPill.width - playerWords.width) / 2
-                            y: (playerPill.height - playerWords.height) / 2
-                            unit: root.px
-                            boardLine: true
-                            size: 20
-                            weight: playerPill.pillActive ? Font.DemiBold : Font.Normal
-                            color: playerPill.pillActive ? Kit.Tokens.overAccent : Kit.Tokens.text
-                            text: playerPill.modelData.label ?? ""
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: canvas.settings.bindingPlayer(playerPill.modelData.player ?? (playerPill.index + 1))
-                        }
-                    }
-                }
-            }
-            Item {
-                visible: !root.isKeys
-                x: 0
-                y: 0
-                width: stripRow.width
-                height: stripRow.height
-                CardLine {
-                    id: forWordsItem
-                    objectName: "forWords"
-                    x: consoleDrop.x - forWordsItem.width - 12 * root.px
-                    y: (stripRow.height - forWordsItem.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 20
-                    weight: Font.Normal
-                    color: ThemeInk.body
-                    text: root.model?.forWord ?? ""
-                }
+
                 Rectangle {
-                    id: consoleDrop
-                    readonly property int myIndex: root.model?.players ? root.model?.players.length : 0
-                    readonly property bool pillFocused: root.headerFocus === consoleDrop.myIndex
-                    objectName: "consolePill"
-                    x: profilePreItem.x - consoleDrop.width - 12 * root.px
-                    y: 0
-                    height: 48 * root.px
-                    width: consoleDropWords.width + 10 * root.px + consoleChev.width + 40 * root.px
-                    radius: 24 * root.px
-                    color: "transparent"
-                    border.width: 2 * root.px
-                    border.color: Kit.Tokens.accent
-                    Kit.FocusRing {
-                        objectName: "consolePillRing"
-                        visible: consoleDrop.pillFocused
-                        anchors.fill: parent
-                        radius: 24 * root.px
-                        gap: 3 * root.px
-                        thickness: 3 * root.px
-                        bandRadius: 30 * root.px
-                        glowColor: Kit.Tokens.glowColor
-                        glowBlur: 34 * root.px
-                        glowSpread: 8 * root.px
-                        pixelScale: canvas.unit
-                    }
-                    CardLine {
-                        id: consoleDropWords
-                        objectName: "consolePillWords"
-                        x: 20 * root.px
-                        y: (consoleDrop.height - consoleDropWords.height) / 2
-                        unit: root.px
-                        boardLine: true
-                        size: 20
-                        weight: Font.Normal
-                        color: Kit.Tokens.text
-                        text: root.model?.console ?? ""
-                    }
-                    Shape {
-                        id: consoleChev
-                        objectName: "consoleChevron"
-                        x: consoleDropWords.x + consoleDropWords.width + 10 * root.px
-                        y: (consoleDrop.height - consoleChev.height) / 2
-                        width: 18 * root.px
-                        height: 18 * root.px
-                        ShapePath {
-                            fillColor: "transparent"
-                            strokeColor: Kit.Tokens.text
-                            strokeWidth: 2.4 * root.px * (18 / 24)
-                            capStyle: ShapePath.RoundCap
-                            joinStyle: ShapePath.RoundJoin
-                            PathMove { x: 4.5 * root.px; y: 6.75 * root.px }
-                            PathLine { x: 9 * root.px; y: 11.25 * root.px }
-                            PathLine { x: 13.5 * root.px; y: 6.75 * root.px }
-                        }
+                    objectName: "ctrlBackBtn"
+                    width: 40 * root.px
+                    height: 40 * root.px
+                    radius: 20 * root.px
+                    color: Qt.rgba(1, 1, 1, 0.06)
+                    border.width: 1 * root.px
+                    border.color: ThemeInk.hairline
+                    Kit.PadGlyph {
+                        anchors.centerIn: parent
+                        width: 20 * root.px
+                        height: 20 * root.px
+                        family: canvas.padFamily
+                        button: Kit.Pad.Back
+                        ink: Kit.Tokens.text
                     }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: canvas.settings.shoulder(1)
+                        onClicked: canvas.settings.back()
                     }
                 }
+
                 CardLine {
-                    id: profilePreItem
-                    objectName: "profilePre"
-                    x: profileNameItem.x - profilePreItem.width - 12 * root.px
-                    y: (stripRow.height - profilePreItem.height) / 2
+                    anchors.verticalCenter: parent.verticalCenter
                     unit: root.px
                     boardLine: true
-                    size: 20
-                    weight: Font.Normal
-                    color: ThemeInk.body
-                    text: root.model?.profilePre ?? ""
+                    text: canvas.board.crumbSettings ?? ""
+                    size: 18
+                    color: ThemeInk.dim
                 }
+                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.board.crumbSlash ?? ""; size: 18; color: ThemeInk.dim }
                 CardLine {
-                    id: profileNameItem
-                    objectName: "profileName"
-                    x: stripRow.width - profileNameItem.width
-                    y: (stripRow.height - profileNameItem.height) / 2
+                    anchors.verticalCenter: parent.verticalCenter
                     unit: root.px
                     boardLine: true
+                    text: canvas.board.crumbControllers ?? ""
+                    size: 18
+                    color: ThemeInk.dim
+                }
+                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.board.crumbSlash ?? ""; size: 18; color: ThemeInk.dim }
+                CardLine {
+                    objectName: "ctrlCrumbSub"
+                    anchors.verticalCenter: parent.verticalCenter
+                    unit: root.px
+                    boardLine: true
+                    text: canvas.ui.crumbSub ?? ""
+                    size: 24
+                    weight: Font.Bold
+                    color: Kit.Tokens.text
+                }
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 14 * root.px
+                visible: canvas.clockText.length > 0
+                CardLine {
+                    anchors.verticalCenter: parent.verticalCenter
+                    unit: root.px
+                    boardLine: true
+                    text: canvas.clockText
                     size: 20
                     weight: Font.DemiBold
                     color: Kit.Tokens.text
-                    text: root.model?.profile ?? ""
                 }
             }
-            Item {
-                visible: root.isKeys
-                anchors.fill: parent
-                Row {
-                    id: keysPills
-                    anchors.left: parent.left
-                    height: parent.height
-                    spacing: 12 * root.px
-                    Rectangle {
-                        id: keyboardPill
-                        objectName: "keyboardPill"
-                        height: 48 * root.px
-                        width: keyboardWords.width + 40 * root.px
-                        radius: 24 * root.px
-                        color: Kit.Tokens.accent
-                        border.width: 0
-                        CardLine {
-                            id: keyboardWords
-                            objectName: "keyboardPillWords"
-                            x: (keyboardPill.width - keyboardWords.width) / 2
-                            y: (keyboardPill.height - keyboardWords.height) / 2
-                            unit: root.px
-                            boardLine: true
-                            size: 20
-                            weight: Font.DemiBold
-                            color: Kit.Tokens.overAccent
-                            text: root.model?.keyboardLabel ?? ""
-                        }
-                    }
-                    Repeater {
-                        model: root.model?.consolePills ?? null
+        }
+
+        // Main Workspace: Left Sidenav + Main Canvas
+        Row {
+            x: root.outerMargin
+            y: 110 * root.px
+            width: root.width - root.outerMargin * 2
+            height: root.height - y - 76 * root.px
+            spacing: root.colGap
+
+            // LEFT COLUMN: Pilot .ctrl-sidenav
+            Rectangle {
+                id: sideNav
+                objectName: "ctrlSideNav"
+                width: root.sideW
+                height: parent.height
+                radius: 20 * root.px
+                color: ThemeInk.glass
+                border.width: 1 * root.px
+                border.color: ThemeInk.hairline
+
+                Flickable {
+                    anchors.fill: parent
+                    anchors.margins: 16 * root.px
+                    contentHeight: sideCol.height
+                    clip: true
+
+                    Column {
+                        id: sideCol
+                        width: parent.width
+                        spacing: 12 * root.px
+
                         Rectangle {
-                            id: keyConsolePill
-                            required property int index
-                            required property var modelData
-                            readonly property real pillWidth: keyConsoleWords.width + 40 * root.px
-                            readonly property bool fits: x + pillWidth <= stripRow.width - keysCaption.width - 28 * root.px
-                            objectName: "keyConsolePill." + keyConsolePill.index
-                            height: 48 * root.px
-                            width: fits ? pillWidth : 0
-                            radius: 24 * root.px
-                            color: "transparent"
-                            border.width: 2 * root.px
-                            border.color: ThemeInk.pillBorder
-                            visible: fits
-                            enabled: fits
+                            objectName: "ctrlBackOverview"
+                            visible: !canvas.fromCard
+                            width: parent.width
+                            height: 36 * root.px
+                            radius: 10 * root.px
+                            color: Qt.rgba(1, 1, 1, 0.04)
+                            border.width: 1 * root.px
+                            border.color: ThemeInk.hairline
                             CardLine {
-                                id: keyConsoleWords
-                                objectName: "keyConsoleWords." + keyConsolePill.index
-                                x: (keyConsolePill.width - keyConsoleWords.width) / 2
-                                y: (keyConsolePill.height - keyConsoleWords.height) / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 12 * root.px
                                 unit: root.px
                                 boardLine: true
-                                size: 20
-                                weight: Font.Normal
-                                color: Kit.Tokens.text
-                                text: keyConsolePill.modelData.name ?? ""
+                                text: canvas.ui.backOverview ?? ""
+                                size: 13
+                                color: Kit.Tokens.muted
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: canvas.settings.bindingConsole(keyConsolePill.modelData.key ?? "")
+                                onClicked: canvas.settings.bindingSettings()
+                            }
+                        }
+
+                        CardLine { unit: root.px; boardLine: true; text: canvas.ui.setupHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+
+                        Column {
+                            width: parent.width
+                            spacing: 6 * root.px
+                            Repeater {
+                                model: canvas.sideNavItems
+                                Rectangle {
+                                    id: navBtn
+                                    required property int index
+                                    required property var modelData
+                                    readonly property bool active: navBtn.modelData.active === true
+                                    objectName: "ctrlNav." + navBtn.index
+                                    width: parent.width
+                                    height: 40 * root.px
+                                    radius: 12 * root.px
+                                    color: navBtn.active ? Kit.Tokens.surfaceRaised : "transparent"
+                                    border.width: navBtn.active ? 1 * root.px : 0
+                                    border.color: Kit.Tokens.accent
+                                    opacity: canvas.fromCard && !navBtn.active ? 0.45 : 1.0
+
+                                    CardLine {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: 12 * root.px
+                                        unit: root.px
+                                        boardLine: true
+                                        text: navBtn.modelData.label ?? ""
+                                        size: 14
+                                        weight: navBtn.active ? Font.Bold : Font.DemiBold
+                                        color: navBtn.active ? Kit.Tokens.text : Kit.Tokens.muted
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        enabled: !canvas.fromCard
+                                        onClicked: canvas.settings.bindingSetSub(navBtn.modelData.id ?? "")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Mapping-specific context selectors
+                        Column {
+                            visible: canvas.subIndex === 1
+                            width: parent.width
+                            spacing: 10 * root.px
+
+                            Rectangle { width: parent.width; height: 1 * root.px; color: ThemeInk.hairline }
+
+                            // Gamepad / Keyboard Mode Toggle
+                            Row {
+                                width: parent.width
+                                spacing: 6 * root.px
+                                Rectangle {
+                                    objectName: "ctrlModePad"
+                                    width: (parent.width - 6 * root.px) / 2
+                                    height: 34 * root.px
+                                    radius: 17 * root.px
+                                    color: !canvas.keysMode ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                    CardLine {
+                                        anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.gamepadTab ?? ""; size: 13
+                                        weight: Font.Bold; color: !canvas.keysMode ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                    }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingSetMode(false) }
+                                }
+                                Rectangle {
+                                    objectName: "ctrlModeKey"
+                                    width: (parent.width - 6 * root.px) / 2
+                                    height: 34 * root.px
+                                    radius: 17 * root.px
+                                    color: canvas.keysMode ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                    CardLine {
+                                        anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.keyboardTab ?? ""; size: 13
+                                        weight: Font.Bold; color: canvas.keysMode ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                    }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingSetMode(true) }
+                                }
+                            }
+
+                            // Profiles List
+                            Column {
+                                visible: !canvas.keysMode
+                                width: parent.width
+                                spacing: 6 * root.px
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.profileHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                                Repeater {
+                                    model: canvas.profilesList
+                                    Rectangle {
+                                        id: profRow
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "ctrlProfile." + profRow.index
+                                        width: parent.width
+                                        height: 34 * root.px
+                                        radius: 10 * root.px
+                                        color: profRow.modelData.active === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                        border.width: profRow.modelData.active === true ? 1 * root.px : 0
+                                        border.color: Kit.Tokens.accent
+
+                                        Row {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10 * root.px
+                                            anchors.rightMargin: 10 * root.px
+                                            spacing: 6 * root.px
+                                            CardLine {
+                                                width: parent.width - 66 * root.px
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                elide: Text.ElideRight
+                                                unit: root.px
+                                                boardLine: true
+                                                text: profRow.modelData.name ?? ""
+                                                size: 13
+                                                weight: profRow.modelData.active === true ? Font.Bold : Font.Normal
+                                                color: Kit.Tokens.text
+                                            }
+                                            CardLine {
+                                                visible: profRow.modelData.isDefault === true
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                unit: root.px
+                                                boardLine: true
+                                                text: canvas.ui.startsBadge ?? ""
+                                                size: 11
+                                                color: Kit.Tokens.accent
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: canvas.settings.bindingSetProfile(profRow.modelData.name ?? "")
+                                        }
+                                    }
+                                }
+                                Row {
+                                    width: parent.width
+                                    spacing: 6 * root.px
+                                    Rectangle {
+                                        objectName: "ctrlNewProfileBtn"
+                                        width: (parent.width - 12 * root.px) / 3
+                                        height: 30 * root.px
+                                        radius: 10 * root.px
+                                        color: ThemeInk.rowSurface
+                                        border.width: 1 * root.px
+                                        border.color: ThemeInk.hairline
+                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.newBtn ?? ""; size: 12; color: Kit.Tokens.text }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingNewProfile() }
+                                    }
+                                    Rectangle {
+                                        objectName: "ctrlMakeDefaultBtn"
+                                        width: (parent.width - 12 * root.px) / 3
+                                        height: 30 * root.px
+                                        radius: 10 * root.px
+                                        color: ThemeInk.rowSurface
+                                        border.width: 1 * root.px
+                                        border.color: ThemeInk.hairline
+                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.defaultBtn ?? ""; size: 12; color: Kit.Tokens.text }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingMakeDefaultProfile() }
+                                    }
+                                    Rectangle {
+                                        objectName: "ctrlDelProfileBtn"
+                                        width: (parent.width - 12 * root.px) / 3
+                                        height: 30 * root.px
+                                        radius: 10 * root.px
+                                        color: ThemeInk.rowSurface
+                                        border.width: 1 * root.px
+                                        border.color: ThemeInk.hairline
+                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.delBtn ?? ""; size: 12; color: ThemeInk.error }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingDeleteProfile() }
+                                    }
+                                }
+                            }
+
+                            // Player Seat Selector (supports 1..4+ without min(2) clamp)
+                            Column {
+                                visible: !canvas.keysMode
+                                width: parent.width
+                                spacing: 6 * root.px
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.seatHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                                Flow {
+                                    width: parent.width
+                                    spacing: 6 * root.px
+                                    Repeater {
+                                        model: canvas.playersList
+                                        Rectangle {
+                                            id: pBtn
+                                            required property int index
+                                            required property var modelData
+                                            objectName: "ctrlPlayer." + pBtn.index
+                                            width: 56 * root.px
+                                            height: 34 * root.px
+                                            radius: 10 * root.px
+                                            color: pBtn.modelData.active === true ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                            border.width: pBtn.modelData.active === true ? 0 : 1 * root.px
+                                            border.color: ThemeInk.hairline
+                                            CardLine {
+                                                anchors.centerIn: parent
+                                                unit: root.px
+                                                boardLine: true
+                                                text: pBtn.modelData.short ?? ""
+                                                size: 13
+                                                weight: Font.Bold
+                                                color: pBtn.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: canvas.settings.bindingPlayer(pBtn.modelData.player ?? 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { width: parent.width; height: 1 * root.px; color: ThemeInk.hairline }
+
+                            CardLine { unit: root.px; boardLine: true; text: canvas.ui.allConsolesHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                            Column {
+                                width: parent.width
+                                spacing: 4 * root.px
+                                Repeater {
+                                    model: canvas.allConsoles
+                                    Rectangle {
+                                        id: cBtn
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "ctrlConsole." + cBtn.index
+                                        width: parent.width
+                                        height: 36 * root.px
+                                        radius: 10 * root.px
+                                        color: cBtn.modelData.active === true ? Kit.Tokens.surfaceRaised : "transparent"
+                                        border.width: cBtn.modelData.active === true ? 1 * root.px : 0
+                                        border.color: Kit.Tokens.accent
+                                        Row {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10 * root.px
+                                            anchors.rightMargin: 10 * root.px
+                                            spacing: 8 * root.px
+                                            CardPlanet {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                unit: root.px
+                                                planet: cBtn.modelData.planet ?? 0
+                                                side: 18
+                                            }
+                                            CardLine {
+                                                width: parent.width - 54 * root.px
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                elide: Text.ElideRight
+                                                unit: root.px
+                                                boardLine: true
+                                                text: cBtn.modelData.name ?? ""
+                                                size: 13
+                                                weight: cBtn.modelData.active === true ? Font.Bold : Font.Normal
+                                                color: cBtn.modelData.active === true ? Kit.Tokens.text : Kit.Tokens.muted
+                                            }
+                                            CardLine {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                unit: root.px
+                                                boardLine: true
+                                                text: "" + (cBtn.modelData.count ?? 0)
+                                                size: 11
+                                                color: ThemeInk.dim
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: canvas.settings.bindingConsole(cBtn.modelData.key ?? "")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                CardLine {
-                    id: keysCaption
-                    objectName: "keysCaption"
-                    x: keysPills.width + 28 * root.px
-                    y: (stripRow.height - keysCaption.height) / 2
-                    unit: root.px
-                    boardLine: true
-                    size: 20
-                    weight: Font.Normal
-                    color: Kit.Tokens.muted
-                    text: root.model?.caption ?? ""
-                }
             }
-        }
-        // Center diagram box (left 440, top 270, width 1040, height 520 at 1920x1200).
-        Item {
-            id: diagram
-            objectName: "padDiagram"
-            x: (96 + 344) * root.px
-            y: 270 * root.px
-            width: root.width - 2 * (96 + 344) * root.px
-            height: 520 * root.px
-            readonly property real padOffsetX: (diagram.width / root.px - 1040) / 2
-            readonly property real leftScrollPx: leftFlick.scrollY / root.px
-            readonly property real rightScrollPx: rightFlick.scrollY / root.px
-            LeaderPass {
-                model: padLeftModel
-                leftSide: true
-                focusPass: false
-                px: root.px
-                offsetX: diagram.padOffsetX
-                scrollPx: diagram.leftScrollPx
-                diagramWidth: diagram.width
-                focusedControl: root.focusedControl
-                headerFocus: root.headerFocus
-                isKeys: root.isKeys
-            }
-            LeaderPass {
-                model: padRightModel
-                leftSide: false
-                focusPass: false
-                px: root.px
-                offsetX: diagram.padOffsetX
-                scrollPx: diagram.rightScrollPx
-                diagramWidth: diagram.width
-                focusedControl: root.focusedControl
-                headerFocus: root.headerFocus
-                isKeys: root.isKeys
-            }
-            LeaderPass {
-                model: padLeftModel
-                leftSide: true
-                focusPass: true
-                px: root.px
-                offsetX: diagram.padOffsetX
-                scrollPx: diagram.leftScrollPx
-                diagramWidth: diagram.width
-                focusedControl: root.focusedControl
-                headerFocus: root.headerFocus
-                isKeys: root.isKeys
-            }
-            LeaderPass {
-                model: padRightModel
-                leftSide: false
-                focusPass: true
-                px: root.px
-                offsetX: diagram.padOffsetX
-                scrollPx: diagram.rightScrollPx
-                diagramWidth: diagram.width
-                focusedControl: root.focusedControl
-                headerFocus: root.headerFocus
-                isKeys: root.isKeys
-            }
-            Image {
-                id: padPicture
-                objectName: "padPicture"
-                x: ((root.model?.padX ?? 200) + diagram.padOffsetX) * root.px
-                y: (root.model?.padY ?? 40) * root.px
-                width: (root.model?.padW ?? 640) * root.px
-                height: (root.model?.padH ?? 440) * root.px
-                source: canvas.settings.padSvg
-                fillMode: Image.PreserveAspectFit
-                sourceSize: drawnPixels.pixels
-                Kit.DrawnPixels {
-                    id: drawnPixels
-                    anchors.fill: parent
-                }
-            }
-        }
-        CalloutColumn {
-            id: leftFlick
-            objectName: "leftCallouts"
-            leftSide: true
-            px: root.px
-            reach: root.reach
-            scrolls: root.model?.leftScroll === true
-            scrollTarget: canvas.settings.padLeftScrollY
-            cards: padLeftModel
-            focusedControl: root.focusedControl
-            headerFocus: root.headerFocus
-            isKeys: root.isKeys
-            modelSettings: canvas.settings
-            x: 96 * root.px - root.reach
-            y: 270 * root.px - (leftFlick.scrolls ? 0 : root.reach)
-            width: 344 * root.px + 2 * root.reach
-            height: 520 * root.px + (leftFlick.scrolls ? 0 : 2 * root.reach)
-        }
-        CalloutColumn {
-            id: rightFlick
-            objectName: "rightCallouts"
-            leftSide: false
-            px: root.px
-            reach: root.reach
-            scrolls: root.model?.rightScroll === true
-            scrollTarget: canvas.settings.padRightScrollY
-            cards: padRightModel
-            focusedControl: root.focusedControl
-            headerFocus: root.headerFocus
-            isKeys: root.isKeys
-            modelSettings: canvas.settings
-            x: root.width - 96 * root.px - 344 * root.px - root.reach
-            y: 270 * root.px - (rightFlick.scrolls ? 0 : root.reach)
-            width: 344 * root.px + 2 * root.reach
-            height: 520 * root.px + (rightFlick.scrolls ? 0 : 2 * root.reach)
-        }
-        // Detail card (top 840, width 1040 centered, padding 22 28, radius 22).
-        Item {
-            id: detailBox
-            objectName: "detailBox"
-            x: (root.width - detailBox.width) / 2
-            y: 840 * root.px
-            width: Math.min(1040 * root.px, root.width - 192 * root.px)
-            height: root.isKeys ? keysDetailCol.height + 44 * root.px : Math.max(100 * root.px, buttonsDetailCol.height + 44 * root.px)
-            Kit.Glow {
-                objectName: "detailGlow"
-                anchors.fill: parent
-                radius: 22 * root.px
-                color: ThemeInk.glowWeak
-                blur: 40 * root.px
-                spread: 6 * root.px
-                pixelScale: canvas.unit
-            }
-            Rectangle {
-                objectName: "detailRim"
-                x: -2 * root.px
-                y: -2 * root.px
-                width: parent.width + 4 * root.px
-                height: parent.height + 4 * root.px
-                radius: 24 * root.px
-                color: "transparent"
-                border.width: 2 * root.px
-                border.color: ThemeInk.coronaSoft
-            }
-            Rectangle {
-                objectName: "detailCard"
-                anchors.fill: parent
-                radius: 22 * root.px
-                color: Kit.Tokens.surfaceRaised
-            }
-            Column {
-                id: buttonsDetailCol
-                visible: !root.isKeys
-                x: 28 * root.px
-                y: 22 * root.px
-                width: parent.width - 56 * root.px - (counterLine.visible ? counterLine.width + 24 * root.px : 0)
-                spacing: 4 * root.px
-                CardLine {
-                    objectName: "detailHeading"
+
+            // MAIN CANVAS (Right side of Sidenav)
+            Item {
+                id: mainPane
+                width: root.mainW
+                height: parent.height
+
+                // Live Telemetry Strip (shown on Mapping sub-view)
+                Row {
+                    id: telemetryBar
+                    visible: canvas.subIndex === 1
                     width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    size: 24
-                    weight: Font.DemiBold
-                    color: Kit.Tokens.text
-                    elide: Text.ElideRight
-                    text: root.model?.detailHeading ?? ""
+                    height: 38 * root.px
+                    spacing: 10 * root.px
+
+                    Rectangle {
+                        width: connLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
+                        color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                        CardLine {
+                            id: connLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                            text: canvas.ui.connectedPill ?? ""
+                            size: 13; color: Kit.Tokens.text
+                        }
+                    }
+                    Rectangle {
+                        width: prmLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
+                        color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                        CardLine { id: prmLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.promptsPill ?? ""; size: 13; color: ThemeInk.dim }
+                    }
+                    Rectangle {
+                        width: dzLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
+                        color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                        CardLine { id: dzLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.deadzonePill ?? ""; size: 13; color: ThemeInk.dim }
+                    }
                 }
-                CardLine {
-                    objectName: "detailSubline"
-                    visible: (root.model?.detailSubline ?? "").length > 0
-                    width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    size: 18
-                    weight: Font.Normal
-                    color: ThemeInk.body
-                    wrapMode: Text.WordWrap
-                    text: root.model?.detailSubline ?? ""
-                }
-            }
-            CardLine {
-                id: counterLine
-                objectName: "detailCounter"
-                visible: !root.isKeys && (root.model?.detailCounter ?? "").length > 0
-                x: detailBox.width - counterLine.width - 28 * root.px
-                y: (detailBox.height - counterLine.height) / 2
-                unit: root.px
-                boardLine: true
-                size: 18
-                weight: Font.Normal
-                color: Kit.Tokens.muted
-                text: root.model?.detailCounter ?? ""
-            }
-            Column {
-                id: keysDetailCol
-                visible: root.isKeys
-                x: 28 * root.px
-                y: 22 * root.px
-                width: parent.width - 56 * root.px
-                spacing: 6 * root.px
-                CardLine {
-                    objectName: "keysHeading"
-                    width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    size: 26
-                    weight: Font.DemiBold
-                    color: Kit.Tokens.text
-                    text: root.model?.detailHeading ?? ""
-                }
-                CardLine {
-                    objectName: "keysLine1"
-                    width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    boardLineHeight: 29.4
-                    size: 21
-                    weight: Font.Normal
-                    color: ThemeInk.body
-                    text: root.model?.detailLine1 ?? ""
-                }
-                CardLine {
-                    objectName: "keysLine2"
-                    width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    boardLineHeight: 26.6
-                    size: 19
-                    weight: Font.Normal
-                    color: canvas.settings.listening ? Kit.Tokens.accent : ThemeInk.body
-                    text: root.model?.detailLine2 ?? ""
-                }
-                CardLine {
-                    objectName: "keysMuted"
-                    visible: (root.model?.detailMuted ?? "").length > 0
-                    width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    boardLineHeight: 26.6
-                    size: 19
-                    weight: Font.Normal
-                    color: Kit.Tokens.muted
-                    wrapMode: Text.WordWrap
-                    text: root.model?.detailMuted ?? ""
-                }
-                CardLine {
-                    objectName: "keysConflict"
-                    visible: (root.model?.detailConflict ?? "").length > 0
-                    width: parent.width
-                    unit: root.px
-                    boardLine: true
-                    boardLineHeight: 26.6
-                    size: 19
-                    weight: Font.Normal
-                    color: ThemeInk.rose
-                    wrapMode: Text.WordWrap
-                    text: root.model?.detailConflict ?? ""
-                }
-            }
-        }
-        // Bottom whole-pad summary cards (#12 only: top 980, 4 columns, gap 16, height 84, radius 16).
-        Row {
-            id: wholeRow
-            objectName: "wholeStrip"
-            visible: !root.isKeys
-            x: 96 * root.px
-            y: 980 * root.px
-            width: root.width - 192 * root.px
-            height: 84 * root.px
-            spacing: 16 * root.px
-            Repeater {
-                model: root.model?.whole ?? null
+
+                // Sub-view 0: Players & Seats (1-8).
                 Rectangle {
-                    id: wholeCard
-                    required property int index
-                    required property var modelData
-                    objectName: "wholeCard." + wholeCard.index
-                    width: (wholeRow.width - 48 * root.px) / 4
-                    height: 84 * root.px
-                    radius: 16 * root.px
-                    color: ThemeInk.rowSurface
+                    objectName: "ctrlPlayersView"
+                    visible: canvas.subIndex === 0
+                    anchors.fill: parent
+                    radius: 20 * root.px
+                    color: ThemeInk.glass
                     border.width: 1 * root.px
                     border.color: ThemeInk.hairline
-                    CardLine {
-                        id: wholeNameLine
-                        objectName: "wholeCardName." + wholeCard.index
-                        x: 20 * root.px
-                        y: (wholeCard.height - wholeNameLine.height) / 2
-                        unit: root.px
-                        boardLine: true
-                        size: 19
-                        weight: Font.Normal
-                        color: Kit.Tokens.text
-                        text: wholeCard.modelData.name ?? ""
+
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 24 * root.px
+                        spacing: 18 * root.px
+
+                        Item {
+                            width: parent.width
+                            height: 54 * root.px
+                            Column {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4 * root.px
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.playersTitle ?? ""; size: 26; weight: Font.Bold; color: Kit.Tokens.text }
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.playersSubtitle ?? ""; size: 14; color: ThemeInk.dim }
+                            }
+                            Rectangle {
+                                objectName: "ctrlToggle8Seats"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: s8Lbl.implicitWidth + 28 * root.px
+                                height: 38 * root.px
+                                radius: 19 * root.px
+                                color: ThemeInk.rowSurface
+                                border.width: 1 * root.px
+                                border.color: Kit.Tokens.accent
+                                CardLine {
+                                    id: s8Lbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                    text: canvas.board.showAllSeats === true ? (canvas.ui.seatsShow4 ?? "") : (canvas.ui.seatsShow8 ?? "")
+                                    size: 14; weight: Font.DemiBold; color: Kit.Tokens.text
+                                }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingToggleAllSeats() }
+                            }
+                        }
+
+                        // Keyboard Player Assignment Bar
+                        Rectangle {
+                            width: parent.width
+                            height: 54 * root.px
+                            radius: 14 * root.px
+                            color: ThemeInk.rowSurface
+                            border.width: 1 * root.px
+                            border.color: ThemeInk.hairline
+
+                            Row {
+                                anchors.left: parent.left; anchors.leftMargin: 16 * root.px; anchors.verticalCenter: parent.verticalCenter
+                                spacing: 12 * root.px
+                                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.ui.kbAssignLabel ?? ""; size: 15; weight: Font.DemiBold; color: Kit.Tokens.text }
+                            }
+                            Row {
+                                anchors.right: parent.right; anchors.rightMargin: 16 * root.px; anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8 * root.px
+                                Repeater {
+                                    model: canvas.kbSeatsList
+                                    Rectangle {
+                                        id: kbP
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "ctrlKbSeat." + kbP.index
+                                        width: 52 * root.px; height: 32 * root.px; radius: 16 * root.px
+                                        color: kbP.modelData.active === true ? Kit.Tokens.accent : Kit.Tokens.surfaceRaised
+                                        CardLine {
+                                            anchors.centerIn: parent; unit: root.px; boardLine: true; text: kbP.modelData.label ?? ""
+                                            size: 13; weight: Font.Bold; color: kbP.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                        }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingStepKeyboardPlayer((kbP.modelData.seat ?? 1) - (canvas.board.keyboardPlayer ?? 1)) }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2-Column Player Seat Cards Grid
+                        Flickable {
+                            width: parent.width
+                            height: parent.height - 150 * root.px
+                            contentHeight: seatsGrid.height
+                            clip: true
+
+                            Grid {
+                                id: seatsGrid
+                                width: parent.width
+                                columns: 2
+                                columnSpacing: 14 * root.px
+                                rowSpacing: 14 * root.px
+
+                                Repeater {
+                                    model: canvas.seatsList
+                                    Rectangle {
+                                        id: sCard
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "ctrlSeatCard." + sCard.index
+                                        width: (seatsGrid.width - 14 * root.px) / 2
+                                        height: 112 * root.px
+                                        radius: 16 * root.px
+                                        color: ThemeInk.rowSurface
+                                        border.width: sCard.modelData.pressed === true ? 2 * root.px : 1 * root.px
+                                        border.color: sCard.modelData.pressed === true ? Kit.Tokens.accent : ThemeInk.hairline
+
+                                        Column {
+                                            anchors.fill: parent
+                                            anchors.margins: 14 * root.px
+                                            spacing: 6 * root.px
+
+                                            Row {
+                                                width: parent.width
+                                                spacing: 10 * root.px
+                                                CardLine { unit: root.px; boardLine: true; text: sCard.modelData.seatTitle ?? ""; size: 17; weight: Font.Bold; color: Kit.Tokens.text }
+                                                CardLine {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    unit: root.px; boardLine: true
+                                                    text: sCard.modelData.statusLabel ?? ""
+                                                    size: 12; weight: Font.Bold
+                                                    color: sCard.modelData.connected === true ? ThemeInk.success : (sCard.modelData.reserved === true ? ThemeInk.attention : Kit.Tokens.muted)
+                                                }
+                                            }
+                                            CardLine {
+                                                width: parent.width; elide: Text.ElideRight; unit: root.px; boardLine: true
+                                                text: sCard.modelData.deviceName ?? ""; size: 14; color: ThemeInk.dim
+                                            }
+                                            Row {
+                                                spacing: 8 * root.px
+                                                Rectangle {
+                                                    visible: sCard.modelData.connected === true && (sCard.modelData.seat ?? 1) > 1
+                                                    width: swLbl.implicitWidth + 18 * root.px; height: 26 * root.px; radius: 13 * root.px
+                                                    color: Kit.Tokens.surfaceRaised; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                                    CardLine { id: swLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.swapP1 ?? ""; size: 11; color: Kit.Tokens.text }
+                                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingSwapSeat(sCard.modelData.seat ?? 2) }
+                                                }
+                                                Rectangle {
+                                                    visible: sCard.modelData.reserved === true
+                                                    width: fgLbl.implicitWidth + 18 * root.px; height: 26 * root.px; radius: 13 * root.px
+                                                    color: ThemeInk.errorFill; border.width: 1 * root.px; border.color: ThemeInk.error
+                                                    CardLine { id: fgLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.forgetSeat ?? ""; size: 11; color: ThemeInk.error }
+                                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingForgetSeat(sCard.modelData.seat ?? 1) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    CardLine {
-                        id: wholeValueLine
-                        objectName: "wholeCardValue." + wholeCard.index
-                        x: wholeCard.width - wholeValueLine.width - 20 * root.px
-                        y: (wholeCard.height - wholeValueLine.height) / 2
-                        unit: root.px
-                        boardLine: true
-                        size: 19
-                        weight: Font.DemiBold
-                        color: Kit.Tokens.accent
-                        text: wholeCard.modelData.value ?? ""
+                }
+
+                // Sub-view 2: Global Hotkeys & Guide Chords.
+                Rectangle {
+                    objectName: "ctrlHotkeysView"
+                    visible: canvas.subIndex === 2
+                    anchors.fill: parent
+                    radius: 20 * root.px
+                    color: ThemeInk.glass
+                    border.width: 1 * root.px
+                    border.color: ThemeInk.hairline
+
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 24 * root.px
+                        spacing: 16 * root.px
+
+                        Item {
+                            width: parent.width
+                            height: 54 * root.px
+                            Column {
+                                anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; spacing: 4 * root.px
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.hotkeysTitle ?? ""; size: 26; weight: Font.Bold; color: Kit.Tokens.text }
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.hotkeysSubtitle ?? ""; size: 14; color: ThemeInk.dim }
+                            }
+                            Row {
+                                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 10 * root.px
+                                Rectangle {
+                                    objectName: "ctrlGuideChordsToggle"
+                                    width: gcWords.implicitWidth + 24 * root.px; height: 38 * root.px; radius: 19 * root.px
+                                    color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                    CardLine { id: gcWords; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.guideChordsPill ?? ""; size: 14; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingCycleHotkeyChord(canvas.ui.guideModeKey ?? "") }
+                                }
+                                Rectangle {
+                                    objectName: "ctrlResetHotkeysBtn"
+                                    width: rhWords.implicitWidth + 24 * root.px; height: 38 * root.px; radius: 19 * root.px
+                                    color: ThemeInk.errorFill; border.width: 1 * root.px; border.color: ThemeInk.error
+                                    CardLine { id: rhWords; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.resetHotkeys ?? ""; size: 14; weight: Font.DemiBold; color: ThemeInk.error }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingResetHotkeys() }
+                                }
+                            }
+                        }
+
+                        // Column headers
+                        Row {
+                            width: parent.width
+                            CardLine { width: parent.width * 0.42; unit: root.px; boardLine: true; text: canvas.ui.hkColAction ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                            CardLine { width: parent.width * 0.26; unit: root.px; boardLine: true; text: canvas.ui.hkColKey ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                            CardLine { width: parent.width * 0.32; unit: root.px; boardLine: true; text: canvas.ui.hkColChord ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                        }
+
+                        Flickable {
+                            width: parent.width
+                            height: parent.height - 110 * root.px
+                            contentHeight: hkCol.height
+                            clip: true
+
+                            Column {
+                                id: hkCol
+                                width: parent.width
+                                spacing: 8 * root.px
+
+                                Repeater {
+                                    model: canvas.hotkeysList
+                                    Rectangle {
+                                        id: hkRow
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "ctrlHotkeyRow." + hkRow.index
+                                        width: parent.width
+                                        height: 58 * root.px
+                                        radius: 14 * root.px
+                                        color: hkRow.modelData.listening === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                        border.width: hkRow.modelData.listening === true ? 2 * root.px : 1 * root.px
+                                        border.color: hkRow.modelData.listening === true ? Kit.Tokens.accent : ThemeInk.hairline
+
+                                        Row {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 16 * root.px
+                                            anchors.rightMargin: 16 * root.px
+
+                                            Column {
+                                                width: parent.width * 0.42
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: 3 * root.px
+                                                Row {
+                                                    spacing: 8 * root.px
+                                                    CardLine { unit: root.px; boardLine: true; text: hkRow.modelData.label ?? ""; size: 16; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                                    CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: hkRow.modelData.mode ?? ""; size: 11; color: ThemeInk.dim }
+                                                }
+                                                CardLine {
+                                                    visible: hkRow.modelData.clash === true
+                                                    unit: root.px; boardLine: true; text: canvas.ui.hkClashWarn ?? ""; size: 12; color: ThemeInk.attention
+                                                }
+                                            }
+
+                                            Item {
+                                                width: parent.width * 0.26
+                                                height: parent.height
+                                                Rectangle {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: hkKeyLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 10 * root.px
+                                                    color: hkRow.modelData.listening === true ? Kit.Tokens.accent : Kit.Tokens.surfaceRaised
+                                                    border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                                    CardLine {
+                                                        id: hkKeyLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                                        text: hkRow.modelData.listening === true ? (canvas.ui.listeningDots ?? "") : (hkRow.modelData.key ?? "")
+                                                        size: 14; weight: Font.Bold; family: Kit.Tokens.faceCode
+                                                        color: hkRow.modelData.listening === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                                    }
+                                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingListenHotkey(hkRow.modelData.id ?? "") }
+                                                }
+                                            }
+
+                                            Item {
+                                                width: parent.width * 0.32
+                                                height: parent.height
+                                                Rectangle {
+                                                    objectName: "ctrlHotkeyChord." + hkRow.index
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: hkChordLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 10 * root.px
+                                                    color: Kit.Tokens.surfaceRaised
+                                                    border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                                    CardLine {
+                                                        id: hkChordLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                                        text: hkRow.modelData.chord ?? ""
+                                                        size: 13; weight: Font.DemiBold; color: Kit.Tokens.accent
+                                                    }
+                                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingCycleHotkeyChord(hkRow.modelData.id ?? "") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sub-view 1: Button & Key Mapping (3-column workspace).
+                Row {
+                    objectName: "ctrlMappingView"
+                    visible: canvas.subIndex === 1
+                    y: 48 * root.px
+                    width: parent.width
+                    height: parent.height - 48 * root.px
+                    spacing: 22 * root.px
+
+                    // Center Column: Console Mapping Table + Header Bar
+                    Rectangle {
+                        width: parent.width * 0.60
+                        height: parent.height
+                        radius: 20 * root.px
+                        color: ThemeInk.glass
+                        border.width: 1 * root.px
+                        border.color: ThemeInk.hairline
+
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 20 * root.px
+                            spacing: 14 * root.px
+
+                            Item {
+                                width: parent.width
+                                height: 52 * root.px
+                                Column {
+                                    anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; spacing: 3 * root.px
+                                    CardLine { objectName: "ctrlConsoleHeading"; unit: root.px; boardLine: true; text: canvas.board.console ?? ""; size: 24; weight: Font.Bold; color: Kit.Tokens.text }
+                                    CardLine { unit: root.px; boardLine: true; text: canvas.ui.mappingSubline ?? ""; size: 13; color: ThemeInk.dim }
+                                }
+                                Row {
+                                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 8 * root.px
+
+                                    // Variant Switch Pills (Genesis 6-btn/3-btn, PS1 DualShock/Digital)
+                                    Repeater {
+                                        model: canvas.variantsList
+                                        Rectangle {
+                                            id: vPill
+                                            required property int index
+                                            required property var modelData
+                                            objectName: "ctrlVariant." + vPill.index
+                                            width: vLbl.implicitWidth + 20 * root.px; height: 34 * root.px; radius: 17 * root.px
+                                            color: vPill.modelData.active === true ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                            border.width: vPill.modelData.active === true ? 0 : 1 * root.px; border.color: ThemeInk.hairline
+                                            CardLine {
+                                                id: vLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                                text: vPill.modelData.label ?? ""; size: 12; weight: Font.Bold
+                                                color: vPill.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                            }
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingSetVariant(vPill.modelData.key ?? "") }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        objectName: "ctrlWizardBtn"
+                                        width: wizLbl.implicitWidth + 22 * root.px; height: 34 * root.px; radius: 17 * root.px
+                                        color: canvas.wizardActive ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                        border.width: 1 * root.px; border.color: Kit.Tokens.accent
+                                        CardLine {
+                                            id: wizLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                            text: canvas.wizardActive ? (canvas.ui.wizardStop ?? "") : (canvas.ui.wizardStart ?? "")
+                                            size: 13; weight: Font.Bold; color: canvas.wizardActive ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                        }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingStartWizard() }
+                                    }
+
+                                    Rectangle {
+                                        objectName: "ctrlResetAllBtn"
+                                        width: rstLbl.implicitWidth + 20 * root.px; height: 34 * root.px; radius: 17 * root.px
+                                        color: ThemeInk.errorFill; border.width: 1 * root.px; border.color: ThemeInk.error
+                                        CardLine { id: rstLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.resetAll ?? ""; size: 13; weight: Font.Bold; color: ThemeInk.error }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingResetAll() }
+                                    }
+                                }
+                            }
+
+                            // Mapping Table Column Headers
+                            Row {
+                                width: parent.width
+                                CardLine { width: parent.width * 0.44; unit: root.px; boardLine: true; text: canvas.ui.colControl ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                                CardLine { width: parent.width * 0.34; unit: root.px; boardLine: true; text: canvas.ui.colInput ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                                CardLine { width: parent.width * 0.22; horizontalAlignment: Text.AlignRight; unit: root.px; boardLine: true; text: canvas.ui.colAction ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                            }
+
+                            // Scrollable Control Bindings Table
+                            Flickable {
+                                width: parent.width
+                                height: parent.height - 96 * root.px
+                                contentHeight: mapCol.height
+                                clip: true
+
+                                Column {
+                                    id: mapCol
+                                    width: parent.width
+                                    spacing: 6 * root.px
+
+                                    Repeater {
+                                        model: canvas.controlsList
+                                        Rectangle {
+                                            id: cRow
+                                            required property int index
+                                            required property var modelData
+                                            objectName: "ctrlRow." + cRow.index
+                                            width: parent.width
+                                            height: 52 * root.px
+                                            radius: 12 * root.px
+                                            color: cRow.modelData.focused === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                            border.width: cRow.modelData.focused === true ? 2 * root.px : 1 * root.px
+                                            border.color: cRow.modelData.focused === true ? Kit.Tokens.accent : ThemeInk.hairline
+
+                                            Row {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 14 * root.px
+                                                anchors.rightMargin: 14 * root.px
+
+                                                Column {
+                                                    width: parent.width * 0.44
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    spacing: 2 * root.px
+                                                    CardLine { unit: root.px; boardLine: true; text: cRow.modelData.label ?? ""; size: 15; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                                    CardLine {
+                                                        unit: root.px; boardLine: true; text: cRow.modelData.group ?? ""
+                                                        size: 12; color: cRow.modelData.clash === true ? ThemeInk.attention : ThemeInk.dim
+                                                    }
+                                                }
+
+                                                Item {
+                                                    width: parent.width * 0.34
+                                                    height: parent.height
+                                                    Rectangle {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: bndLbl.implicitWidth + 22 * root.px; height: 32 * root.px; radius: 10 * root.px
+                                                        color: cRow.modelData.listening === true ? Kit.Tokens.accent : Kit.Tokens.surface
+                                                        border.width: 1 * root.px; border.color: cRow.modelData.listening === true ? Kit.Tokens.accent : ThemeInk.hairline
+                                                        CardLine {
+                                                            id: bndLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                                            text: cRow.modelData.bound ?? ""
+                                                            size: 13; weight: Font.Bold; family: Kit.Tokens.faceCode
+                                                            color: cRow.modelData.listening === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                                        }
+                                                    }
+                                                }
+
+                                                Row {
+                                                    width: parent.width * 0.22
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    layoutDirection: Qt.RightToLeft
+                                                    spacing: 6 * root.px
+
+                                                    Rectangle {
+                                                        visible: cRow.modelData.bindable === true
+                                                        width: 58 * root.px; height: 28 * root.px; radius: 14 * root.px
+                                                        color: Kit.Tokens.surface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.resetBtn ?? ""; size: 11; color: ThemeInk.dim }
+                                                        MouseArea {
+                                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                            onClicked: {
+                                                                canvas.settings.bindingFocus(cRow.index)
+                                                                canvas.settings.act(canvas.ui.clearAct ?? "")
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: cRow.modelData.bindable === true
+                                                        width: 68 * root.px; height: 28 * root.px; radius: 14 * root.px
+                                                        color: Kit.Tokens.accent
+                                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.rebindBtn ?? ""; size: 11; weight: Font.Bold; color: Kit.Tokens.overAccent }
+                                                        MouseArea {
+                                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                            onClicked: {
+                                                                canvas.settings.bindingFocus(cRow.index)
+                                                                canvas.settings.bindingAccept()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                z: -1
+                                                onClicked: canvas.settings.bindingFocus(cRow.index)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Right Column: Visual Console Diagram + Focused Control Inspector
+                    Rectangle {
+                        width: parent.width - parent.width * 0.60 - 22 * root.px
+                        height: parent.height
+                        radius: 20 * root.px
+                        color: ThemeInk.glass
+                        border.width: 1 * root.px
+                        border.color: ThemeInk.hairline
+
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 20 * root.px
+                            spacing: 16 * root.px
+
+                            Rectangle {
+                                width: parent.width
+                                height: 240 * root.px
+                                radius: 16 * root.px
+                                color: ThemeInk.rowSurface
+                                border.width: 1 * root.px
+                                border.color: ThemeInk.hairline
+
+                                Image {
+                                    objectName: "ctrlPadDrawing"
+                                    anchors.centerIn: parent
+                                    width: parent.width - 36 * root.px
+                                    height: parent.height - 36 * root.px
+                                    source: canvas.board.svg ?? ""
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                }
+                            }
+
+                            CardLine {
+                                objectName: "ctrlDetailHeading"
+                                width: parent.width
+                                unit: root.px
+                                text: canvas.board.detailHeading ?? ""
+                                size: 20
+                                weight: Font.Bold
+                                color: Kit.Tokens.text
+                                wrapMode: Text.WordWrap
+                            }
+
+                            CardLine {
+                                width: parent.width
+                                unit: root.px
+                                text: (canvas.board.detailSubline ?? "").length > 0 ? canvas.board.detailSubline : (canvas.board.detailLine2 ?? "")
+                                size: 15
+                                color: ThemeInk.body
+                                wrapMode: Text.WordWrap
+                                lineHeight: 1.45
+                                lineHeightMode: Text.ProportionalHeight
+                            }
+
+                            CardLine {
+                                visible: (canvas.board.detailConflict ?? "").length > 0
+                                width: parent.width
+                                unit: root.px
+                                text: canvas.board.detailConflict ?? ""
+                                size: 14
+                                color: ThemeInk.attention
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Rectangle { width: parent.width; height: 1 * root.px; color: ThemeInk.hairline }
+
+                            Column {
+                                width: parent.width
+                                spacing: 8 * root.px
+                                Repeater {
+                                    model: canvas.board.whole ?? []
+                                    Row {
+                                        id: wRow
+                                        required property var modelData
+                                        width: parent.width
+                                        CardLine { width: parent.width * 0.56; unit: root.px; boardLine: true; text: wRow.modelData.name ?? ""; size: 14; color: ThemeInk.dim }
+                                        CardLine { width: parent.width * 0.44; horizontalAlignment: Text.AlignRight; unit: root.px; boardLine: true; text: wRow.modelData.value ?? ""; size: 14; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sub-view 3: Input & Rumble Tester.
+                Rectangle {
+                    objectName: "ctrlTesterView"
+                    visible: canvas.subIndex === 3
+                    anchors.fill: parent
+                    radius: 20 * root.px
+                    color: ThemeInk.glass
+                    border.width: 1 * root.px
+                    border.color: ThemeInk.hairline
+
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 24 * root.px
+                        spacing: 18 * root.px
+
+                        Item {
+                            width: parent.width
+                            height: 54 * root.px
+                            Column {
+                                anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; spacing: 4 * root.px
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.testerTitle ?? ""; size: 26; weight: Font.Bold; color: Kit.Tokens.text }
+                                CardLine { unit: root.px; boardLine: true; text: canvas.ui.testerSubtitle ?? ""; size: 14; color: ThemeInk.dim }
+                            }
+                            Row {
+                                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 10 * root.px
+                                Rectangle {
+                                    objectName: "ctrlTesterSeatBtn"
+                                    width: tsLbl.implicitWidth + 24 * root.px; height: 38 * root.px; radius: 19 * root.px
+                                    color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: Kit.Tokens.accent
+                                    CardLine { id: tsLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.testerInfo.seatLabel ?? ""; size: 14; weight: Font.Bold; color: Kit.Tokens.text }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingStepTesterSeat() }
+                                }
+                                Rectangle {
+                                    width: rmStatus.implicitWidth + 22 * root.px; height: 38 * root.px; radius: 19 * root.px
+                                    color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                    CardLine {
+                                        id: rmStatus; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                        text: canvas.testerInfo.rumblePill ?? ""
+                                        size: 13; color: canvas.testerInfo.rumbleEnabled === true ? ThemeInk.success : ThemeInk.dim
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dual Vector Scopes
+                        Row {
+                            width: parent.width
+                            height: 290 * root.px
+                            spacing: 18 * root.px
+
+                            StickScope {
+                                objectName: "ctrlLeftStickScope"
+                                width: (parent.width - 18 * root.px) / 2
+                                height: parent.height
+                                px: root.px
+                                title: canvas.ui.leftStickTitle ?? ""
+                                coordsLine: canvas.testerInfo.leftCoords ?? ""
+                                deadzoneLine: canvas.testerInfo.leftDeadzoneLine ?? ""
+                                stickX: canvas.leftStickX !== 0 ? canvas.leftStickX : (canvas.testerInfo.lx ?? 0)
+                                stickY: canvas.leftStickY !== 0 ? canvas.leftStickY : (canvas.testerInfo.ly ?? 0)
+                                deadzone: canvas.testerInfo.deadzone ?? 0.25
+                                activeAxis: canvas.testerInfo.leftActive === true || Math.hypot(stickX, stickY) > deadzone
+                            }
+
+                            StickScope {
+                                objectName: "ctrlRightStickScope"
+                                width: (parent.width - 18 * root.px) / 2
+                                height: parent.height
+                                px: root.px
+                                title: canvas.ui.rightStickTitle ?? ""
+                                coordsLine: canvas.testerInfo.rightCoords ?? ""
+                                deadzoneLine: canvas.testerInfo.rightDeadzoneLine ?? ""
+                                stickX: canvas.rightStickX !== 0 ? canvas.rightStickX : (canvas.testerInfo.rx ?? 0)
+                                stickY: canvas.rightStickY !== 0 ? canvas.rightStickY : (canvas.testerInfo.ry ?? 0)
+                                deadzone: canvas.testerInfo.deadzone ?? 0.25
+                                activeAxis: canvas.testerInfo.rightActive === true || Math.hypot(stickX, stickY) > deadzone
+                            }
+                        }
+
+                        // Digital Switch Matrix + Rumble Motor Tester
+                        Row {
+                            width: parent.width
+                            height: parent.height - 390 * root.px
+                            spacing: 18 * root.px
+
+                            Rectangle {
+                                objectName: "ctrlSwitchMatrix"
+                                width: parent.width * 0.58
+                                height: parent.height
+                                radius: 16 * root.px
+                                color: ThemeInk.rowSurface
+                                border.width: 1 * root.px
+                                border.color: ThemeInk.hairline
+
+                                Column {
+                                    anchors.fill: parent
+                                    anchors.margins: 16 * root.px
+                                    spacing: 12 * root.px
+                                    CardLine { unit: root.px; boardLine: true; text: canvas.ui.matrixHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+
+                                    Grid {
+                                        width: parent.width
+                                        columns: 4
+                                        columnSpacing: 8 * root.px
+                                        rowSpacing: 8 * root.px
+                                        Repeater {
+                                            model: canvas.testerButtons
+                                            Rectangle {
+                                                id: swCell
+                                                required property int index
+                                                required property var modelData
+                                                readonly property bool isOn: ((canvas.testerInfo.held ?? 0) & (1 << (swCell.modelData.bit ?? 0))) !== 0
+                                                objectName: "ctrlSwitch." + swCell.index
+                                                width: (parent.width - 24 * root.px) / 4
+                                                height: 44 * root.px
+                                                radius: 10 * root.px
+                                                color: swCell.isOn ? ThemeInk.success : Kit.Tokens.surfaceRaised
+                                                border.width: 1 * root.px
+                                                border.color: swCell.isOn ? ThemeInk.success : ThemeInk.hairline
+                                                CardLine {
+                                                    anchors.centerIn: parent; unit: root.px; boardLine: true
+                                                    text: swCell.modelData.label ?? ""
+                                                    size: 14; weight: Font.Bold
+                                                    color: swCell.isOn ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                objectName: "ctrlRumblePanel"
+                                width: parent.width - parent.width * 0.58 - 18 * root.px
+                                height: parent.height
+                                radius: 16 * root.px
+                                color: ThemeInk.rowSurface
+                                border.width: 1 * root.px
+                                border.color: ThemeInk.hairline
+
+                                Column {
+                                    anchors.fill: parent
+                                    anchors.margins: 16 * root.px
+                                    spacing: 12 * root.px
+                                    Row {
+                                        spacing: 8 * root.px
+                                        CardLine { unit: root.px; boardLine: true; text: canvas.ui.motorsHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
+                                        Rectangle {
+                                            width: 68 * root.px; height: 20 * root.px; radius: 10 * root.px; color: ThemeInk.attentionFill
+                                            CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.plannedBadge ?? ""; size: 11; weight: Font.Bold; color: ThemeInk.attention }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        objectName: "ctrlRumbleStrong"
+                                        width: parent.width; height: 46 * root.px; radius: 12 * root.px
+                                        color: Kit.Tokens.surfaceRaised; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                        opacity: canvas.testerInfo.rumbleEnabled === true ? 1.0 : 0.45
+                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.strongMotorBtn ?? ""; size: 13; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; enabled: canvas.testerInfo.rumbleEnabled === true; onClicked: canvas.settings.bindingTestRumble(canvas.ui.strongKey ?? "") }
+                                    }
+
+                                    Rectangle {
+                                        objectName: "ctrlRumbleWeak"
+                                        width: parent.width; height: 46 * root.px; radius: 12 * root.px
+                                        color: Kit.Tokens.surfaceRaised; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                        opacity: canvas.testerInfo.rumbleEnabled === true ? 1.0 : 0.45
+                                        CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.weakMotorBtn ?? ""; size: 13; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; enabled: canvas.testerInfo.rumbleEnabled === true; onClicked: canvas.settings.bindingTestRumble(canvas.ui.weakKey ?? "") }
+                                    }
+
+                                    CardLine {
+                                        width: parent.width; unit: root.px
+                                        text: (canvas.testerInfo.lastRumbleTest ?? "").length > 0 ? canvas.testerInfo.lastRumbleTest : (canvas.testerInfo.rumbleEnabled === true ? "" : (canvas.ui.motorsDisabledHint ?? ""))
+                                        size: 13; color: Kit.Tokens.accent; wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        // Footer help bar (bottom 30, middle at 1151, gap 30, glyph gap 10, 20 px words).
-        Kit.HelpBar {
-            id: helpBar
-            objectName: "help"
-            x: 96 * root.px
-            y: root.height - 49 * root.px - helpBar.height / 2
-            model: helpModel
-            family: canvas.padFamily
-            fitted: true
-            ruled: false
-            color: "transparent"
-            labelColor: ThemeInk.body
-            iconColor: Kit.Tokens.muted
-            leadStyle: Kit.GlyphStyles.Filled
-            leadColor: Kit.Tokens.accent
-            entrySpacing: 30 * root.px
-            glyphGap: 10 * root.px
-            glyphSize: 34 * root.px
-            snapped: false
-            onPressed: (button) => canvas.settings.bindingPadButton(button, false)
-            label: Component {
-                CardLine {
-                    id: helpWordLine
-                    objectName: "helpWords-" + helpWordLine.text
-                    unit: root.px
-                    boardLine: true
-                    size: 20
-                }
+
+        // Bottom Help Strip
+        Row {
+            anchors.left: parent.left
+            anchors.leftMargin: root.outerMargin
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 24 * root.px
+            spacing: 22 * root.px
+
+            Row {
+                spacing: 8 * root.px
+                Kit.PadGlyph { anchors.verticalCenter: parent.verticalCenter; width: 22 * root.px; height: 22 * root.px; family: canvas.padFamily; button: Kit.Pad.Back; ink: Kit.Tokens.muted }
+                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.ui.helpBack ?? ""; size: 16; color: Kit.Tokens.muted }
             }
-            glyph: Component {
-                CardGlyph {
-                    unit: root.px
-                    side: 34
-                    keyPairs: true
-                    ink: ThemeInk.body
-                    ring: Kit.Tokens.muted
-                    leadFill: Kit.Tokens.accent
-                    leadInk: Kit.Tokens.overAccent
-                }
+            Row {
+                visible: canvas.subIndex === 1
+                spacing: 8 * root.px
+                Kit.PadGlyph { anchors.verticalCenter: parent.verticalCenter; width: 22 * root.px; height: 22 * root.px; family: canvas.padFamily; button: Kit.Pad.Up; ink: Kit.Tokens.muted }
+                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.ui.helpNav ?? ""; size: 16; color: Kit.Tokens.muted }
+            }
+            Row {
+                visible: canvas.subIndex === 1
+                spacing: 8 * root.px
+                Kit.PadGlyph { anchors.verticalCenter: parent.verticalCenter; width: 22 * root.px; height: 22 * root.px; family: canvas.padFamily; button: Kit.Pad.Accept; ink: Kit.Tokens.muted }
+                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.ui.helpRebind ?? ""; size: 16; color: Kit.Tokens.muted }
+            }
+            Row {
+                visible: canvas.subIndex === 1
+                spacing: 8 * root.px
+                Kit.PadGlyph { anchors.verticalCenter: parent.verticalCenter; width: 22 * root.px; height: 22 * root.px; family: canvas.padFamily; button: Kit.Pad.Search; ink: Kit.Tokens.muted }
+                CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.ui.helpClear ?? ""; size: 16; color: Kit.Tokens.muted }
             }
         }
-    }
     }
 }

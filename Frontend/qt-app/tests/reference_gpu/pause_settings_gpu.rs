@@ -114,38 +114,42 @@ fn the_pause_cards_display_and_sound_store_settings_rows_and_the_paused_game_fol
     until(&mut scene, 5, "the card in place", |s| s.property("cardCanvas", "slide") == "0");
     wait_for(&mut scene, "settingsModel", "ready", "true", 5000);
 
-    // Game Options ▸ Display: the console's rows as Settings has them, CRT profile off.
+    // Game Options ▸ Display: the console's pause rows as Settings has them, Shader off.
     choose_row(&mut scene, "Game Options");
     until(&mut scene, 5, "Game Options' page", |s| s.property("pause", "title") == "Game Options");
     choose_row(&mut scene, "Display");
     until(&mut scene, 5, "Display's page", |s| s.property("pause", "title") == "Display" && !card_words(s).is_empty());
     let labels: Vec<String> = card_words(&mut scene).into_iter().map(|(l, _)| l).collect();
-    assert_eq!(labels, ["CRT profile", "Shader levers", "Crop overscan", "Picture shape"], "a television's display rows");
-    assert_eq!(value_of(&mut scene, "CRT profile"), "Off");
+    assert_eq!(labels, ["Shader", "Shader levers", "Crop overscan", "Picture shape"], "a television's display rows");
+    assert_eq!(value_of(&mut scene, "Shader"), "None");
     scene.wait(300);
     let plain = mean(&mut scene);
     let counts = host.feed.counts();
     let from = |c: &std::sync::atomic::AtomicU64| c.load(std::sync::atomic::Ordering::Relaxed);
     eprintln!("plain, under the card: {plain:?}; frames drawn {} from a lend {} from a ring {}", from(&counts.shown), from(&counts.shown_lent), from(&counts.shown_ring));
 
-    // Right on CRT profile: stored as Settings stores it, and the paused picture drawn through the CRT behind the card.
+    // Left twice on Shader: stored as Settings stores it, and the paused picture drawn through CRT behind the card.
     // The paused picture read again with nothing changed: how far two reads of a still picture differ.
     scene.wait(300);
     let still = apart(mean(&mut scene), plain);
     eprintln!("a still picture read twice differs by {still}");
-    focus_row(&mut scene, "CRT profile");
-    scene.pad(UiButton::Right);
-    until(&mut scene, 5, "the CRT stored", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] == "CRT");
-    assert_eq!(graphics(&platform)["ShaderParameters"]["PlayStation"]["CRT"]["quality"], "0", "Performance, the first tier");
-    until(&mut scene, 5, "the row turned", |s| value_of(s, "CRT profile") == "Performance");
-    assert_eq!(scene.property("session", "paused"), "true", "the game still paused");
-    until(&mut scene, 10, "the paused picture drawn through the CRT", |s| apart(mean(s), plain) > 4.0 * still.max(1.0));
-    eprintln!("through the CRT, under the card: {:?}", mean(&mut scene));
-    assert_eq!(host.feed.problem(), None, "the CRT's chain built and drew");
-
-    // Left again: off, stored, and the picture as it was.
+    focus_row(&mut scene, "Shader");
     scene.pad(UiButton::Left);
-    until(&mut scene, 5, "the CRT off again", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] != "CRT");
+    until(&mut scene, 5, "CRT (Lottes) stored", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] == "CRT (Lottes)");
+    scene.pad(UiButton::Left);
+    until(&mut scene, 5, "CRT stored", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] == "CRT");
+    until(&mut scene, 5, "the row turned to CRT", |s| value_of(s, "Shader") == "CRT");
+    assert_eq!(scene.property("session", "paused"), "true", "the game still paused");
+    until(&mut scene, 10, "the paused picture drawn through CRT", |s| apart(mean(s), plain) > 4.0 * still.max(1.0));
+    eprintln!("through CRT, under the card: {:?}", mean(&mut scene));
+    assert_eq!(host.feed.problem(), None, "the shader's chain built and drew");
+
+    // Right twice: back to None, stored, and the picture as it was.
+    scene.pad(UiButton::Right);
+    until(&mut scene, 5, "CRT (Lottes) stored on way back", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] == "CRT (Lottes)");
+    scene.pad(UiButton::Right);
+    until(&mut scene, 5, "the shader off again", |_| graphics(&platform)["Consoles"]["PlayStation"]["ScreenFilter"] == "None");
+    until(&mut scene, 5, "the row turned back to None", |s| value_of(s, "Shader") == "None");
     until(&mut scene, 10, "the paused picture plain again", |s| apart(mean(s), plain) <= still.max(1.0));
 
     // Crop overscan stepped to Custom crop: its four edges follow it. Right five times on the left edge stores 5, and the
@@ -158,7 +162,7 @@ fn the_pause_cards_display_and_sound_store_settings_rows_and_the_paused_game_fol
     until(&mut scene, 5, "Custom crop stored", |_| graphics(&platform)["Consoles"]["PlayStation"]["Overscan"] == "custom");
     until(&mut scene, 5, "the edges shown", |s| card_words(s).iter().any(|(l, _)| l == "Bottom edge"));
     let labels: Vec<String> = card_words(&mut scene).into_iter().map(|(l, _)| l).collect();
-    assert_eq!(labels, ["CRT profile", "Shader levers", "Crop overscan", "Left edge", "Right edge", "Top edge", "Bottom edge", "Picture shape"]);
+    assert_eq!(labels, ["Shader", "Shader levers", "Crop overscan", "Left edge", "Right edge", "Top edge", "Bottom edge", "Picture shape"]);
     until(&mut scene, 5, "the whole picture shown", |s| place(s, "shown").2 > 0.0 && (place(s, "picture").2 - place(s, "shown").2).abs() < 0.5);
     let (_, _, whole, high) = place(&mut scene, "shown");
     focus_row(&mut scene, "Left edge");

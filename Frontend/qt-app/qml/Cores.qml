@@ -56,15 +56,15 @@ Kit.NormalizedCanvas {
         id: frame
         objectName: `${screen.objectName}Screen`
         // Under a card or a question the screen is drawn and nothing on it is reached: a backdrop to the gate, as ThemeHost's screens are.
-        property bool backdrop: screen.tool.cardOpen || screen.tool.asking
+        property bool backdrop: screen.tool.cardOpen || screen.tool.asking || screen.tool.typing
         anchors.fill: parent
         visible: !screen.eclipseAnyActive
         form: screen.bigScreen ? Kit.Forms.BigScreen : Kit.Forms.Desktop
         // While searching, the rows hold the keys once a shoulder has given them the focus (R-20261111-31).
-        focus: !screen.eclipseAnyActive && screen.inputs && !screen.tool.cardOpen && !screen.tool.searchKeys
+        focus: !screen.eclipseAnyActive && screen.inputs && !screen.tool.cardOpen && !screen.tool.searchKeys && !screen.tool.typing
         padFamily: screen.padFamily
         // The question draws its own help bar over the screen's.
-        helpShown: !screen.eclipseAnyActive && !screen.tool.asking && !screen.tool.searching && !screen.tool.cardOpen
+        helpShown: !screen.eclipseAnyActive && !screen.tool.asking && !screen.tool.searching && !screen.tool.cardOpen && !screen.tool.typing
         helpFont: Qt.font({ family: Kit.Tokens.faceText, pixelSize: 20 })
         helpSpacing: 40
         helpGlyphGap: 10
@@ -309,6 +309,79 @@ Kit.NormalizedCanvas {
                 focus: true
                 onActiveFocusChanged: if (screen.tool.searching && keyboard.activeFocus !== screen.tool.searchKeys) screen.tool.keysFocused(keyboard.activeFocus)
                 labelFont: Qt.font({ family: Kit.Tokens.faceText, pixelSize: Kit.Tokens.fontBody })
+            }
+        }
+    }
+    Kit.KeyboardModel {
+        id: toolTypist
+        objectName: `${screen.objectName}Typist`
+        onClosed: (kept) => screen.tool.typed(kept, toolTypist.text)
+    }
+    Connections {
+        target: screen.tool
+        function onTypingChanged() { toolTypist.setText("", 0) }
+        function onTypingPromptChanged() { toolTypist.setText("", 0) }
+    }
+    Loader {
+        id: toolTypeLoader
+        anchors.fill: parent
+        active: !screen.eclipseAnyActive && screen.tool.typing
+        visible: active
+        focus: active && screen.inputs
+        onLoaded: if (focus) forceActiveFocus()
+        sourceComponent: Kit.Frame {
+            id: toolTypeFrame
+            objectName: `${screen.objectName}Typing`
+            anchors.fill: parent
+            focus: true
+            padFamily: screen.padFamily
+            helpFont: Qt.font({ family: Kit.Tokens.faceText, pixelSize: 20 })
+            helpSpacing: 40
+            helpGlyphGap: 10
+            controller.navigationShown: false
+            help: HelpModel {
+                screen: HelpModel.ToolSearch
+            }
+            Connections {
+                target: toolTypeFrame.controller
+                function onActionInvoked(key) { toolTypist.act(key) }
+            }
+            Column {
+                spacing: Kit.Tokens.paneGap
+                Text {
+                    text: screen.tool.typingTitle
+                    color: Kit.Tokens.textStrong
+                    font.family: Kit.Tokens.faceText
+                    font.weight: Kit.Tokens.weightTitle
+                    font.pixelSize: Kit.Tokens.fontTitle
+                }
+                Text {
+                    text: screen.tool.typingPrompt
+                    color: Kit.Tokens.muted
+                    font.family: Kit.Tokens.faceText
+                    font.pixelSize: Kit.Tokens.fontBody
+                }
+                Text {
+                    objectName: `${screen.objectName}Typed`
+                    text: screen.tool.typingDisplay(toolTypist.text, screen.tool.typingSecret)
+                    color: Kit.Tokens.text
+                    font.family: Kit.Tokens.faceText
+                    font.pixelSize: Kit.Tokens.fontRow
+                }
+            }
+            Item {
+                x: -toolTypeFrame.safeX
+                y: -toolTypeFrame.safeY
+                width: screen.width
+                height: screen.height
+                Kit.Keyboard {
+                    objectName: `${screen.objectName}LoginKeyboard`
+                    model: toolTypist
+                    y: 398
+                    width: screen.width
+                    focus: true
+                    labelFont: Qt.font({ family: Kit.Tokens.faceText, pixelSize: Kit.Tokens.fontBody })
+                }
             }
         }
     }

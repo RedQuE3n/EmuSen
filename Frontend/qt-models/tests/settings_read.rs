@@ -116,12 +116,13 @@ fn qt_7_7_h7_a_save_made_while_the_opening_read_is_out_is_not_undone_by_it() {
     assert!(scene.property("scene", "problem").starts_with("The settings could not be saved:"), "revert kept failure notice");
     drop(config_guard);
 
-    // Regression: SettingsModel::refresh_scrape stores `scrape_asked` and applies updated snapshots.
+    // Scraper settings moved out of Library into Tools -> Scraper; verify refresh() delivers signed-in snapshot.
     let library_sec = settings_model(&mut scene).view().sections().iter().position(|s| s == "Library").unwrap();
     assert!(scene.set_property("scene", "section", &library_sec.to_string()));
-    let scrape_row = settings_model(&mut scene).shown_rows().iter().position(|r| r.id == "scraperun").unwrap();
-    assert!(settings_model(&mut scene).choose(scrape_row as i32));
-    assert_eq!(settings_model(&mut scene).shown_rows()[0].value, "Not signed in");
+    assert!(!settings_model(&mut scene).shown_rows().iter().any(|r| r.id == "scraperun"));
+    let tools_sec = settings_model(&mut scene).view().sections().iter().position(|s| s == "Tools").unwrap();
+    assert!(scene.set_property("scene", "section", &tools_sec.to_string()));
+    assert!(settings_model(&mut scene).shown_rows().iter().any(|r| r.id == "scraper"));
     let platform = Platform::load(library()).unwrap();
     let media = platform.directory(DIR_MEDIA).unwrap().expect("media dir");
     let games_db = platform.file(FILE_GAMES).ok().map(|p| p.to_string_lossy().into_owned());
@@ -133,16 +134,15 @@ fn qt_7_7_h7_a_save_made_while_the_opening_read_is_out_is_not_undone_by_it() {
         ..ScraperConfig::default()
     };
     platform.scraper_open(&cfg, Some(&sqlite)).expect("open offline scraper");
+    assert!(!settings_model(&mut scene).view().scrape.signed_in, "starts signed out before credentials exist");
     std::fs::write(config.join("screenscraper.json"), serde_json::json!({ "ssid": "alice", "sspassword": "example-password" }).to_string()).unwrap();
-    assert!(settings_model(&mut scene).choose(4));
+    settings_model(&mut scene).refresh();
     waited = 0;
     while !settings_model(&mut scene).view().scrape.signed_in && waited < 3000 {
         scene.wait(25);
         waited += 25;
     }
-    assert!(settings_model(&mut scene).view().scrape.signed_in, "refresh_scrape delivered signed-in snapshot");
-    assert_eq!(settings_model(&mut scene).shown_rows()[0].value, "alice");
-    assert!(settings_model(&mut scene).back());
+    assert!(settings_model(&mut scene).view().scrape.signed_in, "refresh delivered signed-in snapshot");
 
     // Closing Settings synchronously after an async save waits for disk completion before emitting `saved`.
     assert!(scene.set_property("scene", "section", &section.to_string()));

@@ -27,7 +27,6 @@ const LINES: &str = include_str!("../../../qt-app/tests/eclipse/settings_display
 /// The board's nine rows: name and short line; the values are the program's, which the board's samples show (EclipseSettings.dc.html's renderVals, gen_settings.py:153-161).
 const BOARD_ROWS: [(&str, &str); 9] = [
     ("Picture shape", "The screen each console was made for, or each of the frame's pixels square."),
-    ("CRT shader", "The television's picture for every console that had one."),
     ("Crop overscan", "What is hidden at the frame's edges on television consoles."),
     ("Text size", "Scales every screen and card through the interface type scale."),
     ("Background art on Home", "The focused game's art behind Home, dimmed and blurred."),
@@ -35,16 +34,18 @@ const BOARD_ROWS: [(&str, &str); 9] = [
     ("Start-up splash", "The eclipse while big picture starts. Any button skips it."),
     ("Light or dark", "Dark is the big screen's default; Light, or the desktop's own choice."),
     ("Play videos", "A game's clip plays in its picture once the focus rests on it, where it has one."),
+    ("Smooth motion", "One frame per refresh when the display's rate is within 1% of the console's, the sound resampled by the difference."),
 ];
 
 /// The board's section icons in its order, each a path in a 24-unit box (gen_settings.py:7-14).
-const BOARD_ICONS: [&str; 6] = [
+const BOARD_ICONS: [&str; 7] = [
     "M6.5 8h11a4.5 4.5 0 0 1 0 9c-1.6 0-2.4-1.5-3.5-1.5h-4c-1.1 0-1.9 1.5-3.5 1.5a4.5 4.5 0 0 1 0-9zM8 11v3M6.5 12.5h3M16 12.5h.01",
     "M4 5h16v11H4zM9 20h6M12 16v4",
     "M5 10v4h3l5 4V6L8 10zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
     "M4 8h16v9H4zM8 17v3M16 17v3M8 12h3M15 12h.01",
     "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     "M17 4.5a8.5 8.5 0 1 0 0 15 6.5 6.5 0 1 1 0-15z",
+    "M14.7 6.3a4 4 0 0 0-5.4 5.4L4.5 16.5a1.8 1.8 0 0 0 2.6 2.6l4.8-4.8a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.6-2.6z",
 ];
 
 /// The sprite Eclipse draws the sections' icons from (themes/eclipse/assets/sections.svg).
@@ -283,23 +284,18 @@ pub fn with_settings(f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad)) {
 /// Display at the board's state, held to its table, its words, its rows by pad and pointer, its sections and B.
 fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str) {
 
-    // RB to Display, Down to CRT shader: the board's state.
+    // RB to Display, Down to Crop overscan: the board's state.
     press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
     settle(&mut scene);
     assert_eq!(at(&mut scene), (0, "display".to_owned()), "RB steps to Display");
     press(&mut scene, &sdl, &pad, PadControl::Down);
     settle(&mut scene);
-    assert_eq!(at(&mut scene), (1, "display".to_owned()), "Down focuses CRT shader");
+    assert_eq!(at(&mut scene), (1, "display".to_owned()), "Down focuses Crop overscan");
     assert_eq!(focused(&mut scene), "row.1");
     let count = settings(&mut scene).shown_rows().len();
     let mut differences = Vec::new();
-    // The preview (R-20261116-25): no picture and no caption while no game is suspended; the board's state has one paused.
     if shown(&mut scene, "asidePicture") || shown(&mut scene, "asideCaption") {
-        differences.push("the preview is drawn with no game suspended".to_owned());
-    }
-    paused_frame(&mut scene, true);
-    if !shown(&mut scene, "asidePicture") || !shown(&mut scene, "asidePictureFrame") || !shown(&mut scene, "asideCaption") {
-        differences.push("the paused game's frame is not drawn in the preview".to_owned());
+        differences.push("the preview is drawn on Crop overscan".to_owned());
     }
 
     // The board's table at every gate size.
@@ -325,18 +321,16 @@ fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str
         let facets = s.view().facets();
         let sections: Vec<String> = s.sections().iter().map(|t| t.to_string()).collect();
         let mut words = vec![
-            ("settingsTitle".to_owned(), "Settings".to_owned()),
+            ("settingsTitle".to_owned(), "Settings & Tools".to_owned()),
             ("settingsHeading".to_owned(), "Display".to_owned()),
             ("clock".to_owned(), read(&tree, "clock", "text")),
             ("battery".to_owned(), "82%".to_owned()),
             ("settingsPlace".to_owned(), format!("2 of {count}")),
-            ("asideHeading".to_owned(), "CRT shader".to_owned()),
-            ("asideSentence".to_owned(), "Off: the console's pixels as they are, with no television.".to_owned()),
-            ("asideCaption".to_owned(), "The last game · Off CRT".to_owned()),
-            ("asideMuted.0".to_owned(), "For every console that had a television. A console can choose its own in Consoles.".to_owned()),
+            ("asideHeading".to_owned(), "Crop overscan".to_owned()),
+            ("asideSentence".to_owned(), "What is hidden at the picture's edges on a console that had a television: the whole picture, the part a television showed, or a crop of your own.".to_owned()),
         ];
-        if sections != ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen"] {
-            differences.push(format!("{at_size}: the sections are {sections:?} where the board names Controllers, Display, Sound, Consoles, Library, EmuSen"));
+        if sections != ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen", "Tools"] {
+            differences.push(format!("{at_size}: the sections are {sections:?} where the board names Controllers, Display, Sound, Consoles, Library, EmuSen, Tools"));
         }
         for (i, name) in sections.iter().enumerate() {
             words.push((format!("sectionWords.{i}"), name.clone()));
@@ -590,7 +584,7 @@ pub fn renamed(r: &Row, from: usize, to: usize) -> Row {
 /// Row `i`'s table rows by the board's frame, the rule of its form's board row (EmuSen_Qt.md §3.4.11, the proof).
 pub fn like(table: &[Row], i: usize, kind: RowKind, switch: Option<bool>, about: bool, focused: bool) -> Vec<Row> {
     let from = match (switch, kind) {
-        (Some(_), _) => 4,
+        (Some(_), _) => 3,
         (None, RowKind::Steps | RowKind::Slider) => 2,
         _ => 2,
     };

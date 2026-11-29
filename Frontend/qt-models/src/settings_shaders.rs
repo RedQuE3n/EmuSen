@@ -51,6 +51,18 @@ pub(crate) fn format_param_value(lever: &Lever, value: f64) -> String {
     }
 }
 
+/// Formats a shader parameter's value generically: choices, On/Off for 0..1 step 1, or decimal (with CRT percentage formatting only for Serenity CRT).
+pub(crate) fn format_lever_value(is_crt: bool, lever: &Lever, value: f64) -> String {
+    if !lever.choices.is_empty() {
+        let at = (value.round().max(0.0) as usize).min(lever.choices.len() - 1);
+        return lever.choices[at].clone();
+    }
+    if is_crt {
+        return format_crt_value(lever, value);
+    }
+    format_param_value(lever, value)
+}
+
 /// The `ScreenFilter` values of every console that draws with a pack preset, each once.
 pub fn chosen_presets(graphics: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -146,7 +158,7 @@ impl SettingsView {
     /// The console's CRT levers ordered with board #59's seven levers first, then the rest in Serenity's order.
     fn ordered_levers(&self, console: &str) -> Result<Vec<Lever>, String> {
         let list = self.levers(console)?;
-        if !self.themed_settings || pack_preset(&self.shader_of(console)).is_some() {
+        if !self.themed_settings || self.shader_of(console) != "CRT" {
             return Ok(list);
         }
         Ok(order_crt_levers(list))
@@ -255,7 +267,9 @@ impl SettingsView {
             return row("Parameters".to_owned(), Self::shader_name(&self.shader_of(console)), RowKind::Opens, false, false);
         }
         if entry["levers_reset"] == true {
-            return row("Reset to the tier's values".to_owned(), String::new(), RowKind::Action, false, false);
+            let is_crt = matches!(self.page(), Some(Page::Levers(c)) if self.shader_of(c) == "CRT");
+            let label = if is_crt { "Reset to the tier's values" } else { "Reset parameters" };
+            return row(label.to_owned(), String::new(), RowKind::Action, false, false);
         }
         if entry["params_search"] == true {
             let value = if self.param_search.is_empty() { "…".to_owned() } else { self.param_search.clone() };
@@ -325,8 +339,10 @@ impl SettingsView {
         }
         let pane = self.description_at(&["shaders", "pane"]);
         if entry["levers_reset"] == true {
+            let is_crt = matches!(self.page(), Some(Page::Levers(c)) if self.shader_of(c) == "CRT");
+            let sentence = if is_crt { "Every lever back to what the tier sets." } else { "Restore default parameter values." };
             return Some(Pane {
-                sentence: "Every lever back to what the tier sets.".to_owned(),
+                sentence: sentence.to_owned(),
                 preview: Preview::Picture,
                 caption: self.fill(&text_of(&pane["caption"]), ""),
                 ..Pane::default()
@@ -509,7 +525,8 @@ impl SettingsView {
         }
         if entry["levers_reset"] == true {
             let Some(Page::Levers(console)) = self.page().cloned() else { return None };
-            return Some(self.reset_levers(&console, Some("quality")));
+            let keep = (self.shader_of(&console) == "CRT").then_some("quality");
+            return Some(self.reset_levers(&console, keep));
         }
         if entry["params_search"] == true {
             return Some(Outcome::Type {
@@ -557,7 +574,8 @@ impl SettingsView {
             runs: true,
         };
         if entry["levers_reset"] == true {
-            out.about = "Every lever back to what the tier sets.".to_owned();
+            let is_crt = matches!(self.page(), Some(Page::Levers(c)) if self.shader_of(c) == "CRT");
+            out.about = if is_crt { "Every lever back to what the tier sets." } else { "Restore default parameter values." }.to_owned();
             return Some(out);
         }
         if entry["params_search"] == true {
@@ -579,10 +597,11 @@ impl SettingsView {
             return Some(out);
         }
         let val = self.lever_value(&console, &lever);
+        let is_crt = self.shader_of(&console) == "CRT";
         match self.page() {
             Some(Page::Levers(_)) => {
                 out.about = format!("{}, for the {cname}.", lever.label);
-                out.value = format_crt_value(&lever, val);
+                out.value = format_lever_value(is_crt, &lever, val);
                 out.form = Form::Choice;
                 Some(out)
             }
@@ -600,8 +619,9 @@ impl SettingsView {
     /// Eclipse's board-exact header, glow and aside projection for Levers (#59) and Parameters (#60).
     pub(crate) fn shaders_board_aside(&self, focused: usize, board_rows: &[BoardRow], pane: &Pane, out: &mut BoardAside) -> bool {
         match self.page() {
-            Some(Page::Levers(_)) => {
+            Some(Page::Levers(console)) => {
                 let on_display = self.section_keys().get(self.section).map(String::as_str) == Some("display");
+                let is_crt = self.shader_of(console) == "CRT";
                 out.trail_line = if on_display { "Display".to_owned() } else { self.trail_line() };
                 out.heading = "Shader levers".to_owned();
                 out.page_glow = "#6A4CF0".to_owned();
@@ -613,7 +633,8 @@ impl SettingsView {
                 out.box_menu = true;
                 if let Some(br) = board_rows.get(focused) {
                     out.sentence = if br.form == Form::Choice {
-                        format!("{} at {}. Each lever redraws the preview; the tier's own values come back with Reset.", br.label, br.value)
+                        let owner = if is_crt { "the tier's" } else { "the shader's" };
+                        format!("{} at {}. Each lever redraws the preview; {owner} own values come back with Reset.", br.label, br.value)
                     } else {
                         pane.sentence.clone()
                     };
@@ -808,9 +829,9 @@ impl ShadersBoard {
             .get(console_index)
             .map(|(c, _)| view.shader_of(c))
             .unwrap_or_default();
-        let has_pack = !view.read.pack.is_empty();
-        let source = if pack_preset(&active).is_some() || (active == "None" && has_pack) { 1 } else { 0 };
-        let category = default_category(view, source, &active);
+        let active_is_tv = consoles.get(console_index).is_some_and(|(c, _)| tv_consoles.contains(c));
+        let source = usize::from(pack_preset(&active).is_some());
+        let category = default_category(view, source, &active, active_is_tv);
         let mut board = ShadersBoard {
             return_row,
             return_params: false,
@@ -935,6 +956,16 @@ impl ShadersBoard {
         self.console_index = next;
         self.scope = 1;
         let active = self.consoles.get(next).map(|(c, _)| view.shader_of(c)).unwrap_or_default();
+        if self.source == 0 && self.visible_items(view).is_empty() {
+            let is_tv = self.consoles.get(next).is_some_and(|(c, _)| self.tv_consoles.contains(c));
+            self.category = default_category(view, self.source, &active, is_tv);
+            if self.visible_items(view).is_empty() {
+                let counts = self.category_counts(view);
+                if let Some(cat) = (1..SHADER_CATEGORIES.len()).find(|&c| counts[c] > 0) {
+                    self.category = cat;
+                }
+            }
+        }
         let items = self.visible_items(view);
         if let Some(pos) = items.iter().position(|i| i.stored == active) {
             self.focused_preset = pos;
@@ -1844,22 +1875,14 @@ impl ShadersBoard {
         } else {
             "No shader pack installed in Shaders/pack/.".to_owned()
         };
+        let is_crt = stored == "CRT";
         let slider_base = |i: usize, lever: &Lever, val: f64| {
             let is_switch = is_bool_param(lever);
             let is_choice = !lever.choices.is_empty();
             let kind = if is_switch { "switch" } else if is_choice { "choice" } else { "slider" };
             let (low, high) = (lever.range.minimum.min(lever.range.maximum), lever.range.minimum.max(lever.range.maximum));
             let ratio = if high > low { ((val - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
-            let shown = if is_switch {
-                if val >= 0.5 { "On".to_owned() } else { "Off".to_owned() }
-            } else if is_choice {
-                let idx = val.round().max(0.0) as usize;
-                lever.choices.get(idx).cloned().unwrap_or_else(|| format_crt_value(lever, val))
-            } else if is_pack {
-                format_param_value(lever, val)
-            } else {
-                format_crt_value(lever, val)
-            };
+            let shown = format_lever_value(is_crt && !is_pack, lever, val);
             let modified = (val - lever.own).abs() > 1e-6;
             json!({
                 "slot": i,
@@ -2181,7 +2204,7 @@ impl ShadersBoard {
     }
 }
 
-fn default_category(view: &SettingsView, source: usize, active: &str) -> usize {
+fn default_category(view: &SettingsView, source: usize, active: &str, is_tv: bool) -> usize {
     if source == 1 {
         return pack_preset(active).map_or(1, categorize_pack);
     }
@@ -2192,7 +2215,7 @@ fn default_category(view: &SettingsView, source: usize, active: &str) -> usize {
             return cat;
         }
     }
-    1
+    if is_tv { 1 } else { 2 }
 }
 
 fn categorize_builtin(key: &str, console_limited: bool) -> usize {

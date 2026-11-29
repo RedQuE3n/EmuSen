@@ -549,14 +549,7 @@ impl SettingsView {
                     out.card_subtitle = if engine.libretro { "Libretro core, in use" } else { "EmuSen's own core, in use" }.to_owned();
                     out.about_heading = "Core".to_owned();
                     out.sentence = format!("The core that runs the {}'s games. Its own settings are the rows marked with its planet.", console.name);
-                    let mut facts = format!("{} · {} · core {}", console.name, words::games(self.games_of(console)), engine.name);
-                    if self.television(&console.console) {
-                        if let Some(crt) = self.description_at(&["consoles", "page"]).as_array().and_then(|p| p.iter().find(|e| e.get("filter").is_some())) {
-                            if let Some(word) = self.filter_choices(crt).get(self.filter_tier(crt, &console.console)) {
-                                facts.push_str(&format!(" · CRT profile {word}"));
-                            }
-                        }
-                    }
+                    let facts = format!("{} · {} · core {}", console.name, words::games(self.games_of(console)), engine.name);
                     let mut muted = vec![facts];
                     let others = other_cores(&console.engine());
                     if !others.is_empty() {

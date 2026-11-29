@@ -452,7 +452,7 @@ fn eclipse_pause_subpages_match_boards_39_to_43_and_preserve_reference_card() {
     use emusen_crystal_client::shapes::SettingRow;
     use emusen_qt_models::cards::{Card as MediaCard, Medium, Slot};
     use emusen_qt_models::pause::CardFacts;
-    use emusen_qt_models::settings_card::{CardPage, CardRows};
+    use emusen_qt_models::settings_card::CardRows;
     use emusen_qt_models::settings_controllers::GameRow;
     use std::collections::BTreeMap;
 
@@ -548,12 +548,12 @@ fn eclipse_pause_subpages_match_boards_39_to_43_and_preserve_reference_card() {
         title: String::new(),
         focus: 0,
         rows: vec![
-            GameRow { key: "crtprofile".into(), label: "CRT profile".into(), value: "Balanced".into(), steps: true, ..GameRow::default() },
-            GameRow { key: "consolelevers".into(), label: "Shader levers".into(), opens: true, sentence: "Levers".into(), ..GameRow::default() },
+            GameRow { key: "shader".into(), label: "Shader".into(), value: "Balanced".into(), steps: true, opens: true, ..GameRow::default() },
+            GameRow { key: "shaderlevers".into(), label: "Shader levers".into(), opens: true, sentence: "Levers".into(), ..GameRow::default() },
         ],
     });
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Tower Set · Game Options");
-    assert_eq!(c.subtitle_for("PlayStation"), "The PlayStation's CRT, drawn on the paused frame behind the card: Balanced.");
+    assert_eq!(c.subtitle_for("PlayStation"), "The PlayStation's active shader, drawn on the paused frame behind the card: Balanced.");
     assert_eq!(c.badge("Tower Set"), "Tower Set · Balanced");
     assert_eq!(c.pane().kind, PaneKind::None);
     assert_eq!(c.help(), Screen::PausePageValue);

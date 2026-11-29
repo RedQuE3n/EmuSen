@@ -71,13 +71,22 @@ fn index(view: &SettingsView, id: &str) -> usize {
 fn qt_7_7_every_row_is_galaxias_or_a_door_and_the_sections_are_the_six() {
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
-    assert_eq!(view.sections(), ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen"]);
+    assert_eq!(view.sections(), ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen", "Tools"]);
     for s in 0..view.sections().len() {
         view.choose_section(s);
         for row in view.rows() {
             assert!(!row.label.is_empty(), "{}: row {} names no row of Galaxia's and no words of its own", view.sections()[s], row.id);
         }
     }
+    section(&mut view, "Display");
+    assert!(!view.rows().iter().any(|r| r.id == "crt" || r.id == "shaders"), "Display omits CRT/shader rows");
+    section(&mut view, "Library");
+    assert!(!view.rows().iter().any(|r| r.id == "scraping" || r.id == "scraperun"), "Library omits scraper rows");
+    section(&mut view, "Tools");
+    assert_eq!(
+        view.rows().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["cores", "scraper", "packages", "librarymanager", "discs", "themes", "cards", "toolcheats", "shaders", "debug"]
+    );
 }
 
 #[test]
@@ -133,25 +142,10 @@ fn qt_7_7_the_crt_row_takes_its_tiers_from_serenitys_catalogue() {
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
     section(&mut view, "Display");
-    let crt = index(&view, "crt");
-    assert_eq!(view.rows()[crt].value, "Off");
-    let pane = view.pane(crt);
-    assert_eq!(pane.preview, Preview::Picture);
-    assert_eq!(pane.caption, "The last game · Off CRT");
-    assert_eq!(pane.sentence, "Off: the console's pixels as they are, with no television.");
-    view.step(crt, 1);
-    assert_eq!(view.rows()[crt].value, "Performance");
-    assert_eq!(view.read.graphics["Consoles"]["SNES"]["ScreenFilter"], "CRT");
-    assert_eq!(view.read.graphics["ShaderParameters"]["SNES"]["CRT"]["quality"], "0");
-    view.read.graphics["ShaderParameters"]["NES"]["CRT"] = json!({});
-    assert_eq!(view.rows()[crt].value, "Console's", "NES at the setting's initial Balanced, SNES Performance");
-    for _ in 0..4 {
-        view.step(crt, -1);
-    }
-    assert_eq!(view.rows()[crt].value, "Off", "from Console's, Left starts at the last tier and steps down to Off");
-    assert_eq!(view.read.graphics["Consoles"]["NES"]["ScreenFilter"], "Plain", "Off is the catalogue's plain picture by its name there");
-    view.facts = json!({"running": "Aurora Drift"});
-    assert_eq!(view.pane(crt).caption, "Aurora Drift · Off CRT");
+    assert!(!view.rows().iter().any(|r| r.id == "crt"), "Display omits CRT row");
+    section(&mut view, "Tools");
+    let shaders = index(&view, "shaders");
+    assert_eq!(view.choose(shaders), Outcome::Opened);
 }
 
 #[test]
@@ -164,10 +158,9 @@ fn qt_7_7_doors_open_pages_and_screens_and_b_closes_a_page_first() {
     assert_eq!(rows[0], ("ROM folder".into(), "/games".into()));
     assert_eq!(rows[1], ("Artwork folder".into(), "beside the games".into()));
     assert_eq!(rows[2], ("Themes".into(), "EmuSen (built in)".into()));
-    assert_eq!(rows[3], ("Scraping".into(), "ScreenScraper".into()));
-    assert_eq!(rows[4], ("Account and run".into(), String::new()));
-    assert_eq!(rows[6], ("Hidden games".into(), "Not listed".into()));
-    assert_eq!(rows[7].0, "Media viewer", "the viewer's settings, a page of their own (EmuSen_Qt.md §4.14)");
+    assert_eq!(rows[3], ("Collections".into(), String::new()));
+    assert_eq!(rows[4], ("Hidden games".into(), "Not listed".into()));
+    assert_eq!(rows[5].0, "Media viewer", "the viewer's settings, a page of their own (EmuSen_Qt.md §4.14)");
     assert_eq!(view.rows()[0].kind, RowKind::Opens);
     let rom_pane = view.pane(0);
     assert_eq!(rom_pane.preview, Preview::Folder);
@@ -179,23 +172,27 @@ fn qt_7_7_doors_open_pages_and_screens_and_b_closes_a_page_first() {
     view.read.app["ArtworkDirectory"] = json!("/a/folder/long/enough/to/be/cut/on/its/row/of/seven/hundred/and/four/units/Art");
     assert_eq!(view.pane(1).lines, ["/a/folder/long/enough/to/be/cut/on/its/row/of/seven/hundred/and/four/units/Art"]);
 
-    let index_of_scraping = index(&view, "scraping");
-    assert_eq!(view.choose(index_of_scraping), Outcome::Opened);
-    assert_eq!(view.trail(), ["Library", "Scraping"]);
-    assert_eq!(view.rows()[0].label, "Use ScreenScraper");
-    assert_eq!(view.chip_start(), Some(7));
-    let chip_labels: Vec<String> = view.rows()[7..].iter().map(|r| r.label.clone()).collect();
-    assert_eq!(chip_labels, ["Covers", "Screenshots", "Marquees", "Mix images", "Title screens", "Back covers", "Physical media", "Fan art", "3D boxes", "Manuals", "Videos"]);
-    let scraping_pane = view.pane(0);
-    assert_eq!(scraping_pane.preview, Preview::Chips);
-    assert_eq!(scraping_pane.caption, "What is fetched");
-    assert_eq!(scraping_pane.muted, ["9 of 11 kinds. Each is its own switch; move right from the rows to reach them."]);
+    let index_of_collections = index(&view, "collections");
+    assert_eq!(view.choose(index_of_collections), Outcome::Opened);
+    assert_eq!(view.trail(), ["Library", "Collections"]);
+    let group_labels: Vec<String> = view.rows().into_iter().map(|r| r.label).collect();
+    assert_eq!(
+        group_labels,
+        [
+            "Group your collections",
+            "Favourites on top",
+            "Favourites on top in your collections",
+            "Stars in your collections",
+            "Default sort order",
+            "Folders on top",
+            "Random entry button",
+        ]
+    );
     assert!(view.rows().iter().all(|r| r.kind == RowKind::Steps));
-    view.choose(0);
-    assert_eq!(view.read.app["Scraping"], json!(false));
-    assert_eq!(view.back(), Some(index_of_scraping), "B closes the page, back to the row that opened it");
+    assert!(matches!(view.choose(1), Outcome::Saved(Model::App, _)));
+    assert_eq!(view.read.app["BigPictureCollections"]["FavoritesFirst"], json!(false));
+    assert_eq!(view.back(), Some(index_of_collections), "B closes the page, back to the row that opened it");
     assert!(view.trail().is_empty());
-    assert_eq!(view.rows()[3].value, "Off");
     assert_eq!(view.back(), None, "B on a section is the screens'");
 }
 
@@ -347,10 +344,13 @@ fn qt_3_2_the_page_s_key_and_each_row_s_facets_a_theme_reads() {
     assert!(!hint.is_empty());
     assert_eq!(view.facets()[index(&view, "mirror")].about, hint, "Mirror player 1's short line, its hint");
     section(&mut view, "Library");
-    let scraping = index(&view, "scraping");
-    assert_eq!(view.choose(scraping), Outcome::Opened);
-    assert_eq!(view.page_key(), "group:Scraping", "a page is its kind and what it is of");
-    assert_eq!(view.facets()[0].switch, Some(true), "Use ScreenScraper, a switch on by default");
+    let collections = index(&view, "collections");
+    assert_eq!(view.choose(collections), Outcome::Opened);
+    assert_eq!(view.page_key(), "group:Collections", "a page is its kind and what it is of");
+    let cfacets = view.facets();
+    assert_eq!(cfacets[0].switch, None, "Group your collections is a multi-choice row");
+    assert_eq!(cfacets[1].switch, Some(true), "Favourites on top is a switch on by default");
+    assert_eq!(cfacets[2].switch, Some(false), "Favourites on top in your collections is off by default");
     view.back();
     assert_eq!(view.page_key(), "library");
 }
@@ -360,10 +360,9 @@ fn qt_3_4_11_display_s_rows_carry_their_board_s_short_lines_and_the_others_their
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
     section(&mut view, "Display");
-    // EclipseSettings.dc.html's renderVals (gen_settings.py:153-161), the board's words for the nine rows it draws (R-20261116-20).
+    // EclipseSettings.dc.html's renderVals (gen_settings.py:153-161), without removed CRT row.
     let board = [
         ("shape", "The screen each console was made for, or each of the frame's pixels square."),
-        ("crt", "The television's picture for every console that had one."),
         ("crop", "What is hidden at the frame's edges on television consoles."),
         ("textsize", "Scales every screen and card through the interface type scale."),
         ("art", "The focused game's art behind Home, dimmed and blurred."),
@@ -384,8 +383,6 @@ fn qt_3_4_11_display_s_rows_carry_their_board_s_short_lines_and_the_others_their
         assert!(!hint.is_empty());
         assert_eq!(facets[index(&view, entry["id"].as_str().unwrap())].about, hint, "{}'s short line, its hint", entry["id"]);
     }
-    // The board's small line under CRT shader's paragraph (G:162), true of the row: it sets the televisions, and a console's page has its own CRT profile.
-    assert_eq!(view.pane(index(&view, "crt")).muted, ["For every console that had a television. A console can choose its own in Consoles."]);
 }
 
 #[test]
@@ -411,7 +408,7 @@ fn qt_3_4_11_x_takes_a_row_back_to_its_default_and_declines_a_door() {
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
     section(&mut view, "Display");
-    assert_eq!((view.title(), view.heading()), ("Settings".to_owned(), "Display".to_owned()));
+    assert_eq!((view.title(), view.heading()), ("Settings & Tools".to_owned(), "Display".to_owned()));
     // A row of the app's settings: stepped away and back to Galaxia's default.
     let art = index(&view, "art");
     let before = view.rows()[art].value.clone();
@@ -427,26 +424,20 @@ fn qt_3_4_11_x_takes_a_row_back_to_its_default_and_declines_a_door() {
     assert_ne!(view.rows()[crop].value, before);
     view.to_default(crop);
     assert_eq!(view.rows()[crop].value, before, "Crop overscan back to each console's default");
-    // The CRT: each television's filter and its levers forgotten.
-    let crt = index(&view, "crt");
-    let before = view.rows()[crt].value.clone();
-    view.step(crt, 1);
-    view.to_default(crt);
-    assert_eq!(view.rows()[crt].value, before, "the CRT back to each console's own");
-    assert!(view.read.graphics["Consoles"]["NES"].get("ScreenFilter").is_none());
+    let shape = index(&view, "shape");
     // The forms a theme draws by on Display and a Door row on Library.
     use emusen_qt_models::settings_shown::Form;
     let (rows, facets) = (view.rows(), view.facets());
-    assert_eq!(Form::of(&rows[crt], facets[crt].switch), Form::Choice);
+    assert_eq!(Form::of(&rows[shape], facets[shape].switch), Form::Choice);
     assert_eq!(Form::of(&rows[art], facets[art].switch), Form::Switch);
     // A door: X declines it, and on a page the heading is the page's.
     section(&mut view, "Library");
-    let scraping = index(&view, "scraping");
-    assert!(!view.defaultable(scraping));
-    assert_eq!(view.to_default(scraping), Outcome::Nothing);
+    let collections = index(&view, "collections");
+    assert!(!view.defaultable(collections));
+    assert_eq!(view.to_default(collections), Outcome::Nothing);
     let (lrows, lfacets) = (view.rows(), view.facets());
-    assert_eq!(Form::of(&lrows[scraping], lfacets[scraping].switch), Form::Door);
-    assert_eq!(view.choose(scraping), Outcome::Opened);
+    assert_eq!(Form::of(&lrows[collections], lfacets[collections].switch), Form::Door);
+    assert_eq!(view.choose(collections), Outcome::Opened);
     assert_eq!(view.heading(), view.trail().last().cloned().unwrap());
     assert_ne!(view.heading(), "Library");
 }
@@ -462,12 +453,17 @@ fn qt_3_4_11_the_picture_preview_names_the_newest_screenshot() {
     std::fs::write(&newer, b"png").unwrap();
     std::fs::write(folder.join("notes.txt"), b"not a picture").unwrap();
     assert_eq!(emusen_qt_models::screenshots::newest(&folder), Some(newer.to_string_lossy().into_owned()));
-    let source = fake(json!({}), json!({}));
+    let source = fake(json!({}), json!({"Consoles": {"SNES": {"ScreenFilter": "CRT"}}}));
     let mut view = view(&source);
+    view.themed_settings = true;
+    view.read.catalogue["filters"][0]["settings"] = json!([{"id": "scanline", "name": "Scanlines", "initial": 0.5f32.to_bits(), "min": 0.0, "max": 1.0, "step": 0.1}]);
     section(&mut view, "Display");
     view.read.shot = Some(newer.to_string_lossy().into_owned());
-    assert_eq!(view.pane(index(&view, "crt")).shot, newer.to_string_lossy());
     assert_eq!(view.pane(index(&view, "art")).shot, "", "only a picture preview names it");
+    assert_eq!(view.open_shader_consoles(true), Outcome::Opened);
+    let snes = index(&view, "shaders:SNES");
+    assert_eq!(view.choose(snes), Outcome::Opened);
+    assert_eq!(view.pane(0).shot, newer.to_string_lossy());
     let _ = std::fs::remove_dir_all(&folder);
 }
 

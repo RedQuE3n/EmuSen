@@ -259,6 +259,11 @@ FocusScope {
                 ground: Kit.Tokens.surface
                 pixelScale: canvas.unit
             }
+            EclipseLimbBackdrop {
+                anchors.fill: parent
+                unit: root.px
+                pixelScale: canvas.unit
+            }
             // Top header bar (left 96, top 40, height 64).
             Item {
                 id: headerBar

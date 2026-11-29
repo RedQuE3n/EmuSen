@@ -1,11 +1,9 @@
 //! Unit tests for Settings boards #59 (Shader levers), #60 (Shader parameters), #61 (Themes) and #62 (Scraping account and run).
 
-use emusen_kit_core::settings::RowKind;
 use emusen_qt_models::consoles::Console;
 use emusen_qt_models::help;
 use emusen_qt_models::settings::{self, Model, Outcome, Page, Preview, SettingsSource, SettingsView};
 use emusen_qt_models::settings_controllers::Typed;
-use emusen_qt_models::settings_scrape::ScrapeState;
 use emusen_qt_models::themes::{self, Kind};
 use serde_json::{json, Value};
 
@@ -98,12 +96,9 @@ fn s7_59_levers_orders_board_seven_first_formats_percent_and_resets_keeping_qual
         "ShaderParameters": {"SNES": {"CRT": {"quality": "2", "curvature": "0.24", "maskDepth": "0.8"}}}
     });
     let mut v = view_for(g, true);
-    let consoles = v.sections().iter().position(|s| s == "Consoles").unwrap();
-    v.choose_section(consoles);
-    let snes_idx = v.rows().iter().position(|r| r.id == "console:SNES").unwrap();
+    assert_eq!(v.open_shader_consoles(true), Outcome::Opened);
+    let snes_idx = v.rows().iter().position(|r| r.id == "shaders:SNES").unwrap();
     assert_eq!(v.choose(snes_idx), Outcome::Opened);
-    let levers_idx = v.rows().iter().position(|r| r.id == "consolelevers").unwrap();
-    assert_eq!(v.choose(levers_idx), Outcome::Opened);
     assert_eq!(v.page(), Some(&Page::Levers("SNES".into())));
 
     let labels: Vec<String> = v.rows().into_iter().map(|r| r.label).collect();
@@ -119,7 +114,7 @@ fn s7_59_levers_orders_board_seven_first_formats_percent_and_resets_keeping_qual
     assert_eq!(board_rows[8].value, "2.4");
 
     let aside = aside_of(&v, 2);
-    assert_eq!(aside.trail_line, "Consoles  ›  Super Nintendo");
+    assert_eq!(aside.trail_line, "Display");
     assert_eq!(aside.heading, "Shader levers");
     assert_eq!(v.pane(2).preview, Preview::Picture);
     assert!(aside.sentence.starts_with("Curvature at 24%."));
@@ -207,39 +202,15 @@ fn s7_61_themes_page_lists_real_themes_switches_kind_and_emits_use_and_check() {
 }
 
 #[test]
-fn s7_62_scrape_run_projects_six_rows_two_step_login_and_actions() {
+fn s7_62_scrape_run_moved_out_of_library_to_tools_scraper() {
     let mut v = view_for(json!({}), true);
-    v.scrape = ScrapeState { queued: 12, ..ScrapeState::default() };
     let library = v.sections().iter().position(|s| s == "Library").unwrap();
     v.choose_section(library);
-    let idx = v.rows().iter().position(|r| r.id == "scraperun").unwrap();
-    assert_eq!(v.choose(idx), Outcome::All(vec![Outcome::Opened, Outcome::ScrapeRefresh]));
-    assert_eq!(v.page(), Some(&Page::ScrapeRun));
-
-    let rows = v.rows();
-    let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["Member account", "Log in", "Resume", "Cancel scraping", "Status", "Scraper"]);
-    assert_eq!(rows[0].value, "Not signed in");
-    assert_eq!(rows[2].value, "12 games queued");
-    assert_eq!(rows[0].kind, RowKind::Opens);
-    assert_eq!(aside_of(&v, 0).sentence, "Not signed in: runs use EmuSen's developer credentials alone.");
-
-    // Two-step Log in: username -> password -> ScrapeSignIn.
-    assert!(matches!(v.choose(1), Outcome::Type { typed: Typed::ScrapeUser, .. }));
-    assert!(matches!(v.typed(&Typed::ScrapeUser, "alice"), Outcome::Type { typed: Typed::ScrapePassword, .. }));
-    assert_eq!(v.typed(&Typed::ScrapePassword, "example-pass"), Outcome::ScrapeSignIn { user: "alice".into(), password: "example-pass".into() });
-    assert_eq!(v.choose(2), Outcome::ScrapeResume);
-    assert_eq!(v.choose(3), Outcome::ScrapeCancel);
-    assert_eq!(v.choose(4), Outcome::ScrapeRefresh);
-    assert_eq!(v.choose(5), Outcome::Door("scraper".into()));
-
-    // Signed-in state flips Log in -> Sign out and Member account -> ScrapeCheck.
-    v.scrape.signed_in = true;
-    v.scrape.account_name = "alice".into();
-    assert_eq!(v.rows()[0].value, "alice");
-    assert_eq!(v.rows()[1].label, "Sign out");
-    assert_eq!(v.choose(0), Outcome::ScrapeCheck);
-    assert_eq!(v.choose(1), Outcome::ScrapeSignOut);
+    assert!(!v.rows().iter().any(|r| r.id == "scraping" || r.id == "scraperun"), "Library omits consolidated scraper rows");
+    let tools = v.sections().iter().position(|s| s == "Tools").unwrap();
+    v.choose_section(tools);
+    let idx = v.rows().iter().position(|r| r.id == "scraper").expect("Scraper row under Settings -> Tools");
+    assert_eq!(v.choose(idx), Outcome::Door("scraper".into()));
 }
 
 #[test]

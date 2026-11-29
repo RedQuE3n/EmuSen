@@ -210,10 +210,10 @@ fn qt_7_7_e_every_console_is_listed_those_an_engine_runs_first_by_year() {
     assert_eq!(view.choose(3), Outcome::Nothing);
     assert_eq!(view.pane(3).sentence, "EmuSen has no engine for the Saturn yet.");
 
-    // Mistress's pane: games, engine, firmware, the CRT and the first choice of the console's own, then what they are.
+    // Mistress's pane: games, engine, firmware and the first choice of the console's own, then what they are.
     let snes = view.pane(0);
     assert_eq!(snes.sentence, "Super Nintendo · 5 games · engine Venus", "the original name, R-20261116-14");
-    assert_eq!(snes.lines, ["✓ No firmware needed", "CRT profile Off · SA-1 catch-up After every S-CPU instruction (exact)"]);
+    assert_eq!(snes.lines, ["✓ No firmware needed", "SA-1 catch-up After every S-CPU instruction (exact)"]);
     assert_eq!(snes.muted, ["What every Super Nintendo game shares, unless the game's own options say otherwise."]);
     assert_eq!(view.pane(1).lines[0], "No BIOS of your own: the open replacement runs in its place", "a console that starts empty names its BIOS");
     // Mistress's tints: the firmware line in Success where nothing is wanting, the text's where the replacement runs.
@@ -243,11 +243,10 @@ fn qt_7_7_e_a_synthetic_cores_declared_schema_is_its_page_with_no_code_for_it() 
             ("Ram", "7", RowKind::Steps, false),
             ("Threads", "1", RowKind::Steps, false),
             ("Scale", "2", RowKind::Steps, true),
-            ("screen", "None", RowKind::Steps, false),
             ("consoleshape", "TV shape", RowKind::Steps, false),
             ("reset", "", RowKind::Action, false),
         ],
-        "each declared row by its kind, each group under a heading, the screen's rows for a console with no television"
+        "each declared row by its kind, each group under a heading, without shader rows"
     );
     assert_eq!(view.pane(index(&view, "group:Machine")).sentence, "The Test system's machine settings.");
     assert_eq!(view.pane(index(&view, "Ram")).sentence, "Ram's hint.");
@@ -270,9 +269,6 @@ fn qt_7_7_e_a_synthetic_cores_declared_schema_is_its_page_with_no_code_for_it() 
     let scale = index(&view, "Scale");
     assert_eq!((view.step(scale, 1), view.choose(scale)), (Outcome::Nothing, Outcome::Nothing), "a row the engine holds takes no step");
     assert_eq!(view.pane(scale).sentence, "Scale's hint. Held at 2x while the CRT filter is on.", "its note says why");
-    let screen = index(&view, "screen");
-    assert!(matches!(view.step(screen, 1), Outcome::Saved(Model::Graphics, _)));
-    assert_eq!(view.rows()[screen].value, "Scanlines", "the screen's filters are those of every console");
 
     // A setting the core declares tomorrow is a row tomorrow: the declaration alone changes.
     world.synthetic.push(SettingRow { group: Some("Machine".into()), ..kind("Turbo", "switch", "true", None, Some("Machine")) });
@@ -289,10 +285,9 @@ fn qt_7_7_e_engine_is_a_page_of_choices_on_the_value_cores_make_default_writes()
     open(&mut view, "SNES");
     let page = view.rows();
     let ids: Vec<&str> = page.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids, ["engine", "firmware", "cards", "sa1_catch_up", "crtprofile", "consolelevers", "consolecrop", "consoleshape", "reset"], "Mistress's page");
+    assert_eq!(ids, ["engine", "firmware", "cards", "sa1_catch_up", "consolecrop", "consoleshape", "reset"], "Console page without shader rows");
     assert_eq!(page[1].value, "only some games", "a cartridge's chip needed by some games");
     assert_eq!((view.pane(1).sentence.as_str(), view.pane(1).tones.as_slice()), ("✓ No firmware needed", &[Tone::Success][..]));
-    assert!(page[5].held, "Shader levers wait for the CRT to be chosen");
     let pane = view.pane(0);
     assert_eq!(pane.sentence, "Venus, the Super Nintendo's engine: every Super Nintendo game opens on it unless the game's own options choose another.");
     assert_eq!(pane.muted, ["Snes9x can be chosen here too; this is the same setting as Cores' Make Default."]);
@@ -356,7 +351,7 @@ fn qt_7_7_e_memory_cards_are_the_mode_the_slots_the_drawer_and_a_new_card() {
     let mut view = view(&world);
     open(&mut view, "PlayStation");
     let ids: Vec<String> = view.rows().into_iter().map(|r| r.id).collect();
-    assert_eq!(ids, ["engine", "firmware", "cards", "crtprofile", "consolelevers", "consolecrop", "consoleshape", "reset"], "the cards' and the firmware's keys on their own pages");
+    assert_eq!(ids, ["engine", "firmware", "cards", "consolecrop", "consoleshape", "reset"], "Settings omits pause-only shader rows");
     assert_eq!(view.choose(index(&view, "cards")), Outcome::Opened);
     let rows = view.rows();
     let shown: Vec<(&str, &str, &str, RowKind, bool)> = rows.iter().map(|r| (r.id.as_str(), r.label.as_str(), r.value.as_str(), r.kind, r.held)).collect();

@@ -5,6 +5,7 @@
 use emusen_kit_core::settings::RowKind;
 use emusen_qt_models::consoles::Console;
 use emusen_qt_models::settings::{self, Model, Outcome, Preview, SettingsSource, SettingsView};
+use emusen_qt_models::settings_card::CardPage;
 use serde_json::{json, Value};
 
 const ROWS: &str = include_str!("../../../Platform/galaxia/data/frontend_settings.json");
@@ -70,12 +71,9 @@ fn view(graphics: Value) -> SettingsView {
 }
 
 fn open_console_levers(view: &mut SettingsView, console: &str) {
-    let consoles = view.sections().iter().position(|s| s == "Consoles").unwrap();
-    view.choose_section(consoles);
-    let at = index(view, &format!("console:{console}"));
+    assert_eq!(view.open_shader_consoles(true), Outcome::Opened);
+    let at = index(view, &format!("shaders:{console}"));
     assert_eq!(view.choose(at), Outcome::Opened);
-    let levers = index(view, "consolelevers");
-    assert_eq!(view.choose(levers), Outcome::Opened);
 }
 
 fn index(view: &SettingsView, id: &str) -> usize {
@@ -164,7 +162,7 @@ fn qt_7_7_a_recent_list_keeps_the_newest_five() {
 fn qt_7_7_a_pack_preset_s_levers_are_its_parameters_each_a_slider_saved_and_set_on_the_picture() {
     let mut view = view(json!({"Consoles": {"NES": {"ScreenFilter": "slang:crt/crt_glow.slangp"}}}));
     open_console_levers(&mut view, "NES");
-    assert_eq!(view.trail(), ["Consoles", "NES name", "Shader levers"]);
+    assert_eq!(view.trail(), ["Display", "Shader levers", "NES name"]);
     // A parameter with no range heads its group; the rest are sliders at the preset's own value.
     assert_eq!(shown(&view), [("--- Glow ---".into(), String::new(), RowKind::Action, false), ("Glow strength".into(), "0.5".into(), RowKind::Slider, false)]);
     assert!(view.rows()[0].held);
@@ -220,11 +218,18 @@ fn qt_7_7_a_console_s_own_shader_levers_row_opens_its_levers() {
     let consoles = view.sections().iter().position(|s| s == "Consoles").unwrap();
     view.choose_section(consoles);
     view.choose(index(&view, "console:NES"));
-    let levers = index(&view, "consolelevers");
-    assert!(!view.rows()[levers].held, "the CRT chosen, its levers are offered");
-    assert_eq!(view.choose(levers), Outcome::Opened);
-    assert_eq!(view.trail(), ["Consoles", "NES name", "Shader levers"]);
+    assert!(
+        !view.rows().iter().any(|r| matches!(r.id.as_str(), "crtprofile" | "consolelevers" | "shader" | "shaderlevers" | "screen")),
+        "Settings -> Consoles omits shader rows: {:?}",
+        view.rows().iter().map(|r| &r.id).collect::<Vec<_>>()
+    );
+    open_console_levers(&mut view, "NES");
+    assert_eq!(view.trail(), ["Display", "Shader levers", "NES name"]);
     assert_eq!(view.rows().iter().map(|r| r.label.clone()).collect::<Vec<_>>(), ["Quality", "Tube gamma"]);
+    view.card_open(CardPage::Display, "NES");
+    let card_levers = view.card_rows().rows.iter().position(|r| r.key == "shaderlevers").expect("shaderlevers on Pause Display");
+    assert_eq!(view.card_settings_act(card_levers, 0), Outcome::Opened);
+    assert_eq!(view.card_rows().title, "Shader levers");
 }
 
 /// The base's own reads, over a pack the test writes: the presets listed by their paths in the pack's folder, a link
@@ -858,4 +863,40 @@ fn pack_zip_rejects_zip_bombs_entry_count_declared_and_spoofed_streams() {
     assert_eq!(std::fs::read_to_string(dest.join("kept.slangp")).unwrap(), "keep");
     let leftover_staging = std::fs::read_dir(&shaders_dir).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("staging"));
     assert!(!leftover_staging, "rejected zip bomb leaves no staging dir");
+}
+
+#[test]
+fn shaders_board_defaults_built_in_first_and_selects_handheld_category_on_handhelds() {
+    use emusen_qt_models::settings_shaders::ShadersBoard;
+    let mut v = view(json!({"Consoles": {"NES": {"ScreenFilter": "None"}, "GB": {"ScreenFilter": "None"}}}));
+    let mut board = ShadersBoard::open_immediate(&v, 0);
+    assert_eq!(board.source, 0, "default source prefers built-in filters for None/built-in active shaders");
+    assert_eq!(board.category, 1, "television console defaults to CRT category");
+    assert!(board.set_console_in_memory(&v, 1));
+    assert_eq!(board.category, 2, "handheld console defaults to Handheld category");
+
+    v.read.graphics = json!({"Consoles": {"NES": {"ScreenFilter": "slang:crt/crt_glow.slangp"}}});
+    let crt_board = ShadersBoard::open_immediate(&v, 0);
+    assert_eq!(crt_board.source, 1, "active pack preset opens on pack source");
+}
+
+#[test]
+fn non_crt_levers_reset_omits_crt_tier_copy_and_resets_all_parameters() {
+    let mut v = view(json!({"Consoles": {"NES": {"ScreenFilter": "Sharp"}}}));
+    let f = |n: f32| u64::from(n.to_bits());
+    v.read.catalogue["filters"].as_array_mut().unwrap().push(json!({
+        "key": "Sharp",
+        "name": "Sharp",
+        "consoles": ["NES"],
+        "settings": [{"id": "sharpness", "description": "Sharpness", "initial": f(0.5), "minimum": f(0.0), "maximum": f(1.0), "step": f(0.1)}]
+    }));
+    v.read.graphics["ShaderParameters"] = json!({"NES": {"Sharp": {"sharpness": "0.9", "quality": "2"}}});
+    v.themed_settings = true;
+    open_console_levers(&mut v, "NES");
+    let rows = v.rows();
+    let reset = rows.iter().position(|r| r.id == "levers:reset").expect("levers:reset present");
+    assert_eq!(rows[reset].label, "Reset parameters");
+    assert_eq!(v.pane(reset).sentence, "Restore default parameter values.");
+    let Outcome::All(_) = v.choose(reset) else { panic!("reset emits Outcome::All") };
+    assert!(v.read.graphics["ShaderParameters"]["NES"]["Sharp"].is_null(), "non-CRT reset clears all keys");
 }

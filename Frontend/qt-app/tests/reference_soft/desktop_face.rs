@@ -405,14 +405,11 @@ fn desktop_face_covers_host_reference_and_schema2() {
     assert!(actions.as_mut().settings_back());
     wait_for(&mut scene, "dualSettingsMeta", "text", "|false|false|-1", 1000);
 
-    let lib_sec = unsafe { &*sm_ptr }.sections().iter().position(|s| s.to_string() == "Library").expect("Library section") as i32;
-    assert!(actions.as_mut().settings_section(lib_sec));
-    scene.wait(40);
-    let scrape_run_row = row_of("scraperun");
-    assert!(actions.as_mut().settings_choose(scrape_run_row as i32));
+    let prof_row = row_of("profiles");
+    assert!(actions.as_mut().settings_choose(prof_row as i32));
     wait_for(&mut scene, "dualSettingsMeta", "text", "|false|true|-1", 1000);
-    let login_row = row_of("scrape:login");
-    assert!(actions.as_mut().settings_choose(login_row as i32));
+    let new_row = row_of("newprofile");
+    assert!(actions.as_mut().settings_choose(new_row as i32));
     wait_for(&mut scene, "settingsModel", "typing", "true", 1000);
     wait_for(&mut scene, "settingsTyping", "activeFocus", "true", 1000);
     scene.pad(UiButton::Back);

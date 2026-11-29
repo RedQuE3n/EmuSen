@@ -175,3 +175,77 @@ fn inline_monitor_reports_remaining_workers_without_leaving_scraper_screen() {
     assert_eq!((r.active_workers, r.max_threads, r.workers_live), (1, 4, true));
     assert_eq!((r.current_system.as_deref(), r.current_kind.as_deref(), r.current_step.as_deref()), (Some("snes"), Some("cover"), Some("downloading")));
 }
+
+#[test]
+fn eclipse_scraper_persists_toggles_media_kinds_and_login_flow() {
+    let _world = sandbox("qt-scraper-config", 1);
+    let server = RecordedScraper::start();
+    let source = Arc::new(emusen_qt_models::clients::source_for(library().to_str().unwrap(), "").unwrap());
+    let mut tool = tool(&source, &server);
+    tool.source.set_eclipse(true);
+    tool.refresh();
+    let proj = tool.source.eclipse_view().expect("eclipse projection");
+    let kinds = proj["config"]["kinds"].as_array().expect("11 media kinds");
+    assert_eq!(kinds.len(), 11);
+    assert_eq!(proj["config"]["enabled"], true);
+
+    tool.source.eclipse_act_code(9, Some("Scraping"));
+    assert_eq!(source.settings().unwrap()["Scraping"], json!(false));
+    tool.source.eclipse_act_code(9, Some("ScrapeCovers"));
+    assert_eq!(source.settings().unwrap()["ScrapeCovers"], json!(false));
+    tool.source.eclipse_act_code(4, Some("videos"));
+    assert_eq!(source.settings().unwrap()["ScrapeVideos"], json!(true));
+    tool.source.eclipse_act_code(4, Some("overwrite"));
+    assert_eq!(source.settings().unwrap()["ScrapeRefresh"], json!(true));
+
+    tool.source.eclipse_act_code(9, Some("login"));
+    assert_eq!(tool.source.eclipse_view().unwrap()["config"]["loginStep"], 1);
+    tool.source.eclipse_set_field(1, "member_user");
+    assert_eq!(tool.source.eclipse_view().unwrap()["config"]["loginStep"], 2);
+    tool.source.eclipse_act_code(10, Some("cancel-login"));
+    assert_eq!(tool.source.eclipse_view().unwrap()["config"]["loginOpen"], false);
+}
+
+#[test]
+fn reference_scraper_exposes_config_login_and_surfaces_errors() {
+    let world = sandbox("qt-scraper-ref-config", 1);
+    let server = RecordedScraper::start();
+    let source = Arc::new(emusen_qt_models::clients::source_for(library().to_str().unwrap(), "").unwrap());
+    let mut tool = tool(&source, &server);
+    tool.list();
+    let (_, _, rows, _) = tool.card().unwrap();
+    let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+    for expected in ["toggle-scraping", "scrape-account", "toggle-videos", "toggle-overwrite", "kind:ScrapeCovers", "kind:ScrapeManuals", "kind:ScrapeVideos"] {
+        assert!(keys.contains(&expected), "Reference List card exposes {expected}: {keys:?}");
+    }
+    let kind_count = keys.iter().filter(|k| k.starts_with("kind:")).count();
+    assert_eq!(kind_count, 11, "Reference List card exposes all 11 media kinds: {keys:?}");
+
+    let scrape_idx = keys.iter().position(|&k| k == "toggle-scraping").unwrap();
+    tool.card_choose(scrape_idx);
+    assert!(tool.card_open(), "stepping a toggle keeps Reference List card open");
+    assert_eq!(source.settings().unwrap()["Scraping"], json!(false));
+
+    let cover_idx = keys.iter().position(|&k| k == "kind:ScrapeCovers").unwrap();
+    tool.card_step(cover_idx, 1);
+    assert_eq!(source.settings().unwrap()["ScrapeCovers"], json!(false));
+
+    let acct_idx = keys.iter().position(|&k| k == "scrape-account").unwrap();
+    tool.card_choose(acct_idx);
+    assert_eq!(tool.typing().map(|(t, _, s)| (t, s)), Some(("Log in to ScreenScraper".to_owned(), false)));
+    tool.typed(true, "member_name");
+    assert_eq!(tool.typing().map(|(t, _, s)| (t, s)), Some(("ScreenScraper password".to_owned(), true)));
+    tool.typed(false, "");
+    assert_eq!(tool.typing(), None);
+
+    // Replacing the settings file with a directory makes store_app_setting fail and surface Tool::problem().
+    let cfg = source.platform.file(emusen_platform_client::galaxia::consts::FILE_SETTINGS).unwrap();
+    let _ = std::fs::remove_file(&cfg);
+    std::fs::create_dir_all(&cfg).unwrap();
+    tool.list();
+    let (_, _, rows_after, _) = tool.card().unwrap();
+    let idx = rows_after.iter().position(|r| r.key == "toggle-videos").unwrap();
+    tool.card_step(idx, 1);
+    assert!(tool.problem().is_some(), "persistence error is surfaced via Tool::problem()");
+    let _ = std::fs::remove_dir_all(&world.root);
+}

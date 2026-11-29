@@ -121,6 +121,12 @@ FocusScope {
         ]
     }
 
+    EclipseLimbBackdrop {
+        anchors.fill: parent
+        unit: root.unit
+        pixelScale: root.pixelScale
+    }
+
     Kit.Frame {
         id: frame
         objectName: "cheatsEclipseFrame"

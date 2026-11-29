@@ -45,6 +45,8 @@ pub const CONTINUE_PLAYING: &str = "CONTINUE PLAYING";
 pub const RECENT: &str = "RECENT";
 /// Home's seven places, in order, as the accepted render words them (EmuSen_Qt.md §7.1).
 pub const HOME_PLACES: [&str; 7] = ["Games", "Scraper", "Packages", "Library", "Cores", "Settings", "Power"];
+/// Settings screen header title in both Big Picture and Reference UI.
+pub const SETTINGS_TITLE: &str = "Settings & Tools";
 /// The tools' keys among Home's places, in order, as a tool's summary names them.
 pub const HOME_TOOLS: [&str; 4] = ["scraper", "packages", "library", "cores"];
 /// What each tool does, said under its place until it has said its state.
@@ -126,7 +128,7 @@ pub fn is_fixed(words: &str) -> bool {
     let single = [
         TITLE, NAME, GAMES, CHOOSE_A_CONSOLE, GAMES_PATH, CONTINUE_PLAYING, RECENT, POWER_LINE, BETWEEN, SEARCH, EMUSEN_TAG, LIBRETRO_TAG,
         FAVOURITES_LINE, NO_GAMES, NO_RECENT, NO_CONSOLES, ADD_FOLDER, PLACES, CONTINUE_ENTRY, RECENT_ENTRY, NO_FAVOURITES,
-        NO_GAMES_FOUND, EVERY_GAME, FAVOURITES_FILTER, NOT_PLAYED, ALL, START, CRUMB,
+        NO_GAMES_FOUND, EVERY_GAME, FAVOURITES_FILTER, NOT_PLAYED, ALL, START, CRUMB, SETTINGS_TITLE,
         HOME_SECTION, LIBRARY_SECTION, CONSOLES_SECTION, COLLECTIONS_SECTION, TOOLS_SECTION,
     ];
     single.contains(&words)

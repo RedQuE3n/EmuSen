@@ -156,27 +156,42 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     assert_light_paint(&collections_tree, "newCollectionLabel", "#FF39342D", "CollectionsEclipse");
     assert_light_paint(&collections_tree, "collectionsHelp", "#FF39342D", "CollectionsEclipse");
 
-    // ToolsEclipse via RB from Collections.
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    scene.wait(200);
-    let tools_tree = scene.tree();
-    assert_light_paint(&tools_tree, "toolIconCircle.0", "#FFF6F1E7", "ToolsEclipse");
-    assert_light_paint(&tools_tree, "toolsHeading", "#FF181512", "ToolsEclipse");
-    assert_light_paint(&tools_tree, "toolsSubtitle", "#FF5A5248", "ToolsEclipse");
-    assert_light_paint(&tools_tree, "toolCardBg.0", "#FFECE5D8", "ToolsEclipse");
-    assert_light_border(&tools_tree, "toolCardBg.0", "#619A8F82", "ToolsEclipse");
-    assert_light_paint(&tools_tree, "toolCardTitle.0", "#FF181512", "ToolsEclipse");
-    assert_light_paint(&tools_tree, "toolCardLine.0", "#FF39342D", "ToolsEclipse");
-    assert_light_paint(&tools_tree, "toolsHelp", "#FF39342D", "ToolsEclipse");
-
-    // ShadersEclipse opened directly from Tools -> Shaders under light Eclipse tokens.
+    // ShadersEclipse opened via Home -> HomeCard -> Settings & Tools -> Tools -> Shaders under light Eclipse tokens.
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+    scene.pad(UiButton::Menu);
+    wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
+    scene.wait(300);
+    for _ in 0..10 {
+        let tree = scene.tree();
+        let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
+        if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some("Settings & Tools")) {
+            break;
+        }
+        scene.pad(UiButton::Down);
+        scene.wait(60);
+    }
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    wait_for(&mut scene, "theme", "settings", "true", 5000);
+    scene.wait(150);
+    for _ in 0..6 {
+        scene.pad(UiButton::PageDown);
+        scene.wait(80);
+    }
+    for _ in 0..12 {
+        let tree = scene.tree();
+        if tree.nodes.iter().any(|n| n.name == "asideHeading" && n.text.as_deref() == Some("Shaders")) {
+            break;
+        }
+        scene.pad(UiButton::Down);
+        scene.wait(60);
+    }
     assert!(scene.set_property("settingsModel", "world", WORLD_JSON));
     wait_for(&mut scene, "settingsModel", "ready", "true", 5000);
-    let (sx, sy) = centre(&mut scene, "toolCard.8");
-    scene.click(sx, sy);
+    scene.pad(UiButton::Accept);
     wait_for(&mut scene, "settingsModel", "shadersShown", "true", 3000);
-    assert_eq!(scene.property("screens", "settingsShadersTool"), "true");
+    assert_eq!(scene.property("screens", "shown"), "Settings");
     assert_eq!(scene.property("settingsModel", "shadersShown"), "true");
     for _ in 0..40 {
         let t = scene.tree();

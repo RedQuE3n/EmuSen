@@ -49,7 +49,7 @@ fn program(harness: &mut emusen_qt_test::Harness) -> Scene<'_> {
 /// shoulder.
 fn settings_section(scene: &mut Scene<'_>, section: &str) {
     open_settings(scene);
-    let names: Vec<String> = ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen"].map(str::to_owned).to_vec();
+    let names: Vec<String> = ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen", "Tools"].map(str::to_owned).to_vec();
     let at = names.iter().position(|n| n == section).unwrap();
     while scene.property("settingsModel", "section") != at.to_string() {
         scene.pad(UiButton::PageDown);

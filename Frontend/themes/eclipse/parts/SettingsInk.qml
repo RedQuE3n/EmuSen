@@ -6,7 +6,7 @@ QtObject {
     // The section shown, by its place in the program's sections, which the boards order as gen_settings.py:7-14 does.
     property int section: Settings.section
     // The glow behind a section's page and every page under it, each section its own (G:163, 178, 195, 299, 329); Consoles uses the focused console's planet shade.
-    readonly property color pageGlow: Settings.pageGlow.length > 0 ? Settings.pageGlow : (section === 0 ? "#2A6FD6" : section === 1 ? "#3B4AA8" : section === 2 ? "#7A3FA8" : section === 4 ? "#1FA890" : section === 5 ? "#B0487A" : "transparent")
+    readonly property color pageGlow: Settings.pageGlow.length > 0 ? Settings.pageGlow : (section === 0 ? "#2A6FD6" : section === 1 ? "#3B4AA8" : section === 2 ? "#7A3FA8" : section === 4 ? "#1FA890" : section === 5 ? "#B0487A" : section === 6 ? "#388E6C" : "transparent")
     // The limb's fill, its 2 px rim at rgba(246, 231, 216, 0.75) and its glow at rgba(246, 214, 200, 0.35) (G:91).
     readonly property color limb: "#0B0D16"
     readonly property color limbRim: "#BFF6E7D8"

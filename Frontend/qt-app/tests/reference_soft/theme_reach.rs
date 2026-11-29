@@ -150,8 +150,6 @@ fn qt_3_5_1_the_chosen_theme_s_tokens_draw_the_program_s_screens_and_none_gives_
 
     place(&mut scene, 5, "Settings");
     under_each_theme(&mut scene, "Settings", None, &mut report);
-    // A notice over Settings: a pad come, told as Controller notices tells it.
-    under_each_theme(&mut scene, "Notice", Some(&sdl), &mut report);
     back_home(&mut scene);
 
     place(&mut scene, 3, "Tool");
@@ -163,6 +161,8 @@ fn qt_3_5_1_the_chosen_theme_s_tokens_draw_the_program_s_screens_and_none_gives_
     wait_for(&mut scene, "screens", "shown", "HomeCard", 2000);
     scene.wait(500);
     under_each_theme(&mut scene, "HomeCard", None, &mut report);
+    // A notice over HomeCard: a pad come, told as Controller notices tells it.
+    under_each_theme(&mut scene, "Notice", Some(&sdl), &mut report);
     back_home(&mut scene);
 
     place(&mut scene, 0, "Consoles");

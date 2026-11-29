@@ -279,8 +279,6 @@ pub fn console(backend: &str) {
             ("Core", "The core that runs the PlayStation's games; A opens its own settings.", "Diamond", false),
             ("Firmware", "The firmware the PlayStation's cores use, found by its content in your folders.", "Found, 3 of 3", true),
             ("Memory cards", "The PlayStation's cards: shared by every game as the console's were, or one per game.", "One per game", true),
-            ("CRT profile", "The television the PlayStation's picture is drawn on.", "Balanced", false),
-            ("Shader levers", "The CRT's own levers for the PlayStation.", "", false),
             ("Crop overscan", "The whole picture, the part a television showed, or a crop of your own.", "TV overscan", true),
             ("Picture shape", "The screen the console was made for, or each pixel square.", "TV shape", false),
             ("Reset this console", "Every PlayStation setting back to its default: the core's rows, its picture and its shaders.", "", true),
@@ -303,12 +301,12 @@ pub fn console(backend: &str) {
             let mut words = vec![
                 ("settingsCrumb".to_owned(), "Consoles".to_owned()),
                 ("settingsHeading".to_owned(), "PlayStation".to_owned()),
-                ("settingsPlace".to_owned(), "1 of 8".to_owned()),
+                ("settingsPlace".to_owned(), "1 of 6".to_owned()),
                 ("asideCoreName".to_owned(), "Diamond".to_owned()),
                 ("asideCoreSub".to_owned(), "EmuSen's own core, in use".to_owned()),
                 ("asideHeading".to_owned(), "Core".to_owned()),
                 ("asideSentence".to_owned(), "The core that runs the PlayStation's games. Its own settings are the rows marked with its planet.".to_owned()),
-                ("asideMuted.0".to_owned(), "PlayStation · 0 games · core Diamond · CRT profile Balanced".to_owned()),
+                ("asideMuted.0".to_owned(), "PlayStation · 0 games · core Diamond".to_owned()),
                 ("asideMuted.1".to_owned(), "SwanStation and Beetle PSX can be chosen here too; this is the same setting as Cores' Make Default.".to_owned()),
             ];
             for (i, (label, about, val, _)) in want_rows.iter().enumerate() {

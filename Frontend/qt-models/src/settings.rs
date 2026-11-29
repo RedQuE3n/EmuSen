@@ -307,6 +307,8 @@ pub struct SettingsView {
     pub(crate) from_card: bool,
     /// The Pause Card's Display or Sound, Settings' rows read under a section and pages of its own (settings_card.rs).
     pub(crate) card: crate::settings_card::CardPlace,
+    /// True while resolving Pause Card rows (`settings_card.rs`) so `pause_only` entries stay hidden from Settings.
+    pub(crate) in_card_scope: bool,
     /// Whether Consoles' list is narrowed to consoles holding at least one game (board #27, R-20261116-22).
     pub(crate) consoles_with_games: bool,
     /// Whether an EmuSen theme (Eclipse) currently draws Settings, enabling board-projected Settings pages.
@@ -450,6 +452,7 @@ impl SettingsView {
             listening: None,
             from_card: false,
             card: Default::default(),
+            in_card_scope: false,
             consoles_with_games: false,
             themed_settings: false,
             param_search: String::new(),
@@ -475,9 +478,9 @@ impl SettingsView {
         self.description["sections"].as_array().map(|s| s.iter().map(|s| text_of(&s["name"])).collect()).unwrap_or_default()
     }
 
-    /// The screen's title, the Home place's name that opens it.
+    /// The screen's title when opened.
     pub fn title(&self) -> String {
-        crate::words::HOME_PLACES[crate::screens::SETTINGS_PLACE].to_owned()
+        crate::words::SETTINGS_TITLE.to_owned()
     }
 
     /// The page's heading: the innermost page's name, else the section's.
@@ -744,6 +747,9 @@ impl SettingsView {
                 let own = self.own_keys(console);
                 let mut out = Vec::new();
                 for e in self.description["consoles"]["page"].as_array().into_iter().flatten() {
+                    if !self.in_card_scope && e["pause_only"] == true {
+                        continue;
+                    }
                     match e["screen"].as_str() {
                         Some("Television") if !television => continue,
                         Some("other") if television => continue,
@@ -1129,8 +1135,9 @@ impl SettingsView {
             Some("firmware") => row(text_of(&entry["label"]), firmware::value(&console.needs(), console.starts_empty), RowKind::Opens, false),
             Some("cards") => row(text_of(&entry["label"]), String::new(), RowKind::Opens, console.media.is_empty()),
             _ if entry["filters"] == "suiting" => {
-                let (shown, _) = self.screen_choice(console, entry);
-                row(text_of(&entry["label"]), shown, RowKind::Steps, false)
+                let (shown, index) = self.screen_choice(console, entry);
+                let kind = if index.is_some() { RowKind::Steps } else { RowKind::Opens };
+                row(text_of(&entry["label"]), shown, kind, false)
             }
             _ => None,
         }
@@ -1165,7 +1172,7 @@ impl SettingsView {
         let off = self.filter_name(&entry["off"]);
         let chosen = at(&self.read.graphics, &format!("Consoles.{}.ScreenFilter", console.console)).map(text_of).filter(|t| !t.is_empty()).unwrap_or(off);
         let index = names.iter().position(|n| *n == chosen);
-        (chosen, index)
+        (Self::shader_name(&chosen), index)
     }
 
     /// The pane of a row shown, by its index.
@@ -1174,7 +1181,10 @@ impl SettingsView {
         if let Some(pane) = self.controller_pane(entry.as_ref()) {
             return pane;
         }
-        if let Some(pane) = entry.as_ref().and_then(|e| self.shaders_pane(e)) {
+        if let Some(mut pane) = entry.as_ref().and_then(|e| self.shaders_pane(e)) {
+            if pane.preview == Preview::Picture && pane.shot.is_empty() {
+                pane.shot = self.read.shot.clone().unwrap_or_default();
+            }
             return pane;
         }
         if let Some(pane) = entry.as_ref().and_then(|e| self.themes_pane(e)) {
@@ -1512,6 +1522,20 @@ impl SettingsView {
             self.theme_kind = crate::themes::Kind::EmuSen;
             return self.open(Page::Themes, text_of(&entry["label"]), index);
         }
+        if entry["door"] == "cards" {
+            let chosen_sys = self
+                .read
+                .consoles
+                .consoles
+                .iter()
+                .find(|c| c.runs() && c.media.iter().any(|m| !m.cards.is_empty()))
+                .or_else(|| self.read.consoles.consoles.iter().find(|c| c.runs() && !c.media.is_empty()))
+                .map(|c| c.console.clone());
+            if let Some(console) = chosen_sys {
+                return self.open(Page::Cards(console), text_of(&entry["label"]), index);
+            }
+            return self.open(Page::Group("Saves and states".to_owned()), text_of(&entry["label"]), index);
+        }
         entry["door"].as_str().map_or(Outcome::Nothing, |d| Outcome::Door(d.to_owned()))
     }
 
@@ -1659,12 +1683,6 @@ impl SettingsView {
         let engine = self.read.consoles.engine_name(&c.engine());
         let mut lines = vec![said(&self.console_word("facts"), &[("console", name), ("games", &games), ("engine", &engine)]), firmware::line(&c.needs(), c.starts_empty)];
         let mut facts = Vec::new();
-        if self.television(&c.console) {
-            if let Some(crt) = self.description["consoles"]["page"].as_array().and_then(|p| p.iter().find(|e| e.get("filter").is_some())) {
-                let word = self.filter_choices(crt).get(self.filter_tier(crt, &c.console)).cloned().unwrap_or_default();
-                facts.push(said(&self.console_word("crt"), &[("crt", &word)]));
-            }
-        }
         let own = self.own_keys(c);
         if let Some(r) = c.schema.iter().find(|r| r.kind == "choice" && !own.contains(&r.key) && schema::applies(r, &|k| c.value(k))) {
             facts.push(format!("{} {}", r.label, schema::shown(r, &c.value(&r.key))));
@@ -1793,7 +1811,8 @@ impl SettingsView {
                 return Some(Outcome::Nothing);
             }
             let (_, chosen) = self.screen_choice(&console, entry);
-            let next = chosen.map_or(if by > 0 { 0 } else { names.len() - 1 }, |i| wrapped(i, by, names.len()));
+            let Some(i) = chosen else { return Some(Outcome::Nothing) };
+            let next = wrapped(i, by, names.len());
             set_at(&mut self.read.graphics, &format!("Consoles.{}.ScreenFilter", console.console), json!(names[next]));
             return Some(Outcome::Saved(Model::Graphics, self.read.graphics.clone()));
         }
@@ -1849,6 +1868,7 @@ impl SettingsView {
         let label = text_of(&entry["label"]);
         match entry["page"].as_str() {
             Some("firmware") => return Some(self.open(Page::Firmware(console.console.clone()), label, index)),
+            Some("shaders") => return Some(self.open(Page::Shaders(console.console.clone()), label, index)),
             Some("cards") if !console.media.is_empty() => return Some(self.open(Page::Cards(console.console.clone()), label, index)),
             Some("cards") => return Some(Outcome::Nothing),
             _ => {}
@@ -1933,5 +1953,24 @@ impl SettingsView {
         let row = self.read.consoles.consoles.iter().position(|c| c.console == to).unwrap_or(at);
         self.pages[0] = (Page::Console(to), name, row);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qt_7_7_group_chips_page_exposes_chip_start_and_summary() {
+        let mut view = SettingsView::new();
+        view.read.rows = serde_json::from_str(include_str!("../../../Platform/galaxia/data/frontend_settings.json")).unwrap();
+        view.read.app = json!({"Scraping": true});
+        view.pages.push((Page::Group("Scraping".into()), "Scraping".into(), 0));
+        let start = view.chip_start().expect("chip_start locates the Scraping chips");
+        assert_eq!(view.rows()[start..].len(), 11);
+        let chips_pane = view.pane(0);
+        assert_eq!(chips_pane.preview, Preview::Chips);
+        assert_eq!(chips_pane.caption, "What is fetched");
+        assert_eq!(chips_pane.muted, ["9 of 11 kinds. Each is its own switch; move right from the rows to reach them."]);
     }
 }

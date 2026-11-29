@@ -150,7 +150,7 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
         }
         // Every board row's name, short line and About panel sentence held against the board's literal words, not the model's own.
         let mut words = vec![
-            ("settingsTitle".to_owned(), "Settings".to_owned()),
+            ("settingsTitle".to_owned(), "Settings & Tools".to_owned()),
             ("settingsHeading".to_owned(), page.heading.to_owned()),
             ("settingsPlace".to_owned(), format!("{} of {count}", page.focus + 1)),
             ("asideHeading".to_owned(), page.about.to_owned()),
@@ -662,17 +662,15 @@ pub const LIBRARY: Page = Page {
         (0, "ROM folder", "The folder the library lists, read in place and never moved.", None),
         (1, "Artwork folder", "Box art, named like the game's file; blank keeps it beside the games.", Some(true)),
         (2, "Themes", "The big picture's look: EmuSen's own, or an ES-DE theme's.", Some(false)),
-        (3, "Scraping", "Where art and facts come from, and what is fetched.", Some(false)),
-        (5, "Collections", "The automatic collections shown, your own, and how lists are sorted.", Some(false)),
-        (6, "Hidden games", "Games hidden from the library. Their files are never touched.", Some(false)),
-        (8, "Cheats", "The cheats of the game last played, turned on or off.", Some(false)),
-        (9, "Compressed discs", "The library's discs converted to CHD beside them, checked and listed.", Some(false)),
-        (10, "ES-DE media folder", "An ES-DE downloaded_media folder whose art the theme shows; only ever read.", Some(true)),
+        (3, "Collections", "The automatic collections shown, your own, and how lists are sorted.", Some(false)),
+        (4, "Hidden games", "Games hidden from the library. Their files are never touched.", Some(false)),
+        (6, "Cheats", "The cheats of the game last played, turned on or off.", Some(false)),
+        (7, "Compressed discs", "The library's discs converted to CHD beside them, checked and listed.", Some(false)),
+        (8, "ES-DE media folder", "An ES-DE downloaded_media folder whose art the theme shows; only ever read.", Some(true)),
     ],
     program_only: &[
-        (4, "Account and run"),
-        (7, "Media viewer"),
-        (11, "ES-DE theme folder"),
+        (5, "Media viewer"),
+        (9, "ES-DE theme folder"),
     ],
     hidden: &[],
     glow: "#1FA890",
@@ -747,121 +745,60 @@ pub const SCRAPING: Page = Page {
     help: &["Change", "Choose or open", "Back to the default", "Back", "Home"],
 };
 
-/// The Scraping page's oracle on `backend`, including Right into the 11 chips, flow navigation, A toggle, X default, Left/B return, and pointer clicks.
-pub fn scraping(backend: &str) {
-    oracle(&SCRAPING, backend, &|scene, sdl, pad, differences| {
-        let chip_labels = ["Covers", "Screenshots", "Marquees", "Mix images", "Title screens", "Back covers", "Physical media", "Fan art", "3D boxes", "Manuals", "Videos"];
+/// Verifies Scraper settings consolidation: Settings -> Library omits scraping/scraperun and Settings -> Tools -> Scraper hosts live config + 11 media kinds.
+pub fn scraping(_backend: &str) {
+    oracle(&LIBRARY, "software", &|scene, sdl, pad, differences| {
+        let rows = settings(scene).shown_rows().to_vec();
+        if rows.iter().any(|r| r.id == "scraping" || r.id == "scraperun") {
+            differences.push(format!("Library still lists scraper rows: {:?}", rows.iter().map(|r| &r.id).collect::<Vec<_>>()));
+        }
+        press(scene, sdl, pad, PadControl::RightShoulder);
+        settle(scene);
+        press(scene, sdl, pad, PadControl::RightShoulder);
+        settle(scene);
+        if at(scene).1 != "tools" {
+            differences.push(format!("RB twice from Library reached {:?}, expected tools", at(scene)));
+            return;
+        }
+        let tool_ids: Vec<String> = settings(scene).shown_rows().iter().map(|r| r.id.clone()).collect();
+        let want_ids = ["cores", "scraper", "packages", "librarymanager", "discs", "themes", "cards", "toolcheats", "shaders", "debug"];
+        if tool_ids != want_ids {
+            differences.push(format!("Tools rows {tool_ids:?}, expected {want_ids:?}"));
+        }
+        press(scene, sdl, pad, PadControl::Down);
+        settle(scene);
+        press(scene, sdl, pad, PadControl::South);
+        wait_for(scene, "screens", "shown", "Tool", 2000);
+        wait_for(scene, "jobsModel", "eclipseScreen", "2", 3000);
+        scene.wait(200);
         let tree = scene.tree();
+        if !shown(scene, "scrapeConfigCard") {
+            differences.push("Scraper screen missing scrapeConfigCard".to_owned());
+        }
+        let chip_labels = ["Covers", "Screenshots", "Marquees", "Mix images", "Title screens", "Back covers", "Physical media", "Fan art", "3D boxes", "Manuals", "Videos"];
         for (i, want) in chip_labels.iter().enumerate() {
-            let have = read(&tree, &format!("chipWords.{i}"), "text");
+            let have = read(&tree, &format!("scrapeKindWords.{i}"), "text");
             if have != *want {
-                differences.push(format!("chip {i} says {have:?} where {want:?}"));
-            }
-            let on = i < 9;
-            if shown(scene, &format!("chipCheck.{i}")) != on || shown(scene, &format!("chipDot.{i}")) != !on {
-                differences.push(format!("chip {i} ({want}): check {}, dot {} where on={on}", shown(scene, &format!("chipCheck.{i}")), shown(scene, &format!("chipDot.{i}"))));
+                differences.push(format!("scrapeKind.{i} says {have:?} where {want:?}"));
             }
         }
-        // Right from a switch row enters chip 0 with standard Eclipse FocusRing (owner decisions 2a, 2b).
-        press(scene, sdl, pad, PadControl::Right);
-        settle(scene);
-        if at(scene) != (7, "group:Scraping".to_owned()) || focused(scene) != "chip.0" {
-            differences.push(format!("Right from Use ScreenScraper left {:?} focused {:?}", at(scene), focused(scene)));
-        }
-        if read(&scene.tree(), "settingsPlace", "text") != "8 of 18" {
-            differences.push(format!("chip 0 place reads {:?}", read(&scene.tree(), "settingsPlace", "text")));
-        }
-        if !shown(scene, "chipRing") {
-            differences.push("focused chip 0 draws no FocusRing".to_owned());
-        } else {
-            let tree = scene.tree();
-            let unit: f64 = read(&tree, "settingsCanvas", "unit").parse().expect("the canvas's unit");
-            let screen: u64 = tree.nodes[tree.find_named("settingsScreen").expect("Eclipse's Settings") as usize].id.parse().unwrap();
-            let tokens = crate::eclipse_board::tokens(screen);
-            let ring_row = Row {
-                name: "chipRing".to_owned(),
-                part: "FocusRing".to_owned(),
-                x: "-".to_owned(),
-                y: "-".to_owned(),
-                w: "-".to_owned(),
-                h: "-".to_owned(),
-                radius: "-".to_owned(),
-                colour: "-".to_owned(),
-                size: "-".to_owned(),
-                status: "built".to_owned(),
-                kind: "ring 3 3 40 8 33 #66F0B4C4 #FF07080F #FFF6E7D8".to_owned(),
-            };
-            held(&tree, &[ring_row], DESIGN_HEIGHT / 1200.0, unit, 1920.0 / unit, &tokens, "chip 0 focused", &|_, _, _| false, differences);
-        }
-        // Walk the wrapped flow: Right -> chip 1, Down -> chip 3, Left -> chip 2, Up -> chip 0; toggle chip 0 with A and reset with X.
-        for (ctl, want_row, want_focus) in [(PadControl::Right, 8, "chip.1"), (PadControl::Down, 10, "chip.3"), (PadControl::Left, 9, "chip.2"), (PadControl::Up, 7, "chip.0")] {
-            press(scene, sdl, pad, ctl);
-            settle(scene);
-            if at(scene).0 != want_row || focused(scene) != want_focus {
-                differences.push(format!("chip walk {ctl:?}: got {:?} / {:?}, want {want_row} / {want_focus}", at(scene), focused(scene)));
-            }
-        }
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        if read(&scene.tree(), "asideMuted.0", "text") != "8 of 11 kinds. Each is its own switch; move right from the rows to reach them." {
-            differences.push(format!("after turning Covers off, summary reads {:?}", read(&scene.tree(), "asideMuted.0", "text")));
-        }
-        press(scene, sdl, pad, PadControl::West);
-        settle(scene);
-        if read(&scene.tree(), "asideMuted.0", "text") != "9 of 11 kinds. Each is its own switch; move right from the rows to reach them." {
-            differences.push(format!("after X on Covers, summary reads {:?}", read(&scene.tree(), "asideMuted.0", "text")));
-        }
-        // Walk to chip 10 (Videos) and toggle on/off; Left from leftmost chip returns to row 0.
-        for ctl in [PadControl::Down, PadControl::Down, PadControl::Down, PadControl::Down, PadControl::Right, PadControl::Down] {
-            press(scene, sdl, pad, ctl);
-            settle(scene);
-        }
-        if at(scene).0 != 17 || focused(scene) != "chip.10" || read(&scene.tree(), "settingsPlace", "text") != "18 of 18" {
-            differences.push(format!("walk to chip 10 left {:?} / {:?} / {:?}", at(scene), focused(scene), read(&scene.tree(), "settingsPlace", "text")));
-        }
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        if read(&scene.tree(), "asideMuted.0", "text") != "10 of 11 kinds. Each is its own switch; move right from the rows to reach them." {
-            differences.push(format!("after turning Videos on, summary reads {:?}", read(&scene.tree(), "asideMuted.0", "text")));
-        }
-        press(scene, sdl, pad, PadControl::West);
-        settle(scene);
-        press(scene, sdl, pad, PadControl::Left);
-        settle(scene);
-        if at(scene) != (0, "group:Scraping".to_owned()) || focused(scene) != "row.0" {
-            differences.push(format!("Left from leftmost chip left {:?} / {:?}", at(scene), focused(scene)));
-        }
-        // From another switch row (row 4), Right enters chips and B returns to that remembered row without leaving Scraping.
-        for _ in 0..4 {
-            press(scene, sdl, pad, PadControl::Down);
-        }
-        settle(scene);
-        press(scene, sdl, pad, PadControl::Right);
-        settle(scene);
-        if at(scene).0 != 7 || focused(scene) != "chip.0" {
-            differences.push(format!("Right from row 4 left {:?} / {:?}", at(scene), focused(scene)));
-        }
-        press(scene, sdl, pad, PadControl::East);
-        settle(scene);
-        if at(scene) != (4, "group:Scraping".to_owned()) || focused(scene) != "row.4" {
-            differences.push(format!("B from chips left {:?} / {:?}, want row 4", at(scene), focused(scene)));
-        }
-        // Pointer click on chip 10 toggles Videos on and back off; return to row 0 for the main walk.
-        let (cx, cy) = centre(scene, "chip.10");
+        let (cx, cy) = centre(scene, "scrapeKind.10");
         scene.click(cx, cy);
-        settle(scene);
-        if read(&scene.tree(), "asideMuted.0", "text") != "10 of 11 kinds. Each is its own switch; move right from the rows to reach them." {
-            differences.push(format!("pointer click on Videos left {:?}", read(&scene.tree(), "asideMuted.0", "text")));
+        scene.wait(150);
+        let after = read(&scene.tree(), "scrapeKindsSummary", "text");
+        if after != "Media kinds · 10 of 11" {
+            differences.push(format!("after toggling Videos on, summary reads {after:?}"));
         }
         scene.click(cx, cy);
-        settle(scene);
-        let (hx, hy) = centre(scene, "settingsHeading");
-        scene.hover(hx, hy);
+        scene.wait(150);
         press(scene, sdl, pad, PadControl::East);
+        wait_for(scene, "screens", "shown", "Settings", 2000);
         settle(scene);
-        for _ in 0..4 {
-            press(scene, sdl, pad, PadControl::Up);
+        for _ in 0..2 {
+            press(scene, sdl, pad, PadControl::LeftShoulder);
+            settle(scene);
         }
+        press(scene, sdl, pad, PadControl::Up);
         settle(scene);
     });
 }

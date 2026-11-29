@@ -95,11 +95,11 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
     assert_eq!(marked(&mut scene), ["home"], "the nav marks Home");
 
     let all = |s: &str| s.to_owned();
-    // Home's LB: Tools hub; B back to Home.
+    // Home's LB wraps to Collections; B back to Home.
     shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
-    wait_for(&mut scene, "screens", "shown", "Tools", 2000);
+    wait_for(&mut scene, "screens", "shown", "Collections", 2000);
     settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["tools"], "LB on Home opens Tools");
+    assert_eq!(marked(&mut scene), ["collections"], "LB on Home wraps to Collections");
     back(&mut scene, "Home");
     assert_eq!(marked(&mut scene), ["home"], "back on Home, the nav marks Home");
 
@@ -140,15 +140,11 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
     wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
     settle(&mut scene);
 
-    // A tap: Tools from Choose a console, Home on Back, Collections tapped, and Consoles from Home.
-    tap(&mut scene, "tools");
-    wait_for(&mut scene, "screens", "shown", "Tools", 2000);
-    settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["tools"], "Tools tapped on Consoles");
+    // A tap: Collections from Choose a console, Back to Home, and Consoles from Home.
     tap(&mut scene, "collections");
     wait_for(&mut scene, "screens", "shown", "Collections", 2000);
     settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["collections"], "Collections tapped on Tools");
+    assert_eq!(marked(&mut scene), ["collections"], "Collections tapped on Consoles");
     back(&mut scene, "Home");
     tap(&mut scene, "consoles");
     wait_for(&mut scene, "screens", "shown", "Consoles", 2000);

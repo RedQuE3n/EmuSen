@@ -121,7 +121,7 @@ fn tools_cores_and_themes_open_their_screens_and_b_comes_back_to_where_the_card_
         assert_eq!(step_in(themed, Shown::HomeCard, &act(home_card::SCRAPER)), Some((Shown::Tool, Some(home_card::SCRAPER.into()))), "the Scraper's row opens its screen");
     }
     // Opened otherwise, each screen's own way back stands: the Themes tab to Settings, Cores from Home's place to Home.
-    assert_eq!(tool_back(true, Some(Shown::Settings), Shown::Themes, &Ask::Back), None);
+    assert_eq!(tool_back(true, Some(Shown::Settings), Shown::Themes, &Ask::Back), Some(Shown::Settings));
     assert_eq!(step_in(true, Shown::Themes, &Ask::Back), Some((Shown::Settings, None)));
     assert_eq!(tool_back(false, Some(Shown::Home), Shown::Cores, &Ask::Back), Some(Shown::Home));
 }

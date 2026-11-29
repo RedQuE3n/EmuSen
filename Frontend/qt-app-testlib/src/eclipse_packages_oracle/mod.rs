@@ -257,14 +257,8 @@ pub fn packages(backend: &str) {
     wait_for(&mut scene, "theme", "home", "true", 5000);
     scene.wait(300);
 
-    // Navigate Home -> Consoles -> RB -> Collections -> RB -> Tools -> Packages.
-    click_named(&mut scene, "nav.consoles");
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Collections", 3000);
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    click_named(&mut scene, "toolCard.2");
+    // Navigate Home -> HomeCard -> Tools -> Packages.
+    crate::common::pick_card_rows(&mut scene, &["Tools", "Packages"]);
     wait_for(&mut scene, "screens", "shown", "Tool", 4000);
     assert_eq!(scene.property("screens", "tool"), "packages");
     wait_present(&mut scene, "packageRow.0", 10000);

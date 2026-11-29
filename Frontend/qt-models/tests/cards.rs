@@ -39,13 +39,13 @@ fn the_home_card_has_mistress_rows_and_pages() {
     let f = facts(Facts { suspended: "Cobalt Harbor".into(), paused: "SNES · Paused just now".into(), in_hand: "Aurora Drift".into(), search: true, startable: vec![home_card::Startable { console: "PlayStation".into(), name: "PlayStation".into(), engine: "Diamond".into(), ..Default::default() }], ..Facts::default() });
     let first = home.page(home_card::FIRST, &f);
     assert_eq!(first.title, "Home");
-    assert_eq!(labels(home_card::CARD, home_card::FIRST, &f), ["Continue", "Selected game", "Search", "Start Console", "Tools", "Settings", "Power"]);
+    assert_eq!(labels(home_card::CARD, home_card::FIRST, &f), ["Continue", "Selected game", "Search", "Start Console", "Tools", "Settings & Tools", "Power"]);
     assert_eq!(first.rows[0].value, "Cobalt Harbor");
     assert_eq!(first.rows[0].pane.caption, "SNES · Paused just now");
     let ends: Vec<bool> = first.rows.iter().map(|r| r.section_end).collect();
     assert_eq!(ends, [false, false, false, true, false, true, false], "Tools and Power each start a section");
     // With nothing suspended and nothing in hand, Tools leads and starts no section.
-    assert_eq!(labels(home_card::CARD, home_card::FIRST, &facts(Facts::default())), ["Tools", "Settings", "Power"]);
+    assert_eq!(labels(home_card::CARD, home_card::FIRST, &facts(Facts::default())), ["Tools", "Settings & Tools", "Power"]);
     assert!(!home.page(home_card::FIRST, &facts(Facts::default())).rows[0].section_end);
 
     // Tools: each tool's line as its value, what it does in the pane until it has said its state.
@@ -205,7 +205,7 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
             ("Search", "1,284 games", "menu.search"),
             ("Library", "", "menu.library"),
             ("Tools", "Cores, Scraper, Packages", "menu.tools"),
-            ("Settings", "", "menu.settings"),
+            ("Settings & Tools", "", "menu.settings"),
             ("Power", "Sleep, restart, shut down", "menu.power"),
             ("Quit EmuSen", "The game closes first", "menu.quit"),
         ]
@@ -219,7 +219,7 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
     // Undrawn state: no suspended game and no game in hand omits Continue and Game page and clears Quit hint.
     let idle = home.page_for(home_card::FIRST, &facts(Facts { total_games: 12, ..Facts::default() }), true);
     assert!(idle.continue_card.is_none());
-    assert_eq!(idle.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Search", "Library", "Tools", "Settings", "Power", "Quit EmuSen"]);
+    assert_eq!(idle.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Search", "Library", "Tools", "Settings & Tools", "Power", "Quit EmuSen"]);
     assert_eq!(idle.rows.last().unwrap().value, "");
     // Board #46 Start Console populates pane core, planet, and firmware status/ok.
     let sc = home.page_for(home_card::START_CONSOLE, &f, true);

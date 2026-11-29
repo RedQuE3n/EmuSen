@@ -37,8 +37,6 @@ nav.consoles	36	"Consoles", a section	Library.sections' row; LB, RB and a tap op
 navWords.consoles	36	"Consoles", muted	the row's name, words::CONSOLES_SECTION	Text	in:nav.consoles:0	top:nav.consoles:0	-	-	-	Tokens.muted	24	built	400 0 none
 nav.collections	37	"Collections", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the List card's Filter page, which lists the collections, over every game (Shown::List)	-	after:nav.consoles:44	mid:80	-	-	-	-	-	built	-
 navWords.collections	37	"Collections", muted	the row's name, words::COLLECTIONS_SECTION	Text	in:nav.collections:0	top:nav.collections:0	-	-	-	Tokens.muted	24	built	400 0 none
-nav.tools	38	"Tools", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the Home card's Tools page (Shown::HomeCard at home_card::TOOLS)	-	after:nav.collections:44	mid:80	-	-	-	-	-	built	-
-navWords.tools	38	"Tools", muted	the row's name, words::TOOLS_SECTION	Text	in:nav.tools:0	top:nav.tools:0	-	-	-	Tokens.muted	24	built	400 0 none
 status	40	the status glass	none: the board's own colour	Rectangle	-	mid:80	right:96	56	28	#C707080F	-	built	-
 search	41	the search button	Actions.search() (theme-qt/src/actions.rs), named by Words.search	Walkable	in:status:22	mid:80	44	44	-	-	-	built	-
 searchIcon	42	the magnifier	the theme's own drawing	Item	in:search:10	mid:80	24	24	-	Tokens.text	-	built	-

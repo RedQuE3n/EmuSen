@@ -227,9 +227,17 @@ fn emusen_lists_neither_logging_nor_shell_until_their_screens_are_built() {
 
 #[test]
 fn qt_7_7_text_size_light_and_motion_apply_to_the_program() {
+    let legacy_source = fake(json!({"Appearance": "light"}), json!({}));
+    let mut legacy = view(&legacy_source);
+    section(&mut legacy, "Display");
+    assert!(legacy.light());
+    assert_eq!(legacy.appearance_tone(), "dawn");
+    assert_eq!(legacy.rows()[index(&legacy, "variant")].value, "Dawn");
+
     let source = fake(json!({"TextSize": "default", "Appearance": "dark", "ReducedMotion": "system"}), json!({}));
     let mut view = view(&source);
     section(&mut view, "Display");
+    assert!(view.rows().iter().all(|r| r.id != "art"), "HomeArt row removed from Display");
     let size = index(&view, "textsize");
     let pane = view.pane(size);
     assert_eq!(pane.preview, Preview::Sizes);
@@ -237,12 +245,16 @@ fn qt_7_7_text_size_light_and_motion_apply_to_the_program() {
         pane.samples,
         [("Default · The quick brown fox".to_string(), 1.0), ("Large · The quick brown fox".to_string(), 1.15), ("Larger · The quick brown fox".to_string(), 1.3)]
     );
-    assert_eq!((view.text_size().as_str(), view.light(), view.reduced_motion()), ("default", false, false));
+    assert_eq!((view.text_size().as_str(), view.light(), view.appearance_tone(), view.reduced_motion()), ("default", false, "night", false));
     view.step(size, 1);
     assert_eq!(view.text_size(), "large");
     view.step(index(&view, "variant"), 1);
     assert!(view.light());
-    assert_eq!(view.pane(index(&view, "variant")).samples.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Dark", "Light"]);
+    assert_eq!(view.appearance_tone(), "dawn");
+    view.step(index(&view, "variant"), 1);
+    assert!(view.light());
+    assert_eq!(view.appearance_tone(), "dusk");
+    assert_eq!(view.pane(index(&view, "variant")).samples.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Dark", "Dawn"]);
     view.step(index(&view, "motion"), 1);
     assert!(view.reduced_motion());
     assert_eq!(view.pane(index(&view, "motion")).sentence, "Nothing moves: a page appears at once, and a fade takes a moment.");

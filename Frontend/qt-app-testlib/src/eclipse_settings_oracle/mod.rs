@@ -29,12 +29,12 @@ const BOARD_ROWS: [(&str, &str); 9] = [
     ("Picture shape", "The screen each console was made for, or each of the frame's pixels square."),
     ("Crop overscan", "What is hidden at the frame's edges on television consoles."),
     ("Text size", "Scales every screen and card through the interface type scale."),
-    ("Background art on Home", "The focused game's art behind Home, dimmed and blurred."),
     ("Reduced motion", "No movement, shorter fades. System follows the desktop's own setting."),
     ("Start-up splash", "The eclipse while big picture starts. Any button skips it."),
-    ("Light or dark", "Dark is the big screen's default; Light, or the desktop's own choice."),
+    ("Light or dark", "Night (Dark) is the big screen's default; Dawn or Dusk (Light), or the desktop's own choice."),
     ("Play videos", "A game's clip plays in its picture once the focus rests on it, where it has one."),
     ("Smooth motion", "One frame per refresh when the display's rate is within 1% of the console's, the sound resampled by the difference."),
+    ("Status bar", "The desktop's bar along the bottom of the window."),
 ];
 
 /// The board's section icons in its order, each a path in a 24-unit box (gen_settings.py:7-14).
@@ -311,9 +311,9 @@ fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str
         let tokens = crate::eclipse_board::tokens(screen);
         held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
         lines_held(&tree, LINES, k, &at_size, &mut differences);
-        // The page's glow in Display's colour (G:163).
-        if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse("#3B4AA8") {
-            differences.push(format!("{at_size}: the page's glow is {} where the board gives #3B4AA8", read(&tree, "backdropField.0", "paint")));
+        // The page's glow tint in Display's colour (G:163).
+        if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse("#3B4AA8") {
+            differences.push(format!("{at_size}: the page's glow is {} where the board gives #3B4AA8", read(&tree, "valleyGlow", "paint")));
         }
         // The words: the board's, where the program's are the board's; the rows' the model's.
         let s = settings(&mut scene);
@@ -584,7 +584,7 @@ pub fn renamed(r: &Row, from: usize, to: usize) -> Row {
 /// Row `i`'s table rows by the board's frame, the rule of its form's board row (EmuSen_Qt.md §3.4.11, the proof).
 pub fn like(table: &[Row], i: usize, kind: RowKind, switch: Option<bool>, about: bool, focused: bool) -> Vec<Row> {
     let from = match (switch, kind) {
-        (Some(_), _) => 3,
+        (Some(_), _) => 4,
         (None, RowKind::Steps | RowKind::Slider) => 2,
         _ => 2,
     };

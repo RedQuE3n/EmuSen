@@ -86,15 +86,18 @@ fn qt_7_7_h7_a_save_made_while_the_opening_read_is_out_is_not_undone_by_it() {
     assert!(scene.set_property("scene", "section", &section.to_string()));
     assert!(scene.set_property("scene", "row", &row.to_string()));
     assert_eq!(scene.property("scene", "light"), "false", "dark as stored");
+    assert_eq!(scene.property("scene", "appearanceTone"), "night", "night tone as stored");
     // Closed and opened again: a read begins. The GUI thread then sleeps without its event loop, so the read loads the
-    // dark value and waits in the queue; the row is turned to Light and saved before it is delivered.
+    // dark value and waits in the queue; the row is turned to Dawn and saved before it is delivered.
     assert!(scene.set_property_now("scene", "open", "false"));
     assert!(scene.set_property_now("scene", "open", "true"));
     std::thread::sleep(std::time::Duration::from_millis(1000));
     assert!(scene.set_property_now("scene", "turn", "1"));
-    assert_eq!(scene.property("scene", "light"), "true", "the turn shows Light at once");
+    assert_eq!(scene.property("scene", "light"), "true", "the turn shows Dawn at once");
+    assert_eq!(scene.property("scene", "appearanceTone"), "dawn");
     scene.wait(1000);
     assert_eq!(scene.property("scene", "light"), "true", "the read begun before the save brought the old value back");
+    assert_eq!(scene.property("scene", "appearanceTone"), "dawn");
     assert_eq!(scene.property("scene", "problem"), "");
 
     // Regression: Outcome::Saved failure reverts in-memory toggle without wiping `problem`, and late close still emits `saved`.
@@ -108,10 +111,11 @@ fn qt_7_7_h7_a_save_made_while_the_opening_read_is_out_is_not_undone_by_it() {
     }
     assert!(scene.property("scene", "problem").starts_with("The settings could not be saved:"));
     waited = 0;
-    while scene.property("scene", "light") != "true" && waited < 3000 {
+    while scene.property("scene", "appearanceTone") != "dawn" && waited < 3000 {
         scene.wait(25);
         waited += 25;
     }
+    assert_eq!(scene.property("scene", "appearanceTone"), "dawn", "failed disk save reverted in-memory tone");
     assert_eq!(scene.property("scene", "light"), "true", "failed disk save reverted in-memory toggle");
     assert!(scene.property("scene", "problem").starts_with("The settings could not be saved:"), "revert kept failure notice");
     drop(config_guard);

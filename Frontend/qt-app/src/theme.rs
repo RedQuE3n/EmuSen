@@ -7,7 +7,7 @@ use core::pin::Pin;
 use cxx_qt::casting::Upcast;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
-use emusen_kit_qt::kinds::Form;
+use emusen_kit_qt::kinds::{Form, Variant};
 use emusen_qt_models::collections_eclipse::qobject::CollectionsEclipseModel;
 use emusen_qt_models::desktop::qobject::DesktopModel;
 use emusen_qt_models::game_model::qobject::GameModel;
@@ -75,6 +75,8 @@ pub mod qobject {
         #[qproperty(f64, splash_ease, cxx_name = "splashEase")]
         #[qproperty(bool, splash_moonrise, cxx_name = "splashMoonrise")]
         #[qproperty(bool, big_screen, cxx_name = "bigScreen")]
+        #[qproperty(i32, variant)]
+        #[qproperty(QString, tone)]
         type ThemeFeed = super::ThemeFeedRust;
     }
 
@@ -331,6 +333,8 @@ pub struct ThemeFeedRust {
     splash_ease: f64,
     splash_moonrise: bool,
     big_screen: bool,
+    variant: i32,
+    tone: QString,
     /// The engine's `Splash` and the generation it was found in, looked up again only in a new engine: fed every frame, a name's lookup allocates.
     splash: Cell<(i32, *mut emusen_theme_qt::splash::qobject::ThemeSplash)>,
     /// The feed as the sink sees it, emptied when the feed goes, so a sink that outlives it takes nothing.
@@ -380,6 +384,8 @@ impl Default for ThemeFeedRust {
             splash_ease: 0.0,
             splash_moonrise: false,
             big_screen: true,
+            variant: Variant::Dark.repr,
+            tone: QString::from("night"),
             splash: Cell::new((-1, std::ptr::null_mut())),
             me: Rc::new(Cell::new(std::ptr::null_mut())),
         }
@@ -976,6 +982,8 @@ impl cxx_qt::Initialize for qobject::ThemeFeed {
                 feed.feed_tokens();
             })
             .release();
+        self.as_mut().on_variant_changed(|feed| feed.feed_tokens()).release();
+        self.as_mut().on_tone_changed(|feed| feed.feed_tokens()).release();
         self.as_mut().on_reduced_motion_changed(|feed| feed.feed_motion()).release();
         self.as_mut().on_swap_changed(|feed| feed.feed_swap()).release();
         self.as_mut().on_shown_section_changed(|feed| feed.feed_section()).release();
@@ -1616,8 +1624,11 @@ impl qobject::ThemeFeed {
     fn feed_tokens(&self) {
         let overrides = host_overrides(self.host, self.big_screen);
         let form = if self.big_screen { Form::BigScreen } else { Form::Desktop };
-        if let Some(tokens) = self.engine().and_then(host::kit_tokens) {
-            tokens.set_form(form);
+        let variant = if self.variant == Variant::Light.repr { Variant::Light } else { Variant::Dark };
+        if let Some(mut tokens) = self.engine().and_then(host::kit_tokens) {
+            tokens.as_mut().set_form(form);
+            tokens.as_mut().set_variant(variant);
+            tokens.set_tone(self.tone.clone());
         }
         if let Some(engine) = self.engine() {
             host::set_token_overrides(engine, &overrides);

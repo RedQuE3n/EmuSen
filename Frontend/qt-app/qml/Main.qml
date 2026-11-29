@@ -323,6 +323,12 @@ Window {
         }
         Binding {
             target: Kit.Tokens
+            property: "tone"
+            value: settingsModel.appearanceTone
+            when: settingsModel.ready
+        }
+        Binding {
+            target: Kit.Tokens
             property: "form"
             value: program.bigScreen ? Kit.Forms.BigScreen : Kit.Forms.Desktop
         }
@@ -797,6 +803,8 @@ Window {
                 controllers: pads.connected
                 family: program.padFamily
                 reducedMotion: program.reducedMotion
+                variant: Kit.Tokens.variant
+                tone: Kit.Tokens.tone
                 swap: Kit.PadRouter.swapAcceptBack
                 inputs: !program.splashShown && !program.desktopOverlayShown
                 splashShown: program.splashShown

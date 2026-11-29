@@ -72,4 +72,20 @@ QtObject {
     readonly property color limbFill: Qt.rgba((Kit.Tokens.surface.r + Kit.Tokens.inputSurface.r) * 0.5, (Kit.Tokens.surface.g + Kit.Tokens.inputSurface.g) * 0.5, (Kit.Tokens.surface.b + Kit.Tokens.inputSurface.b) * 0.5, 1)
     readonly property color limbRim: Qt.alpha(Kit.Tokens.coronaColor, 0.75)
     readonly property color limbGlow: Kit.Tokens.coronaGlowColor
+
+    // Shared Eclipse landscape backdrop roles derived from Kit.Tokens.
+    readonly property bool isLight: Kit.Tokens.variant === Kit.Variants.Light
+    readonly property bool hasDawnCode: Kit.Tokens.tone.length >= 2 && Kit.Tokens.tone.charCodeAt(0) === 100 && Kit.Tokens.tone.charCodeAt(1) === 97
+    readonly property bool hasDuskCode: Kit.Tokens.tone.length >= 2 && Kit.Tokens.tone.charCodeAt(0) === 100 && Kit.Tokens.tone.charCodeAt(1) === 117
+    readonly property bool isDawn: ThemeInk.hasDawnCode || (ThemeInk.isLight && !ThemeInk.hasDuskCode)
+    readonly property bool isDusk: ThemeInk.hasDuskCode
+    readonly property bool isNight: !ThemeInk.isDawn && !ThemeInk.isDusk
+    readonly property color backdropDimTop: ThemeInk.isLight ? Qt.alpha(Kit.Tokens.surface, 0.78) : Qt.alpha(Kit.Tokens.voidFill, 0.42)
+    readonly property color backdropDimMid: ThemeInk.isLight ? Qt.alpha(Kit.Tokens.surface, 0.74) : Qt.alpha(Kit.Tokens.voidFill, 0.52)
+    readonly property color backdropDimBot: ThemeInk.isLight ? Qt.alpha(Kit.Tokens.surface, 0.80) : Qt.alpha(Kit.Tokens.voidFill, 0.62)
+    readonly property color moonOuterHalo: Qt.alpha(Kit.Tokens.coronaHaloColor, 0.85)
+    readonly property color moonRimGlow: Qt.alpha(Kit.Tokens.coronaGlowColor, 0.78)
+    readonly property color moonCrescent: Kit.Tokens.overArt
+    readonly property color moonDisc: Kit.Tokens.voidFill
+    readonly property color valleyAccent: Qt.alpha(Kit.Tokens.coronaGlowColor, 0.24)
 }

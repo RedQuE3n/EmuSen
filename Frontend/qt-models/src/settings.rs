@@ -846,7 +846,9 @@ impl SettingsView {
         let key = text_of(&keyed.row["key"]);
         let default = text_of(&keyed.row["default"]);
         if keyed.consoles.is_empty() {
-            return vec![at(self.document(keyed.model), &key).map(text_of).filter(|t| !t.is_empty()).unwrap_or(default)];
+            let val = at(self.document(keyed.model), &key).map(text_of).filter(|t| !t.is_empty()).unwrap_or(default);
+            let normalized = if key == "Appearance" && val == "light" { "dawn".to_owned() } else { val };
+            return vec![normalized];
         }
         let held = |c: &String| at(&self.read.graphics, &format!("Consoles.{c}.{key}")).map(text_of).filter(|t| !t.is_empty());
         keyed.consoles.iter().map(|c| held(c).unwrap_or_else(|| default.clone())).collect()
@@ -1584,9 +1586,18 @@ impl SettingsView {
         crate::play::PlaySettings::of(&self.description, &self.read.app, &self.read.graphics)
     }
 
-    /// Whether the light variant is chosen; System reads as dark until the desktop's choice has a reader.
+    /// Whether the light variant is chosen; Dawn, Dusk, and legacy Light are Light, System reads as dark until the desktop's choice has a reader.
     pub fn light(&self) -> bool {
-        self.applies_as("light")
+        matches!(self.applied("light").as_deref(), Some("dawn") | Some("dusk") | Some("light"))
+    }
+
+    /// The Eclipse landscape tone for the current Appearance choice (`"dawn"`, `"dusk"`, or `"night"`).
+    pub fn appearance_tone(&self) -> &'static str {
+        match self.applied("light").as_deref() {
+            Some("dawn") | Some("light") => "dawn",
+            Some("dusk") => "dusk",
+            _ => "night",
+        }
     }
 
     /// Whether reduced motion is chosen; System reads as full motion, as the program's start does.

@@ -5,6 +5,10 @@ writes it, is committed under `Testing/qmltypes/` and compared on every build. U
 addition, a change or a removal, bumps the minor (R-20261111-107, R-20261111-108); each entry names what changed and the
 section of `EmuSen_Kit.md` that records it.
 
+## 1.14: appearance tone on Tokens (2026-11-29)
+
+- **`Tokens.tone`**: active appearance tone (`"night"`, `"dawn"`, or `"dusk"`, defaulting to `"night"`) alongside `Tokens.variant` so dual-tone light themes follow the player's Dawn/Dusk choice (`EmuSen_Kit.md` §7.2).
+
 ## 1.13: the walk tells only its own focus moves (2026-11-23)
 
 - **`MeasuredWalk.moved(row)`**: emitted only when a press (`RowOutcome::Moved`) or `focusRow` moves the walk's focus, never on `measure`, `read`, `follows`, `window`, `gap` or `scrollTo`, so a theme screen binds `onMoved` without a QML guard (`EmuSen_Kit.md` §7.122).

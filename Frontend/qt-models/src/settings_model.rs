@@ -83,6 +83,7 @@ pub mod qobject {
         #[qproperty(bool, ready, READ, NOTIFY)]
         #[qproperty(QString, text_size, cxx_name = "textSize", READ, NOTIFY)]
         #[qproperty(bool, light, READ, NOTIFY)]
+        #[qproperty(QString, appearance_tone, cxx_name = "appearanceTone", READ, NOTIFY)]
         #[qproperty(bool, reduced_motion, cxx_name = "reducedMotion", READ, NOTIFY)]
         /// And of the pads (EmuSen_Qt.md §7.7.H3): Swap A and B in menus, Controller type's family (Kit.Families; -1 for
         /// Automatic), Controller notices and Rumble; the rest the pads' hand-over is given (`gamePads`).
@@ -608,6 +609,7 @@ pub struct SettingsModelRust {
     ready: bool,
     text_size: QString,
     light: bool,
+    appearance_tone: QString,
     reduced_motion: bool,
     swap_buttons: bool,
     controller_family: i32,
@@ -766,6 +768,7 @@ impl Default for SettingsModelRust {
             ready: false,
             text_size: QString::default(),
             light: false,
+            appearance_tone: QString::from("night"),
             reduced_motion: false,
             swap_buttons: false,
             controller_family: -1,
@@ -1510,7 +1513,12 @@ impl qobject::SettingsModel {
 
     /// What the settings ask of the whole program, from the values read or changed.
     fn applied(mut self: Pin<&mut Self>) {
-        let (size, light, reduced) = (QString::from(self.view.text_size().as_str()), self.view.light(), self.view.reduced_motion());
+        let (size, light, tone, reduced) = (
+            QString::from(self.view.text_size().as_str()),
+            self.view.light(),
+            QString::from(self.view.appearance_tone()),
+            self.view.reduced_motion(),
+        );
         if self.text_size != size {
             self.as_mut().rust_mut().text_size = size;
             self.as_mut().text_size_changed();
@@ -1518,6 +1526,10 @@ impl qobject::SettingsModel {
         if self.light != light {
             self.as_mut().rust_mut().light = light;
             self.as_mut().light_changed();
+        }
+        if self.appearance_tone != tone {
+            self.as_mut().rust_mut().appearance_tone = tone;
+            self.as_mut().appearance_tone_changed();
         }
         if self.reduced_motion != reduced {
             self.as_mut().rust_mut().reduced_motion = reduced;

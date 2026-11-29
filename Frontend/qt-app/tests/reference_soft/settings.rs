@@ -108,21 +108,23 @@ fn qt_7_7_settings_opens_from_home_steps_saves_and_holds_its_states() {
     wait_for(&mut scene, "settingsModel", "focused", "0", 1000);
     hold(&mut scene, "SettingsDisplay", &mockup::Mockup::default(), &mut excuses, &mut report);
 
-    // Light or dark stepped to Light: saved, and the whole program drawn in the light variant at once.
-    for _ in 0..6 {
+    // Light or dark stepped to Dawn: saved, and the whole program drawn in the light variant at once.
+    for _ in 0..5 {
         scene.pad(UiButton::Down);
     }
-    wait_for(&mut scene, "settingsModel", "focused", "6", 1000);
+    wait_for(&mut scene, "settingsModel", "focused", "5", 1000);
     scene.pad(UiButton::Right);
     wait_for(&mut scene, "settingsModel", "light", "true", 1000);
-    assert_eq!(stored(&platform, "Appearance"), "light");
+    assert_eq!(scene.property("settingsModel", "appearanceTone"), "dawn");
+    assert_eq!(stored(&platform, "Appearance"), "dawn");
     scene.wait(200);
     hold_in(&mut scene, "SettingsDisplayLight", &mockup::Mockup::default(), &mut excuses, &mut report, Variant::Light);
     scene.pad(UiButton::Left);
     wait_for(&mut scene, "settingsModel", "light", "false", 1000);
+    assert_eq!(scene.property("settingsModel", "appearanceTone"), "night");
 
     // Text size stepped: saved, and the kit's type scale follows at once, from the kit's own scale for the word.
-    for _ in 0..4 {
+    for _ in 0..3 {
         scene.pad(UiButton::Up);
     }
     scene.pad(UiButton::Right);

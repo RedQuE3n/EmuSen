@@ -72,8 +72,8 @@ fn check_board(
         let tokens = crate::eclipse_board::tokens(screen);
         held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, differences);
         lines_held(&tree, lines_tsv, k, &at_size, differences);
-        if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse(glow) {
-            differences.push(format!("{at_size}: glow is {} where board wants {glow}", read(&tree, "backdropField.0", "paint")));
+        if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse(glow) {
+            differences.push(format!("{at_size}: glow is {} where board wants {glow}", read(&tree, "valleyGlow", "paint")));
         }
         for (name, want) in words {
             let got = read(&tree, name, "text");
@@ -354,7 +354,7 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
             ("rowName.1".into(), "Eclipse".into()),
             ("rowWords.1".into(), "In use".into()),
             ("asideHeading".into(), "Eclipse".into()),
-            ("asideMeta".into(), "By The EmuSen project · EmuSen.Theme 1.25 · dark".into()),
+            ("asideMeta".into(), "By The EmuSen project · EmuSen.Theme 1.26 · dark and light".into()),
             ("asideSentence".into(), "In use.".into()),
         ];
         check_board(

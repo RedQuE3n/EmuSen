@@ -1432,7 +1432,7 @@ Module {
     }
     Component {
         file: "game_picture.h"
-        lineNumber: 27
+        lineNumber: 28
         name: "GamePicture"
         accessSemantics: "reference"
         prototype: "QQuickItem"
@@ -1445,7 +1445,7 @@ Module {
             write: "setFeed"
             notify: "feedChanged"
             index: 0
-            lineNumber: 30
+            lineNumber: 31
         }
         Property {
             name: "live"
@@ -1454,10 +1454,10 @@ Module {
             write: "setLive"
             notify: "liveChanged"
             index: 1
-            lineNumber: 31
+            lineNumber: 32
         }
-        Signal { name: "feedChanged"; lineNumber: 42 }
-        Signal { name: "liveChanged"; lineNumber: 43 }
+        Signal { name: "feedChanged"; lineNumber: 43 }
+        Signal { name: "liveChanged"; lineNumber: 44 }
     }
     Component {
         file: "glow_paint.h"
@@ -4860,7 +4860,7 @@ Module {
     }
     Component {
         file: "tokens.cxxqt.h"
-        lineNumber: 950
+        lineNumber: 959
         name: "Tokens"
         accessSemantics: "reference"
         prototype: "QObject"
@@ -4875,7 +4875,7 @@ Module {
             write: "setForm"
             notify: "formChanged"
             index: 0
-            lineNumber: 956
+            lineNumber: 965
         }
         Property {
             name: "variant"
@@ -4884,7 +4884,16 @@ Module {
             write: "setVariant"
             notify: "variantChanged"
             index: 1
-            lineNumber: 957
+            lineNumber: 966
+        }
+        Property {
+            name: "tone"
+            type: "QString"
+            read: "getTone"
+            write: "setTone"
+            notify: "toneChanged"
+            index: 2
+            lineNumber: 967
         }
         Property {
             name: "textScale"
@@ -4892,8 +4901,8 @@ Module {
             read: "getTextScale"
             write: "setTextScale"
             notify: "textScaleChanged"
-            index: 2
-            lineNumber: 958
+            index: 3
+            lineNumber: 968
         }
         Property {
             name: "textSize"
@@ -4901,8 +4910,8 @@ Module {
             read: "getTextSize"
             write: "setTextSize"
             notify: "textSizeChanged"
-            index: 3
-            lineNumber: 959
+            index: 4
+            lineNumber: 969
         }
         Property {
             name: "reducedMotion"
@@ -4910,16 +4919,16 @@ Module {
             read: "getReducedMotion"
             write: "setReducedMotion"
             notify: "reducedMotionChanged"
-            index: 4
-            lineNumber: 960
+            index: 5
+            lineNumber: 970
         }
         Property {
             name: "surface"
             type: "QColor"
             read: "getSurface"
             notify: "surfaceChanged"
-            index: 5
-            lineNumber: 961
+            index: 6
+            lineNumber: 971
             isReadonly: true
         }
         Property {
@@ -4927,8 +4936,8 @@ Module {
             type: "QColor"
             read: "getSurfaceRaised"
             notify: "surfaceRaisedChanged"
-            index: 6
-            lineNumber: 962
+            index: 7
+            lineNumber: 972
             isReadonly: true
         }
         Property {
@@ -4936,8 +4945,8 @@ Module {
             type: "QColor"
             read: "getInputSurface"
             notify: "inputSurfaceChanged"
-            index: 7
-            lineNumber: 963
+            index: 8
+            lineNumber: 973
             isReadonly: true
         }
         Property {
@@ -4945,8 +4954,8 @@ Module {
             type: "QColor"
             read: "getVoidFill"
             notify: "voidFillChanged"
-            index: 8
-            lineNumber: 964
+            index: 9
+            lineNumber: 974
             isReadonly: true
         }
         Property {
@@ -4954,8 +4963,8 @@ Module {
             type: "QColor"
             read: "getScrim"
             notify: "scrimChanged"
-            index: 9
-            lineNumber: 965
+            index: 10
+            lineNumber: 975
             isReadonly: true
         }
         Property {
@@ -4963,8 +4972,8 @@ Module {
             type: "QColor"
             read: "getCaptionSurface"
             notify: "captionSurfaceChanged"
-            index: 10
-            lineNumber: 966
+            index: 11
+            lineNumber: 976
             isReadonly: true
         }
         Property {
@@ -4972,8 +4981,8 @@ Module {
             type: "QColor"
             read: "getBorder"
             notify: "borderChanged"
-            index: 11
-            lineNumber: 967
+            index: 12
+            lineNumber: 977
             isReadonly: true
         }
         Property {
@@ -4981,8 +4990,8 @@ Module {
             type: "QColor"
             read: "getRule"
             notify: "ruleChanged"
-            index: 12
-            lineNumber: 968
+            index: 13
+            lineNumber: 978
             isReadonly: true
         }
         Property {
@@ -4990,8 +4999,8 @@ Module {
             type: "QColor"
             read: "getText"
             notify: "textChanged"
-            index: 13
-            lineNumber: 969
+            index: 14
+            lineNumber: 979
             isReadonly: true
         }
         Property {
@@ -4999,8 +5008,8 @@ Module {
             type: "QColor"
             read: "getTextStrong"
             notify: "textStrongChanged"
-            index: 14
-            lineNumber: 970
+            index: 15
+            lineNumber: 980
             isReadonly: true
         }
         Property {
@@ -5008,8 +5017,8 @@ Module {
             type: "QColor"
             read: "getMuted"
             notify: "mutedChanged"
-            index: 15
-            lineNumber: 971
+            index: 16
+            lineNumber: 981
             isReadonly: true
         }
         Property {
@@ -5017,8 +5026,8 @@ Module {
             type: "QColor"
             read: "getAccent"
             notify: "accentChanged"
-            index: 16
-            lineNumber: 972
+            index: 17
+            lineNumber: 982
             isReadonly: true
         }
         Property {
@@ -5026,8 +5035,8 @@ Module {
             type: "QColor"
             read: "getOverAccent"
             notify: "overAccentChanged"
-            index: 17
-            lineNumber: 973
+            index: 18
+            lineNumber: 983
             isReadonly: true
         }
         Property {
@@ -5035,8 +5044,8 @@ Module {
             type: "QColor"
             read: "getSuccess"
             notify: "successChanged"
-            index: 18
-            lineNumber: 974
+            index: 19
+            lineNumber: 984
             isReadonly: true
         }
         Property {
@@ -5044,8 +5053,8 @@ Module {
             type: "QColor"
             read: "getAttention"
             notify: "attentionChanged"
-            index: 19
-            lineNumber: 975
+            index: 20
+            lineNumber: 985
             isReadonly: true
         }
         Property {
@@ -5053,8 +5062,8 @@ Module {
             type: "QColor"
             read: "getError"
             notify: "errorChanged"
-            index: 20
-            lineNumber: 976
+            index: 21
+            lineNumber: 986
             isReadonly: true
         }
         Property {
@@ -5062,8 +5071,8 @@ Module {
             type: "QColor"
             read: "getOverArt"
             notify: "overArtChanged"
-            index: 21
-            lineNumber: 977
+            index: 22
+            lineNumber: 987
             isReadonly: true
         }
         Property {
@@ -5071,8 +5080,8 @@ Module {
             type: "QColor"
             read: "getOverArtScrim"
             notify: "overArtScrimChanged"
-            index: 22
-            lineNumber: 978
+            index: 23
+            lineNumber: 988
             isReadonly: true
         }
         Property {
@@ -5080,8 +5089,8 @@ Module {
             type: "double"
             read: "getFontDisplay"
             notify: "fontDisplayChanged"
-            index: 23
-            lineNumber: 979
+            index: 24
+            lineNumber: 989
             isReadonly: true
         }
         Property {
@@ -5089,8 +5098,8 @@ Module {
             type: "double"
             read: "getFontTitle"
             notify: "fontTitleChanged"
-            index: 24
-            lineNumber: 980
+            index: 25
+            lineNumber: 990
             isReadonly: true
         }
         Property {
@@ -5098,8 +5107,8 @@ Module {
             type: "double"
             read: "getFontStrong"
             notify: "fontStrongChanged"
-            index: 25
-            lineNumber: 981
+            index: 26
+            lineNumber: 991
             isReadonly: true
         }
         Property {
@@ -5107,8 +5116,8 @@ Module {
             type: "double"
             read: "getFontRow"
             notify: "fontRowChanged"
-            index: 26
-            lineNumber: 982
+            index: 27
+            lineNumber: 992
             isReadonly: true
         }
         Property {
@@ -5116,8 +5125,8 @@ Module {
             type: "double"
             read: "getFontBody"
             notify: "fontBodyChanged"
-            index: 27
-            lineNumber: 983
+            index: 28
+            lineNumber: 993
             isReadonly: true
         }
         Property {
@@ -5125,8 +5134,8 @@ Module {
             type: "double"
             read: "getFontCaption"
             notify: "fontCaptionChanged"
-            index: 28
-            lineNumber: 984
+            index: 29
+            lineNumber: 994
             isReadonly: true
         }
         Property {
@@ -5134,8 +5143,8 @@ Module {
             type: "double"
             read: "getFontGlyph"
             notify: "fontGlyphChanged"
-            index: 29
-            lineNumber: 985
+            index: 30
+            lineNumber: 995
             isReadonly: true
         }
         Property {
@@ -5143,8 +5152,8 @@ Module {
             type: "double"
             read: "getHeaderSize"
             notify: "headerSizeChanged"
-            index: 30
-            lineNumber: 986
+            index: 31
+            lineNumber: 996
             isReadonly: true
         }
         Property {
@@ -5152,8 +5161,8 @@ Module {
             type: "double"
             read: "getBase"
             notify: "baseChanged"
-            index: 31
-            lineNumber: 987
+            index: 32
+            lineNumber: 997
             isReadonly: true
         }
         Property {
@@ -5161,8 +5170,8 @@ Module {
             type: "double"
             read: "getRowHeight"
             notify: "rowHeightChanged"
-            index: 32
-            lineNumber: 988
+            index: 33
+            lineNumber: 998
             isReadonly: true
         }
         Property {
@@ -5170,8 +5179,8 @@ Module {
             type: "double"
             read: "getControlHeight"
             notify: "controlHeightChanged"
-            index: 33
-            lineNumber: 989
+            index: 34
+            lineNumber: 999
             isReadonly: true
         }
         Property {
@@ -5179,8 +5188,8 @@ Module {
             type: "double"
             read: "getPaneGutter"
             notify: "paneGutterChanged"
-            index: 34
-            lineNumber: 990
+            index: 35
+            lineNumber: 1000
             isReadonly: true
         }
         Property {
@@ -5188,8 +5197,8 @@ Module {
             type: "double"
             read: "getPaneGap"
             notify: "paneGapChanged"
-            index: 35
-            lineNumber: 991
+            index: 36
+            lineNumber: 1001
             isReadonly: true
         }
         Property {
@@ -5197,8 +5206,8 @@ Module {
             type: "double"
             read: "getCardWidth"
             notify: "cardWidthChanged"
-            index: 36
-            lineNumber: 992
+            index: 37
+            lineNumber: 1002
             isReadonly: true
         }
         Property {
@@ -5206,8 +5215,8 @@ Module {
             type: "double"
             read: "getTitleRow"
             notify: "titleRowChanged"
-            index: 37
-            lineNumber: 993
+            index: 38
+            lineNumber: 1003
             isReadonly: true
         }
         Property {
@@ -5215,8 +5224,8 @@ Module {
             type: "double"
             read: "getHelpBar"
             notify: "helpBarChanged"
-            index: 38
-            lineNumber: 994
+            index: 39
+            lineNumber: 1004
             isReadonly: true
         }
         Property {
@@ -5224,8 +5233,8 @@ Module {
             type: "double"
             read: "getTileWidth"
             notify: "tileWidthChanged"
-            index: 39
-            lineNumber: 995
+            index: 40
+            lineNumber: 1005
             isReadonly: true
         }
         Property {
@@ -5233,8 +5242,8 @@ Module {
             type: "double"
             read: "getTileHeight"
             notify: "tileHeightChanged"
-            index: 40
-            lineNumber: 996
+            index: 41
+            lineNumber: 1006
             isReadonly: true
         }
         Property {
@@ -5242,8 +5251,8 @@ Module {
             type: "double"
             read: "getTileGap"
             notify: "tileGapChanged"
-            index: 41
-            lineNumber: 997
+            index: 42
+            lineNumber: 1007
             isReadonly: true
         }
         Property {
@@ -5251,8 +5260,8 @@ Module {
             type: "double"
             read: "getRowRadius"
             notify: "rowRadiusChanged"
-            index: 42
-            lineNumber: 998
+            index: 43
+            lineNumber: 1008
             isReadonly: true
         }
         Property {
@@ -5260,8 +5269,8 @@ Module {
             type: "double"
             read: "getTileRadius"
             notify: "tileRadiusChanged"
-            index: 43
-            lineNumber: 999
+            index: 44
+            lineNumber: 1009
             isReadonly: true
         }
         Property {
@@ -5269,8 +5278,8 @@ Module {
             type: "double"
             read: "getSafeAreaX"
             notify: "safeAreaXChanged"
-            index: 44
-            lineNumber: 1000
+            index: 45
+            lineNumber: 1010
             isReadonly: true
         }
         Property {
@@ -5278,8 +5287,8 @@ Module {
             type: "double"
             read: "getSafeAreaY"
             notify: "safeAreaYChanged"
-            index: 45
-            lineNumber: 1001
+            index: 46
+            lineNumber: 1011
             isReadonly: true
         }
         Property {
@@ -5287,8 +5296,8 @@ Module {
             type: "double"
             read: "getRingThickness"
             notify: "ringThicknessChanged"
-            index: 46
-            lineNumber: 1002
+            index: 47
+            lineNumber: 1012
             isReadonly: true
         }
         Property {
@@ -5296,8 +5305,8 @@ Module {
             type: "double"
             read: "getRingOffset"
             notify: "ringOffsetChanged"
-            index: 47
-            lineNumber: 1003
+            index: 48
+            lineNumber: 1013
             isReadonly: true
         }
         Property {
@@ -5305,8 +5314,8 @@ Module {
             type: "double"
             read: "getBarWidth"
             notify: "barWidthChanged"
-            index: 48
-            lineNumber: 1004
+            index: 49
+            lineNumber: 1014
             isReadonly: true
         }
         Property {
@@ -5314,8 +5323,8 @@ Module {
             type: "double"
             read: "getTileScale"
             notify: "tileScaleChanged"
-            index: 49
-            lineNumber: 1005
+            index: 50
+            lineNumber: 1015
             isReadonly: true
         }
         Property {
@@ -5323,8 +5332,8 @@ Module {
             type: "double"
             read: "getHoverBorder"
             notify: "hoverBorderChanged"
-            index: 50
-            lineNumber: 1006
+            index: 51
+            lineNumber: 1016
             isReadonly: true
         }
         Property {
@@ -5332,8 +5341,8 @@ Module {
             type: "int"
             read: "getInstant"
             notify: "instantChanged"
-            index: 51
-            lineNumber: 1007
+            index: 52
+            lineNumber: 1017
             isReadonly: true
         }
         Property {
@@ -5341,8 +5350,8 @@ Module {
             type: "int"
             read: "getQuick"
             notify: "quickChanged"
-            index: 52
-            lineNumber: 1008
+            index: 53
+            lineNumber: 1018
             isReadonly: true
         }
         Property {
@@ -5350,8 +5359,8 @@ Module {
             type: "int"
             read: "getEnter"
             notify: "enterChanged"
-            index: 53
-            lineNumber: 1009
+            index: 54
+            lineNumber: 1019
             isReadonly: true
         }
         Property {
@@ -5359,8 +5368,8 @@ Module {
             type: "int"
             read: "getExit"
             notify: "exitChanged"
-            index: 54
-            lineNumber: 1010
+            index: 55
+            lineNumber: 1020
             isReadonly: true
         }
         Property {
@@ -5368,8 +5377,8 @@ Module {
             type: "int"
             read: "getPan"
             notify: "panChanged"
-            index: 55
-            lineNumber: 1011
+            index: 56
+            lineNumber: 1021
             isReadonly: true
         }
         Property {
@@ -5377,8 +5386,8 @@ Module {
             type: "int"
             read: "getReel"
             notify: "reelChanged"
-            index: 56
-            lineNumber: 1012
+            index: 57
+            lineNumber: 1022
             isReadonly: true
         }
         Property {
@@ -5386,8 +5395,8 @@ Module {
             type: "int"
             read: "getFade"
             notify: "fadeChanged"
-            index: 57
-            lineNumber: 1013
+            index: 58
+            lineNumber: 1023
             isReadonly: true
         }
         Property {
@@ -5395,8 +5404,8 @@ Module {
             type: "int"
             read: "getPoster"
             notify: "posterChanged"
-            index: 58
-            lineNumber: 1014
+            index: 59
+            lineNumber: 1024
             isReadonly: true
         }
         Property {
@@ -5404,8 +5413,8 @@ Module {
             type: "int"
             read: "getQuickFade"
             notify: "quickFadeChanged"
-            index: 59
-            lineNumber: 1015
+            index: 60
+            lineNumber: 1025
             isReadonly: true
         }
         Property {
@@ -5413,8 +5422,8 @@ Module {
             type: "int"
             read: "getEnterFade"
             notify: "enterFadeChanged"
-            index: 60
-            lineNumber: 1016
+            index: 61
+            lineNumber: 1026
             isReadonly: true
         }
         Property {
@@ -5422,8 +5431,8 @@ Module {
             type: "int"
             read: "getExitFade"
             notify: "exitFadeChanged"
-            index: 61
-            lineNumber: 1017
+            index: 62
+            lineNumber: 1027
             isReadonly: true
         }
         Property {
@@ -5431,8 +5440,8 @@ Module {
             type: "int"
             read: "getPanFade"
             notify: "panFadeChanged"
-            index: 62
-            lineNumber: 1018
+            index: 63
+            lineNumber: 1028
             isReadonly: true
         }
         Property {
@@ -5440,8 +5449,8 @@ Module {
             type: "int"
             read: "getReelFade"
             notify: "reelFadeChanged"
-            index: 63
-            lineNumber: 1019
+            index: 64
+            lineNumber: 1029
             isReadonly: true
         }
         Property {
@@ -5449,8 +5458,8 @@ Module {
             type: "int"
             read: "getPosterFade"
             notify: "posterFadeChanged"
-            index: 64
-            lineNumber: 1020
+            index: 65
+            lineNumber: 1030
             isReadonly: true
         }
         Property {
@@ -5458,8 +5467,8 @@ Module {
             type: "int"
             read: "getInstantCurve"
             notify: "instantCurveChanged"
-            index: 65
-            lineNumber: 1021
+            index: 66
+            lineNumber: 1031
             isReadonly: true
         }
         Property {
@@ -5467,8 +5476,8 @@ Module {
             type: "int"
             read: "getQuickCurve"
             notify: "quickCurveChanged"
-            index: 66
-            lineNumber: 1022
+            index: 67
+            lineNumber: 1032
             isReadonly: true
         }
         Property {
@@ -5476,8 +5485,8 @@ Module {
             type: "int"
             read: "getEnterCurve"
             notify: "enterCurveChanged"
-            index: 67
-            lineNumber: 1023
+            index: 68
+            lineNumber: 1033
             isReadonly: true
         }
         Property {
@@ -5485,8 +5494,8 @@ Module {
             type: "int"
             read: "getExitCurve"
             notify: "exitCurveChanged"
-            index: 68
-            lineNumber: 1024
+            index: 69
+            lineNumber: 1034
             isReadonly: true
         }
         Property {
@@ -5494,8 +5503,8 @@ Module {
             type: "int"
             read: "getPanCurve"
             notify: "panCurveChanged"
-            index: 69
-            lineNumber: 1025
+            index: 70
+            lineNumber: 1035
             isReadonly: true
         }
         Property {
@@ -5503,8 +5512,8 @@ Module {
             type: "int"
             read: "getReelCurve"
             notify: "reelCurveChanged"
-            index: 70
-            lineNumber: 1026
+            index: 71
+            lineNumber: 1036
             isReadonly: true
         }
         Property {
@@ -5512,8 +5521,8 @@ Module {
             type: "int"
             read: "getFadeCurve"
             notify: "fadeCurveChanged"
-            index: 71
-            lineNumber: 1027
+            index: 72
+            lineNumber: 1037
             isReadonly: true
         }
         Property {
@@ -5521,8 +5530,8 @@ Module {
             type: "int"
             read: "getPosterCurve"
             notify: "posterCurveChanged"
-            index: 72
-            lineNumber: 1028
+            index: 73
+            lineNumber: 1038
             isReadonly: true
         }
         Property {
@@ -5530,8 +5539,8 @@ Module {
             type: "int"
             read: "getBreathDelay"
             notify: "breathDelayChanged"
-            index: 73
-            lineNumber: 1029
+            index: 74
+            lineNumber: 1039
             isReadonly: true
         }
         Property {
@@ -5539,8 +5548,8 @@ Module {
             type: "int"
             read: "getBreathPeriod"
             notify: "breathPeriodChanged"
-            index: 74
-            lineNumber: 1030
+            index: 75
+            lineNumber: 1040
             isReadonly: true
         }
         Property {
@@ -5548,8 +5557,8 @@ Module {
             type: "double"
             read: "getBreathLow"
             notify: "breathLowChanged"
-            index: 75
-            lineNumber: 1031
+            index: 76
+            lineNumber: 1041
             isReadonly: true
         }
         Property {
@@ -5557,8 +5566,8 @@ Module {
             type: "bool"
             read: "getBreathes"
             notify: "breathesChanged"
-            index: 76
-            lineNumber: 1032
+            index: 77
+            lineNumber: 1042
             isReadonly: true
         }
         Property {
@@ -5566,8 +5575,8 @@ Module {
             type: "QColor"
             read: "getShadowColor"
             notify: "shadowColorChanged"
-            index: 77
-            lineNumber: 1033
+            index: 78
+            lineNumber: 1043
             isReadonly: true
         }
         Property {
@@ -5575,8 +5584,8 @@ Module {
             type: "double"
             read: "getShadowOpacity"
             notify: "shadowOpacityChanged"
-            index: 78
-            lineNumber: 1034
+            index: 79
+            lineNumber: 1044
             isReadonly: true
         }
         Property {
@@ -5584,8 +5593,8 @@ Module {
             type: "double"
             read: "getShadowOffsetX"
             notify: "shadowOffsetXChanged"
-            index: 79
-            lineNumber: 1035
+            index: 80
+            lineNumber: 1045
             isReadonly: true
         }
         Property {
@@ -5593,8 +5602,8 @@ Module {
             type: "double"
             read: "getShadowOffsetY"
             notify: "shadowOffsetYChanged"
-            index: 80
-            lineNumber: 1036
+            index: 81
+            lineNumber: 1046
             isReadonly: true
         }
         Property {
@@ -5602,8 +5611,8 @@ Module {
             type: "double"
             read: "getShadowBlur"
             notify: "shadowBlurChanged"
-            index: 81
-            lineNumber: 1037
+            index: 82
+            lineNumber: 1047
             isReadonly: true
         }
         Property {
@@ -5611,8 +5620,8 @@ Module {
             type: "QColor"
             read: "getRingGapColor"
             notify: "ringGapColorChanged"
-            index: 82
-            lineNumber: 1038
+            index: 83
+            lineNumber: 1048
             isReadonly: true
         }
         Property {
@@ -5620,8 +5629,8 @@ Module {
             type: "QColor"
             read: "getGlowColor"
             notify: "glowColorChanged"
-            index: 83
-            lineNumber: 1039
+            index: 84
+            lineNumber: 1049
             isReadonly: true
         }
         Property {
@@ -5629,8 +5638,8 @@ Module {
             type: "double"
             read: "getGlowBlur"
             notify: "glowBlurChanged"
-            index: 84
-            lineNumber: 1040
+            index: 85
+            lineNumber: 1050
             isReadonly: true
         }
         Property {
@@ -5638,8 +5647,8 @@ Module {
             type: "double"
             read: "getGlowSpread"
             notify: "glowSpreadChanged"
-            index: 85
-            lineNumber: 1041
+            index: 86
+            lineNumber: 1051
             isReadonly: true
         }
         Property {
@@ -5647,8 +5656,8 @@ Module {
             type: "double"
             read: "getButtonRadius"
             notify: "buttonRadiusChanged"
-            index: 86
-            lineNumber: 1042
+            index: 87
+            lineNumber: 1052
             isReadonly: true
         }
         Property {
@@ -5656,8 +5665,8 @@ Module {
             type: "QColor"
             read: "getCoronaColor"
             notify: "coronaColorChanged"
-            index: 87
-            lineNumber: 1043
+            index: 88
+            lineNumber: 1053
             isReadonly: true
         }
         Property {
@@ -5665,8 +5674,8 @@ Module {
             type: "double"
             read: "getCoronaRim"
             notify: "coronaRimChanged"
-            index: 88
-            lineNumber: 1044
+            index: 89
+            lineNumber: 1054
             isReadonly: true
         }
         Property {
@@ -5674,8 +5683,8 @@ Module {
             type: "QColor"
             read: "getCoronaGlowColor"
             notify: "coronaGlowColorChanged"
-            index: 89
-            lineNumber: 1045
+            index: 90
+            lineNumber: 1055
             isReadonly: true
         }
         Property {
@@ -5683,8 +5692,8 @@ Module {
             type: "double"
             read: "getCoronaGlowBlur"
             notify: "coronaGlowBlurChanged"
-            index: 90
-            lineNumber: 1046
+            index: 91
+            lineNumber: 1056
             isReadonly: true
         }
         Property {
@@ -5692,8 +5701,8 @@ Module {
             type: "double"
             read: "getCoronaGlowSpread"
             notify: "coronaGlowSpreadChanged"
-            index: 91
-            lineNumber: 1047
+            index: 92
+            lineNumber: 1057
             isReadonly: true
         }
         Property {
@@ -5701,8 +5710,8 @@ Module {
             type: "QColor"
             read: "getCoronaHaloColor"
             notify: "coronaHaloColorChanged"
-            index: 92
-            lineNumber: 1048
+            index: 93
+            lineNumber: 1058
             isReadonly: true
         }
         Property {
@@ -5710,8 +5719,8 @@ Module {
             type: "double"
             read: "getCoronaHaloBlur"
             notify: "coronaHaloBlurChanged"
-            index: 93
-            lineNumber: 1049
+            index: 94
+            lineNumber: 1059
             isReadonly: true
         }
         Property {
@@ -5719,8 +5728,8 @@ Module {
             type: "double"
             read: "getCoronaHaloSpread"
             notify: "coronaHaloSpreadChanged"
-            index: 94
-            lineNumber: 1050
+            index: 95
+            lineNumber: 1060
             isReadonly: true
         }
         Property {
@@ -5728,8 +5737,8 @@ Module {
             type: "bool"
             read: "getRingGapped"
             notify: "ringGappedChanged"
-            index: 95
-            lineNumber: 1051
+            index: 96
+            lineNumber: 1061
             isReadonly: true
         }
         Property {
@@ -5737,8 +5746,8 @@ Module {
             type: "QString"
             read: "getFaceText"
             notify: "faceTextChanged"
-            index: 96
-            lineNumber: 1052
+            index: 97
+            lineNumber: 1062
             isReadonly: true
         }
         Property {
@@ -5746,8 +5755,8 @@ Module {
             type: "QString"
             read: "getFaceLabel"
             notify: "faceLabelChanged"
-            index: 97
-            lineNumber: 1053
+            index: 98
+            lineNumber: 1063
             isReadonly: true
         }
         Property {
@@ -5755,8 +5764,8 @@ Module {
             type: "QString"
             read: "getFaceInterface"
             notify: "faceInterfaceChanged"
-            index: 98
-            lineNumber: 1054
+            index: 99
+            lineNumber: 1064
             isReadonly: true
         }
         Property {
@@ -5764,8 +5773,8 @@ Module {
             type: "QString"
             read: "getFaceCode"
             notify: "faceCodeChanged"
-            index: 99
-            lineNumber: 1055
+            index: 100
+            lineNumber: 1065
             isReadonly: true
         }
         Property {
@@ -5773,8 +5782,8 @@ Module {
             type: "int"
             read: "getWeightTitle"
             notify: "weightTitleChanged"
-            index: 100
-            lineNumber: 1056
+            index: 101
+            lineNumber: 1066
             isReadonly: true
         }
         Property {
@@ -5782,8 +5791,8 @@ Module {
             type: "int"
             read: "getWeightSentence"
             notify: "weightSentenceChanged"
-            index: 101
-            lineNumber: 1057
+            index: 102
+            lineNumber: 1067
             isReadonly: true
         }
         Property {
@@ -5791,8 +5800,8 @@ Module {
             type: "int"
             read: "getWeightWordmark"
             notify: "weightWordmarkChanged"
-            index: 102
-            lineNumber: 1058
+            index: 103
+            lineNumber: 1068
             isReadonly: true
         }
         Property {
@@ -5800,151 +5809,157 @@ Module {
             type: "QVariant"
             read: "getDashPattern"
             notify: "dashPatternChanged"
-            index: 103
-            lineNumber: 1059
+            index: 104
+            lineNumber: 1069
             isReadonly: true
         }
-        Signal { name: "formChanged"; lineNumber: 1173 }
-        Signal { name: "variantChanged"; lineNumber: 1174 }
-        Signal { name: "textScaleChanged"; lineNumber: 1175 }
-        Signal { name: "textSizeChanged"; lineNumber: 1176 }
-        Signal { name: "reducedMotionChanged"; lineNumber: 1177 }
-        Signal { name: "surfaceChanged"; lineNumber: 1178 }
-        Signal { name: "surfaceRaisedChanged"; lineNumber: 1179 }
-        Signal { name: "inputSurfaceChanged"; lineNumber: 1180 }
-        Signal { name: "voidFillChanged"; lineNumber: 1181 }
-        Signal { name: "scrimChanged"; lineNumber: 1182 }
-        Signal { name: "captionSurfaceChanged"; lineNumber: 1183 }
-        Signal { name: "borderChanged"; lineNumber: 1184 }
-        Signal { name: "ruleChanged"; lineNumber: 1185 }
-        Signal { name: "textChanged"; lineNumber: 1186 }
-        Signal { name: "textStrongChanged"; lineNumber: 1187 }
-        Signal { name: "mutedChanged"; lineNumber: 1188 }
-        Signal { name: "accentChanged"; lineNumber: 1189 }
-        Signal { name: "overAccentChanged"; lineNumber: 1190 }
-        Signal { name: "successChanged"; lineNumber: 1191 }
-        Signal { name: "attentionChanged"; lineNumber: 1192 }
-        Signal { name: "errorChanged"; lineNumber: 1193 }
-        Signal { name: "overArtChanged"; lineNumber: 1194 }
-        Signal { name: "overArtScrimChanged"; lineNumber: 1195 }
-        Signal { name: "fontDisplayChanged"; lineNumber: 1196 }
-        Signal { name: "fontTitleChanged"; lineNumber: 1197 }
-        Signal { name: "fontStrongChanged"; lineNumber: 1198 }
-        Signal { name: "fontRowChanged"; lineNumber: 1199 }
-        Signal { name: "fontBodyChanged"; lineNumber: 1200 }
-        Signal { name: "fontCaptionChanged"; lineNumber: 1201 }
-        Signal { name: "fontGlyphChanged"; lineNumber: 1202 }
-        Signal { name: "headerSizeChanged"; lineNumber: 1203 }
-        Signal { name: "baseChanged"; lineNumber: 1204 }
-        Signal { name: "rowHeightChanged"; lineNumber: 1205 }
-        Signal { name: "controlHeightChanged"; lineNumber: 1206 }
-        Signal { name: "paneGutterChanged"; lineNumber: 1207 }
-        Signal { name: "paneGapChanged"; lineNumber: 1208 }
-        Signal { name: "cardWidthChanged"; lineNumber: 1209 }
-        Signal { name: "titleRowChanged"; lineNumber: 1210 }
-        Signal { name: "helpBarChanged"; lineNumber: 1211 }
-        Signal { name: "tileWidthChanged"; lineNumber: 1212 }
-        Signal { name: "tileHeightChanged"; lineNumber: 1213 }
-        Signal { name: "tileGapChanged"; lineNumber: 1214 }
-        Signal { name: "rowRadiusChanged"; lineNumber: 1215 }
-        Signal { name: "tileRadiusChanged"; lineNumber: 1216 }
-        Signal { name: "safeAreaXChanged"; lineNumber: 1217 }
-        Signal { name: "safeAreaYChanged"; lineNumber: 1218 }
-        Signal { name: "ringThicknessChanged"; lineNumber: 1219 }
-        Signal { name: "ringOffsetChanged"; lineNumber: 1220 }
-        Signal { name: "barWidthChanged"; lineNumber: 1221 }
-        Signal { name: "tileScaleChanged"; lineNumber: 1222 }
-        Signal { name: "hoverBorderChanged"; lineNumber: 1223 }
-        Signal { name: "instantChanged"; lineNumber: 1224 }
-        Signal { name: "quickChanged"; lineNumber: 1225 }
-        Signal { name: "enterChanged"; lineNumber: 1226 }
-        Signal { name: "exitChanged"; lineNumber: 1227 }
-        Signal { name: "panChanged"; lineNumber: 1228 }
-        Signal { name: "reelChanged"; lineNumber: 1229 }
-        Signal { name: "fadeChanged"; lineNumber: 1230 }
-        Signal { name: "posterChanged"; lineNumber: 1231 }
-        Signal { name: "quickFadeChanged"; lineNumber: 1232 }
-        Signal { name: "enterFadeChanged"; lineNumber: 1233 }
-        Signal { name: "exitFadeChanged"; lineNumber: 1234 }
-        Signal { name: "panFadeChanged"; lineNumber: 1235 }
-        Signal { name: "reelFadeChanged"; lineNumber: 1236 }
-        Signal { name: "posterFadeChanged"; lineNumber: 1237 }
-        Signal { name: "instantCurveChanged"; lineNumber: 1238 }
-        Signal { name: "quickCurveChanged"; lineNumber: 1239 }
-        Signal { name: "enterCurveChanged"; lineNumber: 1240 }
-        Signal { name: "exitCurveChanged"; lineNumber: 1241 }
-        Signal { name: "panCurveChanged"; lineNumber: 1242 }
-        Signal { name: "reelCurveChanged"; lineNumber: 1243 }
-        Signal { name: "fadeCurveChanged"; lineNumber: 1244 }
-        Signal { name: "posterCurveChanged"; lineNumber: 1245 }
-        Signal { name: "breathDelayChanged"; lineNumber: 1246 }
-        Signal { name: "breathPeriodChanged"; lineNumber: 1247 }
-        Signal { name: "breathLowChanged"; lineNumber: 1248 }
-        Signal { name: "breathesChanged"; lineNumber: 1249 }
-        Signal { name: "shadowColorChanged"; lineNumber: 1250 }
-        Signal { name: "shadowOpacityChanged"; lineNumber: 1251 }
-        Signal { name: "shadowOffsetXChanged"; lineNumber: 1252 }
-        Signal { name: "shadowOffsetYChanged"; lineNumber: 1253 }
-        Signal { name: "shadowBlurChanged"; lineNumber: 1254 }
-        Signal { name: "ringGapColorChanged"; lineNumber: 1255 }
-        Signal { name: "glowColorChanged"; lineNumber: 1256 }
-        Signal { name: "glowBlurChanged"; lineNumber: 1257 }
-        Signal { name: "glowSpreadChanged"; lineNumber: 1258 }
-        Signal { name: "buttonRadiusChanged"; lineNumber: 1259 }
-        Signal { name: "coronaColorChanged"; lineNumber: 1260 }
-        Signal { name: "coronaRimChanged"; lineNumber: 1261 }
-        Signal { name: "coronaGlowColorChanged"; lineNumber: 1262 }
-        Signal { name: "coronaGlowBlurChanged"; lineNumber: 1263 }
-        Signal { name: "coronaGlowSpreadChanged"; lineNumber: 1264 }
-        Signal { name: "coronaHaloColorChanged"; lineNumber: 1265 }
-        Signal { name: "coronaHaloBlurChanged"; lineNumber: 1266 }
-        Signal { name: "coronaHaloSpreadChanged"; lineNumber: 1267 }
-        Signal { name: "ringGappedChanged"; lineNumber: 1268 }
-        Signal { name: "faceTextChanged"; lineNumber: 1269 }
-        Signal { name: "faceLabelChanged"; lineNumber: 1270 }
-        Signal { name: "faceInterfaceChanged"; lineNumber: 1271 }
-        Signal { name: "faceCodeChanged"; lineNumber: 1272 }
-        Signal { name: "weightTitleChanged"; lineNumber: 1273 }
-        Signal { name: "weightSentenceChanged"; lineNumber: 1274 }
-        Signal { name: "weightWordmarkChanged"; lineNumber: 1275 }
-        Signal { name: "dashPatternChanged"; lineNumber: 1276 }
+        Signal { name: "formChanged"; lineNumber: 1185 }
+        Signal { name: "variantChanged"; lineNumber: 1186 }
+        Signal { name: "toneChanged"; lineNumber: 1187 }
+        Signal { name: "textScaleChanged"; lineNumber: 1188 }
+        Signal { name: "textSizeChanged"; lineNumber: 1189 }
+        Signal { name: "reducedMotionChanged"; lineNumber: 1190 }
+        Signal { name: "surfaceChanged"; lineNumber: 1191 }
+        Signal { name: "surfaceRaisedChanged"; lineNumber: 1192 }
+        Signal { name: "inputSurfaceChanged"; lineNumber: 1193 }
+        Signal { name: "voidFillChanged"; lineNumber: 1194 }
+        Signal { name: "scrimChanged"; lineNumber: 1195 }
+        Signal { name: "captionSurfaceChanged"; lineNumber: 1196 }
+        Signal { name: "borderChanged"; lineNumber: 1197 }
+        Signal { name: "ruleChanged"; lineNumber: 1198 }
+        Signal { name: "textChanged"; lineNumber: 1199 }
+        Signal { name: "textStrongChanged"; lineNumber: 1200 }
+        Signal { name: "mutedChanged"; lineNumber: 1201 }
+        Signal { name: "accentChanged"; lineNumber: 1202 }
+        Signal { name: "overAccentChanged"; lineNumber: 1203 }
+        Signal { name: "successChanged"; lineNumber: 1204 }
+        Signal { name: "attentionChanged"; lineNumber: 1205 }
+        Signal { name: "errorChanged"; lineNumber: 1206 }
+        Signal { name: "overArtChanged"; lineNumber: 1207 }
+        Signal { name: "overArtScrimChanged"; lineNumber: 1208 }
+        Signal { name: "fontDisplayChanged"; lineNumber: 1209 }
+        Signal { name: "fontTitleChanged"; lineNumber: 1210 }
+        Signal { name: "fontStrongChanged"; lineNumber: 1211 }
+        Signal { name: "fontRowChanged"; lineNumber: 1212 }
+        Signal { name: "fontBodyChanged"; lineNumber: 1213 }
+        Signal { name: "fontCaptionChanged"; lineNumber: 1214 }
+        Signal { name: "fontGlyphChanged"; lineNumber: 1215 }
+        Signal { name: "headerSizeChanged"; lineNumber: 1216 }
+        Signal { name: "baseChanged"; lineNumber: 1217 }
+        Signal { name: "rowHeightChanged"; lineNumber: 1218 }
+        Signal { name: "controlHeightChanged"; lineNumber: 1219 }
+        Signal { name: "paneGutterChanged"; lineNumber: 1220 }
+        Signal { name: "paneGapChanged"; lineNumber: 1221 }
+        Signal { name: "cardWidthChanged"; lineNumber: 1222 }
+        Signal { name: "titleRowChanged"; lineNumber: 1223 }
+        Signal { name: "helpBarChanged"; lineNumber: 1224 }
+        Signal { name: "tileWidthChanged"; lineNumber: 1225 }
+        Signal { name: "tileHeightChanged"; lineNumber: 1226 }
+        Signal { name: "tileGapChanged"; lineNumber: 1227 }
+        Signal { name: "rowRadiusChanged"; lineNumber: 1228 }
+        Signal { name: "tileRadiusChanged"; lineNumber: 1229 }
+        Signal { name: "safeAreaXChanged"; lineNumber: 1230 }
+        Signal { name: "safeAreaYChanged"; lineNumber: 1231 }
+        Signal { name: "ringThicknessChanged"; lineNumber: 1232 }
+        Signal { name: "ringOffsetChanged"; lineNumber: 1233 }
+        Signal { name: "barWidthChanged"; lineNumber: 1234 }
+        Signal { name: "tileScaleChanged"; lineNumber: 1235 }
+        Signal { name: "hoverBorderChanged"; lineNumber: 1236 }
+        Signal { name: "instantChanged"; lineNumber: 1237 }
+        Signal { name: "quickChanged"; lineNumber: 1238 }
+        Signal { name: "enterChanged"; lineNumber: 1239 }
+        Signal { name: "exitChanged"; lineNumber: 1240 }
+        Signal { name: "panChanged"; lineNumber: 1241 }
+        Signal { name: "reelChanged"; lineNumber: 1242 }
+        Signal { name: "fadeChanged"; lineNumber: 1243 }
+        Signal { name: "posterChanged"; lineNumber: 1244 }
+        Signal { name: "quickFadeChanged"; lineNumber: 1245 }
+        Signal { name: "enterFadeChanged"; lineNumber: 1246 }
+        Signal { name: "exitFadeChanged"; lineNumber: 1247 }
+        Signal { name: "panFadeChanged"; lineNumber: 1248 }
+        Signal { name: "reelFadeChanged"; lineNumber: 1249 }
+        Signal { name: "posterFadeChanged"; lineNumber: 1250 }
+        Signal { name: "instantCurveChanged"; lineNumber: 1251 }
+        Signal { name: "quickCurveChanged"; lineNumber: 1252 }
+        Signal { name: "enterCurveChanged"; lineNumber: 1253 }
+        Signal { name: "exitCurveChanged"; lineNumber: 1254 }
+        Signal { name: "panCurveChanged"; lineNumber: 1255 }
+        Signal { name: "reelCurveChanged"; lineNumber: 1256 }
+        Signal { name: "fadeCurveChanged"; lineNumber: 1257 }
+        Signal { name: "posterCurveChanged"; lineNumber: 1258 }
+        Signal { name: "breathDelayChanged"; lineNumber: 1259 }
+        Signal { name: "breathPeriodChanged"; lineNumber: 1260 }
+        Signal { name: "breathLowChanged"; lineNumber: 1261 }
+        Signal { name: "breathesChanged"; lineNumber: 1262 }
+        Signal { name: "shadowColorChanged"; lineNumber: 1263 }
+        Signal { name: "shadowOpacityChanged"; lineNumber: 1264 }
+        Signal { name: "shadowOffsetXChanged"; lineNumber: 1265 }
+        Signal { name: "shadowOffsetYChanged"; lineNumber: 1266 }
+        Signal { name: "shadowBlurChanged"; lineNumber: 1267 }
+        Signal { name: "ringGapColorChanged"; lineNumber: 1268 }
+        Signal { name: "glowColorChanged"; lineNumber: 1269 }
+        Signal { name: "glowBlurChanged"; lineNumber: 1270 }
+        Signal { name: "glowSpreadChanged"; lineNumber: 1271 }
+        Signal { name: "buttonRadiusChanged"; lineNumber: 1272 }
+        Signal { name: "coronaColorChanged"; lineNumber: 1273 }
+        Signal { name: "coronaRimChanged"; lineNumber: 1274 }
+        Signal { name: "coronaGlowColorChanged"; lineNumber: 1275 }
+        Signal { name: "coronaGlowBlurChanged"; lineNumber: 1276 }
+        Signal { name: "coronaGlowSpreadChanged"; lineNumber: 1277 }
+        Signal { name: "coronaHaloColorChanged"; lineNumber: 1278 }
+        Signal { name: "coronaHaloBlurChanged"; lineNumber: 1279 }
+        Signal { name: "coronaHaloSpreadChanged"; lineNumber: 1280 }
+        Signal { name: "ringGappedChanged"; lineNumber: 1281 }
+        Signal { name: "faceTextChanged"; lineNumber: 1282 }
+        Signal { name: "faceLabelChanged"; lineNumber: 1283 }
+        Signal { name: "faceInterfaceChanged"; lineNumber: 1284 }
+        Signal { name: "faceCodeChanged"; lineNumber: 1285 }
+        Signal { name: "weightTitleChanged"; lineNumber: 1286 }
+        Signal { name: "weightSentenceChanged"; lineNumber: 1287 }
+        Signal { name: "weightWordmarkChanged"; lineNumber: 1288 }
+        Signal { name: "dashPatternChanged"; lineNumber: 1289 }
         Method {
             name: "setForm"
-            lineNumber: 1065
+            lineNumber: 1075
             Parameter { name: "value"; type: "Forms::Form" }
         }
         Method {
             name: "setVariant"
-            lineNumber: 1067
+            lineNumber: 1077
             Parameter { name: "value"; type: "Variants::Variant" }
         }
         Method {
+            name: "setTone"
+            lineNumber: 1079
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
             name: "setTextScale"
-            lineNumber: 1069
+            lineNumber: 1081
             Parameter { name: "value"; type: "double" }
         }
         Method {
             name: "setTextSize"
-            lineNumber: 1071
+            lineNumber: 1083
             Parameter { name: "value"; type: "QString" }
         }
         Method {
             name: "setReducedMotion"
-            lineNumber: 1073
+            lineNumber: 1085
             Parameter { name: "value"; type: "bool" }
         }
         Method {
             name: "safeAreaOfWidth"
             type: "double"
             isMethodConstant: true
-            lineNumber: 1277
+            lineNumber: 1290
             Parameter { name: "width"; type: "double" }
         }
         Method {
             name: "safeAreaOfHeight"
             type: "double"
             isMethodConstant: true
-            lineNumber: 1278
+            lineNumber: 1291
             Parameter { name: "height"; type: "double" }
         }
     }

@@ -7,8 +7,7 @@ use crate::eclipse_board;
 use crate::eclipse_home_oracle;
 use crate::start_held;
 
-use cxx_qt_lib::QString;
-use eclipse_board::{object, read};
+use eclipse_board::read;
 use emusen_client_fixture::{library, World};
 use emusen_crystal_client::Config;
 use emusen_kit_core::input::UiButton;
@@ -52,10 +51,10 @@ fn ended(scene: &mut Scene<'_>) -> f64 {
     scene.property("themeSplash", "length").parse::<f64>().unwrap() + scene.property("themeSplash", "ease").parse::<f64>().unwrap()
 }
 
-/// Home as it is once whole: no hand-over disc, the art label, the streaks and the focus ring at their own opacity.
+/// Home as it is once whole: the art label and focus ring at their own opacity.
 fn whole(tree: &Tree) -> bool {
     let full = |name: &str| node(tree, name).is_none_or(|n| !n.visible || (n.opacity - 1.0).abs() < 1e-9);
-    node(tree, "handoverDisc").is_none_or(|n| !n.visible) && full("artLabel") && full("tileRing")
+    full("artLabel") && full("tileRing")
 }
 
 /// CSS's ease-out, cubic-bezier(0, 0, 0.58, 1), at a progress: the curve's parameter found by bisection, its y the eased value (CSS Easing 1 §3.2).
@@ -85,28 +84,17 @@ fn under<'a>(tree: &'a Tree, root: &Node, name: &str) -> Option<&'a Node> {
     })
 }
 
-/// What the hand-over moves, in scene pixels and drawn opacity: the shown disc's box, rim and three glows, the art label, the two streaks and the focus ring.
+/// What the hand-over moves, in scene pixels and drawn opacity: the shown moon box, the art label, and the focus ring.
 fn measures(tree: &Tree) -> Vec<(String, f64, bool)> {
     let mut out = Vec::new();
-    let disc = ["splashCorona", "handoverDisc", "disc"].iter().find_map(|n| tree.nodes.iter().rev().find(|d| d.name == *n && d.visible)).expect("a disc shown");
-    let body = under(tree, disc, "coronaDisc").expect("the disc's body");
-    let rim = under(tree, disc, "coronaRim").expect("the disc's rim");
-    out.extend([("disc x", body.x, true), ("disc y", body.y, true), ("disc w", body.w, true), ("disc h", body.h, true), ("rim", (rim.w - body.w) / 2.0, true), ("rim opacity", rim.opacity, false)].map(|(k, v, size)| (k.to_owned(), v, size)));
-    for i in 0..3 {
-        let glow = under(tree, disc, &format!("coronaGlow.{i}"));
-        for property in ["blur", "spread"] {
-            let v = glow.map_or(0.0, |g| {
-                let id: u64 = g.id.parse().unwrap();
-                emusen_qt_test::ffi::ffi::harness_property(object(id), &QString::from(g.name.as_str()), &QString::from(property)).to_string().parse::<f64>().unwrap() * g.scale
-            });
-            out.push((format!("glow {i} {property}"), v, true));
-        }
-    }
+    let box_node = if let Some(corona) = tree.nodes.iter().rev().find(|d| d.name == "splashCorona" && d.visible) {
+        under(tree, corona, "coronaDisc").unwrap_or(corona)
+    } else {
+        tree.nodes.iter().rev().find(|d| d.name == "disc" && d.visible).expect("a moon shown")
+    };
+    out.extend([("disc x", box_node.x, true), ("disc y", box_node.y, true), ("disc w", box_node.w, true), ("disc h", box_node.h, true)].map(|(k, v, size)| (k.to_owned(), v, size)));
     let shown = |n: Option<&Node>| n.filter(|n| n.visible).map_or(0.0, |n| n.opacity);
-    let backdrop = node(tree, "backdrop").expect("Home's backdrop");
     out.push(("art label".to_owned(), shown(node(tree, "artLabel")), false));
-    out.push(("streak 3".to_owned(), shown(under(tree, backdrop, "backdropField.3")), false));
-    out.push(("streak 4".to_owned(), shown(under(tree, backdrop, "backdropField.4")), false));
     out.push(("focus ring".to_owned(), tree.nodes.iter().filter(|n| n.name == "tileRing" && n.visible).map(|n| n.opacity).fold(0.0, f64::max), false));
     out
 }
@@ -218,7 +206,7 @@ fn check_phases(scene: &mut Scene<'_>, length: f64, cores: usize, at: &str, diff
         differences.push(format!("{at} crest: {} planet places drawn where {expected_planets} cores expected", planet_places.len()));
     }
     colours(scene, expected_planets, differences);
-    // Morph end (length - 1 ms): splashGround gone, splashCorona matches Home's disc (-900, -450, 2100x2100).
+    // Morph end (length - 1 ms): splashGround gone, splashCorona matches Home's upper-left moon (114, 110, 232x232).
     let tree = hold_at(scene, length - 1.0);
     if node(&tree, "splashGround").is_some_and(|n| n.visible && n.opacity > 0.02) {
         differences.push(format!("{at} morph end: splashGround did not fade out"));
@@ -229,8 +217,8 @@ fn check_phases(scene: &mut Scene<'_>, length: f64, cores: usize, at: &str, diff
         }
         if let Some(body) = under(&tree, corona, "coronaDisc") {
             let (bx, by, bw, bh) = (body.x / s, body.y / s, body.w / s, body.h / s);
-            if (bx + 900.0).abs() > 2.0 || (by + 450.0).abs() > 2.0 || (bw - 2100.0).abs() > 2.0 || (bh - 2100.0).abs() > 2.0 {
-                differences.push(format!("{at} morph end: coronaDisc ({bx:.2}, {by:.2}) {bw:.2}x{bh:.2} != (-900, -450) 2100x2100"));
+            if (bx - 114.0).abs() > 2.0 || (by - 110.0).abs() > 2.0 || (bw - 232.0).abs() > 2.0 || (bh - 232.0).abs() > 2.0 {
+                differences.push(format!("{at} morph end: coronaDisc ({bx:.2}, {by:.2}) {bw:.2}x{bh:.2} != (114, 110) 232x232"));
             }
         }
     } else {

@@ -145,8 +145,8 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
         let tokens = crate::eclipse_board::tokens(screen);
         held(&tree, &initial, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
         lines_held(&tree, &lines_of(page.lines, |i| i < page.drawn), k, &at_size, &mut differences);
-        if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse(page.glow) {
-            differences.push(format!("{at_size}: the page's glow is {} where the board gives {}", read(&tree, "backdropField.0", "paint"), page.glow));
+        if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse(page.glow) {
+            differences.push(format!("{at_size}: the page's glow is {} where the board gives {}", read(&tree, "valleyGlow", "paint"), page.glow));
         }
         // Every board row's name, short line and About panel sentence held against the board's literal words, not the model's own.
         let mut words = vec![

@@ -290,8 +290,12 @@ pub fn eclipse_reference() -> std::path::PathBuf {
     } else {
         manifest["screens"] = reference["screens"].clone();
     }
-    if let Some(dark) = manifest.get_mut("tokens").and_then(|t| t.get_mut("dark")).and_then(|d| d.as_object_mut()) {
-        dark.remove("coronaRim");
+    if let Some(tokens) = manifest.get_mut("tokens").and_then(|t| t.as_object_mut()) {
+        for variant in tokens.values_mut() {
+            if let Some(map) = variant.as_object_mut() {
+                map.remove("coronaRim");
+            }
+        }
     }
     std::fs::write(folder.join("theme.json"), manifest.to_string()).unwrap();
     folder

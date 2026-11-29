@@ -32,6 +32,8 @@ Item {
     property alias charging: feed.charging
     property alias reducedMotion: feed.reducedMotion
     property alias swap: feed.swap
+    property int variant: Kit.Tokens.variant
+    property string tone: Kit.Tokens.tone
     // Whether a shown screen takes the keys: not while the splash holds them.
     property bool inputs: true
     // Whether each role's slot is made: the reference's only where the chosen theme does not draw that role.
@@ -164,6 +166,8 @@ Item {
         objectName: "feed." + themed.objectName
         host: host
         bigScreen: themed.bigScreen
+        variant: themed.variant
+        tone: themed.tone
         clock: themed.clock.time
         shortTime: themed.clock.shortTime
         now: themed.clock.now

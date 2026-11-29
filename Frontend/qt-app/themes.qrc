@@ -21,9 +21,16 @@
         <file alias="assets/checkerboard-92.svg">../themes/eclipse/assets/checkerboard-92.svg</file>
         <file alias="assets/firmware-check.svg">../themes/eclipse/assets/firmware-check.svg</file>
         <file alias="assets/sections.svg">../themes/eclipse/assets/sections.svg</file>
+        <file alias="assets/landscape/sky-dawn.svg">../themes/eclipse/assets/landscape/sky-dawn.svg</file>
+        <file alias="assets/landscape/sky-dusk.svg">../themes/eclipse/assets/landscape/sky-dusk.svg</file>
+        <file alias="assets/landscape/sky-night.svg">../themes/eclipse/assets/landscape/sky-night.svg</file>
+        <file alias="assets/landscape/terrain-dawn.svg">../themes/eclipse/assets/landscape/terrain-dawn.svg</file>
+        <file alias="assets/landscape/terrain-dusk.svg">../themes/eclipse/assets/landscape/terrain-dusk.svg</file>
+        <file alias="assets/landscape/terrain-night.svg">../themes/eclipse/assets/landscape/terrain-night.svg</file>
         <file alias="parts/ArtHues.qml">../themes/eclipse/parts/ArtHues.qml</file>
         <file alias="parts/Board.qml">../themes/eclipse/parts/Board.qml</file>
         <file alias="parts/Brand.qml">../themes/eclipse/parts/Brand.qml</file>
+        <file alias="parts/EclipseLandscape.qml">../themes/eclipse/parts/EclipseLandscape.qml</file>
         <file alias="parts/GamesInk.qml">../themes/eclipse/parts/GamesInk.qml</file>
         <file alias="parts/FieldInk.qml">../themes/eclipse/parts/FieldInk.qml</file>
         <file alias="parts/Glyph.qml">../themes/eclipse/parts/Glyph.qml</file>

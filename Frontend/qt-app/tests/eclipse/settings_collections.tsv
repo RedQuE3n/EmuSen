@@ -4,7 +4,7 @@
 # The state held is the board's: Library's Collections page shown, Default sort order focused.
 # A row's line is gen_settings.py's; G:27 is the row's markup, G:91 the limb, G:114 the foot; the frame's rows are settings_display.tsv's.
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
-settingsBackdrop	42	the dimmed ?v=13 landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
+settingsBackdrop	42	the dimmed landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	42	the page's glow tint	EclipseLandscape valley glow, SettingsInk.pageGlow	Rectangle	0	260	right:0	420	-	-	-	built	-
 mark	95	the crescent mark, 34	Marks.crescent, Eclipse's Brand part unnamed	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
 settingsTitle	96	"Settings", 20 px after the mark	Library.places' name for the settings place (qt-models/src/words.rs HOME_PLACES)	Text	after:mark:20	mid:80	-	-	-	Tokens.text	34	built	600 0 none

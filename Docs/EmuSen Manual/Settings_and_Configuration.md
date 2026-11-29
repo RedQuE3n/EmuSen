@@ -147,8 +147,8 @@ Stored at `home/etc/EmuSen/appsettings.json`. All 73 active fields from `Platfor
 | `ShowStatusBar` | `bool` | `true` | Show overlay bar background behind status/FPS text |
 | `ShowStatusText` | `bool` | `true` | Show on-screen status messages over gameplay |
 | `ShowFpsBar` | `bool` | `true` | Show frame-rate counter over gameplay |
-| `Appearance` | `string` | `"dark"` | Theme color variant (`"dark"` or `"light"`) |
-| `HomeArt` | `bool` | `true` | Show background game artwork on Home |
+| `Appearance` | `string` | `"dark"` | Theme tone and variant (`"dark"`, `"dawn"`, `"dusk"`, or `"system"`; legacy `"light"` maps to `"dawn"`) |
+| `HomeArt` | `bool` | `true` | Legacy background game art flag (no Display row in big picture) |
 | `PlayVideos` | `bool` | `true` | Play preview videos in library views |
 | `TextSize` | `string` | `"default"` | Interface font size preset |
 | `ReducedMotion` | `string` | `"system"` | `"on"`, `"off"`, or `"system"` |

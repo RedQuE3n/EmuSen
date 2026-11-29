@@ -79,7 +79,7 @@ See [Platform_C_Interfaces.md](Platform_C_Interfaces.md) and [DianaSh_and_Debugg
 
 - **Qt 6 Workspace (12 crates, Rust 2021 edition, `cxx-qt` 0.10):** `kit-qt`, `qt-test`, `kit-gallery`, `qt-models`, `qt-endymion`, `qt-app`, `qt-play`, `esde-qt`, `esde-text`, `theme-qt`, `theme-host`, and `theme-check/audit`. Produces three binaries: `emusen-qt`, `emusen-qt-play`, and `kit-gallery`.
 - **Fenced Pure-Rust Crates (9 excluded crates with independent lockfiles):** `kit-core`, `qml-rules`, `esde`, `theme-check`, `theme-check/manifest`, `crystal-client`, `platform-client`, `client-fixture`, and `c-calls`. Keeping them outside the Qt workspace guarantees that headless tools (such as `Platform/emusen-dev-module` depending on `qml-rules`) never link or require Qt 6.
-- **Themes (`Frontend/themes/`):** Ships `eclipse` (Theme API `1.20`, dark variant, six screens: `home`, `games`, `consoles`, `splash`, `settings`, `game`) and the reference `emusen` theme (Theme API `1.3`, dark/light variants, three screens: `home`, `consoles`, `games`), alongside ES-DE theme support via `esde` and `esde-qt`.
+- **Themes (`Frontend/themes/`):** Ships `eclipse` (Theme API `1.26`, dark and light variants, six screens: `home`, `games`, `consoles`, `splash`, `settings`, `game`) and the reference `emusen` theme (Theme API `1.3`, dark/light variants, three screens: `home`, `consoles`, `games`), alongside ES-DE theme support via `esde` and `esde-qt`.
 
 See [Qt_Frontend_and_Theming.md](Qt_Frontend_and_Theming.md) for the frontend and theming architecture.
 

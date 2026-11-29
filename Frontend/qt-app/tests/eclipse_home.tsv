@@ -18,7 +18,7 @@
 # colour: a kit token by name, or the board's own as #AARRGGBB. status: built, or nothing (the program has nothing for it,
 # so it is not drawn).
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
-backdrop	17	the ?v=13 landscape sky and forest	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
+backdrop	17	the landscape sky and forest	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	19	the dynamic valley mist glow	EclipseLandscape valley glow tinted by the focused game's hue	Rectangle	0	260	right:0	420	-	-	-	built	-
 moonGroup	25	the upper-left eclipsed moon and corona	EclipseLandscape moon group (cx=230, cy=226, r=116)	Item	-220	-224	900	900	-	-	-	built	-
 disc	25	the eclipsed moon disc bounds	EclipseLandscape moon disc alias	Item	114	110	232	232	-	-	-	built	-

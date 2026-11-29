@@ -75,8 +75,8 @@ QtObject {
 
     // Shared Eclipse landscape backdrop roles derived from Kit.Tokens.
     readonly property bool isLight: Kit.Tokens.variant === Kit.Variants.Light
-    readonly property bool hasDawnCode: Kit.Tokens.tone.length >= 2 && Kit.Tokens.tone.charCodeAt(0) === 100 && Kit.Tokens.tone.charCodeAt(1) === 97
-    readonly property bool hasDuskCode: Kit.Tokens.tone.length >= 2 && Kit.Tokens.tone.charCodeAt(0) === 100 && Kit.Tokens.tone.charCodeAt(1) === 117
+    readonly property bool hasDawnCode: Kit.Tokens.tone.length === 4 && Kit.Tokens.tone.charCodeAt(0) === 100 && Kit.Tokens.tone.charCodeAt(1) === 97 && Kit.Tokens.tone.charCodeAt(2) === 119 && Kit.Tokens.tone.charCodeAt(3) === 110
+    readonly property bool hasDuskCode: Kit.Tokens.tone.length === 4 && Kit.Tokens.tone.charCodeAt(0) === 100 && Kit.Tokens.tone.charCodeAt(1) === 117 && Kit.Tokens.tone.charCodeAt(2) === 115 && Kit.Tokens.tone.charCodeAt(3) === 107
     readonly property bool isDawn: ThemeInk.hasDawnCode || (ThemeInk.isLight && !ThemeInk.hasDuskCode)
     readonly property bool isDusk: ThemeInk.hasDuskCode
     readonly property bool isNight: !ThemeInk.isDawn && !ThemeInk.isDusk

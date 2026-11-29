@@ -38,7 +38,7 @@ ThemeScreen {
             SettingsInk {
                 id: own
             }
-            // Shared dimmed ?v=13 night/dawn/dusk forest-mountain-moon landscape backdrop tinted by the page's shade.
+            // Shared dimmed night/dawn/dusk forest-mountain-moon landscape backdrop tinted by the page's shade.
             EclipseLandscape {
                 objectName: "settingsBackdrop"
                 anchors.fill: parent

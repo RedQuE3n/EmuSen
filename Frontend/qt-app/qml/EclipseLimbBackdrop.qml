@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Shapes
 import EmuSen.App
 
-// Shared softened ?v=13 night, dawn, and dusk forest-mountain-moon backdrop for Collections and Tools.
+// Shared softened night, dawn, and dusk forest-mountain-moon backdrop for Collections and Tools.
 Item {
     id: root
     required property real unit
@@ -26,7 +26,7 @@ Item {
         sourceComponent: Image {
             objectName: "eclipseBackdropSky"
             source: "qrc:/emusen/themes/eclipse/assets/landscape/sky-night.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -37,7 +37,7 @@ Item {
         sourceComponent: Image {
             objectName: "eclipseBackdropSky"
             source: "qrc:/emusen/themes/eclipse/assets/landscape/sky-dawn.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -48,7 +48,7 @@ Item {
         sourceComponent: Image {
             objectName: "eclipseBackdropSky"
             source: "qrc:/emusen/themes/eclipse/assets/landscape/sky-dusk.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -167,7 +167,7 @@ Item {
         sourceComponent: Image {
             objectName: "eclipseBackdropTerrain"
             source: "qrc:/emusen/themes/eclipse/assets/landscape/terrain-night.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -178,7 +178,7 @@ Item {
         sourceComponent: Image {
             objectName: "eclipseBackdropTerrain"
             source: "qrc:/emusen/themes/eclipse/assets/landscape/terrain-dawn.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -189,7 +189,7 @@ Item {
         sourceComponent: Image {
             objectName: "eclipseBackdropTerrain"
             source: "qrc:/emusen/themes/eclipse/assets/landscape/terrain-dusk.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }

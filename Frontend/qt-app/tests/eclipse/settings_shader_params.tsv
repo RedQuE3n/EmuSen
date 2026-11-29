@@ -3,7 +3,7 @@
 # Read from the board in Chrome after document.fonts.ready, with Sora and JetBrains Mono (measured 2026-11-25, s7-boards/shader_params.json).
 # State held: Super Nintendo on CRT Royale pack preset, Search parameters, Reset all, Scanline weight (focused, 0.45), Mask strength (0.5), Curvature (On), Brightness boost (1.2).
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
-settingsBackdrop	42	the dimmed ?v=13 landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
+settingsBackdrop	42	the dimmed landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	42	the page's glow tint	EclipseLandscape valley glow, SettingsInk.pageGlow	Rectangle	0	260	right:0	420	-	-	-	built	-
 mark	24	the crescent mark, 34	Marks.crescent, Eclipse's Brand part unnamed	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
 settingsTitle	25	"Settings", 20 px after the mark	Settings.title	Text	after:mark:20	mid:80	-	-	-	Tokens.text	34	built	600 0 none

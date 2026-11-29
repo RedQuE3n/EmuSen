@@ -17,6 +17,7 @@ QtObject {
     readonly property color star: "#E9ECF7"
     readonly property color sun: "#FFF4E6"
     readonly property color splashCounts: "#C9CDDB"
+    readonly property color splashWordmark: "#F4F1EC"
     // The orbit's line, the sun's glow and the corona's three, rgba as the board writes them (EclipseSplashPlay:45, 51, 54).
     readonly property color orbit: Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.3)
     readonly property color sunGlow: Qt.rgba(255 / 255, 240 / 255, 225 / 255, 0.6)
@@ -36,7 +37,7 @@ QtObject {
     // The ground of an empty library (EclipseEmpty:17).
     readonly property color emptyGround: "#05060B"
     // The words under an empty library's headline (EclipseEmpty:30).
-    readonly property color emptyAbout: "#C9CDDB"
+    readonly property color emptyAbout: isLight ? Tokens.muted : "#C9CDDB"
     // Home's eyebrow (Main:54).
     readonly property color rose: isLight ? "#A43758" : "#F3C9D2"
     // The help line's words (Main:99, EclipseConsoles:99, EclipseLibrary:82).
@@ -60,12 +61,13 @@ QtObject {
     readonly property color current: isLight ? Tokens.textStrong : "#FFFFFF"
     // Home hero and footer ink over the landscape sky and dark pine floor.
     readonly property color overScene: isLight ? "#FFF8F2" : Tokens.textStrong
-    readonly property color overSceneSub: isLight ? "#F3EAE6" : Tokens.muted
-    readonly property color overSceneRose: isLight ? "#FFD6CB" : "#F3C9D2"
+    readonly property color overSceneSub: isLight ? "#F7EEF0" : Tokens.muted
+    readonly property color overSceneRose: isLight ? "#FFE1D8" : "#F3C9D2"
     readonly property color overSceneHelp: isLight ? "#FFF8F2" : "#D8DBE6"
     // A tile's title and its facts (Main:85, 86).
     readonly property color tileTitle: "#FFFFFF"
     readonly property color tileFacts: "#E3E6F0"
+    readonly property color chipWords: isLight ? Tokens.text : "#E3E6F0"
     // The shade under a tile's words, rgba(4, 5, 10, 0.92) to clear (Main:84).
     readonly property color shade: "#EB04050A"
     readonly property color shadeClear: "#0004050A"

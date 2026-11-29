@@ -79,7 +79,7 @@
            "*": "The desktop's own setting: full motion."}, "muted": ["Applies at once, on the big screen."]}},
         {"id": "splash", "row": "AppSettings StartupSplash", "about": "The eclipse while big picture starts. Any button skips it."},
         {"id": "variant", "row": "AppSettings Appearance",
-         "pane": {"preview": "variants", "sentence": "Night (Dark) is the big screen's default; Dawn and Dusk are Light variants, or System follows the desktop's choice."}},
+         "pane": {"preview": "variants", "sentence": "Night (Dark) is the big screen's default; Dawn or Dusk (Light), or System follows the desktop's own choice."}},
         {"id": "videos", "row": "AppSettings PlayVideos"},
         {"id": "smooth", "row": "GraphicsConfig SyncToDisplay"},
         {"id": "statusbar", "row": "AppSettings ShowStatusBar"},

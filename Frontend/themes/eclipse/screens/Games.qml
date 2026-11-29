@@ -606,7 +606,7 @@ ThemeScreen {
                                     x: 22 * root.px + chip.line
                                     y: (parent.height - height) / 2
                                     text: chip.chip
-                                    color: chip.chosen ? Tokens.overAccent : ink.tileFacts
+                                    color: chip.chosen ? Tokens.overAccent : ink.chipWords
                                     size: 21
                                     weight: chip.chosen ? Font.DemiBold : Font.Normal
                                 }

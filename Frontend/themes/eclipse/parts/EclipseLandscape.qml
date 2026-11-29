@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Shapes
 import EmuSen.Theme
 
-// Shared ?v=13 night, dawn, and dusk forest-mountain-moon landscape backdrop.
+// Shared night, dawn, and dusk forest-mountain-moon landscape backdrop.
 Item {
     id: root
     required property real unit
@@ -18,8 +18,8 @@ Item {
     property bool dimmed: false
     readonly property bool backdrop: true
     readonly property bool isLight: Tokens.variant === Tokens.Light
-    readonly property bool hasDawnCode: root.tone.length >= 2 && root.tone.charCodeAt(0) === 100 && root.tone.charCodeAt(1) === 97
-    readonly property bool hasDuskCode: root.tone.length >= 2 && root.tone.charCodeAt(0) === 100 && root.tone.charCodeAt(1) === 117
+    readonly property bool hasDawnCode: root.tone.length === 4 && root.tone.charCodeAt(0) === 100 && root.tone.charCodeAt(1) === 97 && root.tone.charCodeAt(2) === 119 && root.tone.charCodeAt(3) === 110
+    readonly property bool hasDuskCode: root.tone.length === 4 && root.tone.charCodeAt(0) === 100 && root.tone.charCodeAt(1) === 117 && root.tone.charCodeAt(2) === 115 && root.tone.charCodeAt(3) === 107
     readonly property bool isDawn: root.hasDawnCode || (root.isLight && !root.hasDuskCode)
     readonly property bool isDusk: root.hasDuskCode
     readonly property bool isNight: !root.isDawn && !root.isDusk
@@ -43,7 +43,7 @@ Item {
         sourceComponent: Image {
             objectName: "landscapeSky"
             source: "../assets/landscape/sky-night.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -54,7 +54,7 @@ Item {
         sourceComponent: Image {
             objectName: "landscapeSky"
             source: "../assets/landscape/sky-dawn.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -65,7 +65,7 @@ Item {
         sourceComponent: Image {
             objectName: "landscapeSky"
             source: "../assets/landscape/sky-dusk.svg"
-            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+            sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -286,7 +286,7 @@ Item {
             sourceComponent: Image {
                 objectName: "landscapeTerrain"
                 source: "../assets/landscape/terrain-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+                sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: false
             }
@@ -297,7 +297,7 @@ Item {
             sourceComponent: Image {
                 objectName: "landscapeTerrain"
                 source: "../assets/landscape/terrain-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+                sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: false
             }
@@ -308,7 +308,7 @@ Item {
             sourceComponent: Image {
                 objectName: "landscapeTerrain"
                 source: "../assets/landscape/terrain-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+                sourceSize: Qt.size(Math.max(1, Math.ceil(Math.min(root.width, root.height * 2.5) * root.pixelScale)), Math.max(1, Math.ceil(root.height * root.pixelScale)))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: false
             }
@@ -335,9 +335,9 @@ Item {
             anchors.fill: parent
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.24 : 0.46) }
-                GradientStop { position: 0.38; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.10 : 0.26) }
-                GradientStop { position: 0.68; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.0 : 0.04) }
+                GradientStop { position: 0.0; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.58 : 0.46) }
+                GradientStop { position: 0.38; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.34 : 0.26) }
+                GradientStop { position: 0.68; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.08 : 0.04) }
                 GradientStop { position: 1.0; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.0 : 0.18) }
             }
         }

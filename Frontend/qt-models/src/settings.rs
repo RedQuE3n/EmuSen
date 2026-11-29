@@ -1231,7 +1231,7 @@ impl SettingsView {
         let samples = match (&keyed, preview) {
             // Each size's scale is the kit's, which applies the text size to every screen.
             (Some(k), Preview::Sizes) => self.choices(&entry, k).into_iter().map(|(v, w)| (format!("{w} · {}", self.word("sample")), text_scale_of(&v))).collect(),
-            (Some(k), Preview::Variants) => self.choices(&entry, k).into_iter().take(2).map(|(_, w)| (w, 1.0)).collect(),
+            (Some(k), Preview::Variants) => self.choices(&entry, k).into_iter().take(3).map(|(_, w)| (w, 1.0)).collect(),
             (_, Preview::Folder) => {
                 let games = self.facts["games"].as_u64().unwrap_or(0) as usize;
                 let under = self.word(if games == 1 { "game_under" } else { "games_under" });

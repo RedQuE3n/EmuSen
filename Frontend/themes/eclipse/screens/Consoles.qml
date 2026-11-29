@@ -289,7 +289,7 @@ ThemeScreen {
                                     x: 22 * root.px + chip.line
                                     y: (parent.height - height) / 2
                                     text: Words.line([chip.modelData, Words.count(Library.consolesBy(chip.index, 0, []).count)])
-                                    color: chip.pressed ? Tokens.overAccent : ink.tileFacts
+                                    color: chip.pressed ? Tokens.overAccent : ink.chipWords
                                     size: 21
                                     weight: chip.pressed ? Font.DemiBold : Font.Normal
                                 }

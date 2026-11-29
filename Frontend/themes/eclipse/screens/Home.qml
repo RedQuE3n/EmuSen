@@ -65,7 +65,7 @@ ThemeScreen {
             readonly property var artHues: shownHues.art
             readonly property var hues: shownHues.hues
             readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : Tokens.coronaColor
-            // Shared ?v=13 night/dawn/dusk forest-mountain-moon landscape backdrop with dynamic game-tinted valley mist.
+            // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with dynamic game-tinted valley mist.
             EclipseLandscape {
                 id: backdrop
                 objectName: "backdrop"

@@ -146,9 +146,9 @@ Two QML themes ship under `Frontend/themes/`:
 
 | Attribute | `Eclipse` (`Frontend/themes/eclipse/`) | `EmuSen` (`Frontend/themes/emusen/`) |
 |---|---|---|
-| Role | Primary flagship dark theme | Reference baseline and fallback theme |
-| `theme.json` API | `1.20` | `1.3` |
-| Variants | `["dark"]` | `["dark", "light"]` |
+| Role | Primary flagship dark and light theme | Reference baseline and fallback theme |
+| `theme.json` API | `1.26` | `1.3` |
+| Variants | `["dark", "light"]` | `["dark", "light"]` |
 | Declared `fontSizes` | Host default scaling | `[1, 1.3]` |
 | Screens Provided | All 6 (`home`, `games`, `consoles`, `splash`, `settings`, `game`) | 3 browsing screens (`home`, `consoles`, `games`) |
 | Reusable QML Parts | Modular components under `parts/` (`Board`, `Brand`, `CoverCard`, `EmptyCard`, `MediaCard`, `PlanetSphere`, `Horizon`, `HelpLine`, `Nav`, `Pill`, `PageRow`, `LineBox`, etc.) | Minimal reference screen views |
@@ -175,7 +175,7 @@ Theme packages are validated in two stages: pure-Rust static analysis (`Frontend
 
 Static checking runs without Qt or a display server and verifies:
 
-1. **Manifest (`manifest`):** Schema version (`1`), API version (`<= 1.20`), recognized keys, valid variant and screen names, and valid cue slot names.
+1. **Manifest (`manifest`):** Schema version (`1`), API version (`<= 1.26`), recognized keys, valid variant and screen names, and valid cue slot names.
 2. **Package (`package`):** Presence of every declared screen QML file and preview PNG, safe relative paths (no traversal outside package root), and zero-logic compliance via `qml-rules::check_theme`.
 3. **Tokens (`tokens`):** Valid hex colours, positive dimensions, finite numeric values, and contrast compliance across semantic token pairs.
 

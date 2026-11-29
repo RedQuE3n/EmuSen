@@ -183,3 +183,29 @@ fn home_and_the_home_card_open_the_tools_of_jobs_and_b_comes_back() {
         assert_eq!(tool_back(themed, Some(Shown::HomeCard), Shown::Tool, &Ask::Back), Some(library));
     }
 }
+
+#[test]
+fn jobs_eclipse_compressed_discs_exposes_screen_9_codec_dest_toggles_and_m3u_filter() {
+    let (_world, platform) = sandbox("jobs-compressed-eclipse");
+    let mut t = tool("compressed", platform);
+    t.source.set_eclipse(true);
+    assert_eq!(t.source.eclipse_screen_code(), 9);
+    t.refresh();
+    follow(&mut t);
+    let view = t.source.eclipse_view().expect("compressed eclipse view");
+    assert_eq!(view["title"], "Compressed Discs (CHD)");
+    assert_eq!(view["compressed"]["codec"], "best");
+    assert_eq!(view["compressed"]["dest"], "compressed");
+    assert_eq!(view["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(view["rows"][0]["rowActionLabel"], "Convert");
+    assert_eq!(view["compressed"]["verifyCard"]["standard"], "MAME 0.289 3-Way Verify");
+
+    t.source.eclipse_act_code(5, None);
+    assert_eq!(t.source.eclipse_view().unwrap()["compressed"]["codec"], "fast");
+    t.source.eclipse_act_code(6, None);
+    assert_eq!(t.source.eclipse_view().unwrap()["compressed"]["dest"], "packages");
+    t.source.eclipse_choose_filter("m3u");
+    assert_eq!(t.source.eclipse_view().unwrap()["rows"].as_array().unwrap().len(), 0);
+    t.source.eclipse_choose_filter("uncompressed");
+    assert_eq!(t.source.eclipse_view().unwrap()["rows"].as_array().unwrap().len(), 1);
+}

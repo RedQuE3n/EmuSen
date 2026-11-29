@@ -57,9 +57,9 @@ FocusScope {
         tableShown: true
         screenCode: 2
         topSlot: liveMonitorSlot
-        topSlotHeight: (scaffold.view?.monitor?.shown === true)
-            ? (138 + ((scaffold.view?.monitor?.workers?.length ?? 0) > 0 ? 60 : 0) + ((scaffold.view?.monitor?.recentLines?.length ?? 0) > 0 ? 28 : 0) + ((scaffold.view?.monitor?.why ?? "").length > 0 ? 24 : 0))
-            : 0
+        topSlotHeight: 92 + ((scaffold.view?.monitor?.shown === true)
+            ? (142 + ((scaffold.view?.monitor?.workers?.length ?? 0) > 0 ? 64 : 0) + ((scaffold.view?.monitor?.recentLines?.length ?? 0) > 0 ? 28 : 0) + ((scaffold.view?.monitor?.why ?? "").length > 0 ? 24 : 0))
+            : 0)
         asideMediaSlot: mediaTiles
         asideBottomSlot: configPanel
         markBarSlot: optionPills
@@ -68,12 +68,262 @@ FocusScope {
 
     Component {
         id: liveMonitorSlot
-        Rectangle {
-            id: monitorCard
-            objectName: "scrapeMonitorCard"
-            readonly property var mon: scaffold.view?.monitor ?? ({})
-            readonly property bool isRunning: monitorCard.mon?.running === true
-            readonly property bool isPaused: monitorCard.mon?.paused === true
+        Column {
+            id: topStack
+            spacing: 10 * scaffold.unit
+
+            // Top Pilot control bar: ScreenScraper, Provider, OpenEmu Fallback, Threads 1..6, Account/Quota, and Scrape actions.
+            Rectangle {
+                objectName: "scrapeTopControls"
+                width: parent.width
+                height: 44 * scaffold.unit
+                radius: 14 * scaffold.unit
+                color: Kit.Tokens.surfaceRaised
+                border.width: 1 * scaffold.unit
+                border.color: ThemeInk.hairline
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10 * scaffold.unit
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8 * scaffold.unit
+
+                    Rectangle {
+                        objectName: "scrapeTopEnabled"
+                        height: 30 * scaffold.unit
+                        width: topEnTxt.implicitWidth + 20 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: root.cfg?.enabled === true ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                        border.width: root.cfg?.enabled === true ? 0 : 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: topEnTxt
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.enabledTopLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: root.cfg?.enabled === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(15, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "scrapeProviderPill"
+                        height: 30 * scaffold.unit
+                        width: provTxt.implicitWidth + 20 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: provTxt
+                            objectName: "scrapeProviderWords"
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.providerTopLabel ?? ""
+                            size: 13
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(16, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "scrapeOpenEmuPill"
+                        height: 30 * scaffold.unit
+                        width: oeTxt.implicitWidth + 20 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: root.cfg?.openEmuFallback === true ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                        border.width: root.cfg?.openEmuFallback === true ? 0 : 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: oeTxt
+                            objectName: "scrapeOpenEmuWords"
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.openEmuTopLabel ?? ""
+                            size: 13
+                            weight: root.cfg?.openEmuFallback === true ? Font.DemiBold : Font.Normal
+                            color: root.cfg?.openEmuFallback === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(17, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "scrapeThreadsPill"
+                        height: 30 * scaffold.unit
+                        width: thrTxt.implicitWidth + 20 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: thrTxt
+                            objectName: "scrapeThreadsWords"
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.threadsTopLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            family: Kit.Tokens.faceCode
+                            color: Kit.Tokens.coronaColor
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(18, "")
+                        }
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10 * scaffold.unit
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8 * scaffold.unit
+
+                    Rectangle {
+                        objectName: "scrapeSelectedBtn"
+                        visible: (root.cfg?.selectedCount ?? 0) > 0
+                        height: 30 * scaffold.unit
+                        width: selBtnTxt.implicitWidth + 20 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: selBtnTxt
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.scrapeSelectedLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(19, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "scrapeAllBtn"
+                        height: 30 * scaffold.unit
+                        width: allBtnTxt.implicitWidth + 20 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: allBtnTxt
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.scrapeAllLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(20, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "scrapeFilteredBtn"
+                        height: 30 * scaffold.unit
+                        width: filtBtnTxt.implicitWidth + 22 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: Kit.Tokens.accent
+                        CardLine {
+                            id: filtBtnTxt
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: root.cfg?.scrapeFilteredLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.overAccent
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(21, "")
+                        }
+                    }
+                }
+            }
+
+            // Status filter pills row (All, Missing Art, Never Scraped, Incomplete, Video Missing, Excluded).
+            Row {
+                objectName: "scrapeStatusFilterBar"
+                width: parent.width
+                height: 32 * scaffold.unit
+                spacing: 8 * scaffold.unit
+                Repeater {
+                    model: scaffold.view?.statusFilters ?? []
+                    Rectangle {
+                        id: sfPill
+                        required property var modelData
+                        objectName: sfPill.modelData.objectName ?? ""
+                        height: 30 * scaffold.unit
+                        width: sfTxt.implicitWidth + 22 * scaffold.unit
+                        radius: 15 * scaffold.unit
+                        color: sfPill.modelData.active === true ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                        border.width: sfPill.modelData.active === true ? 0 : 1 * scaffold.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: sfTxt
+                            anchors.centerIn: parent
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: sfPill.modelData.label ?? ""
+                            size: 13
+                            weight: sfPill.modelData.active === true ? Font.DemiBold : Font.Normal
+                            color: sfPill.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.muted
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(11, sfPill.modelData.key ?? "")
+                        }
+                    }
+                }
+            }
+
+            Loader {
+                id: monitorCardLoader
+                active: scaffold.view?.monitor?.shown === true
+                visible: active
+                width: parent.width
+                height: active ? (138 + ((scaffold.view?.monitor?.workers?.length ?? 0) > 0 ? 64 : 0) + ((scaffold.view?.monitor?.recentLines?.length ?? 0) > 0 ? 28 : 0) + ((scaffold.view?.monitor?.why ?? "").length > 0 ? 24 : 0)) * scaffold.unit : 0
+                sourceComponent: Rectangle {
+                    id: monitorCard
+                    objectName: "scrapeMonitorCard"
+                    anchors.fill: parent
+                    readonly property var mon: scaffold.view?.monitor ?? ({})
+                    readonly property bool isRunning: monitorCard.mon?.running === true
+                    readonly property bool isPaused: monitorCard.mon?.paused === true
             radius: 18 * scaffold.unit
             color: Kit.Tokens.surfaceRaised
             border.width: 1 * scaffold.unit
@@ -297,28 +547,33 @@ FocusScope {
                 }
 
                 Row {
+                    id: workersRow
                     visible: (monitorCard.mon?.workers?.length ?? 0) > 0
-                    spacing: 12 * scaffold.unit
+                    width: parent.width
+                    spacing: 10 * scaffold.unit
+                    readonly property int wCount: Math.max(1, (monitorCard.mon?.workers?.length ?? 1))
+                    readonly property real cardW: Math.floor((workersRow.width - (workersRow.wCount - 1) * 10 * scaffold.unit) / workersRow.wCount)
                     Repeater {
                         model: monitorCard.mon?.workers ?? []
                         Rectangle {
                             id: wCard
                             required property var modelData
                             objectName: wCard.modelData.objectName ?? ""
-                            width: 420 * scaffold.unit
-                            height: 52 * scaffold.unit
+                            width: Math.max(160 * scaffold.unit, workersRow.cardW)
+                            height: 54 * scaffold.unit
                             radius: 12 * scaffold.unit
                             color: Kit.Tokens.inputSurface
                             border.width: 1 * scaffold.unit
-                            border.color: ThemeInk.hairline
+                            border.color: (wCard.modelData.path ?? "") === root.tool.eclipseFocusedKey && (wCard.modelData.path ?? "").length > 0 ? Kit.Tokens.coronaColor : ThemeInk.hairline
+                            clip: true
                             Row {
                                 anchors.fill: parent
-                                anchors.margins: 10 * scaffold.unit
-                                spacing: 10 * scaffold.unit
+                                anchors.margins: 9 * scaffold.unit
+                                spacing: 8 * scaffold.unit
                                 Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 34 * scaffold.unit
-                                    height: 24 * scaffold.unit
+                                    width: 32 * scaffold.unit
+                                    height: 22 * scaffold.unit
                                     radius: 8 * scaffold.unit
                                     color: ThemeInk.attentionFill
                                     CardLine {
@@ -334,14 +589,14 @@ FocusScope {
                                 }
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 54 * scaffold.unit
+                                    width: Math.max(80 * scaffold.unit, parent.width - 78 * scaffold.unit)
                                     spacing: 2 * scaffold.unit
                                     CardLine {
                                         width: parent.width
                                         unit: scaffold.unit
                                         boardLine: true
                                         text: wCard.modelData.titleLine ?? ""
-                                        size: 14
+                                        size: 13
                                         weight: Font.DemiBold
                                         color: Kit.Tokens.textStrong
                                         elide: Text.ElideRight
@@ -351,16 +606,33 @@ FocusScope {
                                         unit: scaffold.unit
                                         boardLine: true
                                         text: wCard.modelData.stage ?? ""
-                                        size: 12
+                                        size: 11
                                         color: Kit.Tokens.muted
                                         elide: Text.ElideRight
                                     }
                                 }
+                                CardLine {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    unit: scaffold.unit
+                                    boardLine: true
+                                    text: Words.percent(wCard.modelData.pct ?? 0)
+                                    size: 11
+                                    weight: Font.Bold
+                                    family: Kit.Tokens.faceCode
+                                    color: Kit.Tokens.coronaColor
+                                }
+                            }
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
+                                height: 3 * scaffold.unit
+                                width: parent.width * Math.min(1, Math.max(0, (wCard.modelData.pct ?? 0) / 100))
+                                color: Kit.Tokens.coronaColor
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.tool.eclipseActCode(6, wCard.modelData.path ?? "")
+                                onClicked: if ((wCard.modelData.path ?? "").length > 0) root.tool.eclipseActCode(6, wCard.modelData.path)
                             }
                         }
                     }
@@ -395,6 +667,8 @@ FocusScope {
                     }
                 }
             }
+                }
+            }
         }
     }
 
@@ -416,16 +690,29 @@ FocusScope {
                         width: 140 * scaffold.unit
                         height: 105 * scaffold.unit
                         radius: 12 * scaffold.unit
+                        clip: true
                         color: tileCol.modelData.present ? ThemeInk.successFill : "transparent"
                         border.width: tileCol.modelData.present ? 0 : 2 * scaffold.unit
                         border.color: ThemeInk.pillBorder
                         Kit.RoundPicture {
                             anchors.fill: parent
-                            visible: tileCol.modelData.present && (tileCol.modelData.source ?? "").length > 0
+                            visible: tileCol.modelData.present && tileCol.modelData.isVideo !== true && (tileCol.modelData.source ?? "").length > 0
                             source: tileCol.modelData.source ?? ""
                             radius: 12 * scaffold.unit
                             crop: true
                             pixelScale: root.pixelScale
+                        }
+                        Kit.VideoTile {
+                            objectName: "scraperVideoPreview"
+                            anchors.fill: parent
+                            visible: tileCol.modelData.present && tileCol.modelData.isVideo === true && (tileCol.modelData.source ?? "").length > 0
+                            source: tileCol.modelData.isVideo === true ? (tileCol.modelData.source ?? "") : ""
+                            still: tileCol.modelData.stillSource ?? ""
+                            playing: visible && root.visible
+                            muted: true
+                            fillMode: Image.PreserveAspectCrop
+                            delay: 1
+                            fade: 0
                         }
                     }
                     CardLine {
@@ -502,6 +789,7 @@ FocusScope {
             id: cfgCard
             objectName: "scrapeConfigCard"
             readonly property var cfg: root.cfg
+            readonly property int rightTabIndex: cfgCard.cfg?.rightTabIndex ?? 0
             radius: 22 * scaffold.unit
             color: Kit.Tokens.inputSurface
             border.width: 1 * scaffold.unit
@@ -556,6 +844,7 @@ FocusScope {
                 }
                 MouseArea {
                     anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: root.tool.eclipseActCode(9, cp.actionKey)
                 }
                 onFocusedPillChanged: {
@@ -573,7 +862,7 @@ FocusScope {
             Flickable {
                 id: cfgFlickable
                 anchors.fill: parent
-                anchors.margins: 18 * scaffold.unit
+                anchors.margins: 16 * scaffold.unit
                 contentWidth: width
                 contentHeight: cfgCol.implicitHeight
                 clip: true
@@ -584,87 +873,258 @@ FocusScope {
                     width: parent.width
                     spacing: 10 * scaffold.unit
 
-                    Flow {
+                    // 3-tab right panel switcher: Media & Rules | Account & Quota | Live Log.
+                    Rectangle {
+                        objectName: "scrapeRightTabs"
                         width: parent.width
-                        spacing: 8 * scaffold.unit
-                        Repeater {
-                            model: cfgCard.cfg?.actions ?? []
-                            delegate: ConfigPill {
-                                required property var modelData
-                                pillObjectName: modelData.objectName ?? ""
-                                labelObjectName: modelData.labelObjectName ?? ""
-                                label: modelData.label ?? ""
-                                actionKey: modelData.actionKey ?? ""
-                                on: modelData.on === true
-                                focusedPill: modelData.focused === true
+                        height: 34 * scaffold.unit
+                        radius: 17 * scaffold.unit
+                        color: Kit.Tokens.surfaceRaised
+                        border.width: 1 * scaffold.unit
+                        border.color: ThemeInk.hairline
+                        Row {
+                            anchors.fill: parent
+                            anchors.margins: 3 * scaffold.unit
+                            spacing: 4 * scaffold.unit
+                            Repeater {
+                                model: cfgCard.cfg?.rightTabs ?? []
+                                Rectangle {
+                                    id: tabBtn
+                                    required property var modelData
+                                    objectName: tabBtn.modelData.name ?? ""
+                                    width: Math.floor((parent.width - 8 * scaffold.unit) / 3)
+                                    height: parent.height
+                                    radius: height / 2
+                                    color: tabBtn.modelData.active === true ? Kit.Tokens.accent : "transparent"
+                                    CardLine {
+                                        anchors.centerIn: parent
+                                        unit: scaffold.unit
+                                        boardLine: true
+                                        text: tabBtn.modelData.label ?? ""
+                                        size: 12
+                                        weight: tabBtn.modelData.active === true ? Font.DemiBold : Font.Normal
+                                        color: tabBtn.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.muted
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.tool.eclipseActCode(13, tabBtn.modelData.key ?? "")
+                                    }
+                                }
                             }
                         }
                     }
 
-                    CardLine {
-                        objectName: "scrapeAccountLine"
+                    // Tab 1: Media & Rules.
+                    Column {
+                        objectName: "scrapeMediaTabPanel"
+                        visible: cfgCard.rightTabIndex === 0
                         width: parent.width
-                        unit: scaffold.unit
-                        boardLine: true
-                        text: cfgCard.cfg?.accountSummary ?? ""
-                        size: 16
-                        weight: Font.Normal
-                        color: ThemeInk.body
-                        elide: Text.ElideRight
+                        spacing: 9 * scaffold.unit
+
+                        CardLine {
+                            objectName: "scrapeKindsSummary"
+                            width: parent.width
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: cfgCard.cfg?.kindsSummary ?? ""
+                            size: 14
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: 6 * scaffold.unit
+                            Repeater {
+                                model: cfgCard.cfg?.kinds ?? []
+                                ConfigPill {
+                                    required property var modelData
+                                    pillObjectName: modelData.objectName ?? ""
+                                    labelObjectName: modelData.labelObjectName ?? ""
+                                    label: modelData.label ?? ""
+                                    actionKey: modelData.key ?? ""
+                                    on: modelData.on === true
+                                    focusedPill: modelData.focused === true
+                                    pillHeight: 28
+                                    fontSize: 13
+                                    hPad: 10
+                                }
+                            }
+                        }
+
+                        CardLine {
+                            width: parent.width
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: cfgCard.cfg?.activeRulesHeading ?? ""
+                            size: 12
+                            weight: Font.DemiBold
+                            spacing: 1.2
+                            color: Kit.Tokens.muted
+                        }
+
+                        Flow {
+                            objectName: "scrapeActiveRules"
+                            width: parent.width
+                            spacing: 6 * scaffold.unit
+                            Repeater {
+                                model: cfgCard.cfg?.activeRules ?? []
+                                ConfigPill {
+                                    required property var modelData
+                                    label: modelData.label ?? ""
+                                    actionKey: modelData.key ?? ""
+                                    on: false
+                                    pillHeight: 26
+                                    fontSize: 12
+                                    hPad: 10
+                                }
+                            }
+                        }
                     }
 
-                    CardLine {
-                        objectName: "scrapeQuotaLine"
+                    // Tab 2: Account & Quota.
+                    Column {
+                        objectName: "scrapeAccountTabPanel"
+                        visible: cfgCard.rightTabIndex === 1
                         width: parent.width
-                        unit: scaffold.unit
-                        boardLine: true
-                        text: cfgCard.cfg?.quotaLine ?? ""
-                        size: 15
-                        weight: Font.Normal
-                        color: Kit.Tokens.muted
-                        elide: Text.ElideRight
+                        spacing: 9 * scaffold.unit
+
+                        Flow {
+                            width: parent.width
+                            spacing: 8 * scaffold.unit
+                            Repeater {
+                                model: cfgCard.cfg?.actions ?? []
+                                delegate: ConfigPill {
+                                    required property var modelData
+                                    pillObjectName: modelData.objectName ?? ""
+                                    labelObjectName: modelData.labelObjectName ?? ""
+                                    label: modelData.label ?? ""
+                                    actionKey: modelData.actionKey ?? ""
+                                    on: modelData.on === true
+                                    focusedPill: modelData.focused === true
+                                }
+                            }
+                        }
+
+                        CardLine {
+                            objectName: "scrapeAccountLine"
+                            width: parent.width
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: cfgCard.cfg?.accountSummary ?? ""
+                            size: 15
+                            color: ThemeInk.body
+                            elide: Text.ElideRight
+                        }
+
+                        CardLine {
+                            objectName: "scrapeQuotaLine"
+                            width: parent.width
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: cfgCard.cfg?.quotaLine ?? ""
+                            size: 14
+                            color: Kit.Tokens.muted
+                            elide: Text.ElideRight
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 6 * scaffold.unit
+                            radius: 3 * scaffold.unit
+                            color: ThemeInk.track
+                            Rectangle {
+                                height: parent.height
+                                width: parent.width * Math.min(1, Math.max(0, (cfgCard.cfg?.quotaPct ?? 0) / 100))
+                                radius: 3 * scaffold.unit
+                                color: Kit.Tokens.coronaColor
+                            }
+                        }
+
+                        CardLine {
+                            objectName: "scrapeNoteLine"
+                            visible: (cfgCard.cfg?.note ?? "").length > 0
+                            width: parent.width
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: cfgCard.cfg?.note ?? ""
+                            size: 14
+                            color: Kit.Tokens.accent
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: 6 * scaffold.unit
+                            Repeater {
+                                model: cfgCard.cfg?.accountExtraPills ?? []
+                                ConfigPill {
+                                    required property var modelData
+                                    label: modelData.label ?? ""
+                                    actionKey: modelData.actionKey ?? ""
+                                    on: modelData.on === true
+                                    pillHeight: 28
+                                    fontSize: 13
+                                    hPad: 11
+                                }
+                            }
+                        }
                     }
 
-                    CardLine {
-                        objectName: "scrapeNoteLine"
-                        visible: (cfgCard.cfg?.note ?? "").length > 0
-                        width: parent.width
-                        unit: scaffold.unit
-                        boardLine: true
-                        text: cfgCard.cfg?.note ?? ""
-                        size: 15
-                        weight: Font.Normal
-                        color: Kit.Tokens.accent
-                        wrapMode: Text.WordWrap
-                    }
-
-                    CardLine {
-                        objectName: "scrapeKindsSummary"
-                        width: parent.width
-                        unit: scaffold.unit
-                        boardLine: true
-                        text: cfgCard.cfg?.kindsSummary ?? ""
-                        size: 15
-                        weight: Font.DemiBold
-                        color: Kit.Tokens.textStrong
-                    }
-
-                    Flow {
+                    // Tab 3: Live Log.
+                    Column {
+                        objectName: "scrapeLogTabPanel"
+                        visible: cfgCard.rightTabIndex === 2
                         width: parent.width
                         spacing: 6 * scaffold.unit
+
+                        CardLine {
+                            visible: (cfgCard.cfg?.liveLogCount ?? 0) === 0
+                            width: parent.width
+                            unit: scaffold.unit
+                            boardLine: true
+                            text: cfgCard.cfg?.emptyLogNote ?? ""
+                            size: 13
+                            color: ThemeInk.dim
+                            wrapMode: Text.WordWrap
+                        }
+
                         Repeater {
-                            model: cfgCard.cfg?.kinds ?? []
-                            ConfigPill {
+                            model: cfgCard.cfg?.liveLog ?? []
+                            Rectangle {
+                                id: logEntry
                                 required property var modelData
-                                pillObjectName: modelData.objectName ?? ""
-                                labelObjectName: modelData.labelObjectName ?? ""
-                                label: modelData.label ?? ""
-                                actionKey: modelData.key ?? ""
-                                on: modelData.on === true
-                                focusedPill: modelData.focused === true
-                                pillHeight: 28
-                                fontSize: 14
-                                hPad: 11
+                                width: parent.width
+                                height: 28 * scaffold.unit
+                                radius: 8 * scaffold.unit
+                                color: Kit.Tokens.surfaceRaised
+                                Row {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8 * scaffold.unit
+                                    anchors.rightMargin: 8 * scaffold.unit
+                                    spacing: 8 * scaffold.unit
+                                    CardLine {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        unit: scaffold.unit
+                                        boardLine: true
+                                        text: logEntry.modelData.ts ?? ""
+                                        size: 11
+                                        family: Kit.Tokens.faceCode
+                                        color: ThemeInk.dim
+                                    }
+                                    CardLine {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width - 42 * scaffold.unit
+                                        unit: scaffold.unit
+                                        boardLine: true
+                                        text: logEntry.modelData.text ?? ""
+                                        size: 12
+                                        family: Kit.Tokens.faceCode
+                                        color: logEntry.modelData.ok === true ? Kit.Tokens.success : Kit.Tokens.muted
+                                        elide: Text.ElideRight
+                                    }
+                                }
                             }
                         }
                     }

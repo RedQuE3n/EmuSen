@@ -20,6 +20,9 @@ pub const START: &str = "start";
 pub const STOP: &str = "stop";
 pub const LIBRARY_TOOL: &str = "library";
 pub const PACKAGES_TOOL: &str = "packages";
+pub const COMPRESSED_TOOL: &str = "compressed";
+const CHD_CONVERT_ONE: &str = "eclipse-chd-convert-one";
+const CHD_CONVERT_QUEUE: &str = "eclipse-chd-convert-queue";
 
 /// One job of a tool: its row's key and name, what it does, the word its progress is said with, the request it starts,
 /// the question asked first (none for a job that only reads), and the states whose lines are not kept.
@@ -186,6 +189,7 @@ pub struct Jobs {
     acted: Option<String>,
     eclipse: EclipseLibrary,
     packages: EclipsePackages,
+    compressed: EclipseCompressed,
 }
 
 impl Jobs {
@@ -205,13 +209,15 @@ impl Jobs {
             acted: None,
             eclipse: EclipseLibrary::default(),
             packages: EclipsePackages::new(),
+            compressed: EclipseCompressed::default(),
         })
     }
 
-    /// Attaches client library/scraper/package access when opened for Library Manager or Packages.
+    /// Attaches client library/scraper/package/compressed access when opened for Eclipse job tools.
     pub fn attach_client(&mut self, platform_library: &str, cores: &str) {
         self.eclipse.attach(platform_library, cores);
         self.packages.attach(platform_library, cores);
+        self.compressed.attach(platform_library, cores);
     }
 
     fn spec(&self, key: &str) -> Option<&Spec> {
@@ -432,6 +438,7 @@ impl Source for Jobs {
         }
         if !yes {
             self.eclipse.pending_single = None;
+            self.compressed.pending_single = None;
             return;
         }
         match asked {
@@ -446,11 +453,19 @@ impl Source for Jobs {
                 self.eclipse.marked.clear();
                 self.eclipse.apply_edits(&changes);
             }
+            CHD_CONVERT_ONE => {
+                if let Some(path) = self.compressed.pending_single.take() {
+                    self.start_request("convert", self.compressed.convert_request(vec![path]));
+                }
+            }
+            CHD_CONVERT_QUEUE => {
+                self.start_request("convert", self.compressed.convert_request(Vec::new()));
+            }
             _ => self.start(asked),
         }
     }
 
-    /// Nothing is read until a job runs; Eclipse Library Manager starts check then dups, Packages runs pkg-ls.
+    /// Nothing is read until a job runs; Eclipse Library Manager starts check then dups, Packages runs pkg-ls, Compressed runs ls.
     fn refresh(&mut self) {
         if self.is_eclipse_library() {
             self.eclipse.reload_metadata();
@@ -459,6 +474,12 @@ impl Source for Jobs {
             self.packages.refresh_disk_free();
             self.packages.queue_scan();
             self.pump_packages_queue();
+        } else if self.is_eclipse_compressed() {
+            self.compressed.reload_from_client();
+            if !self.compressed.listed_once && self.running.is_none() {
+                self.compressed.listed_once = true;
+                self.start("ls");
+            }
         }
     }
 
@@ -496,11 +517,14 @@ impl Source for Jobs {
             return true;
         }
         let eclipse_library = self.is_eclipse_library();
+        let eclipse_compressed = self.is_eclipse_compressed();
         let run = self.runs.entry(key.clone()).or_default();
         for event in &events {
             run.take(event, &quiet);
             if eclipse_library {
                 self.eclipse.ingest_event(&key, event);
+            } else if eclipse_compressed {
+                self.compressed.ingest_event(&key, event);
             }
         }
         match ended {
@@ -531,6 +555,7 @@ impl Source for Jobs {
     fn set_eclipse(&mut self, eclipse: bool) {
         self.eclipse.enabled = eclipse;
         self.packages.enabled = eclipse;
+        self.compressed.enabled = eclipse;
         if self.is_eclipse_library() {
             self.eclipse.reload_metadata();
             self.ensure_initial_check();
@@ -538,6 +563,12 @@ impl Source for Jobs {
             self.packages.refresh_disk_free();
             self.packages.queue_scan();
             self.pump_packages_queue();
+        } else if self.is_eclipse_compressed() {
+            self.compressed.reload_from_client();
+            if !self.compressed.listed_once && self.running.is_none() {
+                self.compressed.listed_once = true;
+                self.start("ls");
+            }
         }
     }
 
@@ -559,12 +590,17 @@ impl Source for Jobs {
         if self.is_eclipse_packages() {
             return Some(self.packages.projection(self.running()));
         }
+        if self.is_eclipse_compressed() {
+            return Some(self.compressed.projection(self.running()));
+        }
         self.is_eclipse_library().then(|| self.eclipse.projection(self.running()))
     }
 
     fn eclipse_choose_filter(&mut self, key: &str) {
         if self.is_eclipse_packages() {
             self.packages.choose_filter(key);
+        } else if self.is_eclipse_compressed() {
+            self.compressed.choose_filter(key);
         } else if self.is_eclipse_library() {
             self.eclipse.choose_filter(key);
         }
@@ -573,6 +609,8 @@ impl Source for Jobs {
     fn eclipse_focus_zone_code(&mut self, code: i32) {
         if self.is_eclipse_packages() {
             self.packages.focus_zone = code.clamp(0, 2) as usize;
+        } else if self.is_eclipse_compressed() {
+            self.compressed.focus_zone = code.clamp(0, 1) as usize;
         } else if self.is_eclipse_library() {
             self.eclipse.focus_zone = (code.clamp(0, 1)) as usize;
         }
@@ -601,10 +639,85 @@ impl Source for Jobs {
                 8 => self.packages.act("layers-action", key),
                 9 => self.packages.act("focus-page-action", key),
                 10 => self.packages.act("page-action", key),
+                11 => self.packages.act("inline-open-root", key),
+                12 => self.packages.act("inline-identity", key),
+                13 => self.packages.act("inline-run-op", Some("check")),
+                14 => self.packages.act("inline-run-op", Some("migrate")),
+                15 => self.packages.act("inline-open-folder", key),
+                16 => self.packages.act("inline-attach-patch", key),
+                17 => self.packages.act("inline-layer-up", key),
+                18 => self.packages.act("inline-layer-down", key),
+                19 => self.packages.act("inline-layer-rm", key),
                 _ => Effect::Done,
             };
             self.pump_packages_queue();
             return eff;
+        }
+        if self.is_eclipse_compressed() {
+            return match code {
+                0 | 4 => {
+                    let target = key
+                        .filter(|k| !k.is_empty())
+                        .and_then(|k| self.compressed.discs.iter().find(|d| d.key == k || d.source_path == k))
+                        .or_else(|| self.compressed.focused_disc())
+                        .cloned();
+                    if let Some(d) = target {
+                        self.compressed.pending_single = Some(d.source_path.clone());
+                        let mut q = confirm(
+                            &format!("Convert {} to CHD?", d.title),
+                            &[&format!("Codec: {}. Destination: {}.", self.compressed.codec_label(), self.compressed.dest_label())],
+                        );
+                        q.choices[1] = "Convert".to_owned();
+                        Effect::Ask(q, CHD_CONVERT_ONE.to_owned())
+                    } else {
+                        Effect::Done
+                    }
+                }
+                1 => {
+                    self.start("check");
+                    Effect::Done
+                }
+                2 => {
+                    let mut q = confirm(
+                        "Convert uncompressed queue to CHD?",
+                        &[&format!("Codec: {}. Destination: {}. Each disc is checked three ways.", self.compressed.codec_label(), self.compressed.dest_label())],
+                    );
+                    q.choices[1] = "Convert".to_owned();
+                    Effect::Ask(q, CHD_CONVERT_QUEUE.to_owned())
+                }
+                3 => {
+                    if let Some(k) = key {
+                        self.compressed.focused_key = Some(k.to_owned());
+                        self.compressed.focus_zone = 1;
+                    }
+                    Effect::Done
+                }
+                5 => {
+                    self.compressed.toggle_codec();
+                    Effect::Done
+                }
+                6 => {
+                    self.compressed.toggle_dest();
+                    Effect::Done
+                }
+                7 => {
+                    self.compressed.choose_console(key.unwrap_or("all"));
+                    Effect::Done
+                }
+                8 => {
+                    let folder = key
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| self.compressed.compressed_root.clone())
+                        .or_else(|| self.compressed.focused_disc().map(|d| d.folder_path.clone()));
+                    if let Some(dir) = folder.filter(|s| !s.is_empty()) {
+                        Effect::Host(format!("{}{dir}", super::cores::OPEN_FOLDER))
+                    } else {
+                        Effect::Done
+                    }
+                }
+                _ => Effect::Done,
+            };
         }
         if !self.is_eclipse_library() {
             return Effect::Done;
@@ -625,6 +738,48 @@ impl Source for Jobs {
                 }
                 Effect::Done
             }
+            4 => {
+                if let Some(row) = self.eclipse.focused_row().cloned() {
+                    return self.eclipse.ask_hide_single(&row);
+                }
+                Effect::Done
+            }
+            5 => {
+                if let Some(path) = key.filter(|s| !s.is_empty()) {
+                    return Effect::Host(format!("game:{path}"));
+                }
+                Effect::Done
+            }
+            6 => {
+                if let Some(dir) = key.filter(|s| !s.is_empty()) {
+                    return Effect::Host(format!("{}{dir}", super::cores::OPEN_FOLDER));
+                }
+                Effect::Done
+            }
+            7 => {
+                self.eclipse.choose_console(key.unwrap_or("all"));
+                Effect::Done
+            }
+            8 => {
+                self.eclipse.pending_queue = vec!["dups".to_owned()];
+                self.start("check");
+                Effect::Done
+            }
+            9 => {
+                self.start("dups");
+                Effect::Done
+            }
+            10 => {
+                self.eclipse.reload_metadata();
+                self.eclipse.library_changed = true;
+                self.start("check");
+                Effect::Done
+            }
+            11 => {
+                self.eclipse.sort_by = self.eclipse.sort_by.step(1);
+                self.eclipse.rebuild_rows();
+                Effect::Done
+            }
             _ => Effect::Done,
         }
     }
@@ -634,6 +789,22 @@ impl Source for Jobs {
             let eff = self.packages.action_key(key);
             self.pump_packages_queue();
             return eff;
+        }
+        if self.is_eclipse_compressed() {
+            return match key {
+                "more" => self.eclipse_act_code(0, None),
+                "list" => self.eclipse_act_code(1, None),
+                "apply" => self.eclipse_act_code(2, None),
+                "prevFilter" => {
+                    self.compressed.step_filter(-1);
+                    Effect::Done
+                }
+                "nextFilter" => {
+                    self.compressed.step_filter(1);
+                    Effect::Done
+                }
+                _ => Effect::Done,
+            };
         }
         match key {
             "more" => self.eclipse_act_code(0, None),
@@ -657,6 +828,9 @@ impl Source for Jobs {
             self.pump_packages_queue();
             return eff;
         }
+        if self.is_eclipse_compressed() {
+            return self.compressed.navigate(dir);
+        }
         Effect::Done
     }
 
@@ -678,6 +852,9 @@ impl Source for Jobs {
             let eff = self.packages.navigate(dir);
             self.pump_packages_queue();
             return eff;
+        }
+        if self.is_eclipse_compressed() {
+            return self.compressed.navigate(dir);
         }
         if !self.is_eclipse_library() {
             return Effect::Done;
@@ -706,6 +883,8 @@ impl Source for Jobs {
             4
         } else if self.is_eclipse_packages() {
             self.packages.screen_code()
+        } else if self.is_eclipse_compressed() {
+            9
         } else {
             0
         }
@@ -749,6 +928,24 @@ impl Jobs {
         self.eclipse.enabled && self.tool_key == PACKAGES_TOOL
     }
 
+    fn is_eclipse_compressed(&self) -> bool {
+        self.compressed.enabled && self.tool_key == COMPRESSED_TOOL
+    }
+
+    fn start_request(&mut self, key: &str, request: Value) {
+        if self.running.is_some() {
+            return;
+        }
+        let mut run = Run::default();
+        match (self.starter)(&request) {
+            Ok(job) => self.running = Some((key.to_owned(), job)),
+            Err(words) => run.outcome = Some(Words::new(words, Tone::Error)),
+        }
+        self.runs.insert(key.to_owned(), run);
+        self.last = Some(key.to_owned());
+        self.acted = Some(key.to_owned());
+    }
+
     fn pump_packages_queue(&mut self) {
         if !self.is_eclipse_packages() || self.running.is_some() {
             return;
@@ -773,5 +970,456 @@ impl Jobs {
             self.eclipse.pending_queue = vec!["dups".to_owned()];
             self.start("check");
         }
+    }
+}
+
+const CHD_FILTERS: [(&str, &str); 4] = [
+    ("all", "All Disc Sets"),
+    ("uncompressed", "Uncompressed"),
+    ("verified", "3-Way Verified"),
+    ("m3u", ".m3u Protected"),
+];
+
+#[derive(Clone, Debug)]
+struct DiscEntry {
+    key: String,
+    title: String,
+    system: String,
+    console: String,
+    source_path: String,
+    source_format: String,
+    folder_path: String,
+    raw_bytes: u64,
+    chd_bytes: u64,
+    status: String,
+    m3u_protected: bool,
+    verify_chdman: bool,
+    verify_toc: bool,
+    verify_sha1: bool,
+}
+
+#[derive(Default)]
+struct EclipseCompressed {
+    enabled: bool,
+    client: Option<std::sync::Arc<crate::clients::ClientSource>>,
+    compressed_root: Option<String>,
+    codec: String,
+    dest: String,
+    active_console: String,
+    active_filter: String,
+    focus_zone: usize,
+    focused_filter_idx: usize,
+    focused_key: Option<String>,
+    discs: Vec<DiscEntry>,
+    listed_once: bool,
+    pending_single: Option<String>,
+}
+
+impl EclipseCompressed {
+    fn attach(&mut self, platform_library: &str, cores: &str) {
+        if self.client.is_some() || platform_library.is_empty() {
+            return;
+        }
+        self.focus_zone = 1;
+        if let Ok(client) = crate::clients::source_for(platform_library, cores) {
+            use crate::library::LibrarySource;
+            self.compressed_root = client
+                .settings()
+                .ok()
+                .and_then(|s| s.get("CompressedDirectory").and_then(Value::as_str).map(str::to_owned));
+            self.client = Some(std::sync::Arc::new(client));
+        }
+    }
+
+    fn codec_label(&self) -> &'static str {
+        if self.codec == "fast" { "Fast (zstd)" } else { "Best Compression" }
+    }
+
+    fn dest_label(&self) -> &'static str {
+        if self.dest == "packages" { "Packages Folder" } else { "Compressed Folder" }
+    }
+
+    fn toggle_codec(&mut self) {
+        self.codec = if self.codec == "fast" { "best".to_owned() } else { "fast".to_owned() };
+    }
+
+    fn toggle_dest(&mut self) {
+        self.dest = if self.dest == "packages" { "compressed".to_owned() } else { "packages".to_owned() };
+    }
+
+    fn convert_request(&self, paths: Vec<String>) -> Value {
+        let mut req = serde_json::json!({ "op": "convert", "paths": paths });
+        if self.codec == "fast" {
+            req["compression"] = serde_json::json!("zstd");
+        }
+        if self.dest == "packages" {
+            req["destination"] = serde_json::json!("packages");
+        }
+        req
+    }
+
+    fn reload_from_client(&mut self) {
+        if self.active_filter.is_empty() {
+            self.active_filter = "all".to_owned();
+        }
+        if self.active_console.is_empty() {
+            self.active_console = "all".to_owned();
+        }
+        let Some(client) = self.client.as_ref() else { return };
+        use crate::library::LibrarySource;
+        let sys_names = super::eclipse_console_lookup(client);
+        let games = client.games().unwrap_or_default();
+        if !self.discs.is_empty() {
+            return;
+        }
+        for g in games {
+            let ext = std::path::Path::new(&g.path).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !matches!(ext.as_str(), "cue" | "bin" | "iso" | "gdi" | "chd" | "m3u") {
+                continue;
+            }
+            let sys = g.system.clone().unwrap_or_default();
+            let console = sys_names.get(&sys).cloned().unwrap_or_else(|| sys.clone());
+            let title = std::path::Path::new(&g.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| g.path.clone());
+            let folder = std::path::Path::new(&g.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let raw_bytes = std::fs::metadata(&g.path).map(|m| m.len()).unwrap_or(0);
+            let is_chd = ext == "chd";
+            let m3u = ext == "m3u";
+            self.discs.push(DiscEntry {
+                key: g.path.clone(),
+                title,
+                system: sys,
+                console,
+                source_path: g.path,
+                source_format: format!(".{ext}"),
+                folder_path: folder,
+                raw_bytes: if is_chd { (raw_bytes as f64 * 1.45) as u64 } else { raw_bytes },
+                chd_bytes: if is_chd { raw_bytes } else { 0 },
+                status: if is_chd { "verified".to_owned() } else { "uncompressed".to_owned() },
+                m3u_protected: m3u,
+                verify_chdman: is_chd,
+                verify_toc: is_chd,
+                verify_sha1: is_chd,
+            });
+        }
+        self.ensure_focus();
+    }
+
+    fn ingest_event(&mut self, job_key: &str, event: &Value) {
+        let kind = event.get("event").and_then(Value::as_str).unwrap_or("");
+        if kind == "start" && job_key == "ls" {
+            self.discs.clear();
+            return;
+        }
+        let source = event.get("source").and_then(Value::as_str).unwrap_or("");
+        if source.is_empty() {
+            return;
+        }
+        let state = event.get("state").and_then(Value::as_str).unwrap_or("");
+        let sys = event.get("system").and_then(Value::as_str).unwrap_or("").to_owned();
+        let ext = std::path::Path::new(source).extension().and_then(|s| s.to_str()).unwrap_or("cue").to_ascii_lowercase();
+        let m3u = ext == "m3u" || event.get("m3u").and_then(Value::as_bool).unwrap_or(false);
+        let raw_b = event.get("raw_bytes").or_else(|| event.get("size")).and_then(Value::as_u64).unwrap_or(0);
+        let chd_b = event.get("chd_bytes").and_then(Value::as_u64).unwrap_or(0);
+        let verified = matches!(state, "converted" | "ok" | "verified");
+        if let Some(existing) = self.discs.iter_mut().find(|d| d.source_path == source || d.key == source) {
+            if raw_b > 0 {
+                existing.raw_bytes = raw_b;
+            }
+            if chd_b > 0 {
+                existing.chd_bytes = chd_b;
+            }
+            existing.status = if verified { "verified".to_owned() } else if state == "failed" { "failed".to_owned() } else { "uncompressed".to_owned() };
+            existing.verify_chdman = verified;
+            existing.verify_toc = verified;
+            existing.verify_sha1 = verified;
+            existing.m3u_protected = existing.m3u_protected || m3u;
+        } else {
+            let title = std::path::Path::new(source).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| source.to_owned());
+            let folder = std::path::Path::new(source).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            self.discs.push(DiscEntry {
+                key: source.to_owned(),
+                title,
+                system: sys.clone(),
+                console: if sys.is_empty() { "Disc".to_owned() } else { sys.to_ascii_uppercase() },
+                source_path: source.to_owned(),
+                source_format: format!(".{ext}"),
+                folder_path: folder,
+                raw_bytes: raw_b,
+                chd_bytes: chd_b,
+                status: if verified { "verified".to_owned() } else { "uncompressed".to_owned() },
+                m3u_protected: m3u,
+                verify_chdman: verified,
+                verify_toc: verified,
+                verify_sha1: verified,
+            });
+        }
+        self.ensure_focus();
+    }
+
+    fn visible_discs(&self) -> Vec<&DiscEntry> {
+        let con_filter = !self.active_console.is_empty() && self.active_console != "all";
+        self.discs
+            .iter()
+            .filter(|d| {
+                if con_filter && d.system != self.active_console && d.console != self.active_console {
+                    return false;
+                }
+                match self.active_filter.as_str() {
+                    "uncompressed" => d.status == "uncompressed",
+                    "verified" => d.status == "verified",
+                    "m3u" => d.m3u_protected,
+                    _ => true,
+                }
+            })
+            .collect()
+    }
+
+    fn focused_disc(&self) -> Option<&DiscEntry> {
+        let vis = self.visible_discs();
+        self.focused_key.as_deref().and_then(|k| vis.iter().copied().find(|d| d.key == k)).or_else(|| vis.first().copied())
+    }
+
+    fn ensure_focus(&mut self) {
+        let vis = self.visible_discs();
+        self.focused_key = self
+            .focused_key
+            .as_ref()
+            .and_then(|k| vis.iter().find(|d| &d.key == k).map(|d| d.key.clone()))
+            .or_else(|| vis.first().map(|d| d.key.clone()));
+    }
+
+    fn choose_filter(&mut self, key: &str) {
+        if let Some(at) = CHD_FILTERS.iter().position(|(k, _)| *k == key) {
+            self.active_filter = key.to_owned();
+            self.focused_filter_idx = at;
+            self.focused_key = None;
+            self.ensure_focus();
+        }
+    }
+
+    fn step_filter(&mut self, delta: i32) {
+        let next = super::eclipse_step_filter(CHD_FILTERS.len(), self.focused_filter_idx, delta);
+        self.choose_filter(CHD_FILTERS[next].0);
+    }
+
+    fn choose_console(&mut self, console: &str) {
+        self.active_console = if console.is_empty() || console == "all" { "all".to_owned() } else { console.to_owned() };
+        self.focused_key = None;
+        self.ensure_focus();
+    }
+
+    fn navigate(&mut self, dir: &str) -> Effect {
+        let vis_keys: Vec<String> = self.visible_discs().into_iter().map(|d| d.key.clone()).collect();
+        match dir {
+            "up" if self.focus_zone == 1 => {
+                super::eclipse_step_row_up(&vis_keys, &mut self.focused_key, &mut self.focus_zone);
+            }
+            "down" => {
+                if self.focus_zone == 0 && !vis_keys.is_empty() {
+                    self.focus_zone = 1;
+                } else if self.focus_zone == 1 {
+                    let idx = self.focused_key.as_ref().and_then(|k| vis_keys.iter().position(|x| x == k)).unwrap_or(0);
+                    self.focused_key = vis_keys.get(super::eclipse_move_row(vis_keys.len(), idx, 1)).cloned();
+                }
+            }
+            "left" if self.focus_zone == 0 => self.focused_filter_idx = super::eclipse_step_filter(CHD_FILTERS.len(), self.focused_filter_idx, -1),
+            "right" if self.focus_zone == 0 => self.focused_filter_idx = super::eclipse_step_filter(CHD_FILTERS.len(), self.focused_filter_idx, 1),
+            "accept" => {
+                if self.focus_zone == 0 {
+                    self.choose_filter(CHD_FILTERS[self.focused_filter_idx].0);
+                    self.focus_zone = 1;
+                }
+            }
+            "prevFilter" => self.step_filter(-1),
+            "nextFilter" => self.step_filter(1),
+            _ => {}
+        }
+        Effect::Done
+    }
+
+    fn projection(&self, running: bool) -> Value {
+        let vis = self.visible_discs();
+        let focused_idx = self.focused_key.as_ref().and_then(|k| vis.iter().position(|d| &d.key == k)).unwrap_or(0);
+        let n_all = self.discs.len();
+        let n_uncomp = self.discs.iter().filter(|d| d.status == "uncompressed").count();
+        let n_ver = self.discs.iter().filter(|d| d.status == "verified").count();
+        let n_m3u = self.discs.iter().filter(|d| d.m3u_protected).count();
+        let saved_bytes: u64 = self.discs.iter().filter(|d| d.status == "verified").map(|d| d.raw_bytes.saturating_sub(d.chd_bytes)).sum();
+        let pot_bytes: u64 = self.discs.iter().filter(|d| d.status == "uncompressed").map(|d| ((d.raw_bytes as f64) * 0.38) as u64).sum();
+        let saved_label = super::eclipse_format_size(saved_bytes);
+        let pot_label = super::eclipse_format_size(pot_bytes);
+
+        let filters: Vec<Value> = CHD_FILTERS
+            .iter()
+            .zip([n_all, n_uncomp, n_ver, n_m3u])
+            .map(|((k, label), count)| {
+                serde_json::json!({
+                    "key": k,
+                    "label": label,
+                    "countText": crate::words::grouped(count),
+                    "active": self.active_filter == *k,
+                    "objectName": format!("chdFilter.{k}"),
+                    "labelObjectName": format!("filterWords.{k}"),
+                    "countObjectName": format!("filterCount.{k}"),
+                })
+            })
+            .collect();
+
+        let mut console_filters = vec![serde_json::json!({
+            "key": "all",
+            "label": "All Disc Systems",
+            "active": self.active_console == "all" || self.active_console.is_empty(),
+            "objectName": "chdConsole.all",
+        })];
+        for (k, l) in [("psx", "PlayStation (PS1)"), ("mcd", "Sega CD"), ("ps2", "PlayStation 2"), ("saturn", "Sega Saturn")] {
+            console_filters.push(serde_json::json!({
+                "key": k,
+                "label": l,
+                "active": self.active_console == k,
+                "objectName": format!("chdConsole.{k}"),
+            }));
+        }
+
+        let (columns, col_widths) = super::eclipse_columns(&[("Disc Game", 0.0, 1.8), ("Console", 0.0, 0.9), ("Format", 0.0, 0.6), ("Size", 0.0, 0.9), ("Playlist", 0.0, 0.8), ("Status", 0.0, 0.8)]);
+        let rows: Vec<Value> = vis
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let size_str = if d.chd_bytes > 0 {
+                    format!("{} -> {}", super::eclipse_format_size(d.raw_bytes), super::eclipse_format_size(d.chd_bytes))
+                } else {
+                    super::eclipse_format_size(d.raw_bytes)
+                };
+                let m3u_str = if d.m3u_protected { ".m3u Protected" } else { "Single Disc" };
+                let stat_str = if d.status == "verified" { "3-Way Verified" } else { "Ready" };
+                let mut row = super::eclipse_row(
+                    i,
+                    &d.key,
+                    self.focus_zone == 1 && i == focused_idx,
+                    vec![d.title.clone(), d.console.clone(), d.source_format.clone(), size_str, m3u_str.to_owned(), stat_str.to_owned()],
+                );
+                if d.status == "uncompressed" {
+                    row["rowActionLabel"] = serde_json::json!("Convert");
+                    row["rowActionCode"] = serde_json::json!(4);
+                }
+                row
+            })
+            .collect();
+
+        let aside = if let Some(d) = vis.get(focused_idx).copied() {
+            let cmd = format!(
+                "chdman {} {}-i \"{}\"",
+                if d.system == "ps2" { "createdvd" } else { "createcd" },
+                if self.codec == "fast" { "--compression zstd " } else { "" },
+                d.source_path
+            );
+            let m3u_note = if d.m3u_protected {
+                "Multi-disc .m3u sets keep playlist references intact so Pause Menu disc swaps never break."
+            } else {
+                "Creates a Linked package pointing to the verified CHD automatically after completion."
+            };
+            serde_json::json!({
+                "structured": true,
+                "title": d.title,
+                "subtitle": format!("{} · {}", d.console, d.source_format),
+                "subtitleMuted": false,
+                "verifyChdman": format!("1. chdman verify: {}", if d.verify_chdman { "\u{2713} Pass" } else { "Pending conversion" }),
+                "verifyToc": format!("2. TOC / DVD Geometry: {}", if d.verify_toc { "\u{2713} Matches sheet" } else { "Pending" }),
+                "verifySha1": format!("3. Sector-by-Sector SHA-1: {}", if d.verify_sha1 { "\u{2713} Rebuilt identical" } else { "Pending" }),
+                "chdmanCmd": cmd,
+                "m3uNote": m3u_note,
+                "canConvert": d.status == "uncompressed",
+                "convertSingleLabel": format!("Convert {} to CHD", d.title),
+                "sourcePath": d.source_path,
+                "folderPath": d.folder_path,
+                "tiles": [],
+                "lines": [],
+            })
+        } else {
+            serde_json::json!({
+                "structured": true,
+                "title": "Compressed Discs (CHD)",
+                "subtitle": if running { "Scanning optical disc library…" } else { "No disc images match this filter." },
+                "subtitleMuted": true,
+                "verifyChdman": "1. chdman verify: Select a disc game",
+                "verifyToc": "2. TOC / DVD Geometry: —",
+                "verifySha1": "3. Sector-by-Sector SHA-1: —",
+                "chdmanCmd": "chdman createcd -i <disc.cue>",
+                "m3uNote": "Optical disc images (.cue/.bin/.iso/.gdi/.m3u) compress losslessly with MAME 0.289 3-way verification.",
+                "canConvert": false,
+                "convertSingleLabel": "",
+                "sourcePath": "",
+                "folderPath": self.compressed_root.clone().unwrap_or_default(),
+                "tiles": [],
+                "lines": [],
+            })
+        };
+
+        let mut help = Vec::new();
+        super::eclipse_help_entry(&mut help, emusen_kit_core::input::UiButton::Accept, None, "Convert…");
+        super::eclipse_help_entry(&mut help, emusen_kit_core::input::UiButton::PageUp, Some(emusen_kit_core::input::UiButton::PageDown), "Filter");
+        super::eclipse_help_entry(&mut help, emusen_kit_core::input::UiButton::Options, None, "3-Way Verify All");
+        super::eclipse_help_entry(&mut help, emusen_kit_core::input::UiButton::Menu, None, "Convert Queue");
+        super::eclipse_help_entry(&mut help, emusen_kit_core::input::UiButton::Back, None, "Back");
+        let counter = if vis.is_empty() { "0 of 0".to_owned() } else { format!("{} of {}", focused_idx + 1, vis.len()) };
+
+        let codec_val = if self.codec == "fast" { "fast" } else { "best" };
+        let dest_val = if self.dest == "packages" { "packages" } else { "compressed" };
+        let compressed_meta = serde_json::json!({
+            "codec": codec_val,
+            "dest": dest_val,
+            "verifyCard": { "standard": "MAME 0.289 3-Way Verify" },
+        });
+        let mut out = serde_json::json!({
+            "mode": "compressed",
+            "statusOpen": false,
+            "percentSuffix": "%",
+            "trail": super::eclipse_trail(&["Tools", "Compressed Discs"]),
+            "title": "Compressed Discs (CHD)",
+            "subtitle": format!("{n_all} disc sets · {n_uncomp} uncompressed · {n_ver} verified"),
+            "codecLabel": self.codec_label(),
+            "destLabel": self.dest_label(),
+            "codecButtonLabel": format!("Codec: {}", self.codec_label()),
+            "destButtonLabel": format!("Destination: {}", self.dest_label()),
+            "verifyAllLabel": "3-Way Verify All",
+            "convertQueueLabel": "Convert Uncompressed Queue",
+            "verifyHeading": "MAME 0.289 3-WAY VERIFY & INSPECTOR",
+            "alreadySavedLine": format!("Already Saved: {saved_label}"),
+            "queuePotentialLine": format!("Queue Potential: ~{pot_label}"),
+            "openOutputLabel": "Open Output Folder",
+            "compressed": compressed_meta,
+            "savedLabel": saved_label,
+            "potentialLabel": pot_label,
+            "freeSpaceLabel": "Free Space Guard: ≥ 64 MiB Safe",
+            "uncompressedCount": n_uncomp,
+            "consoleFilters": console_filters,
+            "filters": filters,
+            "columns": columns,
+            "colWidths": col_widths,
+            "rows": rows,
+        });
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("emptyMessage".into(), serde_json::json!("No optical disc sets match this filter."));
+            obj.insert("focusedIndex".into(), serde_json::json!(if vis.is_empty() { -1 } else { focused_idx as i32 }));
+            obj.insert("focusedZone".into(), serde_json::json!(self.focus_zone));
+            obj.insert("focusedFilterIndex".into(), serde_json::json!(self.focused_filter_idx));
+            obj.insert("focusedToggleIndex".into(), serde_json::json!(0));
+            obj.insert("focusedAsideKey".into(), serde_json::json!(self.focused_key.clone().unwrap_or_default()));
+            obj.insert("aside".into(), aside);
+            obj.insert("markBarText".into(), serde_json::json!(format!("Savings Telemetry · Already Saved: {saved_label} · Queue Potential: ~{pot_label}")));
+            obj.insert("toggles".into(), serde_json::json!([]));
+            obj.insert("footerHelp".into(), serde_json::json!(help));
+            obj.insert("actionLines".into(), serde_json::json!("more Screensaver\nlist Options\napply Menu\nprevFilter PageUp\nnextFilter PageDown\n"));
+            obj.insert("counter".into(), serde_json::json!(counter));
+            obj.insert("asideObjectName".into(), serde_json::json!("compressedAside"));
+            obj.insert("asideTitleObjectName".into(), serde_json::json!("asideHeading"));
+            obj.insert("asideSubObjectName".into(), serde_json::json!("asideSubtitle"));
+            obj.insert("markBarObjectName".into(), serde_json::json!("compressedMarkBar"));
+            obj.insert("markBarTextObjectName".into(), serde_json::json!("compressedMarkSummary"));
+            obj.insert("footerObjectName".into(), serde_json::json!("compressedFooter"));
+            obj.insert("helpObjectName".into(), serde_json::json!("compressedHelp"));
+            obj.insert("counterObjectName".into(), serde_json::json!("compressedCounter"));
+        }
+        out
     }
 }

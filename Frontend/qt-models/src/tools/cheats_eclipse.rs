@@ -30,7 +30,16 @@ pub const ACT_ADD: &str = "add";
 pub const ACT_UPDATE_DB: &str = "updateDb";
 pub const ACT_EDIT_ROW: &str = "cheatEdit";
 pub const ACT_REMOVE_ROW: &str = "cheatRemove";
+pub const ACT_LIVE_SEARCH: &str = "liveSearch";
+pub const ACT_AUTO_TRIM: &str = "toggleAutoTrim";
+pub const ACT_TRIM_DB: &str = "trimUnownedDb";
+pub const ACT_DISABLE_ALL: &str = "disableAll";
+pub const ACT_SELECT_SYSTEM: &str = "selectSystem";
+pub const ACT_SELECT_GAME: &str = "selectGame";
+pub const ACT_INLINE_SAVE: &str = "inlineSave";
+pub const ACT_INLINE_DUP: &str = "inlineDuplicate";
 const ASK_REMOVE_PREFIX: &str = "removeCheat:";
+const ASK_TRIM_DB: &str = "trimUnownedDb";
 
 /// One entry parsed out of a game's matching `.cht` database file.
 #[derive(Clone, Debug, PartialEq)]
@@ -217,6 +226,13 @@ pub struct State {
     pub status_note: String,
     pub cheats_dirty_for: Option<String>,
     pub master_dirty: Option<bool>,
+    pub system_filter: String,
+    pub auto_trim_planned: bool,
+    pub inline_desc: String,
+    pub inline_code: String,
+    pub inline_notes: String,
+    pub inline_synced_for: Option<(String, usize)>,
+    pub inline_error: String,
 }
 
 impl Default for State {
@@ -260,6 +276,13 @@ impl Default for State {
             status_note: String::new(),
             cheats_dirty_for: None,
             master_dirty: None,
+            system_filter: String::new(),
+            auto_trim_planned: false,
+            inline_desc: String::new(),
+            inline_code: String::new(),
+            inline_notes: String::new(),
+            inline_synced_for: None,
+            inline_error: String::new(),
         }
     }
 }
@@ -725,7 +748,13 @@ pub fn parse_user_cheat(platform: &Platform, game: &EclipseGame, desc: &str, raw
     if desc.is_empty() {
         return Err("Enter a description for the cheat.".to_owned());
     }
-    let code = raw_code.trim();
+    let normalized_lines: String = raw_code
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("+");
+    let code = normalized_lines.trim();
     if code.is_empty() {
         return Err("Enter a cheat code.".to_owned());
     }
@@ -889,6 +918,7 @@ impl State {
         if order.is_empty() && self.zone == Zone::Rows {
             self.zone = Zone::AddCard;
         }
+        self.sync_inline_editor();
     }
 
     pub fn choose_filter(&mut self, key: &str) {
@@ -1137,34 +1167,124 @@ impl State {
 
     pub fn set_field(&mut self, field: i32, text: &str) {
         match field {
-            0 => self.editor_desc = text.to_owned(),
-            1 => self.editor_code = text.to_owned(),
+            0 => {
+                self.editor_desc = text.to_owned();
+                self.editor_error.clear();
+            }
+            1 => {
+                self.editor_code = text.to_owned();
+                self.editor_error.clear();
+            }
+            2 => {
+                self.inline_desc = text.to_owned();
+                self.inline_error.clear();
+            }
+            3 => {
+                self.inline_code = text.to_owned();
+                self.inline_error.clear();
+            }
+            4 => self.inline_notes = text.to_owned(),
             _ => {}
         }
-        self.editor_error.clear();
     }
 
-    pub fn submit_editor(&mut self, platform: &Platform) {
-        let Some(game_clone) = self.current_game().cloned() else { return };
-        let entry = match parse_user_cheat(platform, &game_clone, &self.editor_desc, &self.editor_code) {
-            Ok(e) => e,
-            Err(why) => {
-                self.editor_error = why;
-                return;
-            }
+    fn sync_inline_editor(&mut self) {
+        let Some(game) = self.current_game() else {
+            self.inline_desc.clear();
+            self.inline_code.clear();
+            self.inline_synced_for = None;
+            return;
         };
-        let edit_orig = self.editor_edit_orig;
-        let Some(game) = self.current_game_mut() else { return };
-        let mut list = match game.list.take() {
-            Some(l) => l,
-            None => match List::of(platform, &game.list_console, &game.path) {
-                Ok(Some(l)) => l,
-                _ => {
-                    self.editor_error = format!("{} cannot store a cheat file.", game.title);
-                    return;
+        let resolved = resolve_game_cheats(game);
+        let Some(orig_idx) = self.focused_orig_index.or_else(|| resolved.first().map(|c| c.orig_index)) else {
+            self.inline_desc.clear();
+            self.inline_code.clear();
+            self.inline_synced_for = None;
+            return;
+        };
+        let key = (game.path.clone(), orig_idx);
+        if self.inline_synced_for.as_ref() == Some(&key) {
+            return;
+        }
+        if let Some(cheat) = resolved.iter().find(|c| c.orig_index == orig_idx) {
+            let edit_code = if cheat.from_db || cheat.writes.len() <= 1 {
+                cheat.code.clone()
+            } else {
+                let entry = game.list.as_ref().and_then(|l| l.entries().get(orig_idx));
+                cheat
+                    .writes
+                    .iter()
+                    .map(|w| entry.map_or_else(|| cheat.code.clone(), |e| format_entry_code(e, &game.console_id, std::slice::from_ref(w))))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            self.inline_desc = cheat.name.clone();
+            self.inline_code = edit_code;
+            self.inline_error.clear();
+            self.inline_synced_for = Some(key);
+        }
+    }
+
+    pub fn select_system(&mut self, console_id: &str) {
+        if console_id.eq_ignore_ascii_case("ps2") {
+            self.status_note = "PS2 PNACH cheat support is planned.".to_owned();
+            return;
+        }
+        self.system_filter = console_id.trim().to_owned();
+        if let Some(read) = self.read.as_ref() {
+            if !self.system_filter.is_empty() {
+                if let Some(idx) = read.games.iter().position(|g| g.console_id.eq_ignore_ascii_case(&self.system_filter)) {
+                    self.selected_game = idx;
+                    self.selected_game_path = read.games[idx].path.clone();
+                    self.focused_orig_index = None;
+                    self.inline_synced_for = None;
                 }
-            },
-        };
+            }
+        }
+        self.clamp_focus();
+        self.sync_inline_editor();
+    }
+
+    pub fn select_game(&mut self, path: &str) {
+        let Some(idx) = self.read.as_ref().and_then(|r| r.games.iter().position(|g| g.path == path)) else { return };
+        self.selected_game = idx;
+        self.selected_game_path = path.to_owned();
+        self.focused_orig_index = None;
+        self.inline_synced_for = None;
+        self.browse_open = false;
+        self.editor_open = false;
+        self.clamp_focus();
+        self.sync_inline_editor();
+    }
+
+    pub fn disable_all_cheats(&mut self, platform: &Platform) {
+        let Some(game) = self.current_game_mut() else { return };
+        let path = game.path.clone();
+        let Some(list) = game.list.as_mut() else { return };
+        let mut changed = 0usize;
+        let len = list.entries().len();
+        for idx in 0..len {
+            if list.entries()[idx]["Enabled"].as_bool() == Some(true) && list.set(idx, false) {
+                changed += 1;
+            }
+        }
+        if changed == 0 {
+            self.status_note = "No active cheats to disable.".to_owned();
+            return;
+        }
+        match list.save(platform) {
+            Ok(()) => {
+                self.status_note = format!("Disabled {changed} cheat(s).");
+                self.cheats_dirty_for = Some(path);
+            }
+            Err(why) => self.status_note = format!("Could not save cheats: {why}"),
+        }
+        self.clamp_focus();
+    }
+
+    fn upsert_cheat_entry(&mut self, platform: &Platform, target_orig: Option<usize>, entry: Value) -> Result<(usize, String), String> {
+        let game = self.current_game_mut().ok_or_else(|| "No game selected.".to_owned())?;
+        let mut list = take_or_open_list(game, platform)?;
         let arr = match list.file.get_mut("Cheats").and_then(Value::as_array_mut) {
             Some(a) => a,
             None => {
@@ -1172,7 +1292,7 @@ impl State {
                 list.file.get_mut("Cheats").and_then(Value::as_array_mut).unwrap()
             }
         };
-        let target_idx = match edit_orig {
+        let saved_idx = match target_orig {
             Some(idx) if idx < arr.len() => {
                 let keep_on = arr[idx]["Enabled"].as_bool() == Some(true);
                 let mut updated = entry;
@@ -1190,8 +1310,113 @@ impl State {
         let saved = list.save(platform);
         let path = game.path.clone();
         game.list = Some(list);
+        saved.map(|()| (saved_idx, path)).map_err(|why| format!("Could not save cheats: {why}"))
+    }
+
+    pub fn save_inline_editor(&mut self, platform: &Platform) {
+        let Some(game_clone) = self.current_game().cloned() else { return };
+        let entry = match parse_user_cheat(platform, &game_clone, &self.inline_desc, &self.inline_code) {
+            Ok(e) => e,
+            Err(why) => {
+                self.inline_error = why;
+                return;
+            }
+        };
+        let target_orig = self.focused_orig_index;
+        match self.upsert_cheat_entry(platform, target_orig, entry) {
+            Ok((saved_idx, path)) => {
+                self.inline_error.clear();
+                self.status_note = "Saved cheat changes.".to_owned();
+                self.focused_orig_index = Some(saved_idx);
+                self.inline_synced_for = None;
+                self.cheats_dirty_for = Some(path);
+                self.clamp_focus();
+                self.sync_inline_editor();
+            }
+            Err(why) => self.inline_error = why,
+        }
+    }
+
+    pub fn duplicate_focused_cheat(&mut self, platform: &Platform) {
+        let Some(orig_idx) = self.focused_orig_index else { return };
+        let Some(game) = self.current_game_mut() else { return };
+        let mut list = match take_or_open_list(game, platform) {
+            Ok(l) => l,
+            Err(why) => {
+                self.status_note = why;
+                return;
+            }
+        };
+        let Some(mut dup) = list.entries().get(orig_idx).cloned() else {
+            game.list = Some(list);
+            return;
+        };
+        if let Some(obj) = dup.as_object_mut() {
+            let desc = obj.get("Description").and_then(Value::as_str).unwrap_or("Cheat");
+            obj.insert("Description".into(), Value::String(format!("{desc} (Copy)")));
+            obj.insert("Enabled".into(), Value::Bool(false));
+        }
+        let new_idx = if let Some(arr) = list.file.get_mut("Cheats").and_then(Value::as_array_mut) {
+            arr.push(dup);
+            arr.len() - 1
+        } else {
+            game.list = Some(list);
+            return;
+        };
+        let saved = list.save(platform);
+        let path = game.path.clone();
+        game.list = Some(list);
         match saved {
             Ok(()) => {
+                self.focused_orig_index = Some(new_idx);
+                self.inline_synced_for = None;
+                self.status_note = "Duplicated cheat entry.".to_owned();
+                self.cheats_dirty_for = Some(path);
+                self.clamp_focus();
+                self.sync_inline_editor();
+            }
+            Err(why) => self.status_note = format!("Could not duplicate cheat: {why}"),
+        }
+    }
+
+    pub fn trim_unowned_db(&mut self) {
+        let Some(read) = self.read.as_mut() else { return };
+        let mut removed = 0usize;
+        let mut kept_entries = Vec::with_capacity(read.db_entries.len());
+        let mut kept_matches = Vec::with_capacity(read.db_game_matches.len());
+        for (i, entry) in read.db_entries.iter().enumerate() {
+            let matched = read.db_game_matches.get(i).copied().flatten();
+            if matched.is_none() {
+                if std::fs::remove_file(&entry.2).is_ok() {
+                    removed += 1;
+                    continue;
+                }
+            }
+            kept_entries.push(entry.clone());
+            kept_matches.push(matched);
+        }
+        read.db_entries = kept_entries;
+        read.db_game_matches = kept_matches;
+        read.files = read.db_entries.len();
+        self.status_note = if removed == 0 {
+            "No unowned .cht files removed.".to_owned()
+        } else {
+            format!("Trimmed {removed} unowned .cht file(s).")
+        };
+    }
+
+    pub fn submit_editor(&mut self, platform: &Platform) {
+        let Some(game_clone) = self.current_game().cloned() else { return };
+        let entry = match parse_user_cheat(platform, &game_clone, &self.editor_desc, &self.editor_code) {
+            Ok(e) => e,
+            Err(why) => {
+                self.editor_error = why;
+                return;
+            }
+        };
+        let edit_orig = self.editor_edit_orig;
+        match self.upsert_cheat_entry(platform, edit_orig, entry) {
+            Ok((target_idx, path)) => {
                 self.editor_open = false;
                 self.editor_typing = false;
                 self.editor_error.clear();
@@ -1200,7 +1425,7 @@ impl State {
                 self.cheats_dirty_for = Some(path);
                 self.clamp_focus();
             }
-            Err(why) => self.editor_error = format!("Could not save cheats: {why}"),
+            Err(why) => self.editor_error = why,
         }
     }
 
@@ -1839,6 +2064,66 @@ impl State {
                     Effect::Done
                 }
             }
+            ACT_LIVE_SEARCH => {
+                if let Some(g) = self.current_game() {
+                    if !self.session_game.is_empty() && self.session_game == g.path {
+                        Effect::Host(format!("cheatSearch:{}", g.path))
+                    } else {
+                        self.status_note = "Launch this game first to open Live Cheat Search.".to_owned();
+                        Effect::Done
+                    }
+                } else {
+                    Effect::Done
+                }
+            }
+            ACT_AUTO_TRIM => {
+                self.auto_trim_planned = !self.auto_trim_planned;
+                self.status_note = if self.auto_trim_planned {
+                    "Auto-Trim DB [Planned] toggled on.".to_owned()
+                } else {
+                    "Auto-Trim DB [Planned] toggled off.".to_owned()
+                };
+                Effect::Done
+            }
+            ACT_TRIM_DB => {
+                let unowned = self.read.as_ref().map_or(0, |r| r.db_game_matches.iter().filter(|m| m.is_none()).count());
+                if unowned == 0 {
+                    self.status_note = "All local .cht files already match your library.".to_owned();
+                    Effect::Done
+                } else {
+                    Effect::Ask(
+                        confirm(
+                            "Trim unowned cheat files?",
+                            &[&format!("Removes {unowned} .cht file(s) with no matching ROM in your library."), "You can re-download the database anytime."],
+                        ),
+                        ASK_TRIM_DB.to_owned(),
+                    )
+                }
+            }
+            ACT_DISABLE_ALL => {
+                self.disable_all_cheats(platform);
+                Effect::Done
+            }
+            ACT_SELECT_SYSTEM => {
+                if let Some(k) = key {
+                    self.select_system(k);
+                }
+                Effect::Done
+            }
+            ACT_SELECT_GAME => {
+                if let Some(k) = key {
+                    self.select_game(k);
+                }
+                Effect::Done
+            }
+            ACT_INLINE_SAVE => {
+                self.save_inline_editor(platform);
+                Effect::Done
+            }
+            ACT_INLINE_DUP => {
+                self.duplicate_focused_cheat(platform);
+                Effect::Done
+            }
             ACT_TOGGLE | "activate" => {
                 if let Some(k) = key {
                     if let Ok(idx) = k.parse::<usize>() {
@@ -1872,6 +2157,12 @@ impl State {
     }
 
     pub fn answer(&mut self, asked: &str, yes: bool, platform: &Platform) {
+        if asked == ASK_TRIM_DB {
+            if yes {
+                self.trim_unowned_db();
+            }
+            return;
+        }
         if let Some(rest) = asked.strip_prefix(ASK_REMOVE_PREFIX) {
             if yes {
                 if let Ok(idx) = rest.parse::<usize>() {
@@ -2189,9 +2480,93 @@ impl State {
             0
         };
 
+        let mut system_counts: Vec<(String, String, usize)> = Vec::new();
+        for g in &read.games {
+            if let Some(entry) = system_counts.iter_mut().find(|(id, _, _)| id == &g.console_id) {
+                entry.2 += 1;
+            } else {
+                system_counts.push((g.console_id.clone(), g.console_name.clone(), 1));
+            }
+        }
+        let mut system_filters = vec![json!({
+            "id": "",
+            "objectName": "cheatsSysFilter.all",
+            "label": "All Systems",
+            "displayLabel": "All Systems",
+            "count": read.games.len(),
+            "active": self.system_filter.is_empty(),
+            "planned": false,
+        })];
+        for (id, label, count) in system_counts {
+            system_filters.push(json!({
+                "id": id,
+                "objectName": format!("cheatsSysFilter.{id}"),
+                "label": label,
+                "displayLabel": label,
+                "count": count,
+                "active": self.system_filter.eq_ignore_ascii_case(&id),
+                "planned": false,
+            }));
+        }
+        system_filters.push(json!({
+            "id": "ps2",
+            "objectName": "cheatsSysFilter.ps2",
+            "label": "PS2 PNACH",
+            "displayLabel": "PS2 PNACH [Planned]",
+            "count": 0,
+            "active": false,
+            "planned": true,
+        }));
+        let games_strip: Vec<Value> = read
+            .games
+            .iter()
+            .filter(|g| self.system_filter.is_empty() || g.console_id.eq_ignore_ascii_case(&self.system_filter))
+            .map(|g| {
+                let g_all = resolve_game_cheats(g);
+                let g_active = g_all.iter().filter(|c| c.on).count();
+                json!({
+                    "path": g.path,
+                    "title": g.title,
+                    "systemBadge": g.system_badge,
+                    "activeCount": g_active,
+                    "totalCount": g_all.len(),
+                    "countLine": format!("{} \u{00B7} {}/{} on", g.system_badge, g_active, g_all.len()),
+                    "selected": g.path == game.path,
+                })
+            })
+            .collect();
+        let unowned_db_count = read.db_game_matches.iter().filter(|m| m.is_none()).count();
+        let inline_editor = json!({
+            "heading": "INLINE CODE EDITOR",
+            "desc": self.inline_desc,
+            "code": self.inline_code,
+            "notes": self.inline_notes,
+            "descPlaceholder": "Description (e.g. Infinite lives)",
+            "codePlaceholder": "Multi-line code (e.g. 7E00F2:04)",
+            "notesPlaceholder": "Notes [Planned]",
+            "saveLabel": "Save Changes",
+            "duplicateLabel": "Duplicate",
+            "deleteLabel": "Delete",
+            "codecLabel": game.codecs_summary,
+            "plannedCodec": "PS2 PNACH [Planned]",
+            "error": self.inline_error,
+            "hasFocused": focused_cheat.is_some(),
+            "statusNote": self.status_note,
+        });
+        let ui_labels = json!({
+            "liveSearchLabel": "Live Cheat Search",
+            "autoTrimLabel": if self.auto_trim_planned { "Auto-Trim DB: ON [Planned]" } else { "Auto-Trim DB [Planned]" },
+            "trimNowLabel": "Trim Unowned Games Now",
+            "systemsHeading": "SYSTEMS",
+            "gamesHeading": "GAMES",
+            "addCustomLabel": "+ Add Custom Cheat",
+            "browseLibretroLabel": "Browse Libretro Cheats",
+            "disableAllLabel": "Disable All",
+        });
         let db_card = json!({
             "title": "Local cheat database",
             "attributionTag": short_attribution(&read.attribution, read.exists),
+            "dbBadge": "Libretro DB [Live] \u{00B7} + ~1,480 PNACH [Planned]",
             "meterPct": meter_pct,
             "copy": db_copy,
             "showBrowse": cht_total > 0 || !read.db_entries.is_empty(),
@@ -2201,6 +2576,7 @@ impl State {
             "updateFocused": self.zone == Zone::DbUpdate,
             "downloading": downloading,
             "statusNote": self.status_note,
+            "unownedCount": unowned_db_count,
         });
         let add_card = json!({
             "pill": "VIEW",
@@ -2231,6 +2607,13 @@ impl State {
             "masterLabel": if self.master_on { "Cheats on" } else { "Cheats off" },
             "masterFocused": self.zone == Zone::Master,
             "filters": filters,
+            "systemFilters": system_filters,
+            "gamesStrip": games_strip,
+            "autoTrimPlanned": self.auto_trim_planned,
+            "canDisableAll": active_count > 0,
+            "canLiveSearch": is_live_session,
+            "inlineEditor": inline_editor,
+            "ui": ui_labels,
             "sortCaption": SORT_CAPTION,
             "groups": groups,
             "emptyStateWords": if total == 0 { "No cheats in this game's list yet." } else { "No cheats match this filter." },
@@ -2828,5 +3211,29 @@ mod tests {
         let files2 = proj2["browseFiles"].as_array().unwrap();
         assert_eq!(files2[win_cur2 as usize]["index"], 176);
         assert_eq!(files2[win_cur2 as usize]["focused"], true);
+    }
+
+    #[test]
+    fn eclipse_v2_disable_all_system_filter_and_inline_editor_work() {
+        let world = emusen_client_fixture::World::new("models-cheats-v2-inline");
+        let platform = Platform::load(emusen_client_fixture::library()).unwrap();
+        let mut s = state_with_sample();
+        let proj = s.projection(false);
+        assert_eq!(proj["canDisableAll"], true);
+        assert_eq!(proj["systemFilters"].as_array().unwrap().len(), 3);
+        assert_eq!(proj["systemFilters"][2]["planned"], true);
+        assert_eq!(proj["gamesStrip"].as_array().unwrap().len(), 1);
+        assert_eq!(proj["dbCard"]["dbBadge"], "Libretro DB [Live] \u{00B7} + ~1,480 PNACH [Planned]");
+
+        s.eclipse_act(&platform, ACT_DISABLE_ALL, None, false);
+        assert_eq!(s.projection(false)["canDisableAll"], false);
+        assert_eq!(s.projection(false)["activeSummary"], "0 of 4 active");
+
+        s.set_field(2, "Custom inline cheat");
+        s.set_field(3, "7E00F2:09\n7E00F3:01");
+        s.eclipse_act(&platform, ACT_INLINE_SAVE, None, false);
+        assert_eq!(s.inline_error, "");
+        assert_eq!(s.projection(false)["inspector"]["name"], "Custom inline cheat");
+        let _ = world;
     }
 }

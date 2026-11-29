@@ -40,7 +40,7 @@ FocusScope {
         objectName: "scrapeLoginTypist"
         onClosed: (kept) => {
             if (kept) root.tool.eclipseSetField(1, loginTypist.text)
-            else root.tool.eclipseActCode(10, "cancel-login")
+            else root.tool.eclipseActCode(10, root.cfg?.cancelLoginKey ?? "")
         }
     }
 
@@ -587,27 +587,17 @@ FocusScope {
                     Flow {
                         width: parent.width
                         spacing: 8 * scaffold.unit
-                        ConfigPill {
-                            pillObjectName: "scrapeEnabledToggle"
-                            label: cfgCard.cfg?.enabledLabel ?? "ScreenScraper · On"
-                            actionKey: "Scraping"
-                            on: cfgCard.cfg?.enabled === true
-                            focusedPill: cfgCard.cfg?.enabledFocused === true
-                        }
-                        ConfigPill {
-                            pillObjectName: "scrapeAccountBtn"
-                            label: cfgCard.cfg?.accountActionLabel ?? "Log in"
-                            actionKey: "login"
-                            on: cfgCard.cfg?.signedIn === true
-                            focusedPill: cfgCard.cfg?.accountFocused === true
-                        }
-                        ConfigPill {
-                            visible: cfgCard.cfg?.canResume === true
-                            pillObjectName: "scrapeResumeBtn"
-                            label: cfgCard.cfg?.resumeLabel ?? "Resume"
-                            actionKey: "resume"
-                            on: false
-                            focusedPill: cfgCard.cfg?.resumeFocused === true
+                        Repeater {
+                            model: cfgCard.cfg?.actions ?? []
+                            delegate: ConfigPill {
+                                required property var modelData
+                                pillObjectName: modelData.objectName ?? ""
+                                labelObjectName: modelData.labelObjectName ?? ""
+                                label: modelData.label ?? ""
+                                actionKey: modelData.actionKey ?? ""
+                                on: modelData.on === true
+                                focusedPill: modelData.focused === true
+                            }
                         }
                     }
 
@@ -696,11 +686,11 @@ FocusScope {
         helpShown: false
         padFamily: root.padFamily
         controller.navigationShown: false
-        controller.actionLines: root.loginOpen ? "space Search\ndone Screensaver\n" : ""
+        controller.actionLines: root.loginOpen ? (root.cfg?.loginActionLines ?? "") : ""
         Connections {
             target: scrapeLoginOverlay.controller
             enabled: root.loginOpen
-            function onBackDeclined() { root.tool.eclipseActCode(10, "cancel-login") }
+            function onBackDeclined() { root.tool.eclipseActCode(10, root.cfg?.cancelLoginKey ?? "") }
             function onActionInvoked(key) { loginTypist.act(key) }
         }
 
@@ -771,7 +761,7 @@ FocusScope {
                         width: parent.width - 72 * scaffold.unit
                         unit: scaffold.unit
                         boardLine: true
-                        text: root.cfg?.loginSecret === true ? "\u2022".repeat(loginTypist.text.length) : loginTypist.text
+                        text: root.tool.typingDisplay(loginTypist.text, root.cfg?.loginSecret === true)
                         size: 40
                         weight: Font.DemiBold
                         color: Kit.Tokens.text
@@ -806,7 +796,7 @@ FocusScope {
                     controller: scrapeLoginOverlay.controller
                     padFamily: root.padFamily
                     unit: scaffold.unit
-                    entriesJson: root.cfg?.loginHelp ?? "[]"
+                    entriesJson: root.cfg?.loginHelp ?? ""
                 }
             }
         }

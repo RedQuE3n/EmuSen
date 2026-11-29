@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
 import EmuSen.Kit as Kit
+import EmuSen.App
 
 // Eclipse limb arc with rim and glow layered behind screen content.
 Item {

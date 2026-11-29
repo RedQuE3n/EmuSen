@@ -697,6 +697,34 @@ impl EclipseScraper {
         eclipse_help_entry(&mut login_help, UiButton::Back, None, "Delete");
         eclipse_help_entry(&mut login_help, UiButton::Search, None, "Space");
         eclipse_help_entry(&mut login_help, UiButton::Screensaver, None, "Done");
+        let mut actions = vec![
+            json!({
+                "objectName": "scrapeEnabledToggle",
+                "labelObjectName": "scrapeEnabledWords",
+                "label": if self.scraping_enabled { "ScreenScraper · On" } else { "ScreenScraper · Off" },
+                "actionKey": "Scraping",
+                "on": self.scraping_enabled,
+                "focused": self.focus_zone == 4 && self.focused_config_idx == 0,
+            }),
+            json!({
+                "objectName": "scrapeAccountBtn",
+                "labelObjectName": "scrapeAccountWords",
+                "label": if self.account_signed_in { "Sign out" } else { "Log in" },
+                "actionKey": "login",
+                "on": self.account_signed_in,
+                "focused": self.focus_zone == 4 && self.focused_config_idx == 1,
+            }),
+        ];
+        if can_resume {
+            actions.push(json!({
+                "objectName": "scrapeResumeBtn",
+                "labelObjectName": "scrapeResumeWords",
+                "label": format!("Resume ({})", grouped(self.queued_count)),
+                "actionKey": "resume",
+                "on": false,
+                "focused": self.focus_zone == 4 && self.focused_config_idx == 2,
+            }));
+        }
         let config = json!({
             "enabled": self.scraping_enabled,
             "enabledLabel": if self.scraping_enabled { "ScreenScraper · On" } else { "ScreenScraper · Off" },
@@ -710,11 +738,14 @@ impl EclipseScraper {
             "canResume": can_resume,
             "resumeLabel": format!("Resume ({})", grouped(self.queued_count)),
             "resumeFocused": can_resume && self.focus_zone == 4 && self.focused_config_idx == 2,
+            "actions": actions,
             "quotaLine": quota_line,
             "note": self.account_note,
             "kindsSummary": format!("Media kinds · {on_kinds} of {}", MEDIA_KINDS.len()),
             "kinds": kind_chips,
             "eraseIcon": crate::search_eclipse::ERASE_ICON,
+            "cancelLoginKey": "cancel-login",
+            "loginActionLines": "space Search\ndone Screensaver\n",
             "loginHelp": serde_json::to_string(&login_help).unwrap_or_else(|_| "[]".to_owned()),
             "loginOpen": self.login_step > 0,
             "loginStep": self.login_step,

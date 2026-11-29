@@ -478,9 +478,9 @@ impl SettingsView {
         self.description["sections"].as_array().map(|s| s.iter().map(|s| text_of(&s["name"])).collect()).unwrap_or_default()
     }
 
-    /// The screen's title, the Home place's name that opens it.
+    /// The screen's title when opened.
     pub fn title(&self) -> String {
-        crate::words::HOME_PLACES[crate::screens::SETTINGS_PLACE].to_owned()
+        crate::words::SETTINGS_TITLE.to_owned()
     }
 
     /// The page's heading: the innermost page's name, else the section's.

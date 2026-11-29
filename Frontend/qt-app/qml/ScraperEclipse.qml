@@ -558,9 +558,20 @@ FocusScope {
                     anchors.fill: parent
                     onClicked: root.tool.eclipseActCode(9, cp.actionKey)
                 }
+                onFocusedPillChanged: {
+                    if (cp.focusedPill && cfgFlickable.height > 0) {
+                        const pos = cp.mapToItem(cfgCol, 0, 0)
+                        if (pos.y < cfgFlickable.contentY) {
+                            cfgFlickable.contentY = pos.y
+                        } else if (pos.y + cp.height > cfgFlickable.contentY + cfgFlickable.height) {
+                            cfgFlickable.contentY = Math.min(Math.max(0, cfgFlickable.contentHeight - cfgFlickable.height), pos.y + cp.height - cfgFlickable.height)
+                        }
+                    }
+                }
             }
 
             Flickable {
+                id: cfgFlickable
                 anchors.fill: parent
                 anchors.margins: 18 * scaffold.unit
                 contentWidth: width
@@ -678,6 +689,7 @@ FocusScope {
         anchors.fill: parent
         visible: root.loginOpen
         focus: root.loginOpen
+        onVisibleChanged: if (visible) loginKeyboard.forceActiveFocus()
         z: 30
         form: Kit.Forms.BigScreen
         surfaceDrawn: false
@@ -775,6 +787,26 @@ FocusScope {
                     typist: loginTypist
                     focus: root.loginOpen
                     activeFocusOnKeys: root.loginOpen
+                    eraseIcon: root.cfg?.eraseIcon ?? ""
+                    onVisibleChanged: if (visible) forceActiveFocus()
+                }
+            }
+
+            Item {
+                objectName: "scrapeLoginFooter"
+                x: 96 * scaffold.unit
+                y: root.height - 78 * scaffold.unit
+                width: root.width - 192 * scaffold.unit
+                height: 38 * scaffold.unit
+
+                EclipseBoardHelpBar {
+                    objectName: "scrapeLoginHelp"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.verticalCenter: parent.verticalCenter
+                    controller: scrapeLoginOverlay.controller
+                    padFamily: root.padFamily
+                    unit: scaffold.unit
+                    entriesJson: root.cfg?.loginHelp ?? "[]"
                 }
             }
         }

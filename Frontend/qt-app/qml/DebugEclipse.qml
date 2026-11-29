@@ -126,6 +126,12 @@ Kit.NormalizedCanvas {
                 ]
             }
 
+            EclipseLimbBackdrop {
+                anchors.fill: parent
+                unit: canvas.boardUnit
+                pixelScale: canvas.unit
+            }
+
             // Top 68-unit strip: Crescent mark, title, console/core badge, and battery/clock.
             Item {
                 id: topStrip

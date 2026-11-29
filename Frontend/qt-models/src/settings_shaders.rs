@@ -267,7 +267,9 @@ impl SettingsView {
             return row("Parameters".to_owned(), Self::shader_name(&self.shader_of(console)), RowKind::Opens, false, false);
         }
         if entry["levers_reset"] == true {
-            return row("Reset to the tier's values".to_owned(), String::new(), RowKind::Action, false, false);
+            let is_crt = matches!(self.page(), Some(Page::Levers(c)) if self.shader_of(c) == "CRT");
+            let label = if is_crt { "Reset to the tier's values" } else { "Reset parameters" };
+            return row(label.to_owned(), String::new(), RowKind::Action, false, false);
         }
         if entry["params_search"] == true {
             let value = if self.param_search.is_empty() { "…".to_owned() } else { self.param_search.clone() };
@@ -337,8 +339,10 @@ impl SettingsView {
         }
         let pane = self.description_at(&["shaders", "pane"]);
         if entry["levers_reset"] == true {
+            let is_crt = matches!(self.page(), Some(Page::Levers(c)) if self.shader_of(c) == "CRT");
+            let sentence = if is_crt { "Every lever back to what the tier sets." } else { "Restore default parameter values." };
             return Some(Pane {
-                sentence: "Every lever back to what the tier sets.".to_owned(),
+                sentence: sentence.to_owned(),
                 preview: Preview::Picture,
                 caption: self.fill(&text_of(&pane["caption"]), ""),
                 ..Pane::default()
@@ -495,7 +499,7 @@ impl SettingsView {
                 return Some(match console {
                     Some(c) => {
                         let stored = self.shader_of(&c);
-                        if !self.in_card_scope && self.themed_settings && pack_preset(&stored).is_some() {
+                        if self.themed_settings && pack_preset(&stored).is_some() {
                             self.open_shader_settings_page(&c, &stored, index)
                         } else {
                             self.open(Page::Levers(c), self.fill(&label, ""), index)
@@ -521,7 +525,8 @@ impl SettingsView {
         }
         if entry["levers_reset"] == true {
             let Some(Page::Levers(console)) = self.page().cloned() else { return None };
-            return Some(self.reset_levers(&console, Some("quality")));
+            let keep = (self.shader_of(&console) == "CRT").then_some("quality");
+            return Some(self.reset_levers(&console, keep));
         }
         if entry["params_search"] == true {
             return Some(Outcome::Type {
@@ -569,7 +574,8 @@ impl SettingsView {
             runs: true,
         };
         if entry["levers_reset"] == true {
-            out.about = "Every lever back to what the tier sets.".to_owned();
+            let is_crt = matches!(self.page(), Some(Page::Levers(c)) if self.shader_of(c) == "CRT");
+            out.about = if is_crt { "Every lever back to what the tier sets." } else { "Restore default parameter values." }.to_owned();
             return Some(out);
         }
         if entry["params_search"] == true {
@@ -613,8 +619,9 @@ impl SettingsView {
     /// Eclipse's board-exact header, glow and aside projection for Levers (#59) and Parameters (#60).
     pub(crate) fn shaders_board_aside(&self, focused: usize, board_rows: &[BoardRow], pane: &Pane, out: &mut BoardAside) -> bool {
         match self.page() {
-            Some(Page::Levers(_)) => {
+            Some(Page::Levers(console)) => {
                 let on_display = self.section_keys().get(self.section).map(String::as_str) == Some("display");
+                let is_crt = self.shader_of(console) == "CRT";
                 out.trail_line = if on_display { "Display".to_owned() } else { self.trail_line() };
                 out.heading = "Shader levers".to_owned();
                 out.page_glow = "#6A4CF0".to_owned();
@@ -626,7 +633,8 @@ impl SettingsView {
                 out.box_menu = true;
                 if let Some(br) = board_rows.get(focused) {
                     out.sentence = if br.form == Form::Choice {
-                        format!("{} at {}. Each lever redraws the preview; the tier's own values come back with Reset.", br.label, br.value)
+                        let owner = if is_crt { "the tier's" } else { "the shader's" };
+                        format!("{} at {}. Each lever redraws the preview; {owner} own values come back with Reset.", br.label, br.value)
                     } else {
                         pane.sentence.clone()
                     };

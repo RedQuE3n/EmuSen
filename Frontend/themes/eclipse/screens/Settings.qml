@@ -303,7 +303,10 @@ ThemeScreen {
                                             if (row.activeFocus)
                                                 Actions.settingsFocus(slot.index)
                                         }
-                                        onActivated: walk.key(Qt.Key_Return, 0)
+                                        onActivated: {
+                                            walk.focusRow(slot.index)
+                                            walk.key(Qt.Key_Return, 0)
+                                        }
                                         // A chevron is Left or Right on its row: a stepped value steps, a slider slides.
                                         onStepped: (by) => {
                                             walk.focusRow(slot.index)

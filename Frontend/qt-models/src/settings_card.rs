@@ -128,7 +128,7 @@ impl SettingsView {
                         value: row.value.clone(),
                         steps: matches!(row.kind, RowKind::Steps | RowKind::Slider) && !row.held,
                         opens: row.kind == RowKind::Opens,
-                        dimmed: row.held || row.kind == RowKind::Action,
+                        dimmed: row.held || (row.kind == RowKind::Action && !matches!(row.id.as_str(), "levers:reset" | "params:reset")),
                         sentence,
                         muted: pane.muted.join(" "),
                         ..GameRow::default()

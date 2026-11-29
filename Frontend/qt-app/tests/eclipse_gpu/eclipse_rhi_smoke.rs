@@ -98,6 +98,8 @@ fn qt_3_4_eclipse_rhi_smoke_renders_all_screens_and_overlays_on_vulkan() {
     check_rhi(&mut scene, "Collections", Some("collectionsCanvas"), &["collectionsBackdrop"], &[(960.0, 500.0)]);
 
     // Settings -> Tools and sub-tools (Cores, Scraper, Packages, Library Manager, Themes).
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
     scene.pad(UiButton::Menu);
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     scene.wait(300);

@@ -1821,11 +1821,28 @@ impl qobject::DesktopModel {
 
     pub fn set_view(mut self: Pin<&mut Self>, view: i32) {
         let changed = self.as_mut().rust_mut().state.set_view(view);
+        if self.state.view == 2 {
+            self.as_mut().clamp_desktop_settings_section();
+        }
         if changed {
             let next = self.state.view;
             self.as_mut().rust_mut().view = next;
             self.as_mut().view_changed();
             self.refresh();
+        }
+    }
+
+    fn clamp_desktop_settings_section(self: Pin<&mut Self>) {
+        if self.settings_tool_index >= 0 {
+            return;
+        }
+        if let Some(settings) = unsafe { self.settings.as_mut() } {
+            let mut s = unsafe { Pin::new_unchecked(settings) };
+            let on_tools = s.view().section_keys().get(*s.section() as usize).map(String::as_str) == Some("tools");
+            if on_tools {
+                Self::rewind_settings_trail(s.as_mut());
+                s.as_mut().set_section(0);
+            }
         }
     }
 
@@ -2169,12 +2186,17 @@ impl qobject::DesktopModel {
             Self::rewind_settings_trail(s.as_mut());
             match key {
                 "cores" => s.as_mut().set_section(3),
-                "shaders" => s.as_mut().set_section(1),
-                "scraper" => {
-                    s.as_mut().set_section(4);
-                    if let Some(row) = s.shown_rows().iter().position(|r| r.id == "scraping") {
-                        s.as_mut().choose(row as i32);
+                "shaders" => {
+                    if *s.eclipse_shaders() {
+                        s.as_mut().open_shaders_door();
+                    } else {
+                        s.as_mut().set_section(1);
+                        s.as_mut().open_shader_consoles(false);
                     }
+                }
+                "scraper" => {
+                    self.as_mut().door_requested(QString::from("scraper"));
+                    return;
                 }
                 _ => s.as_mut().set_section(4),
             }
@@ -2407,6 +2429,9 @@ impl qobject::DesktopModel {
     }
 
     pub fn refresh(mut self: Pin<&mut Self>) {
+        if self.state.view == 2 {
+            self.as_mut().clamp_desktop_settings_section();
+        }
         let lib = unsafe { self.library.as_ref() };
         let empty = LibraryView::empty();
         let (view, meta, lib_ready) = match lib {

@@ -253,3 +253,55 @@ fn the_cards_sound_turns_to_its_page_and_never_draws_another_pages_rows() {
     assert_eq!(card.back(), CardOutcome::Shown);
     assert_eq!(card.rows()[card.current].key, pause::SOUND);
 }
+
+#[test]
+fn pause_display_slangp_preset_preserves_on_step_and_opens_shader_params() {
+    let mut v = view(json!({}), json!({"Consoles": {"NES": {"ScreenFilter": "slang:crt/royale.slangp"}}}));
+    v.themed_settings = true;
+    v.read.levers.insert(
+        "slang:crt/royale.slangp".into(),
+        Ok(vec![json!({"id": "bloom", "description": "Bloom", "initial": 0.5, "minimum": 0.0, "maximum": 1.0, "step": 0.05})]),
+    );
+    v.card_open(CardPage::Display, "NES");
+    let display = v.card_rows();
+    assert_eq!(display.rows[0].key, "shader");
+    assert_eq!(display.rows[0].value, "royale");
+    assert!(display.rows[0].opens && !display.rows[0].steps, "active .slangp preset opens Shaders rather than stepping built-ins");
+    assert_eq!(v.card_settings_act(0, 1), Outcome::Nothing, "Right on Pause Display Shader does not overwrite active .slangp");
+    assert_eq!(v.read.graphics["Consoles"]["NES"]["ScreenFilter"], "slang:crt/royale.slangp");
+
+    assert_eq!(v.card_settings_act(1, 0), Outcome::Opened, "Shader levers opens ShaderParams for .slangp inside Pause Card");
+    let params = v.card_rows();
+    assert_eq!(params.title, "Parameters");
+    assert_eq!(params.rows[0].key, "params:search");
+    assert!(!params.rows[0].dimmed);
+    assert_eq!(params.rows[1].key, "params:reset");
+    assert!(!params.rows[1].dimmed, "Reset all is actionable on Pause Card");
+    assert_eq!(params.rows[2].key, "lever:bloom");
+    assert!(matches!(v.card_settings_act(0, 0), Outcome::Type { .. }), "Search parameters triggers typing prompt");
+    assert_eq!(v.typed(&emusen_qt_models::settings_controllers::Typed::SearchParameters, "bloom"), Outcome::Shown);
+    assert_eq!(v.card_rows().rows.len(), 3, "filtered ShaderParams keeps search, reset, and matching parameter");
+}
+
+#[test]
+fn pause_levers_non_crt_uses_generic_reset_without_crt_quality() {
+    let mut v = SettingsView::new();
+    let f = |n: f32| u64::from(n.to_bits());
+    let mut read = settings::read(&Fake { app: json!({}), graphics: json!({"Consoles": {"NES": {"ScreenFilter": "Soft"}}}) }).unwrap();
+    read.catalogue["filters"].as_array_mut().unwrap().push(json!({
+        "key": "Soft", "name": "Soft", "consoles": ["NES"],
+        "settings": [{"id": "softness", "description": "Softness", "initial": f(0.4), "minimum": f(0.0), "maximum": f(1.0), "step": f(0.1), "choices": null}]
+    }));
+    read.consoles.consoles = vec![Console { console: "NES".into(), name: "NES name".into(), engines: vec!["Engine".into()], ..Console::default() }];
+    read.graphics["ShaderParameters"] = json!({"NES": {"Soft": {"softness": "0.9", "quality": "0"}}});
+    v.read = read;
+    v.themed_settings = true;
+    v.card_open(CardPage::Display, "NES");
+    assert_eq!(v.card_settings_act(1, 0), Outcome::Opened);
+    let levers = v.card_rows();
+    assert_eq!(levers.rows.last().map(|r| r.label.as_str()), Some("Reset parameters"));
+    assert!(!levers.rows.last().unwrap().dimmed);
+    let reset_idx = levers.rows.len() - 1;
+    let Outcome::All(_) = v.card_settings_act(reset_idx, 0) else { panic!("resetting non-CRT levers emits All") };
+    assert!(v.read.graphics["ShaderParameters"]["NES"]["Soft"].is_null(), "non-CRT reset clears all parameters including quality");
+}

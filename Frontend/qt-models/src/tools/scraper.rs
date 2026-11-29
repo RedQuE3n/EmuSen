@@ -3,7 +3,7 @@
 //! Scraping settings ask for. While it runs the bar follows the service's progress, A on its row pauses and resumes it,
 //! and the List card's Stop the scrape cancels it; X lists each game's result. No Qt here.
 
-use super::scraper_eclipse::{EclipseScraper, APPLY_ECLIPSE, SCRAPE_ONE};
+use super::scraper_eclipse::{EclipseScraper, APPLY_ECLIPSE, MEDIA_KINDS, SCRAPE_ONE};
 use super::{Action, Bar, Column, Effect, Item, Mark, Pane, Source, Tone, Words};
 use crate::card::{Pane as CardPane, Row as CardRow};
 use crate::clients::ClientSource;
@@ -139,21 +139,42 @@ impl Scraper {
         self.acted = Some(self.scope.clone().unwrap_or_default());
     }
 
+    fn persist_setting(&mut self, key: &str, value: Value) -> bool {
+        match crate::clients::store_app_setting(&self.source.platform, key, value) {
+            Ok(()) => {
+                self.problem = None;
+                true
+            }
+            Err(why) => {
+                self.problem = Some(why.clone());
+                self.eclipse.account_note = why;
+                false
+            }
+        }
+    }
+
     fn apply_config_action(&mut self, action: &str) {
         match action {
             "Scraping" | "toggle-scraping" => {
                 let next = !self.eclipse.scraping_enabled;
-                self.eclipse.scraping_enabled = next;
-                let _ = crate::clients::store_app_setting(&self.source.platform, "Scraping", json!(next));
-                self.eclipse.refresh(&self.source, self.run.as_ref());
+                if self.persist_setting("Scraping", json!(next)) {
+                    self.eclipse.scraping_enabled = next;
+                    self.eclipse.refresh(&self.source, self.run.as_ref());
+                }
             }
             "login" | "scrape-account" => {
                 if self.eclipse.account_signed_in {
                     let res = self.source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.change(&json!({ "op": "sign_out" })).map_err(|e| e.to_string()));
-                    self.eclipse.account_note = match res {
-                        Ok(_) => "Signed out.".to_owned(),
-                        Err(why) => why,
-                    };
+                    match res {
+                        Ok(_) => {
+                            self.problem = None;
+                            self.eclipse.account_note = "Signed out.".to_owned();
+                        }
+                        Err(why) => {
+                            self.problem = Some(why.clone());
+                            self.eclipse.account_note = why;
+                        }
+                    }
                     self.eclipse.refresh(&self.source, self.run.as_ref());
                 } else {
                     self.eclipse.login_step = 1;
@@ -173,22 +194,25 @@ impl Scraper {
             }
             "videos" | "toggle-videos" | "ScrapeVideos" => {
                 let next = !self.eclipse.videos;
-                self.eclipse.videos = next;
-                self.eclipse.media_kinds.insert("ScrapeVideos".to_owned(), next);
-                let _ = crate::clients::store_app_setting(&self.source.platform, "ScrapeVideos", json!(next));
-                self.eclipse.refresh(&self.source, self.run.as_ref());
+                if self.persist_setting("ScrapeVideos", json!(next)) {
+                    self.eclipse.videos = next;
+                    self.eclipse.media_kinds.insert("ScrapeVideos".to_owned(), next);
+                    self.eclipse.refresh(&self.source, self.run.as_ref());
+                }
             }
             "overwrite" | "toggle-overwrite" | "ScrapeRefresh" => {
                 let next = !self.eclipse.overwrite;
-                self.eclipse.overwrite = next;
-                let _ = crate::clients::store_app_setting(&self.source.platform, "ScrapeRefresh", json!(next));
-                self.eclipse.refresh(&self.source, self.run.as_ref());
+                if self.persist_setting("ScrapeRefresh", json!(next)) {
+                    self.eclipse.overwrite = next;
+                    self.eclipse.refresh(&self.source, self.run.as_ref());
+                }
             }
             key if key.starts_with("Scrape") => {
                 let next = !self.eclipse.media_kinds.get(key).copied().unwrap_or(false);
-                self.eclipse.media_kinds.insert(key.to_owned(), next);
-                let _ = crate::clients::store_app_setting(&self.source.platform, key, json!(next));
-                self.eclipse.refresh(&self.source, self.run.as_ref());
+                if self.persist_setting(key, json!(next)) {
+                    self.eclipse.media_kinds.insert(key.to_owned(), next);
+                    self.eclipse.refresh(&self.source, self.run.as_ref());
+                }
             }
             other if other.starts_with("kind:") => {
                 let key = &other[5..];
@@ -294,6 +318,8 @@ impl Source for Scraper {
             if run.results.len() > 1 {
                 sentences.push(Words::new(format!("X lists all {} lines.", run.results.len()), Tone::Muted));
             }
+        } else if let Some(why) = self.problem.as_ref() {
+            sentences.push(Words::new(why, Tone::Error));
         }
         Pane { title, caption: String::new(), sentences }
     }
@@ -336,13 +362,37 @@ impl Source for Scraper {
             .collect()
     }
 
-    /// While a run goes, Stop the scrape.
+    /// Reference List card rows: run controls, ScreenScraper toggle, member account, video/overwrite, and media kinds.
     fn list_rows(&self) -> Vec<CardRow> {
-        if self.running() { vec![CardRow::new(STOP, "Stop the scrape")] } else { Vec::new() }
+        let mut rows = Vec::new();
+        if self.running() {
+            rows.push(CardRow::new(STOP, "Stop the scrape"));
+        } else if self.eclipse.queued_count > 0 {
+            rows.push(CardRow::new("scrape-resume", "Resume queued").value(&crate::words::games(self.eclipse.queued_count)));
+        }
+        rows.push(CardRow::new("toggle-scraping", "ScreenScraper").value(if self.eclipse.scraping_enabled { "On" } else { "Off" }).steps());
+        let account_val = if self.eclipse.account_signed_in {
+            format!("{} · Sign out", self.eclipse.account_name)
+        } else if !self.eclipse.account_note.is_empty() {
+            self.eclipse.account_note.clone()
+        } else {
+            "Log in".to_owned()
+        };
+        rows.push(CardRow::new("scrape-account", "Member account").value(&account_val));
+        rows.push(CardRow::new("toggle-videos", "Videos").value(if self.eclipse.videos { "On" } else { "Off" }).steps());
+        rows.push(CardRow {
+            section_end: true,
+            ..CardRow::new("toggle-overwrite", "Overwrite").value(if self.eclipse.overwrite { "On" } else { "Off" }).steps()
+        });
+        for (key, label) in MEDIA_KINDS {
+            let on = self.eclipse.media_kinds.get(key).copied().unwrap_or(false);
+            rows.push(CardRow::new(&format!("kind:{key}"), label).value(if on { "On" } else { "Off" }).steps());
+        }
+        rows
     }
 
     fn step(&mut self, key: &str, item: &str, _by: i32) -> Option<Vec<CardRow>> {
-        if key != "list" || !self.eclipse.enabled {
+        if key != "list" {
             return None;
         }
         match item {
@@ -350,7 +400,7 @@ impl Source for Scraper {
             other if other.starts_with("kind:") => self.apply_config_action(other),
             _ => return None,
         }
-        Some(self.eclipse.list_page(self.running()))
+        Some(if self.eclipse.enabled { self.eclipse.list_page(self.running()) } else { self.list_rows() })
     }
 
     fn act(&mut self, action: &str, key: Option<&str>, _section: &str) -> Effect {
@@ -423,9 +473,7 @@ impl Source for Scraper {
         let shelves = self.source.shelves().unwrap_or_default();
         self.consoles = shelves.iter().filter_map(|id| systems.iter().find(|s| &s.id == id)).map(|s| (s.id.clone(), crate::library::console_name(s))).collect();
         self.consoles.dedup();
-        if self.eclipse.enabled {
-            self.eclipse.refresh(&self.source, self.run.as_ref());
-        }
+        self.eclipse.refresh(&self.source, self.run.as_ref());
     }
 
     fn poll(&mut self) -> bool {
@@ -452,7 +500,7 @@ impl Source for Scraper {
                 }
             }
         }
-        if ended_now && self.eclipse.enabled {
+        if ended_now {
             self.eclipse.refresh(&self.source, self.run.as_ref());
         }
         changed
@@ -521,15 +569,41 @@ impl Source for Scraper {
             let user = std::mem::take(&mut self.eclipse.pending_user);
             self.eclipse.login_step = 0;
             let res = self.source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| {
-                let _ = s.change(&json!({ "op": "settings", "developer_files": true }));
+                s.change(&json!({ "op": "settings", "developer_files": true })).map_err(|e| e.to_string())?;
                 s.change(&json!({ "op": "sign_in", "user": user, "password": text })).map_err(|e| e.to_string())
             });
-            self.eclipse.account_note = match res {
-                Ok(_) => format!("Signed in as {user}."),
-                Err(why) => why,
-            };
+            match res {
+                Ok(_) => {
+                    self.problem = None;
+                    self.eclipse.account_note = format!("Signed in as {user}.");
+                }
+                Err(why) => {
+                    self.problem = Some(why.clone());
+                    self.eclipse.account_note = why;
+                }
+            }
             self.eclipse.refresh(&self.source, self.run.as_ref());
         }
+    }
+
+    fn typing_prompt(&self) -> Option<(String, String, bool)> {
+        match self.eclipse.login_step {
+            1 => Some(("Log in to ScreenScraper".to_owned(), "Your ScreenScraper member user name.".to_owned(), false)),
+            2 => Some(("ScreenScraper password".to_owned(), format!("Password for {}", self.eclipse.pending_user), true)),
+            _ => None,
+        }
+    }
+
+    fn submit_typed(&mut self, kept: bool, text: &str) {
+        if !kept {
+            self.apply_config_action("cancel-login");
+            return;
+        }
+        self.eclipse_set_field(1, text);
+    }
+
+    fn problem(&self) -> Option<String> {
+        self.problem.clone()
     }
 
     fn eclipse_act_code(&mut self, code: i32, key: Option<&str>) -> Effect {

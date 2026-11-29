@@ -1,7 +1,7 @@
 //! Eclipse Scraper (#66) and Scrape Status (#67) state and board JSON projection.
 
 use super::{
-    eclipse_aside_line, eclipse_columns, eclipse_console_lookup, eclipse_filter, eclipse_move_row,
+    eclipse_aside_line, eclipse_columns, eclipse_console_lookup, eclipse_filter, eclipse_help_entry, eclipse_move_row,
     eclipse_row, eclipse_step_filter, eclipse_step_row_up, eclipse_table_help, eclipse_trail, Effect,
 };
 use crate::card::{Pane as CardPane, Row as CardRow};
@@ -10,6 +10,7 @@ use crate::library::LibrarySource;
 use crate::question::{confirm, Question};
 use crate::scrape_run::{self, Run};
 use crate::words::{grouped, now};
+use emusen_kit_core::input::UiButton;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -418,7 +419,7 @@ impl EclipseScraper {
                     self.monitor_btn = 1 - self.monitor_btn.min(1);
                 } else if self.focus_zone == 0 {
                     self.focused_filter_idx = eclipse_step_filter(filters_len, self.focused_filter_idx, 1);
-                } else if self.focus_zone == 1 && !monitor_shown {
+                } else if self.focus_zone == 1 {
                     self.focus_zone = 4;
                     self.focused_config_idx = self.focused_config_idx.min(config_total.saturating_sub(1));
                 } else if self.focus_zone == 2 {
@@ -691,6 +692,11 @@ impl EclipseScraper {
             Some(max) => format!("{} / {} req today · {} {}", grouped(self.quota_requests as usize), grouped(max as usize), self.quota_threads, if self.quota_threads == 1 { "thread" } else { "threads" }),
             None => format!("{} req today · {} {}", grouped(self.quota_requests as usize), self.quota_threads, if self.quota_threads == 1 { "thread" } else { "threads" }),
         };
+        let mut login_help = Vec::new();
+        eclipse_help_entry(&mut login_help, UiButton::Accept, None, "Type");
+        eclipse_help_entry(&mut login_help, UiButton::Back, None, "Delete");
+        eclipse_help_entry(&mut login_help, UiButton::Search, None, "Space");
+        eclipse_help_entry(&mut login_help, UiButton::Screensaver, None, "Done");
         let config = json!({
             "enabled": self.scraping_enabled,
             "enabledLabel": if self.scraping_enabled { "ScreenScraper · On" } else { "ScreenScraper · Off" },
@@ -708,6 +714,8 @@ impl EclipseScraper {
             "note": self.account_note,
             "kindsSummary": format!("Media kinds · {on_kinds} of {}", MEDIA_KINDS.len()),
             "kinds": kind_chips,
+            "eraseIcon": crate::search_eclipse::ERASE_ICON,
+            "loginHelp": serde_json::to_string(&login_help).unwrap_or_else(|_| "[]".to_owned()),
             "loginOpen": self.login_step > 0,
             "loginStep": self.login_step,
             "loginTitle": if self.login_step == 2 { "ScreenScraper password" } else { "Log in to ScreenScraper" },

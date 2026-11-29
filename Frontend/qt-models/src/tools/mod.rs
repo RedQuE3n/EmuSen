@@ -228,6 +228,14 @@ pub trait Source {
     }
     fn eclipse_choose_filter(&mut self, _key: &str) {}
     fn eclipse_toggle_view(&mut self) {}
+    /// Optional Reference-UI text prompt (`(title, prompt, secret)`) and submitted result handler.
+    fn typing_prompt(&self) -> Option<(String, String, bool)> {
+        None
+    }
+    fn submit_typed(&mut self, _kept: bool, _text: &str) {}
+    fn problem(&self) -> Option<String> {
+        None
+    }
     fn eclipse_focus_console(&mut self, _console: &str) {}
     fn eclipse_focus_core(&mut self, _key: &str) {}
     fn eclipse_focus_zone(&mut self, _zone: &str) {}
@@ -659,6 +667,18 @@ impl<S: Source> Tool<S> {
         self.source.eclipse_set_field(field, text);
     }
 
+    pub fn typing(&self) -> Option<(String, String, bool)> {
+        self.source.typing_prompt()
+    }
+
+    pub fn typed(&mut self, kept: bool, text: &str) {
+        self.source.submit_typed(kept, text);
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        self.source.problem()
+    }
+
     fn card_rows(&self, card: &Card) -> Vec<CardRow> {
         match card {
             Card::Page { rows, .. } => rows.clone(),
@@ -694,7 +714,9 @@ impl<S: Source> Tool<S> {
         match row.key.as_str() {
             FILTER => self.filter = step(self.filter, self.source.filters().len()),
             SORT => self.sort = step(self.sort, self.source.sorts().len()),
-            _ => {}
+            other => {
+                let _ = self.source.step("list", other, by);
+            }
         }
     }
 
@@ -718,6 +740,9 @@ impl<S: Source> Tool<S> {
                 None
             }
             (Card::List, action) => {
+                if self.source.step("list", action, 1).is_some() {
+                    return None;
+                }
                 self.cards.clear();
                 let section = self.section_key();
                 let effect = self.source.act(action, None, &section);
@@ -952,6 +977,15 @@ impl Source for Box<dyn Source> {
     }
     fn changes_library(&self) -> bool {
         (**self).changes_library()
+    }
+    fn typing_prompt(&self) -> Option<(String, String, bool)> {
+        (**self).typing_prompt()
+    }
+    fn submit_typed(&mut self, kept: bool, text: &str) {
+        (**self).submit_typed(kept, text);
+    }
+    fn problem(&self) -> Option<String> {
+        (**self).problem()
     }
     fn set_eclipse(&mut self, eclipse: bool) {
         (**self).set_eclipse(eclipse)

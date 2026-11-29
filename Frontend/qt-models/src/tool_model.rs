@@ -128,6 +128,11 @@ pub mod qobject {
         #[qproperty(QString, question_caption, cxx_name = "questionCaption", READ, NOTIFY)]
         #[qproperty(QStringList, question_choices, cxx_name = "questionChoices", READ, NOTIFY)]
         #[qproperty(i32, question_back, cxx_name = "questionBack", READ, NOTIFY)]
+        /// Reference-UI text prompt over a tool screen (e.g. ScreenScraper login).
+        #[qproperty(bool, typing, READ, NOTIFY)]
+        #[qproperty(QString, typing_title, cxx_name = "typingTitle", READ, NOTIFY)]
+        #[qproperty(QString, typing_prompt, cxx_name = "typingPrompt", READ, NOTIFY)]
+        #[qproperty(bool, typing_secret, cxx_name = "typingSecret", READ, NOTIFY)]
         type ToolModel = super::ToolModelRust;
     }
 
@@ -213,6 +218,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "eclipseSetField"]
         fn eclipse_set_field(self: Pin<&mut ToolModel>, field: i32, text: &QString);
+        #[qinvokable]
+        fn typed(self: Pin<&mut ToolModel>, kept: bool, words: &QString);
+        #[qinvokable]
+        #[cxx_name = "typingDisplay"]
+        fn typing_display(self: &ToolModel, words: &QString, secret: bool) -> QString;
         #[qinvokable]
         #[cxx_name = "addPatchUrl"]
         fn add_patch_url(self: Pin<&mut ToolModel>, url: &QUrl);
@@ -339,6 +349,10 @@ pub struct ToolModelRust {
     question_caption: QString,
     question_choices: QStringList,
     question_back: i32,
+    typing: bool,
+    typing_title: QString,
+    typing_prompt: QString,
+    typing_secret: bool,
     shown: Option<Tool<Box<dyn Source>>>,
     /// The key of the tool of jobs shown, and the others opened before, kept with their running jobs and last runs.
     shown_jobs: String,
@@ -426,6 +440,10 @@ impl Default for ToolModelRust {
             question_caption: QString::default(),
             question_choices: QStringList::default(),
             question_back: -1,
+            typing: false,
+            typing_title: QString::default(),
+            typing_prompt: QString::default(),
+            typing_secret: false,
             shown: None,
             shown_jobs: String::new(),
             parked: std::collections::HashMap::new(),
@@ -810,6 +828,21 @@ impl qobject::ToolModel {
         });
     }
 
+    pub fn typed(self: Pin<&mut Self>, kept: bool, words: &QString) {
+        let words = words.to_string();
+        self.with(move |t| {
+            t.typed(kept, &words);
+            None
+        });
+    }
+
+    pub fn typing_display(&self, words: &QString, secret: bool) -> QString {
+        if !secret {
+            return words.clone();
+        }
+        QString::from("\u{2022}".repeat(words.to_string().chars().count()).as_str())
+    }
+
     pub fn add_patch_url(self: Pin<&mut Self>, url: &QUrl) {
         let path = crate::folders::ffi::path_of_url(url).to_string();
         if path.is_empty() {
@@ -942,6 +975,8 @@ impl qobject::ToolModel {
         let eclipse_screen = if !self.eclipse { 0 } else if self.tool == Shown::Cores { 1 } else { source.eclipse_screen_code() };
         let split = split_eclipse_view(eclipse_screen, eclipse_view.as_ref());
         let question = tool.question().cloned();
+        let prompt = tool.typing();
+        let source_problem = tool.problem();
         let busy = source.running();
         let changed_library = self.busy && !busy && source.changes_library();
         let apply_enabled = tool.can_apply();
@@ -1008,6 +1043,19 @@ impl qobject::ToolModel {
         put!(self, eclipse_counter, QString::from(split.counter.as_str()), eclipse_counter_changed);
         let closed = self.card_open && card.is_none();
         put!(self, card_open, card.is_some(), card_open_changed);
+        if let Some(err) = source_problem {
+            put!(self, problem, QString::from(err.as_str()), problem_changed);
+        }
+        let closed_typing = self.typing && prompt.is_none();
+        match prompt {
+            Some((title, sub, secret)) => {
+                put!(self, typing_title, QString::from(title.as_str()), typing_title_changed);
+                put!(self, typing_prompt, QString::from(sub.as_str()), typing_prompt_changed);
+                put!(self, typing_secret, secret, typing_secret_changed);
+                put!(self, typing, true, typing_changed);
+            }
+            None => put!(self, typing, false, typing_changed),
+        }
         let closed_asking = self.asking && question.is_none();
         match &question {
             Some(q) => {
@@ -1021,7 +1069,7 @@ impl qobject::ToolModel {
             None => put!(self, asking, false, asking_changed),
         }
         // A card or question closed leaves the focus back with the list/grid.
-        if ((closed || closed_asking) && card.is_none() && question.is_none() && !search_keys) || typed {
+        if ((closed || closed_asking || closed_typing) && card.is_none() && question.is_none() && !self.typing && !search_keys) || typed {
             self.as_mut().list_focused();
         }
         if opened {

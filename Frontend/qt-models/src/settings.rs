@@ -1135,8 +1135,9 @@ impl SettingsView {
             Some("firmware") => row(text_of(&entry["label"]), firmware::value(&console.needs(), console.starts_empty), RowKind::Opens, false),
             Some("cards") => row(text_of(&entry["label"]), String::new(), RowKind::Opens, console.media.is_empty()),
             _ if entry["filters"] == "suiting" => {
-                let (shown, _) = self.screen_choice(console, entry);
-                row(text_of(&entry["label"]), shown, RowKind::Steps, false)
+                let (shown, index) = self.screen_choice(console, entry);
+                let kind = if index.is_some() { RowKind::Steps } else { RowKind::Opens };
+                row(text_of(&entry["label"]), shown, kind, false)
             }
             _ => None,
         }
@@ -1807,7 +1808,8 @@ impl SettingsView {
                 return Some(Outcome::Nothing);
             }
             let (_, chosen) = self.screen_choice(&console, entry);
-            let next = chosen.map_or(if by > 0 { 0 } else { names.len() - 1 }, |i| wrapped(i, by, names.len()));
+            let Some(i) = chosen else { return Some(Outcome::Nothing) };
+            let next = wrapped(i, by, names.len());
             set_at(&mut self.read.graphics, &format!("Consoles.{}.ScreenFilter", console.console), json!(names[next]));
             return Some(Outcome::Saved(Model::Graphics, self.read.graphics.clone()));
         }

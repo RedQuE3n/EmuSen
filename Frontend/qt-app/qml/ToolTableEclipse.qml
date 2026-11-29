@@ -738,7 +738,7 @@ FocusScope {
 
         Loader {
             id: asideBottomLoader
-            active: root.asideBottomSlot !== null && !root.isStructuredAside && !(root.view?.monitor?.shown === true)
+            active: root.asideBottomSlot !== null && !root.isStructuredAside && height > 40 * root.unit
             visible: active
             x: 1300 * root.unit
             y: asideCard.y + asideCard.height + 14 * root.unit

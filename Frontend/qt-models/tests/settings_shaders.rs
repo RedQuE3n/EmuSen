@@ -879,3 +879,24 @@ fn shaders_board_defaults_built_in_first_and_selects_handheld_category_on_handhe
     let crt_board = ShadersBoard::open_immediate(&v, 0);
     assert_eq!(crt_board.source, 1, "active pack preset opens on pack source");
 }
+
+#[test]
+fn non_crt_levers_reset_omits_crt_tier_copy_and_resets_all_parameters() {
+    let mut v = view(json!({"Consoles": {"NES": {"ScreenFilter": "Sharp"}}}));
+    let f = |n: f32| u64::from(n.to_bits());
+    v.read.catalogue["filters"].as_array_mut().unwrap().push(json!({
+        "key": "Sharp",
+        "name": "Sharp",
+        "consoles": ["NES"],
+        "settings": [{"id": "sharpness", "description": "Sharpness", "initial": f(0.5), "minimum": f(0.0), "maximum": f(1.0), "step": f(0.1)}]
+    }));
+    v.read.graphics["ShaderParameters"] = json!({"NES": {"Sharp": {"sharpness": "0.9", "quality": "2"}}});
+    v.themed_settings = true;
+    open_console_levers(&mut v, "NES");
+    let rows = v.rows();
+    let reset = rows.iter().position(|r| r.id == "levers:reset").expect("levers:reset present");
+    assert_eq!(rows[reset].label, "Reset parameters");
+    assert_eq!(v.pane(reset).sentence, "Restore default parameter values.");
+    let Outcome::All(_) = v.choose(reset) else { panic!("reset emits Outcome::All") };
+    assert!(v.read.graphics["ShaderParameters"]["NES"]["Sharp"].is_null(), "non-CRT reset clears all keys");
+}

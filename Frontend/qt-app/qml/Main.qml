@@ -1008,6 +1008,10 @@ Window {
             function onLeft() { screens.back() }
             function onPassed(key) { screens.act(key) }
             function onRefocus(row) { settingsModel.setFocused(row) }
+        }
+        Connections {
+            target: settingsModel
+            enabled: program.bigScreen ? (screens.shown === Screens.Pause || (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings)) : ((program.themeHost?.desktopSettings ?? false) && desktopModel.view === 2 && !desktopModel.gameShown)
             function onTypeWords(start) { settingsThemeTypist.setText(start, start.length) }
         }
         // Eclipse Controller Bindings (#12) and Keyboard Keys (#75), program-drawn over themed Settings.
@@ -1061,7 +1065,7 @@ Window {
         Loader {
             id: settingsThemeTypingScope
             anchors.fill: parent
-            active: !program.splashShown && settingsModel.typing && (program.bigScreen ? (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings) : (desktopModel.view === 2 && !desktopModel.gameShown))
+            active: !program.splashShown && settingsModel.typing && (program.bigScreen ? (screens.shown === Screens.Pause || (((program.themeHost?.settings ?? false) || (screens.eclipse && screens.settingsShadersTool)) && screens.shown === Screens.Settings)) : (desktopModel.view === 2 && !desktopModel.gameShown))
             focus: active
             onFocusChanged: if (focus) program.settleFocus()
             onActiveChanged: if (!active) program.settleFocus()
@@ -1357,8 +1361,8 @@ Window {
             padFamily: program.padFamily
             pauseShown: program.pauseShown
             gameShown: program.gameShown
-            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || program.closingFromOverlay
-            instantClose: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || program.closingFromOverlay
+            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || program.closingFromOverlay || settingsModel.typing
+            instantClose: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || program.closingFromOverlay || settingsModel.typing
             cheatSearchHits: cheatSearchModel.hitCount
             cheatSearchFrozen: cheatSearchModel.frozenCount
             cheatSearchActive: cheatSearchModel.hasSearch

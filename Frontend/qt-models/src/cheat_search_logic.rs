@@ -132,6 +132,7 @@ pub struct CheatSearchState {
     pub pad_target: String,
     pub has_search: bool,
     pub scan_round: usize,
+    pub history: Vec<usize>,
     pub can_undo: bool,
     pub hit_count: usize,
     pub hits: Vec<HitRow>,
@@ -144,6 +145,7 @@ pub struct CheatSearchState {
     pub poke_text: String,
     pub right_tab: String,
     pub save_title: String,
+    pub save_notes: String,
     pub save_enable: bool,
     pub saved_cheats_count: usize,
     pub mem_rows: Vec<MemRow>,
@@ -185,6 +187,7 @@ impl Default for CheatSearchState {
             pad_target: "value".to_string(),
             has_search: false,
             scan_round: 0,
+            history: Vec::new(),
             can_undo: false,
             hit_count: 0,
             hits: Vec::new(),
@@ -197,6 +200,7 @@ impl Default for CheatSearchState {
             poke_text: String::new(),
             right_tab: "save".to_string(),
             save_title: String::new(),
+            save_notes: String::new(),
             save_enable: true,
             saved_cheats_count: 0,
             mem_rows: Vec::new(),
@@ -368,6 +372,7 @@ impl CheatSearchState {
     pub fn reset_scan_state(&mut self) {
         self.has_search = false;
         self.scan_round = 0;
+        self.history.clear();
         self.can_undo = false;
         self.hit_count = 0;
         self.hits.clear();
@@ -399,6 +404,15 @@ impl CheatSearchState {
         } else {
             "Ready".to_string()
         };
+        let history_chain = if !self.history.is_empty() {
+            let chain = self.history.iter().map(|n| grouped(*n)).collect::<Vec<_>>().join(" -> ");
+            format!("{chain} Hits")
+        } else if self.has_search {
+            format!("{} Hits", grouped(self.hit_count))
+        } else {
+            "Ready · No scan yet".to_string()
+        };
+        let (save_preview_target, save_preview_codec, save_preview_code, save_preview_note) = build_save_preview(self);
         let frozen_badge = counted(self.freezes.len(), "frozen", "frozen");
         let endian_label = if self.endian == "be" { "BE" } else { "LE" };
         let summary_subtitle = if self.game_title.is_empty() {
@@ -528,6 +542,7 @@ impl CheatSearchState {
         root.insert("canUndo".into(), json!(self.can_undo));
         root.insert("hitCount".into(), json!(self.hit_count));
         root.insert("hitsBadge".into(), json!(hits_badge));
+        root.insert("historyChain".into(), json!(history_chain));
         root.insert("frozenCount".into(), json!(self.freezes.len()));
         root.insert("frozenBadge".into(), json!(frozen_badge));
         root.insert("hits".into(), Value::Array(hits_json));
@@ -547,6 +562,11 @@ impl CheatSearchState {
         root.insert("isTabInspect".into(), json!(self.right_tab == "inspect"));
         root.insert("isTabCli".into(), json!(self.right_tab == "cli"));
         root.insert("saveTitle".into(), json!(self.save_title));
+        root.insert("saveNotes".into(), json!(self.save_notes));
+        root.insert("savePreviewTarget".into(), json!(save_preview_target));
+        root.insert("savePreviewCodec".into(), json!(save_preview_codec));
+        root.insert("savePreviewCode".into(), json!(save_preview_code));
+        root.insert("savePreviewNote".into(), json!(save_preview_note));
         root.insert("saveEnable".into(), json!(self.save_enable));
         root.insert("actionLines".into(), json!("togglePad Search\nresumeGame Menu\n"));
         root.insert("savedCheatsBadge".into(), json!(format!("Live ({} active)", self.saved_cheats_count)));
@@ -599,20 +619,66 @@ fn parse_edit_number(text: &str, radix: u32) -> Option<i64> {
     }
 }
 
+fn build_save_preview(state: &CheatSearchState) -> (String, String, String, String) {
+    let addr = state
+        .selected_addr
+        .clone()
+        .or_else(|| state.freezes.first().map(|f| f.addr_hex.clone()))
+        .or_else(|| state.hits.first().map(|h| h.addr_hex.clone()))
+        .unwrap_or_else(|| "0x0000".to_string());
+    let val_str = if !state.poke_text.trim().is_empty() {
+        state.poke_text.trim().to_string()
+    } else if !state.selected_val.trim().is_empty() {
+        state.selected_val.trim().to_string()
+    } else {
+        "99".to_string()
+    };
+    let clean_addr = addr.trim_start_matches("0x").trim_start_matches("0X");
+    let parsed_addr = u64::from_str_radix(clean_addr, 16).unwrap_or(0);
+    let radix = if state.base == "hex" && state.sign != "float" { 16 } else { 10 };
+    let parsed_val = parse_edit_number(&val_str, radix).unwrap_or(0).max(0) as u64;
+    let con = state.console_id.to_ascii_lowercase();
+    let (codec, note) = if con.contains("snes") || con.contains("super") {
+        ("snes.par", "SNES Pro Action Replay (encode_ram)")
+    } else if con.contains("psx") || con.contains("playstation") && !con.contains("2") {
+        ("psx.gs", "PlayStation GameShark (encode_ram)")
+    } else if con.contains("nes") && !con.contains("genesis") {
+        ("nes.raw", "NES RAM Write (encode_ram)")
+    } else if con.contains("n64") {
+        ("n64.gs", "Nintendo 64 GameShark (encode_ram)")
+    } else if con.contains("gb") {
+        ("gb.gs", "Game Boy GameShark (encode_ram)")
+    } else {
+        ("raw.ram", "Direct RAM write (encode_ram)")
+    };
+    let code = match state.width {
+        1 => format!("{:06X}{:02X}", parsed_addr & 0xFF_FFFF, parsed_val & 0xFF),
+        2 => format!(
+            "{:06X}{:02X}\n{:06X}{:02X}",
+            parsed_addr & 0xFF_FFFF,
+            parsed_val & 0xFF,
+            parsed_addr.wrapping_add(1) & 0xFF_FFFF,
+            (parsed_val >> 8) & 0xFF
+        ),
+        _ => format!("{:08X} {:08X}", parsed_addr & 0xFFFF_FFFF, parsed_val & 0xFFFF_FFFF),
+    };
+    (format!("Target {addr}"), codec.to_string(), code, note.to_string())
+}
+
 fn build_op_chips(state: &CheatSearchState) -> Vec<Value> {
     let defs = [
-        ("unknown", "Unknown Initial"),
-        ("eq", "== Equal"),
-        ("ne", "!= Not Equal"),
-        ("gt", "> Greater"),
-        ("lt", "< Less"),
+        ("unknown", "Unknown"),
+        ("eq", "="),
+        ("ne", "!="),
+        ("lt", "<"),
+        ("gt", ">"),
         ("between", "Between"),
         ("changed", "Changed"),
         ("unchanged", "Unchanged"),
-        ("increased", "Increased"),
-        ("decreased", "Decreased"),
-        ("incby", "+ Delta"),
-        ("decby", "- Delta"),
+        ("increased", "Inc"),
+        ("decreased", "Dec"),
+        ("incby", "+N"),
+        ("decby", "-N"),
     ];
     defs.iter()
         .map(|(id, label)| {
@@ -636,17 +702,18 @@ fn build_labels(subtitle: &str, state: &CheatSearchState) -> Value {
     } else {
         "First Scan"
     };
-    let pairs: [(&str, &str); 70] = [
+    let pairs: [(&str, &str); 79] = [
         ("title", "Cheat Search"),
         ("subtitle", subtitle),
+        ("advanceBtn", "Advance +2s Play"),
         ("resumeBtn", "Resume Game to Play"),
         ("backBtn", "Back"),
         ("modeHeader", "SEARCH MODE"),
         ("modeValue", "Value Search"),
         ("modeAob", "Array of Bytes"),
         ("modePointer", "Pointer"),
-        ("opHeader", "OPERATOR"),
-        ("formatHeader", "FORMAT & SPACE"),
+        ("opHeader", "COMPARISON OPERATOR"),
+        ("formatHeader", "DATA FORMAT & SPACE"),
         ("width8", "8-bit"),
         ("width16", "16-bit"),
         ("width32", "32-bit"),
@@ -663,20 +730,24 @@ fn build_labels(subtitle: &str, state: &CheatSearchState) -> Value {
         ("aobPlaceholder", "Hex bytes (e.g. 00 FF ?? 12)"),
         ("ptrTargetPlaceholder", "Target hex address..."),
         ("ptrMaxOffPlaceholder", "Max offset"),
-        ("padToggle", "[Y] Keypad"),
+        ("padToggle", "Pad ⌨"),
+        ("nudgeMinus10", "-10"),
+        ("nudgeMinus1", "-1"),
+        ("nudgePlus1", "+1"),
+        ("nudgePlus10", "+10"),
         ("scanCta", scan_cta),
-        ("undoBtn", "Undo"),
+        ("undoBtn", "Undo Scan"),
         ("resetBtn", "Reset"),
-        ("candidatesTitle", "Candidates"),
-        ("guideTitle", "Ready to Scan Memory"),
-        ("guideStep1", "1. Pick Value, Array of Bytes, or Pointer mode on the left."),
-        ("guideStep2", "2. Start with Unknown Initial or a known value, then Resume briefly to change the game state."),
-        ("guideStep3", "3. Filter with Changed / Decreased / == until 1\u{2013}10 rows remain, then Poke, Freeze, or Save."),
-        ("colAddress", "Address"),
-        ("colCurrent", "Current"),
-        ("colPrev", "Previous"),
-        ("colDelta", "Delta"),
-        ("colActions", "Actions"),
+        ("candidatesTitle", "CANDIDATE ADDRESSES"),
+        ("guideTitle", "Live Memory Cheat Search"),
+        ("guideStep1", "1. Start with Unknown or Exact value on the left."),
+        ("guideStep2", "2. Play or click Advance +2s Play to mutate RAM."),
+        ("guideStep3", "3. Narrow with Dec / Inc / =, then Poke, Freeze, or Save to Yours."),
+        ("colAddress", "ADDRESS"),
+        ("colCurrent", "LIVE"),
+        ("colPrev", "PREVIOUS"),
+        ("colDelta", "DELTA"),
+        ("colActions", "ACTIONS"),
         ("pokeAction", "Poke"),
         ("freezeAction", "Freeze"),
         ("unfreezeAction", "Thaw"),
@@ -685,16 +756,20 @@ fn build_labels(subtitle: &str, state: &CheatSearchState) -> Value {
         ("pokePlaceholder", "New value..."),
         ("freezesHeader", "ACTIVE FREEZES"),
         ("noFreezes", "No frozen addresses yet. Click Freeze on any candidate row."),
-        ("graduateAction", "Promote"),
-        ("freezeMinus", "-"),
-        ("freezePlus", "+"),
+        ("graduateAction", "-> Cheat"),
+        ("freezeMinus", "-1"),
+        ("freezePlus", "+1"),
         ("tabSave", "Save Cheat"),
         ("tabInspect", "Writers & Hex"),
         ("tabCli", "DianaSh CLI"),
-        ("saveTitleLabel", "CHEAT TITLE"),
+        ("saveTitleLabel", "Cheat Title"),
         ("saveTitlePlaceholder", "Infinite HP..."),
-        ("saveEnableLabel", "Enable immediately in game"),
-        ("saveSubmitBtn", "Save to Yours Cheats"),
+        ("saveNotesLabel", "Notes"),
+        ("saveNotesPlaceholder", "Optional reminder or compatibility note"),
+        ("saveEnableLabel", "Also add & enable now"),
+        ("yes", "On"),
+        ("no", "Off"),
+        ("saveSubmitBtn", "Save to Yours"),
         ("watchStartBtn", "Watch Writes"),
         ("watchRefreshBtn", "Refresh Watch"),
         ("watchClearBtn", "Stop Watch"),

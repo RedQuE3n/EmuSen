@@ -397,21 +397,30 @@ fn eclipse_pause_card_breadcrumbs_dividers_subtitle_help_and_slot_when() {
     ];
     let mut c = Card { facts, shelf, eclipse: true, ..Card::default() };
 
-    // #6 First page: divider after Speed, 4-entry help on Load State, PAUSED · PlayStation breadcrumb, short timestamps.
+    // Eclipse 2.0 First page: Take Screenshot after Speed, divider after Take Screenshot, zero floating pane, 8-slot drawer labels.
     let first_ends: Vec<(String, bool)> = c.rows().into_iter().map(|r| (r.label, r.section_end)).collect();
     assert_eq!(first_ends[4], ("Cheat Search".into(), false));
-    assert_eq!(first_ends[5], ("Speed".into(), true));
-    assert_eq!(first_ends[6], ("Change Disc".into(), false));
+    assert_eq!(first_ends[5], ("Speed".into(), false));
+    assert_eq!(first_ends[6], ("Take Screenshot".into(), true));
+    assert_eq!(first_ends[7], ("Change Disc".into(), false));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Paused · PlayStation");
     assert_eq!(c.subtitle(), "");
     c.focus(at(&c, "Load State"));
-    assert_eq!(c.help(), Screen::Pause, "Eclipse #6 keeps 4-entry bar on Save/Load");
-    assert_eq!(c.position_line(), "3 of 9");
-    let whens: Vec<String> = c.pane().tiles.into_iter().map(|t| t.when).collect();
-    assert_eq!(whens, ["8:40 PM", "8 November", "Empty"]);
+    assert_eq!(c.help(), Screen::Pause, "Eclipse Pause keeps 4-entry bar on Save/Load");
+    assert_eq!(c.position_line(), "3 of 10");
+    assert_eq!(c.pane().kind, PaneKind::None, "Eclipse 2.0 keeps Pause inside left drawer without floating pane");
+    c.open_load_slots();
+    let labels = c.drawer_labels_for("PlayStation");
+    let grid = labels["slotsGrid"].as_array().expect("8-slot grid");
+    assert_eq!(grid.len(), 8);
+    assert_eq!(grid[0]["when"], "8:40 PM");
+    assert_eq!(grid[1]["when"], "8 November");
+    assert_eq!(grid[2]["when"], "Empty");
     // Fallback to SlotFact.when when slot_when has no entry for a slot.
     c.facts.slot_when.remove(&1);
-    assert_eq!(c.pane().tiles[0].when, "Sun 8 Nov, 21:41");
+    let labels_fb = c.drawer_labels_for("PlayStation");
+    assert_eq!(labels_fb["slotsGrid"][0]["when"], "Sun 8 Nov, 21:41");
+    c.back();
 
     // #35 Game Options: 6 rows with Cheats, Memory Cards, and Eclipse System & Debug.
     c.choose(at(&c, "Game Options"));
@@ -525,12 +534,15 @@ fn eclipse_pause_subpages_match_boards_39_to_43_and_preserve_reference_card() {
         GameRow { key: "gswap".into(), label: "Swap Players".into(), dimmed: true, ..GameRow::default() },
     ];
 
-    // #39 Controllers: {game} · Game Options, section divider on Bindings, player_hint under Eclipse only.
+    // Eclipse 2.0 Controllers: stays in left drawer (no floating pane), exposes live console bindings overlay metadata; reference keeps pane.
     c.act(pause::OPTIONS);
     c.choose(at(&c, "Controllers"));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Tower Set · Game Options");
     assert_eq!(c.help(), Screen::PausePageValue);
-    assert_eq!(c.pane().muted, "The controller player 1 plays on.");
+    assert_eq!(c.pane().kind, PaneKind::None);
+    let ctrl_labels = c.drawer_labels_for("PlayStation");
+    assert_eq!(ctrl_labels["pageKind"], "controllers");
+    assert_eq!(ctrl_labels["ctrlOverlayTitle"], "LIVE CONSOLE BINDINGS OVERLAY (PlayStation)");
     assert!(!c.rows()[0].section_end && c.rows()[1].section_end);
     c.focus(1);
     assert_eq!(c.help(), Screen::PausePage);
@@ -541,7 +553,7 @@ fn eclipse_pause_subpages_match_boards_39_to_43_and_preserve_reference_card() {
     c.eclipse = true;
     c.back();
 
-    // #40 Display: subtitle, preview badge, no aside card on Display root, {game} · Display inside Shader levers.
+    // Display: subtitle, preview badge, no floating pane on Display root or Shader levers in Eclipse; reference keeps sentence pane.
     c.choose(at(&c, "Display"));
     c.take_settings(CardRows {
         page: "display".into(),
@@ -566,16 +578,16 @@ fn eclipse_pause_subpages_match_boards_39_to_43_and_preserve_reference_card() {
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Tower Set · Display");
     assert_eq!(c.subtitle_for("PlayStation"), "");
     assert_eq!(c.badge("Tower Set"), "");
-    assert_eq!(c.pane().kind, PaneKind::Sentence);
+    assert_eq!(c.pane().kind, PaneKind::None);
     c.eclipse = false;
     assert_eq!((c.subtitle(), c.badge("Tower Set"), c.pane().kind), (String::new(), String::new(), PaneKind::Sentence));
     c.eclipse = true;
     c.take_settings(CardRows::default());
     c.back();
 
-    // #41 Sound: 5-bar meter proportional in 20% steps on Volume, plain sentence on Output.
+    // Sound: reference card shows sentence pane; Eclipse keeps Volume slider inline in the left drawer.
     c.choose(at(&c, "Sound"));
-    for (val, want_bars) in [("0%", 0), ("20%", 1), ("40%", 2), ("60%", 3), ("80%", 4), ("100%", 5)] {
+    for val in ["0%", "20%", "40%", "60%", "80%", "100%"] {
         c.take_settings(CardRows {
             page: "sound".into(),
             title: String::new(),
@@ -585,32 +597,37 @@ fn eclipse_pause_subpages_match_boards_39_to_43_and_preserve_reference_card() {
                 GameRow { key: "output".into(), label: "Output".into(), value: "System default".into(), opens: true, sentence: "O".into(), ..GameRow::default() },
             ],
         });
+        assert_eq!(c.pane().kind, PaneKind::None, "eclipse sound stays inside drawer");
+        c.eclipse = false;
         let pane = c.pane();
-        assert_eq!((pane.kind, pane.bars), (PaneKind::Meter, want_bars), "volume {val}");
+        assert_eq!((pane.kind, pane.bars), (PaneKind::Sentence, 0), "reference volume {val}");
+        c.eclipse = true;
     }
     c.focus(1);
-    assert_eq!((c.pane().kind, c.pane().bars, c.help()), (PaneKind::Sentence, 0, Screen::PausePage));
+    assert_eq!(c.help(), Screen::PausePage);
+    c.eclipse = false;
+    assert_eq!((c.pane().kind, c.pane().bars), (PaneKind::Sentence, 0));
+    c.eclipse = true;
     c.back();
 
-    // #42 Memory Cards & #43 Drawer: Slot 2 divider, split muted line, 3-card sliding drawer aside.
+    // Memory Cards & Drawer: Slot 2 divider, Eclipse drawer stays single-column while reference keeps sentence pane.
     c.choose(at(&c, "Memory Cards"));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Tower Set · Game Options");
     assert_eq!(c.rows().iter().map(|r| r.section_end).collect::<Vec<_>>(), [false, true, false, false]);
-    assert_eq!(c.pane().sentence, "Card 1 is in Slot 1.");
-    assert_eq!(c.pane().muted, "Left and Right choose another card; it goes in when the game next starts.");
+    assert_eq!(c.pane().kind, PaneKind::None);
+    c.eclipse = false;
+    assert_eq!(c.pane().sentence, "Card 1 is in Slot 1. Left and Right choose another card; it goes in when the game next starts.");
+    c.eclipse = true;
     c.choose(at(&c, "Cards"));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Tower Set · Memory Cards");
     assert_eq!(c.help(), Screen::PausePage);
-    let win = |focus: usize, card: &mut Card| -> Vec<(String, bool)> {
-        card.focus(focus);
-        card.pane().tiles.into_iter().map(|t| (t.name, t.ringed)).collect()
-    };
-    assert_eq!(win(0, &mut c), [("Card 1".into(), true), ("Card 2".into(), false), ("Card 3".into(), false)]);
-    assert_eq!(win(2, &mut c), [("Card 2".into(), false), ("Card 3".into(), true), ("Card 4".into(), false)]);
-    assert_eq!(win(4, &mut c), [("Card 3".into(), false), ("Card 4".into(), false), ("Card 5".into(), true)]);
+    assert_eq!(c.pane().kind, PaneKind::None);
+    assert_eq!(c.rows().len(), 5);
     c.facts.cards.media[0].cards = drawer_cards.drain(..3).collect();
-    c.focus(2);
-    assert_eq!(c.pane().tiles.into_iter().map(|t| (t.name, t.ringed)).collect::<Vec<_>>(), [("Card 1".into(), false), ("Card 2".into(), false), ("Card 3".into(), true)]);
+    assert_eq!(c.rows().len(), 3);
+    c.eclipse = false;
+    assert_eq!(c.pane().kind, PaneKind::Sentence);
+    c.eclipse = true;
 }
 
 #[test]
@@ -647,7 +664,7 @@ fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
     };
     let rows = c.rows();
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["Resume", "Save State", "Load State", "Rewind", "Cheat Search", "Speed", "Game Options", "Leave"]);
+    assert_eq!(labels, ["Resume", "Save State", "Load State", "Rewind", "Cheat Search", "Speed", "Take Screenshot", "Game Options", "Leave"]);
     let cs = rows.iter().find(|r| r.key == pause::CHEAT_SEARCH).unwrap();
     assert_eq!(cs.value, "Search");
     assert!(cs.opens);
@@ -660,6 +677,34 @@ fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
 
     assert_eq!(c.act(pause::REWIND), Outcome::RewindWindow);
     assert_eq!(c.act(pause::CHEAT_SEARCH), Outcome::CheatSearch);
+    assert_eq!(c.act(pause::SCREENSHOT), Outcome::Screenshot);
+
+    // Save/Load State open 8-slot grids inside the Eclipse drawer.
+    assert_eq!(c.act(pause::SAVE), Outcome::Shown);
+    assert_eq!(c.page, pause::Page::SaveSlots);
+    assert_eq!(c.rows().len(), 8);
+    assert_eq!(c.choose(2), Outcome::Save(3));
+    c.back();
+    assert_eq!(c.page, pause::Page::First);
+    c.open_load_slots();
+    assert_eq!(c.page, pause::Page::LoadSlots);
+    assert_eq!(c.choose(1), Outcome::Load(2));
+    c.back();
+    assert_eq!(c.first_free_slot(), 1);
+
+    // Master Cheats Switch prepends Eclipse Cheats subpage.
+    c.facts.cheats = vec![Switch { description: "Infinite HP".into(), on: true }];
+    c.act(pause::OPTIONS);
+    c.choose(at(&c, "Cheats"));
+    assert_eq!(c.rows()[0].key, pause::MASTER_CHEATS);
+    assert_eq!(c.rows()[0].value, "On");
+    assert_eq!(c.choose(0), Outcome::MasterCheats(false));
+    c.back();
+    c.back();
+
+    // Guide + Options/Back triggers RewindWindow chord.
+    assert_eq!(pause::guide_chord(UiButton::Options, 1), Outcome::RewindWindow);
+    assert_eq!(pause::guide_chord(UiButton::Back, 1), Outcome::RewindWindow);
 
     assert_eq!(c.quick_strip_json()["rangeLabel"], "Slots 1\u{2013}3");
     c.quick_strip_step(1);
@@ -677,4 +722,36 @@ fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
     assert!(one_mark.rows().iter().find(|r| r.key == pause::REWIND).unwrap().dimmed);
     let mut one_mut = one_mark;
     assert_eq!(one_mut.act(pause::REWIND), Outcome::Nothing);
+}
+
+#[test]
+fn eclipse_v2_overlays_resume_pick_slot_home_card_start_console_list_card_and_reel() {
+    use emusen_qt_models::card::pages_of;
+    use emusen_qt_models::{home_card, list_card, reel, resume};
+
+    assert_eq!(resume::answer(2), resume::Answer::PickSlot);
+
+    // Eclipse Quick Menu exposes Start Console when startable consoles exist.
+    let home = pages_of(home_card::CARD).unwrap();
+    let f = serde_json::json!({
+        "startable": [{ "console": "PlayStation", "name": "PlayStation", "engine": "Diamond", "firmware": "", "system": "psx", "libretro": false }]
+    });
+    let eclipse_home = home.page_for(home_card::FIRST, &f, true);
+    assert_eq!(eclipse_home.title, "EmuSen Quick Menu");
+    let start_row = eclipse_home.rows.iter().find(|r| r.key == home_card::START_CONSOLE).expect("Start Console row");
+    assert_eq!(start_row.value, "1 System");
+
+    // Eclipse List Card uses LIBRARY OPTIONS breadcrumb.
+    let list = pages_of(list_card::CARD).unwrap();
+    let lf = serde_json::json!({ "section": "All", "count": "8 games", "sort": "Name", "filter": "", "letter": "A", "letters": "A" });
+    assert_eq!(list.page_for(list_card::FIRST, &lf, true).breadcrumb, "LIBRARY OPTIONS");
+    assert_eq!(list.page_for(list_card::FILTER, &lf, true).breadcrumb, "LIBRARY OPTIONS");
+
+    // RewindWindow emits milestone flags and Save State to Slot label.
+    let mut r = reel::RewindWindow::open(&[60, 120, 180, 240, 300], 360, 60.0).expect("rewind window");
+    r.select(2);
+    let view = r.to_json("", "Tower Set", 60.0);
+    assert_eq!(view["labels"]["saveSlot"], "Save State to Slot\u{2026}");
+    let items = view["filmstrip"].as_array().expect("filmstrip");
+    assert!(items.iter().any(|it| it["milestone"] == true), "milestone markers present");
 }

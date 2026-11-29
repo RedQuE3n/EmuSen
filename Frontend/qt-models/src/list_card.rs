@@ -137,7 +137,13 @@ fn first_page_for(f: &Value, eclipse: bool) -> Page {
     if eclipse {
         crate::card::end_section_before(&mut rows, lower);
     }
-    Page { title: format!("{} · {}", words(f, "section"), words(f, "count")), breadcrumb: "List".to_owned(), rows, footer, ..Page::default() }
+    Page {
+        title: format!("{} · {}", words(f, "section"), words(f, "count")),
+        breadcrumb: if eclipse { "LIBRARY OPTIONS".to_owned() } else { "List".to_owned() },
+        rows,
+        footer,
+        ..Page::default()
+    }
 }
 
 /// Detail card text for a Filter row as Eclipse's board #45 draws it.
@@ -183,7 +189,7 @@ fn filter_page_for(f: &Value, eclipse: bool) -> Page {
             crate::card::end_section_before(&mut rows, at);
         }
     }
-    Page { title: "Filter".to_owned(), breadcrumb: "List".to_owned(), rows, ..Page::default() }
+    Page { title: "Filter".to_owned(), breadcrumb: if eclipse { "LIBRARY OPTIONS".to_owned() } else { "List".to_owned() }, rows, ..Page::default() }
 }
 
 /// The List card's facts for a theme's gamelist, from what its last listing summed up, the entry at `focused` selected.

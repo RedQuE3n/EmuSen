@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     First,
+    SaveSlots,
+    LoadSlots,
     Leave,
     /// Rewind's reel (§20.1).
     Reel,
@@ -120,6 +122,8 @@ pub struct Facts {
     pub cards: CardFacts,
     /// The game's own cheats, in its list's order.
     pub cheats: Vec<Switch>,
+    /// Whether the session's master cheat switch is enabled.
+    pub master_cheats: bool,
 }
 
 /// The running console's cards as the card manager lists them, with the schema's rows for their mode and slots.
@@ -185,6 +189,7 @@ impl Default for Facts {
             second_player: false,
             cards: CardFacts::default(),
             cheats: Vec::new(),
+            master_cheats: true,
         }
     }
 }
@@ -198,6 +203,7 @@ impl Facts {
                 "held": self.held, "now": self.now, "hz": self.hz, "speed": self.speed, "pictures": self.pictures,
                 "path": self.path, "system": self.system, "secondPlayer": self.second_player, "cards": self.cards.to_json(),
                 "cheats": self.cheats.iter().map(|c| json!({ "description": c.description, "on": c.on })).collect::<Vec<_>>(),
+                "masterCheats": self.master_cheats,
                 "discs": { "count": self.discs.count, "index": self.discs.index, "unread": self.discs.unread, "canChange": self.discs.can_change, "lidOpen": self.discs.lid_open } })
         .to_string()
     }
@@ -242,6 +248,7 @@ impl Facts {
             cheats: v["cheats"].as_array().map_or_else(Vec::new, |a| {
                 a.iter().map(|c| Switch { description: words(&c["description"]), on: c["on"].as_bool().unwrap_or(false) }).collect()
             }),
+            master_cheats: v["masterCheats"].as_bool().unwrap_or(true),
         }
     }
 
@@ -322,6 +329,8 @@ pub const SCREENSHOT: &str = "screenshot";
 pub const REWIND: &str = "rewind";
 pub const SAVE: &str = "save";
 pub const LOAD: &str = "load";
+pub const SLOT_PICK: &str = "slotPick";
+pub const MASTER_CHEATS: &str = "masterCheats";
 pub const SPEED: &str = "speed";
 pub const LEAVE: &str = "leave";
 pub const LIBRARY: &str = "library";
@@ -388,6 +397,7 @@ pub fn guide_chord(button: UiButton, slot: u32) -> Outcome {
         UiButton::Up => Outcome::Save(slot),
         UiButton::Down => Outcome::Load(slot),
         UiButton::PageDown => Outcome::Screenshot,
+        UiButton::Options | UiButton::Back => Outcome::RewindWindow,
         _ => Outcome::Nothing,
     }
 }
@@ -454,6 +464,8 @@ pub enum Outcome {
     Controllers { index: usize, by: i32 },
     /// The game's cheat at that place of its list switched on or off; the card stays.
     Cheat { index: usize, on: bool },
+    /// The session's master cheat switch flipped; the card stays.
+    MasterCheats(bool),
     /// Eclipse Pause Cheats' link to open the full Cheats tool.
     ManageCheats,
     /// Eclipse dedicated Rewind Preview Window opened.
@@ -637,6 +649,7 @@ impl Card {
         match self.page {
             Page::First => {
                 let slot = slot_value(facts.slot, facts.saved());
+                let occupied = (1..=SLOTS).filter(|s| facts.slot_fact(*s).is_some_and(|f| f.exists)).count();
                 let mut rows = if self.eclipse {
                     let cheat_badge = if self.cheat_search_active || self.cheat_search_frozen > 0 {
                         format!(
@@ -650,11 +663,12 @@ impl Card {
                     let rewind_disabled = facts.rewind_why.is_some() || reel::marks_of(&facts.held, facts.now, facts.hz).len() < 2;
                     vec![
                         row(RESUME, "Resume", String::new()),
-                        Row { steps: true, ..row(SAVE, "Save State", slot.clone()) },
-                        Row { steps: true, dimmed: !facts.saved(), ..row(LOAD, "Load State", slot) },
+                        Row { steps: true, opens: true, ..row(SAVE, "Save State", "All 8".to_string()) },
+                        Row { steps: true, opens: true, ..row(LOAD, "Load State", format!("{occupied} Ready")) },
                         Row { opens: true, dimmed: rewind_disabled, ..row(REWIND, "Rewind", rewind_value(facts)) },
                         Row { opens: true, ..row(CHEAT_SEARCH, "Cheat Search", cheat_badge) },
-                        Row { steps: true, section_end: true, ..row(SPEED, "Speed", speed_value(facts.speed)) },
+                        Row { steps: true, ..row(SPEED, "Speed", speed_value(facts.speed)) },
+                        Row { section_end: true, ..row(SCREENSHOT, "Take Screenshot", "Capture".to_string()) },
                     ]
                 } else {
                     vec![
@@ -679,6 +693,27 @@ impl Card {
                 rows.push(Row { opens: true, ..row(LEAVE, "Leave", String::new()) });
                 rows
             }
+            Page::SaveSlots | Page::LoadSlots => {
+                let is_load = self.page == Page::LoadSlots;
+                (1..=SLOTS)
+                    .map(|slot| {
+                        let fact = facts.slot_fact(slot);
+                        let exists = fact.is_some_and(|f| f.exists);
+                        let when = if exists {
+                            facts
+                                .slot_when
+                                .get(&slot)
+                                .filter(|w| !w.is_empty())
+                                .cloned()
+                                .or_else(|| fact.map(|f| f.when.clone()))
+                                .unwrap_or_default()
+                        } else {
+                            EMPTY.to_string()
+                        };
+                        Row { dimmed: is_load && !exists, ..row(SLOT_PICK, &format!("Slot {slot}"), when) }
+                    })
+                    .collect()
+            }
             Page::Options => {
                 let mut rows = Vec::new();
                 // A game with no cheats has no Cheats row, as on its game page (decided by the tester, 2026-11-13).
@@ -700,7 +735,11 @@ impl Card {
             }
             Page::Disc => self.disc_rows(),
             Page::Cheats => {
-                let mut rows: Vec<Row> = facts.cheats.iter().map(|c| Row { steps: true, ..row(CHEAT, &c.description, on_words(c.on).to_owned()) }).collect();
+                let mut rows = Vec::new();
+                if self.eclipse {
+                    rows.push(Row { steps: true, section_end: true, ..row(MASTER_CHEATS, "Master Cheats Switch", on_words(facts.master_cheats).to_owned()) });
+                }
+                rows.extend(facts.cheats.iter().map(|c| Row { steps: true, ..row(CHEAT, &c.description, on_words(c.on).to_owned()) }));
                 if self.eclipse {
                     rows.push(Row { opens: true, ..row(CHEAT_SEARCH, "Search for cheats…", String::new()) });
                     rows.push(Row { opens: true, ..row(MANAGE_CHEATS, "All cheats…", String::new()) });
@@ -771,6 +810,8 @@ impl Card {
     pub fn title(&self, game: &str) -> String {
         match self.page {
             Page::First => self.named(game),
+            Page::SaveSlots => "Save State (8 Slots)".to_string(),
+            Page::LoadSlots => "Load State (8 Slots)".to_string(),
             Page::Leave => "Leave".to_string(),
             Page::Reel => "Rewind".to_string(),
             Page::Options => "Game Options".to_string(),
@@ -804,7 +845,7 @@ impl Card {
         let title = self.named(game);
         match self.page {
             Page::First => crate::words::line(&[PAUSED, sys]),
-            Page::Options | Page::Leave | Page::Ask(_) | Page::Disc | Page::Reel => crate::words::line(&[PAUSED, sys, &title]),
+            Page::SaveSlots | Page::LoadSlots | Page::Options | Page::Leave | Page::Ask(_) | Page::Disc | Page::Reel => crate::words::line(&[PAUSED, sys, &title]),
             Page::Controllers | Page::Cards | Page::Cheats => crate::words::line(&[&title, "Game Options"]),
             Page::Settings(_) if self.settings.title.is_empty() => crate::words::line(&[&title, "Game Options"]),
             Page::Settings(CardPage::Display) => crate::words::line(&[&title, "Display"]),
@@ -895,8 +936,26 @@ impl Card {
             }
             REWIND => self.open_reel(),
             CHEAT_SEARCH if self.eclipse => Outcome::CheatSearch,
+            SAVE if self.eclipse => {
+                let at = self.facts.slot.saturating_sub(1).min(SLOTS - 1) as usize;
+                self.turn(Page::SaveSlots, at);
+                Outcome::Shown
+            }
+            LOAD if self.eclipse => {
+                let at = self.facts.slot.saturating_sub(1).min(SLOTS - 1) as usize;
+                self.turn(Page::LoadSlots, at);
+                Outcome::Shown
+            }
             SAVE => Outcome::Save(self.facts.slot),
             LOAD if self.facts.saved() => Outcome::Load(self.facts.slot),
+            SLOT_PICK => {
+                let slot = (self.current as u32 + 1).clamp(1, SLOTS);
+                match self.page {
+                    Page::SaveSlots => Outcome::Save(slot),
+                    Page::LoadSlots if self.facts.slot_fact(slot).is_some_and(|f| f.exists) => Outcome::Load(slot),
+                    _ => Outcome::Nothing,
+                }
+            }
             SPEED => self.step_speed(1),
             LEAVE => {
                 self.turn(Page::Leave, 0);
@@ -910,7 +969,11 @@ impl Card {
                 self.turn(Page::Cheats, 0);
                 Outcome::Shown
             }
-            CHEAT if self.page == Page::Cheats => self.switch(self.current),
+            MASTER_CHEATS if self.eclipse && self.page == Page::Cheats => {
+                self.facts.master_cheats = !self.facts.master_cheats;
+                Outcome::MasterCheats(self.facts.master_cheats)
+            }
+            CHEAT if self.page == Page::Cheats => self.switch(if self.eclipse { self.current.saturating_sub(1) } else { self.current }),
             MANAGE_CHEATS if self.eclipse && self.page == Page::Cheats => Outcome::ManageCheats,
             CONTROLLERS if self.page == Page::Options => {
                 self.turn(Page::Controllers, 0);
@@ -988,7 +1051,11 @@ impl Card {
             Some(SAVE | LOAD) => Outcome::Slot((self.facts.slot as i64 - 1 + by as i64).rem_euclid(SLOTS as i64) as u32 + 1),
             Some(SPEED) => self.step_speed(by),
             Some(MEMORY_CARD) => self.step_card(index, by),
-            Some(CHEAT) => self.switch(index),
+            Some(MASTER_CHEATS) if self.eclipse => {
+                self.facts.master_cheats = !self.facts.master_cheats;
+                Outcome::MasterCheats(self.facts.master_cheats)
+            }
+            Some(CHEAT) => self.switch(if self.eclipse { index.saturating_sub(1) } else { index }),
             Some(CONTROLLER) if self.controllers.get(index).is_some_and(|r| r.steps) => Outcome::Controllers { index, by },
             Some(SETTING) if self.settings_rows().get(index).is_some_and(|r| r.steps) => Outcome::Settings { index, by },
             Some(MOMENT | GO_BACK | HOLD) => self.reel_moved(|r| r.step(by, held)),
@@ -1033,6 +1100,8 @@ impl Card {
     pub fn back(&mut self) -> Outcome {
         let (to, from) = match self.page {
             Page::First => return Outcome::Resume,
+            Page::SaveSlots => (Page::First, SAVE),
+            Page::LoadSlots => (Page::First, LOAD),
             Page::Leave => (Page::First, LEAVE),
             Page::Reel => (Page::First, REWIND),
             Page::Options => (Page::First, OPTIONS),
@@ -1070,6 +1139,9 @@ impl Card {
 
     /// The context pane for the row focused (Mistress's `UpdateCardPane`).
     pub fn pane(&self) -> Pane {
+        if self.eclipse {
+            return Pane::none();
+        }
         match (self.page, self.key_at(self.current)) {
             (Page::Reel, _) => self.moment_pane(),
             (Page::First, Some(REWIND)) => self.reel_pane(),
@@ -1391,6 +1463,7 @@ impl Card {
                 json!({
                     "slot": slot,
                     "label": format!("Slot {slot}"),
+                    "caption": format!("Slot {slot} · {when}"),
                     "exists": exists,
                     "when": when,
                     "picture": picture,
@@ -1410,12 +1483,129 @@ impl Card {
         })
     }
 
-    /// Localized static labels for the Eclipse Pause Drawer chrome.
-    pub fn drawer_labels_json(&self) -> Value {
+    /// Opens the 8-slot Load State grid directly (used by Resume's Pick State Slot).
+    pub fn open_load_slots(&mut self) {
+        let at = self.facts.slot.saturating_sub(1).min(SLOTS - 1) as usize;
+        self.turn(Page::LoadSlots, at);
+    }
+
+    /// Picks the first empty slot (1..=8), falling back to the active slot.
+    pub fn first_free_slot(&self) -> u32 {
+        (1..=SLOTS).find(|slot| !self.facts.slot_fact(*slot).is_some_and(|f| f.exists)).unwrap_or(self.facts.slot.clamp(1, SLOTS))
+    }
+
+    /// Localized static labels and inline subpage metadata for the Eclipse Pause Drawer chrome.
+    pub fn drawer_labels_for(&self, console: &str) -> Value {
+        let page_kind = match self.page {
+            Page::First => "first",
+            Page::SaveSlots => "saveSlots",
+            Page::LoadSlots => "loadSlots",
+            Page::Options => "options",
+            Page::Cheats => "cheats",
+            Page::Controllers => "controllers",
+            Page::Settings(CardPage::Display) => "display",
+            Page::Settings(CardPage::Sound) => "sound",
+            Page::Disc => "disc",
+            Page::Cards => "cards",
+            Page::Drawer(_) => "drawer",
+            Page::Leave => "leave",
+            Page::Ask(_) => "ask",
+            Page::Reel => "reel",
+        };
+        let back_label = match self.page {
+            Page::First => "",
+            Page::Cheats | Page::Controllers | Page::Settings(_) | Page::Cards => "← Options",
+            Page::Drawer(_) => "← Cards",
+            Page::Ask(_) => "← Leave",
+            _ => "← Back",
+        };
+        let is_save = self.page == Page::SaveSlots;
+        let slots_grid: Vec<Value> = if matches!(self.page, Page::SaveSlots | Page::LoadSlots) {
+            (1..=SLOTS)
+                .map(|slot| {
+                    let fact = self.facts.slot_fact(slot);
+                    let exists = fact.is_some_and(|f| f.exists);
+                    let when = if exists {
+                        self.facts
+                            .slot_when
+                            .get(&slot)
+                            .filter(|w| !w.is_empty())
+                            .cloned()
+                            .or_else(|| fact.map(|f| f.when.clone()))
+                            .unwrap_or_default()
+                    } else if is_save {
+                        "Click to Save".to_string()
+                    } else {
+                        EMPTY.to_string()
+                    };
+                    let picture = fact.filter(|_| exists).map(|f| f.picture.clone()).unwrap_or_default();
+                    json!({
+                        "slot": slot,
+                        "label": format!("Slot {slot}"),
+                        "emptyText": format!("Empty Slot {slot}"),
+                        "exists": exists,
+                        "when": when,
+                        "picture": picture,
+                        "selected": slot == self.facts.slot,
+                        "disabled": !is_save && !exists,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sys = if !console.is_empty() { console } else { &self.facts.cards.console };
+        let sys_tag = if sys.is_empty() { self.facts.system.to_uppercase() } else { sys.to_string() };
+        let shader_tag = self.display_mode().unwrap_or("Quick Menu");
+        let row_meta: Vec<Value> = self
+            .rows()
+            .iter()
+            .map(|r| {
+                let is_toggle = r.steps && (r.value == "On" || r.value == "Off");
+                let toggle_on = r.value == "On";
+                let percent = if r.steps {
+                    r.value
+                        .strip_suffix('%')
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .filter(|v| (0.0..=100.0).contains(v))
+                        .map_or(-1.0, |v| (v / 100.0).clamp(0.0, 1.0))
+                } else {
+                    -1.0
+                };
+                json!({ "isToggle": is_toggle, "toggleOn": toggle_on, "percent": percent })
+            })
+            .collect();
         json!({
-            "quickMenuTag": "Quick Menu",
+            "quickMenuTag": shader_tag,
+            "quickMenuEyebrow": "QUICK MENU",
             "closeHint": "[B] Close Pause Menu",
             "autoSaveLabel": "Auto-Save Enabled",
+            "pageKind": page_kind,
+            "isSlotGrid": matches!(self.page, Page::SaveSlots | Page::LoadSlots),
+            "isControllers": self.page == Page::Controllers,
+            "showBack": self.page != Page::First,
+            "backLabel": back_label,
+            "slotsGrid": slots_grid,
+            "rowMeta": row_meta,
+            "ctrlOverlayTitle": if sys_tag.is_empty() { "LIVE CONSOLE BINDINGS OVERLAY".to_string() } else { format!("LIVE CONSOLE BINDINGS OVERLAY ({sys_tag})") },
+            "ctrlSystem": self.facts.system,
+            "ctrlSilhouettePath": "M 58 24 C 95 16 225 16 262 24 C 296 32 312 66 306 108 C 300 144 274 160 246 152 C 218 144 202 126 160 126 C 118 126 102 144 74 152 C 46 160 20 144 14 108 C 8 66 24 32 58 24 Z",
+            "ctrlButtons": [
+                { "x": 208, "y": 54, "lbl": "Y" },
+                { "x": 232, "y": 76, "lbl": "B" },
+                { "x": 256, "y": 54, "lbl": "A" },
+                { "x": 232, "y": 32, "lbl": "X" },
+                { "x": 64, "y": 14, "lbl": "L" },
+                { "x": 224, "y": 14, "lbl": "R" },
+                { "x": 144, "y": 76, "lbl": "ST" }
+            ],
+            "speedLabel": speed_value(self.facts.speed),
+            "masterCheats": self.facts.master_cheats,
         })
+    }
+
+    /// Localized static labels for the Eclipse Pause Drawer chrome.
+    pub fn drawer_labels_json(&self) -> Value {
+        self.drawer_labels_for("")
     }
 }

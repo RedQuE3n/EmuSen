@@ -50,5 +50,6 @@ Window {
         pads: pads.gamePads
         game: root.game
         onMenu: player.session.togglePause()
+        onRewindAsked: player.session.togglePause()
     }
 }

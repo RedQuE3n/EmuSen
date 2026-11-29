@@ -117,6 +117,10 @@ pub mod qobject {
         #[qproperty(i32, resume_planet, cxx_name = "resumePlanet", READ, NOTIFY)]
         /// Whether the running session's master cheat switch is on.
         #[qproperty(bool, master_cheats, cxx_name = "masterCheats", READ, NOTIFY)]
+        /// Friendly active core name for the running session HUD.
+        #[qproperty(QString, active_core, cxx_name = "activeCore", READ, NOTIFY)]
+        #[qproperty(QString, resume_pick_slot_label, cxx_name = "resumePickSlotLabel", READ, CONSTANT)]
+        #[qproperty(QString, resume_pick_slot_sub, cxx_name = "resumePickSlotSub", READ, CONSTANT)]
         type SessionModel = super::SessionModelRust;
 
         #[cxx_name = "setPlatformLibrary"]
@@ -334,10 +338,25 @@ pub mod qobject {
         #[cxx_name = "fullScreenAsked"]
         fn full_screen_asked(self: Pin<&mut SessionModel>);
 
+        /// Opens the in-game Rewind preview window over paused gameplay.
+        #[qinvokable]
+        #[cxx_name = "requestRewindWindow"]
+        fn request_rewind_window(self: Pin<&mut SessionModel>);
+
         /// The ToggleBigPicture hotkey, whose face switch is the window's.
         #[qsignal]
         #[cxx_name = "bigScreenAsked"]
         fn big_screen_asked(self: Pin<&mut SessionModel>);
+
+        /// Emitted when gameplay requests opening the dedicated Rewind Window.
+        #[qsignal]
+        #[cxx_name = "rewindWindowAsked"]
+        fn rewind_window_asked(self: Pin<&mut SessionModel>);
+
+        /// Emitted when the Resume dialog requests picking a saved state slot (1-8).
+        #[qsignal]
+        #[cxx_name = "pickSlotAsked"]
+        fn pick_slot_asked(self: Pin<&mut SessionModel>);
     }
 
     impl cxx_qt::Threading for SessionModel {}
@@ -426,6 +445,9 @@ pub struct SessionModelRust {
     /// The game's own cheat list as given to the open session.
     cheats: Option<crate::cheats::Given>,
     master_cheats: bool,
+    active_core: QString,
+    resume_pick_slot_label: QString,
+    resume_pick_slot_sub: QString,
     /// The runtime holding the game after a Frame Advance, until a resume lets it run (Mistress's `AdvanceOneFrame`).
     stepped: bool,
     /// The game running and when it began to, for the play time recorded when it stops.
@@ -499,6 +521,9 @@ impl Default for SessionModelRust {
             session: None,
             cheats: None,
             master_cheats: true,
+            active_core: QString::default(),
+            resume_pick_slot_label: QString::from("Pick State Slot (1\u{2013}8)"),
+            resume_pick_slot_sub: QString::from("Choose slot"),
             stepped: false,
             playing: None,
         }
@@ -898,6 +923,12 @@ impl qobject::SessionModel {
         match resume::answer(index) {
             Answer::Load => self.let_go(true),
             Answer::Fresh => self.let_go(false),
+            Answer::PickSlot => {
+                self.as_mut().clear_resume_facts();
+                self.as_mut().set_resume_asked(false);
+                self.as_mut().read_card_facts();
+                self.pick_slot_asked();
+            }
             // The game let go unplayed: no longer named, so choosing it again opens it again.
             Answer::Back => {
                 if self.game.is_empty() {
@@ -1300,6 +1331,7 @@ impl qobject::SessionModel {
             .collect();
         facts.cards = card_facts(&runtime, session, &info.console);
         facts.cheats = self.cheats.as_ref().map(|g| g.list.switches()).unwrap_or_default();
+        facts.master_cheats = self.master_cheats;
         let text = QString::from(facts.to_json().as_str());
         if self.card_facts != text {
             self.as_mut().rust_mut().card_facts = text;
@@ -1439,8 +1471,22 @@ impl qobject::SessionModel {
                 }
                 true
             }
-            KeyUse::Nothing => false,
+            KeyUse::Nothing => {
+                if pressed && !repeated && key == 0x52 && modifiers == 0 {
+                    self.request_rewind_window();
+                    return true;
+                }
+                false
+            }
         }
+    }
+
+    pub fn request_rewind_window(mut self: Pin<&mut Self>) {
+        if !self.running {
+            return;
+        }
+        self.as_mut().pause();
+        self.rewind_window_asked();
     }
 
     fn sounded_now(&self) -> u64 {
@@ -1564,6 +1610,10 @@ impl qobject::SessionModel {
             self.as_mut().rust_mut().master_cheats = true;
             self.as_mut().master_cheats_changed();
         }
+        if !self.active_core.is_empty() {
+            self.as_mut().rust_mut().active_core = QString::default();
+            self.as_mut().active_core_changed();
+        }
         self.as_mut().rust_mut().holding = None;
         self.as_mut().rust_mut().from_state = None;
         self.as_mut().clear_resume_facts();
@@ -1594,7 +1644,17 @@ impl qobject::SessionModel {
                 }
                 self.as_mut().ensure_pictures_served();
                 self.as_mut().apply_speed();
-                let console = self.runtime.as_ref().and_then(|r| r.session_info(session).ok()).map(|info| info.console);
+                let info_opt = self.runtime.as_ref().and_then(|r| r.session_info(session).ok());
+                let console = info_opt.as_ref().map(|info| info.console.clone());
+                let core_name = info_opt
+                    .as_ref()
+                    .map(|info| info.engine.trim().strip_suffix(" Engine").unwrap_or(info.engine.trim()).to_string())
+                    .unwrap_or_default();
+                let core_q = QString::from(core_name.as_str());
+                if self.active_core != core_q {
+                    self.as_mut().rust_mut().active_core = core_q;
+                    self.as_mut().active_core_changed();
+                }
                 self.as_mut().rust_mut().display_console = console;
                 let game = self.game.to_string();
                 let crop = match self.as_mut().platform() {
@@ -1801,6 +1861,7 @@ impl qobject::SessionModel {
             pause::Outcome::Save(slot) => self.save_state(slot),
             pause::Outcome::Load(slot) => self.load_state(slot),
             pause::Outcome::Screenshot => self.screenshot(),
+            pause::Outcome::RewindWindow => self.request_rewind_window(),
             _ => {}
         }
     }

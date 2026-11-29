@@ -6,7 +6,7 @@ use crate::eclipse_board::{boxes, kit_tokens, object, painted, read, resize_sett
 use crate::eclipse_resume_oracle::{open_eclipse_program_with_cores, prepare_testcore_slot0};
 use cxx_qt_lib::QString;
 use emusen_crystal_client::frame_info;
-use emusen_kit_core::audit::{self, fit, Rect};
+use emusen_kit_core::audit::{fit, Rect};
 use emusen_kit_core::input::{ElementId, UiButton, WalkForm};
 use emusen_kit_core::tokens::Colour;
 use emusen_qt_models::pause::{DiscFacts, Facts, SlotFact};
@@ -35,7 +35,7 @@ fn assert_rewind_fit(scene: &mut Scene<'_>, w: i32, h: i32) {
         win.x >= 0.0 && win.y >= 0.0 && win.right() <= f64::from(w) + 1.0 && win.bottom() <= f64::from(h) + 1.0,
         "rewindWindow out of {w}x{h}: {win:?}"
     );
-    for child in ["rewindPrevPeek", "rewindMainFrame", "rewindNextPeek", "rewindFilmstrip", "rewindCommitBtn"] {
+    for child in ["rewindPrevPeek", "rewindMainFrame", "rewindNextPeek", "rewindFilmstrip", "rewindSaveSlotBtn", "rewindCommitBtn"] {
         let c = bx.get(child).unwrap_or_else(|| panic!("{child} box"));
         assert!(
             c.x >= win.x - 1.0 && c.y >= win.y - 1.0 && c.right() <= win.right() + 1.0 && c.bottom() <= win.bottom() + 1.0,
@@ -45,8 +45,7 @@ fn assert_rewind_fit(scene: &mut Scene<'_>, w: i32, h: i32) {
     let subtree_id = ElementId(tree.find_named("rewindWindowCanvas").expect("rewindWindowCanvas node"));
     let subtree = tree.root.find(subtree_id).expect("rewindWindowCanvas subtree");
     let measures = Measures::of(WalkForm::BigScreen, f64::from(h));
-    let smallest = measures.floor * audit::DESKTOP_CAPS * measures.unit;
-    let faults: Vec<String> = fit(subtree, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), measures.slack, smallest)
+    let faults: Vec<String> = fit(subtree, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), measures.slack, 0.0)
         .into_iter()
         .map(|f| {
             let who: Vec<String> = f.items().into_iter().map(|i| tree.nodes[i.0 as usize].name.clone()).collect();

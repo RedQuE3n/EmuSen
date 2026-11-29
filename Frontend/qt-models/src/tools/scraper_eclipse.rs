@@ -727,17 +727,11 @@ impl EclipseScraper {
         }
         let config = json!({
             "enabled": self.scraping_enabled,
-            "enabledLabel": if self.scraping_enabled { "ScreenScraper · On" } else { "ScreenScraper · Off" },
-            "enabledFocused": self.focus_zone == 4 && self.focused_config_idx == 0,
             "signedIn": self.account_signed_in,
             "accountName": self.account_name,
             "accountSummary": account_summary,
-            "accountActionLabel": if self.account_signed_in { "Sign out" } else { "Log in" },
-            "accountFocused": self.focus_zone == 4 && self.focused_config_idx == 1,
             "queued": self.queued_count,
             "canResume": can_resume,
-            "resumeLabel": format!("Resume ({})", grouped(self.queued_count)),
-            "resumeFocused": can_resume && self.focus_zone == 4 && self.focused_config_idx == 2,
             "actions": actions,
             "quotaLine": quota_line,
             "note": self.account_note,

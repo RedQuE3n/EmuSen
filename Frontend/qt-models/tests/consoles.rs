@@ -210,7 +210,7 @@ fn qt_7_7_e_every_console_is_listed_those_an_engine_runs_first_by_year() {
     assert_eq!(view.choose(3), Outcome::Nothing);
     assert_eq!(view.pane(3).sentence, "EmuSen has no engine for the Saturn yet.");
 
-    // Mistress's pane: games, engine, firmware, the CRT and the first choice of the console's own, then what they are.
+    // Mistress's pane: games, engine, firmware and the first choice of the console's own, then what they are.
     let snes = view.pane(0);
     assert_eq!(snes.sentence, "Super Nintendo · 5 games · engine Venus", "the original name, R-20261116-14");
     assert_eq!(snes.lines, ["✓ No firmware needed", "SA-1 catch-up After every S-CPU instruction (exact)"]);

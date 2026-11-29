@@ -2170,7 +2170,7 @@ impl qobject::SettingsModel {
     }
 
     /// Reads live ScreenScraper account, queue, run and quota state off the GUI thread (#62).
-    pub fn refresh_scrape(mut self: Pin<&mut Self>) {
+    fn refresh_scrape(mut self: Pin<&mut Self>) {
         let asked = self.scrape_asked.wrapping_add(1);
         self.as_mut().rust_mut().scrape_asked = asked;
         let library = self.platform_library.to_string();

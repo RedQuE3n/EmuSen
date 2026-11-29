@@ -1955,3 +1955,22 @@ impl SettingsView {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qt_7_7_group_chips_page_exposes_chip_start_and_summary() {
+        let mut view = SettingsView::new();
+        view.read.rows = serde_json::from_str(include_str!("../../../Platform/galaxia/data/frontend_settings.json")).unwrap();
+        view.read.app = json!({"Scraping": true});
+        view.pages.push((Page::Group("Scraping".into()), "Scraping".into(), 0));
+        let start = view.chip_start().expect("chip_start locates the Scraping chips");
+        assert_eq!(view.rows()[start..].len(), 11);
+        let chips_pane = view.pane(0);
+        assert_eq!(chips_pane.preview, Preview::Chips);
+        assert_eq!(chips_pane.caption, "What is fetched");
+        assert_eq!(chips_pane.muted, ["9 of 11 kinds. Each is its own switch; move right from the rows to reach them."]);
+    }
+}

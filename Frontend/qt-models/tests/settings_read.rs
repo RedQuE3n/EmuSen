@@ -116,7 +116,7 @@ fn qt_7_7_h7_a_save_made_while_the_opening_read_is_out_is_not_undone_by_it() {
     assert!(scene.property("scene", "problem").starts_with("The settings could not be saved:"), "revert kept failure notice");
     drop(config_guard);
 
-    // Scraper settings moved out of Library into Tools -> Scraper; verify refresh_scrape still updates snapshot cleanly.
+    // Scraper settings moved out of Library into Tools -> Scraper; verify refresh() delivers signed-in snapshot.
     let library_sec = settings_model(&mut scene).view().sections().iter().position(|s| s == "Library").unwrap();
     assert!(scene.set_property("scene", "section", &library_sec.to_string()));
     assert!(!settings_model(&mut scene).shown_rows().iter().any(|r| r.id == "scraperun"));
@@ -134,14 +134,15 @@ fn qt_7_7_h7_a_save_made_while_the_opening_read_is_out_is_not_undone_by_it() {
         ..ScraperConfig::default()
     };
     platform.scraper_open(&cfg, Some(&sqlite)).expect("open offline scraper");
+    assert!(!settings_model(&mut scene).view().scrape.signed_in, "starts signed out before credentials exist");
     std::fs::write(config.join("screenscraper.json"), serde_json::json!({ "ssid": "alice", "sspassword": "example-password" }).to_string()).unwrap();
-    settings_model(&mut scene).refresh_scrape();
+    settings_model(&mut scene).refresh();
     waited = 0;
     while !settings_model(&mut scene).view().scrape.signed_in && waited < 3000 {
         scene.wait(25);
         waited += 25;
     }
-    assert!(settings_model(&mut scene).view().scrape.signed_in, "refresh_scrape delivered signed-in snapshot");
+    assert!(settings_model(&mut scene).view().scrape.signed_in, "refresh delivered signed-in snapshot");
 
     // Closing Settings synchronously after an async save waits for disk completion before emitting `saved`.
     assert!(scene.set_property("scene", "section", &section.to_string()));

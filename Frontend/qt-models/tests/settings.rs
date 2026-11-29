@@ -175,7 +175,22 @@ fn qt_7_7_doors_open_pages_and_screens_and_b_closes_a_page_first() {
     let index_of_collections = index(&view, "collections");
     assert_eq!(view.choose(index_of_collections), Outcome::Opened);
     assert_eq!(view.trail(), ["Library", "Collections"]);
-    assert!(!view.rows().is_empty());
+    let group_labels: Vec<String> = view.rows().into_iter().map(|r| r.label).collect();
+    assert_eq!(
+        group_labels,
+        [
+            "Group your collections",
+            "Favourites on top",
+            "Favourites on top in your collections",
+            "Stars in your collections",
+            "Default sort order",
+            "Folders on top",
+            "Random entry button",
+        ]
+    );
+    assert!(view.rows().iter().all(|r| r.kind == RowKind::Steps));
+    assert!(matches!(view.choose(1), Outcome::Saved(Model::App, _)));
+    assert_eq!(view.read.app["BigPictureCollections"]["FavoritesFirst"], json!(false));
     assert_eq!(view.back(), Some(index_of_collections), "B closes the page, back to the row that opened it");
     assert!(view.trail().is_empty());
     assert_eq!(view.back(), None, "B on a section is the screens'");
@@ -332,7 +347,10 @@ fn qt_3_2_the_page_s_key_and_each_row_s_facets_a_theme_reads() {
     let collections = index(&view, "collections");
     assert_eq!(view.choose(collections), Outcome::Opened);
     assert_eq!(view.page_key(), "group:Collections", "a page is its kind and what it is of");
-    assert!(view.facets().iter().any(|f| f.switch.is_some()), "Collections exposes switch facets");
+    let cfacets = view.facets();
+    assert_eq!(cfacets[0].switch, None, "Group your collections is a multi-choice row");
+    assert_eq!(cfacets[1].switch, Some(true), "Favourites on top is a switch on by default");
+    assert_eq!(cfacets[2].switch, Some(false), "Favourites on top in your collections is off by default");
     view.back();
     assert_eq!(view.page_key(), "library");
 }

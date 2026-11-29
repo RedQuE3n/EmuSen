@@ -1181,7 +1181,10 @@ impl SettingsView {
         if let Some(pane) = self.controller_pane(entry.as_ref()) {
             return pane;
         }
-        if let Some(pane) = entry.as_ref().and_then(|e| self.shaders_pane(e)) {
+        if let Some(mut pane) = entry.as_ref().and_then(|e| self.shaders_pane(e)) {
+            if pane.preview == Preview::Picture && pane.shot.is_empty() {
+                pane.shot = self.read.shot.clone().unwrap_or_default();
+            }
             return pane;
         }
         if let Some(pane) = entry.as_ref().and_then(|e| self.themes_pane(e)) {

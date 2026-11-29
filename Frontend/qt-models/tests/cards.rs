@@ -39,13 +39,13 @@ fn the_home_card_has_mistress_rows_and_pages() {
     let f = facts(Facts { suspended: "Cobalt Harbor".into(), paused: "SNES · Paused just now".into(), in_hand: "Aurora Drift".into(), search: true, startable: vec![home_card::Startable { console: "PlayStation".into(), name: "PlayStation".into(), engine: "Diamond".into(), ..Default::default() }], ..Facts::default() });
     let first = home.page(home_card::FIRST, &f);
     assert_eq!(first.title, "Home");
-    assert_eq!(labels(home_card::CARD, home_card::FIRST, &f), ["Continue", "Selected game", "Search", "Start Console", "Tools", "Settings", "Power"]);
+    assert_eq!(labels(home_card::CARD, home_card::FIRST, &f), ["Continue", "Selected game", "Search", "Start Console", "Tools", "Settings & Tools", "Power"]);
     assert_eq!(first.rows[0].value, "Cobalt Harbor");
     assert_eq!(first.rows[0].pane.caption, "SNES · Paused just now");
     let ends: Vec<bool> = first.rows.iter().map(|r| r.section_end).collect();
     assert_eq!(ends, [false, false, false, true, false, true, false], "Tools and Power each start a section");
     // With nothing suspended and nothing in hand, Tools leads and starts no section.
-    assert_eq!(labels(home_card::CARD, home_card::FIRST, &facts(Facts::default())), ["Tools", "Settings", "Power"]);
+    assert_eq!(labels(home_card::CARD, home_card::FIRST, &facts(Facts::default())), ["Tools", "Settings & Tools", "Power"]);
     assert!(!home.page(home_card::FIRST, &facts(Facts::default())).rows[0].section_end);
 
     // Tools: each tool's line as its value, what it does in the pane until it has said its state.

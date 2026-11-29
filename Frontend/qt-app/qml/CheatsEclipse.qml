@@ -21,6 +21,7 @@ FocusScope {
     readonly property var view: root.isCheats ? root.tool.eclipseState : null
     readonly property var dbCard: root.view?.dbCard ?? null
     readonly property var inspector: root.view?.inspector ?? null
+    readonly property var inlineEditor: root.view?.inlineEditor ?? null
     readonly property var addCard: root.view?.addCard ?? null
     readonly property bool overlayOpen: root.view?.overlayOpen === true
     readonly property bool browseOpen: root.view?.browseOpen === true
@@ -228,7 +229,92 @@ FocusScope {
             }
         }
 
+        Row {
+            id: cheatsTopActions
+            objectName: "cheatsTopActions"
+            anchors.right: statusPillBox.visible ? statusPillBox.left : parent.right
+            anchors.rightMargin: statusPillBox.visible ? 14 * root.unit : 0
+            y: (parent.height - height) / 2
+            spacing: 8 * root.unit
+
+            Rectangle {
+                objectName: "cheatsLiveSearchBtn"
+                width: liveSearchTxt.implicitWidth + 24 * root.unit
+                height: 36 * root.unit
+                radius: 18 * root.unit
+                color: root.view?.canLiveSearch === true ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
+                border.width: 1 * root.unit
+                border.color: root.view?.canLiveSearch === true ? Qt.alpha(root.coronaColor, 0.5) : root.hairlineColor
+                CardLine {
+                    id: liveSearchTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.liveSearchLabel ?? ""
+                    size: 13.5
+                    weight: Font.DemiBold
+                    color: root.view?.canLiveSearch === true ? root.coronaColor : root.inkColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(27, "")
+                }
+            }
+
+            Rectangle {
+                objectName: "cheatsAutoTrimBtn"
+                width: autoTrimTxt.implicitWidth + 24 * root.unit
+                height: 36 * root.unit
+                radius: 18 * root.unit
+                color: root.view?.autoTrimPlanned === true ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
+                border.width: 1 * root.unit
+                border.color: root.view?.autoTrimPlanned === true ? Qt.alpha(root.coronaColor, 0.45) : root.hairlineColor
+                CardLine {
+                    id: autoTrimTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.autoTrimLabel ?? ""
+                    size: 13
+                    weight: Font.Medium
+                    color: root.view?.autoTrimPlanned === true ? root.coronaColor : root.mutedColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(28, "")
+                }
+            }
+
+            Rectangle {
+                objectName: "cheatsTrimNowBtn"
+                width: trimNowTxt.implicitWidth + 24 * root.unit
+                height: 36 * root.unit
+                radius: 18 * root.unit
+                color: root.raisedColor
+                border.width: 1 * root.unit
+                border.color: root.outlineColor
+                CardLine {
+                    id: trimNowTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.trimNowLabel ?? ""
+                    size: 13
+                    weight: Font.DemiBold
+                    color: root.inkColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(29, "")
+                }
+            }
+        }
+
         Rectangle {
+            id: statusPillBox
             objectName: "cheatsStatusPill"
             visible: root.battery >= 0 || root.clockText.length > 0
             anchors.right: parent.right
@@ -273,14 +359,14 @@ FocusScope {
         }
     }
 
-    // Game context strip (x: 88, y: 112, w: 1744, h: 108).
+    // Game context strip (x: 88, y: 108, w: 1744, h: 98).
     Rectangle {
         id: gameStrip
         objectName: "gameStrip"
         x: 88 * root.unit
-        y: 112 * root.unit
+        y: 108 * root.unit
         width: parent.width - 176 * root.unit
-        height: 108 * root.unit
+        height: 98 * root.unit
         radius: 22 * root.unit
         color: root.cardColor
         border.width: 1 * root.unit
@@ -564,13 +650,167 @@ FocusScope {
         }
     }
 
-    // Left column: filter bar and grouped cheat rows (x: 88, y: 242, w: 1068, h: 874).
+    // Left rail: system filters and library game switcher (x: 88, y: 222, w: 236).
+    Rectangle {
+        id: cheatsSystemRail
+        objectName: "cheatsSystemRail"
+        x: 88 * root.unit
+        y: 222 * root.unit
+        width: 236 * root.unit
+        height: parent.height - 222 * root.unit - 94 * root.unit
+        radius: 20 * root.unit
+        color: root.cardColor
+        border.width: 1 * root.unit
+        border.color: root.hairlineColor
+
+        Column {
+            anchors.fill: parent
+            anchors.margins: 14 * root.unit
+            spacing: 10 * root.unit
+
+            CardLine {
+                unit: root.unit
+                boardLine: true
+                text: root.view?.ui?.systemsHeading ?? ""
+                size: 12
+                weight: Font.DemiBold
+                spacing: 1.8
+                color: root.dimColor
+            }
+
+            Column {
+                id: systemFilterCol
+                width: parent.width
+                spacing: 5 * root.unit
+                Repeater {
+                    model: root.view?.systemFilters ?? null
+                    Rectangle {
+                        id: sysBtn
+                        required property var modelData
+                        objectName: sysBtn.modelData.objectName ?? ""
+                        width: parent.width
+                        height: 34 * root.unit
+                        radius: 10 * root.unit
+                        color: sysBtn.modelData.active ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
+                        border.width: 1 * root.unit
+                        border.color: sysBtn.modelData.active ? Qt.alpha(root.coronaColor, 0.5) : root.hairlineColor
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10 * root.unit
+                            anchors.rightMargin: 10 * root.unit
+                            spacing: 6 * root.unit
+                            CardLine {
+                                width: parent.width - sysCntLine.implicitWidth - 6 * root.unit
+                                anchors.verticalCenter: parent.verticalCenter
+                                unit: root.unit
+                                boardLine: true
+                                text: sysBtn.modelData.displayLabel ?? ""
+                                size: 13
+                                weight: sysBtn.modelData.active ? Font.DemiBold : Font.Normal
+                                color: sysBtn.modelData.planned ? root.dimColor : (sysBtn.modelData.active ? root.inkColor : root.mutedColor)
+                                elide: Text.ElideRight
+                            }
+                            CardLine {
+                                id: sysCntLine
+                                anchors.verticalCenter: parent.verticalCenter
+                                unit: root.unit
+                                boardLine: true
+                                text: sysBtn.modelData.planned ? "" : String(sysBtn.modelData.count ?? 0)
+                                family: Kit.Tokens.faceCode
+                                size: 12
+                                color: sysBtn.modelData.active ? root.coronaColor : root.dimColor
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(31, sysBtn.modelData.id ?? "")
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: root.hairlineColor
+            }
+
+            CardLine {
+                unit: root.unit
+                boardLine: true
+                text: root.view?.ui?.gamesHeading ?? ""
+                size: 12
+                weight: Font.DemiBold
+                spacing: 1.8
+                color: root.dimColor
+            }
+
+            ListView {
+                objectName: "cheatsGamesList"
+                width: parent.width
+                height: Math.max(80 * root.unit, parent.height - systemFilterCol.implicitHeight - 76 * root.unit)
+                spacing: 6 * root.unit
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.view?.gamesStrip ?? null
+                delegate: Rectangle {
+                    id: gameSwitchItem
+                    required property var modelData
+                    width: ListView.view.width
+                    height: 50 * root.unit
+                    radius: 12 * root.unit
+                    color: gameSwitchItem.modelData.selected ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
+                    border.width: 1 * root.unit
+                    border.color: gameSwitchItem.modelData.selected ? Qt.alpha(root.coronaColor, 0.55) : root.hairlineColor
+
+                    Column {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10 * root.unit
+                        anchors.rightMargin: 10 * root.unit
+                        anchors.topMargin: 7 * root.unit
+                        spacing: 2 * root.unit
+                        CardLine {
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: gameSwitchItem.modelData.title ?? ""
+                            size: 13.5
+                            weight: gameSwitchItem.modelData.selected ? Font.DemiBold : Font.Normal
+                            color: gameSwitchItem.modelData.selected ? root.inkColor : root.mutedColor
+                            elide: Text.ElideRight
+                        }
+                        CardLine {
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: gameSwitchItem.modelData.countLine ?? ""
+                            family: Kit.Tokens.faceCode
+                            size: 11.5
+                            color: gameSwitchItem.modelData.selected ? root.coronaColor : root.dimColor
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tool.eclipseActCode(32, gameSwitchItem.modelData.path ?? "")
+                    }
+                }
+            }
+        }
+    }
+
+    // Middle column: filter bar, grouped cheat rows, and quick actions (x: 340, y: 222, w: 816).
     Item {
         objectName: "leftColumn"
-        x: 88 * root.unit
-        y: 242 * root.unit
-        width: 1068 * root.unit
-        height: parent.height - 242 * root.unit - 94 * root.unit
+        x: 340 * root.unit
+        y: 222 * root.unit
+        width: 816 * root.unit
+        height: parent.height - 222 * root.unit - 94 * root.unit
 
         Item {
             id: filterBar
@@ -666,9 +906,9 @@ FocusScope {
             id: cheatsFlick
             objectName: "cheatsFlick"
             x: -8 * root.unit
-            y: 64 * root.unit
+            y: 56 * root.unit
             width: parent.width + 16 * root.unit
-            height: parent.height - 64 * root.unit
+            height: parent.height - 56 * root.unit - 56 * root.unit
             topMargin: 8 * root.unit
             bottomMargin: 8 * root.unit
             leftMargin: 8 * root.unit
@@ -818,13 +1058,13 @@ FocusScope {
                             }
 
                             CardLine {
-                                x: rowSwitchBox.width + 18 * root.unit
+                                x: rowSwitchBox.width + 14 * root.unit
                                 y: (parent.height - height) / 2
-                                width: 270 * root.unit
+                                width: 220 * root.unit
                                 unit: root.unit
                                 boardLine: true
                                 text: cheatRowItem.modelData.name ?? ""
-                                size: 20
+                                size: 18
                                 weight: Font.DemiBold
                                 color: root.inkColor
                                 elide: Text.ElideRight
@@ -832,24 +1072,24 @@ FocusScope {
 
                             CardLine {
                                 id: rowDesc
-                                x: rowSwitchBox.width + 18 * root.unit + 270 * root.unit + 18 * root.unit
+                                x: rowSwitchBox.width + 14 * root.unit + 220 * root.unit + 12 * root.unit
                                 y: (parent.height - height) / 2
-                                width: Math.max(0, rowBadgeBox.x - x - 18 * root.unit)
+                                width: Math.max(0, rowBadgeBox.x - x - 12 * root.unit)
                                 unit: root.unit
                                 boardLine: true
                                 text: cheatRowItem.modelData.desc ?? ""
-                                size: 15.5
+                                size: 14
                                 color: root.mutedColor
                                 elide: Text.ElideRight
                             }
 
                             Rectangle {
                                 id: rowBadgeBox
-                                x: rowCodeLine.x - width - 18 * root.unit
+                                x: rowCodeLine.x - width - 12 * root.unit
                                 y: (parent.height - height) / 2
-                                width: rowBadgeText.implicitWidth + 22 * root.unit
-                                height: 28 * root.unit
-                                radius: 14 * root.unit
+                                width: rowBadgeText.implicitWidth + 18 * root.unit
+                                height: 26 * root.unit
+                                radius: 13 * root.unit
                                 color: cheatRowItem.modelData.isLiveRam === true ? Qt.alpha(root.coronaColor, 0.12) : Qt.alpha(root.roseColor, 0.10)
                                 border.width: 1 * root.unit
                                 border.color: cheatRowItem.modelData.isLiveRam === true ? Qt.alpha(root.coronaColor, 0.36) : Qt.alpha(root.roseColor, 0.28)
@@ -860,7 +1100,7 @@ FocusScope {
                                     unit: root.unit
                                     boardLine: true
                                     text: cheatRowItem.modelData.badge ?? ""
-                                    size: 13
+                                    size: 12
                                     weight: Font.DemiBold
                                     spacing: 0.26
                                     color: cheatRowItem.modelData.isLiveRam === true ? root.coronaColor : root.roseColor
@@ -871,12 +1111,12 @@ FocusScope {
                                 id: rowCodeLine
                                 anchors.right: parent.right
                                 y: (parent.height - height) / 2
-                                width: 148 * root.unit
+                                width: 126 * root.unit
                                 unit: root.unit
                                 boardLine: true
                                 text: cheatRowItem.modelData.code ?? ""
                                 family: Kit.Tokens.faceCode
-                                size: 17
+                                size: 15.5
                                 weight: Font.Bold
                                 spacing: 0.68
                                 horizontalAlignment: Text.AlignRight
@@ -888,15 +1128,112 @@ FocusScope {
                 }
             }
         }
+
+        // Bottom middle-pane quick action row.
+        Row {
+            objectName: "cheatsMiddleActions"
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            height: 44 * root.unit
+            spacing: 10 * root.unit
+
+            Rectangle {
+                objectName: "cheatsAddCustomBtn"
+                width: addCustomTxt.implicitWidth + 28 * root.unit
+                height: 40 * root.unit
+                radius: 20 * root.unit
+                color: Qt.alpha(root.coronaColor, 0.14)
+                border.width: 1.5 * root.unit
+                border.color: Qt.alpha(root.coronaColor, 0.55)
+                CardLine {
+                    id: addCustomTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.addCustomLabel ?? ""
+                    size: 14
+                    weight: Font.DemiBold
+                    color: root.coronaColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(4, "")
+                }
+            }
+
+            Rectangle {
+                objectName: "cheatsBrowseLibretroBtn"
+                width: browseLibTxt.implicitWidth + 28 * root.unit
+                height: 40 * root.unit
+                radius: 20 * root.unit
+                color: root.raisedColor
+                border.width: 1 * root.unit
+                border.color: root.outlineColor
+                CardLine {
+                    id: browseLibTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.browseLibretroLabel ?? ""
+                    size: 14
+                    weight: Font.DemiBold
+                    color: root.inkColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(3, "")
+                }
+            }
+
+            Rectangle {
+                objectName: "cheatsDisableAllBtn"
+                width: disableAllTxt.implicitWidth + 28 * root.unit
+                height: 40 * root.unit
+                radius: 20 * root.unit
+                color: root.view?.canDisableAll === true ? Qt.alpha(Kit.Tokens.error, 0.14) : root.raisedColor
+                border.width: 1 * root.unit
+                border.color: root.view?.canDisableAll === true ? Qt.alpha(Kit.Tokens.error, 0.45) : root.hairlineColor
+                opacity: root.view?.canDisableAll === true ? 1.0 : 0.55
+                CardLine {
+                    id: disableAllTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.disableAllLabel ?? ""
+                    size: 14
+                    weight: Font.DemiBold
+                    color: root.view?.canDisableAll === true ? Kit.Tokens.error : root.dimColor
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.view?.canDisableAll === true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(30, "")
+                }
+            }
+        }
     }
 
-    // Right column: Inspector, Local DB card, Add Cheat card (x: 1192, y: 242, w: 640).
-    Column {
-        objectName: "rightColumn"
-        x: 1192 * root.unit
-        y: 242 * root.unit
-        width: parent.width - 1192 * root.unit - 88 * root.unit
-        spacing: 16 * root.unit
+    // Right column: Inspector & Inline Multi-Line Editor, Local DB card, Add Cheat card (x: 1176, y: 222).
+    Flickable {
+        id: rightColumnFlick
+        objectName: "rightColumnFlick"
+        x: 1176 * root.unit
+        y: 222 * root.unit
+        width: parent.width - 1176 * root.unit - 88 * root.unit
+        height: parent.height - 222 * root.unit - 94 * root.unit
+        contentWidth: width
+        contentHeight: rightColumn.implicitHeight + 16 * root.unit
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        Column {
+            id: rightColumn
+            objectName: "rightColumn"
+            width: parent.width
+            spacing: 14 * root.unit
 
         // Card 1: Focused Cheat Inspector.
         Rectangle {
@@ -1017,6 +1354,247 @@ FocusScope {
                             size: 14
                             color: root.mutedColor
                             elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                // Inline multi-line cheat inspector & editor.
+                Column {
+                    id: inlineEditorSection
+                    objectName: "inlineCheatEditor"
+                    width: parent.width
+                    spacing: 8 * root.unit
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: root.hairlineColor
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 8 * root.unit
+                        CardLine {
+                            y: (parent.height - height) / 2
+                            unit: root.unit
+                            boardLine: true
+                            text: root.inlineEditor?.heading ?? ""
+                            size: 11.5
+                            weight: Font.DemiBold
+                            spacing: 1.5
+                            color: root.dimColor
+                        }
+                        Rectangle {
+                            width: plannedCodecTxt.implicitWidth + 14 * root.unit
+                            height: 22 * root.unit
+                            radius: 11 * root.unit
+                            color: root.raisedColor
+                            border.width: 1 * root.unit
+                            border.color: root.hairlineColor
+                            CardLine {
+                                id: plannedCodecTxt
+                                anchors.centerIn: parent
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inlineEditor?.plannedCodec ?? ""
+                                size: 11
+                                color: root.dimColor
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 36 * root.unit
+                        radius: 10 * root.unit
+                        color: root.groundColor
+                        border.width: inlineDescInput.activeFocus ? 1.5 * root.unit : 1 * root.unit
+                        border.color: inlineDescInput.activeFocus ? root.coronaColor : root.hairlineColor
+                        TextInput {
+                            id: inlineDescInput
+                            objectName: "inlineCheatDescInput"
+                            anchors.fill: parent
+                            anchors.leftMargin: 12 * root.unit
+                            anchors.rightMargin: 12 * root.unit
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: root.inkColor
+                            font.family: Kit.Tokens.faceText
+                            font.pixelSize: 14 * root.unit
+                            clip: true
+                            text: root.inlineEditor?.desc ?? ""
+                            onTextEdited: root.tool.eclipseSetField(2, inlineDescInput.text)
+                        }
+                        CardLine {
+                            visible: inlineDescInput.text.length === 0
+                            x: 12 * root.unit
+                            y: (parent.height - height) / 2
+                            unit: root.unit
+                            boardLine: true
+                            text: root.inlineEditor?.descPlaceholder ?? ""
+                            size: 13
+                            color: root.dimColor
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 76 * root.unit
+                        radius: 10 * root.unit
+                        color: root.groundColor
+                        border.width: inlineCodeEdit.activeFocus ? 1.5 * root.unit : 1 * root.unit
+                        border.color: inlineCodeEdit.activeFocus ? root.coronaColor : root.hairlineColor
+                        TextEdit {
+                            id: inlineCodeEdit
+                            objectName: "inlineCheatCodeEdit"
+                            anchors.fill: parent
+                            anchors.margins: 10 * root.unit
+                            color: root.coronaColor
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: 14 * root.unit
+                            font.weight: Font.Bold
+                            wrapMode: TextEdit.WrapAnywhere
+                            clip: true
+                            text: root.inlineEditor?.code ?? ""
+                            onTextChanged: {
+                                if (inlineCodeEdit.activeFocus)
+                                    root.tool.eclipseSetField(3, inlineCodeEdit.text)
+                            }
+                        }
+                        CardLine {
+                            visible: inlineCodeEdit.text.length === 0
+                            x: 10 * root.unit
+                            y: 10 * root.unit
+                            unit: root.unit
+                            boardLine: true
+                            text: root.inlineEditor?.codePlaceholder ?? ""
+                            family: Kit.Tokens.faceCode
+                            size: 13
+                            color: root.dimColor
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 34 * root.unit
+                        radius: 10 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.hairlineColor
+                        TextInput {
+                            id: inlineNotesInput
+                            objectName: "inlineCheatNotesInput"
+                            anchors.fill: parent
+                            anchors.leftMargin: 12 * root.unit
+                            anchors.rightMargin: 12 * root.unit
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: root.mutedColor
+                            font.family: Kit.Tokens.faceText
+                            font.pixelSize: 13 * root.unit
+                            clip: true
+                            text: root.inlineEditor?.notes ?? ""
+                            onTextEdited: root.tool.eclipseSetField(4, inlineNotesInput.text)
+                        }
+                        CardLine {
+                            visible: inlineNotesInput.text.length === 0
+                            x: 12 * root.unit
+                            y: (parent.height - height) / 2
+                            unit: root.unit
+                            boardLine: true
+                            text: root.inlineEditor?.notesPlaceholder ?? ""
+                            size: 12.5
+                            color: root.dimColor
+                        }
+                    }
+
+                    CardLine {
+                        visible: (root.inlineEditor?.error ?? "").length > 0
+                        width: parent.width
+                        unit: root.unit
+                        boardLine: true
+                        text: root.inlineEditor?.error ?? ""
+                        size: 13
+                        weight: Font.DemiBold
+                        color: Kit.Tokens.error
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 8 * root.unit
+
+                        Rectangle {
+                            objectName: "inlineSaveBtn"
+                            width: inlineSaveTxt.implicitWidth + 22 * root.unit
+                            height: 34 * root.unit
+                            radius: 17 * root.unit
+                            color: root.coronaColor
+                            CardLine {
+                                id: inlineSaveTxt
+                                anchors.centerIn: parent
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inlineEditor?.saveLabel ?? ""
+                                size: 13
+                                weight: Font.DemiBold
+                                color: root.overAccentColor
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.tool.eclipseActCode(33, "")
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "inlineDuplicateBtn"
+                            visible: root.inlineEditor?.hasFocused === true
+                            width: inlineDupTxt.implicitWidth + 20 * root.unit
+                            height: 34 * root.unit
+                            radius: 17 * root.unit
+                            color: root.raisedColor
+                            border.width: 1 * root.unit
+                            border.color: root.outlineColor
+                            CardLine {
+                                id: inlineDupTxt
+                                anchors.centerIn: parent
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inlineEditor?.duplicateLabel ?? ""
+                                size: 13
+                                weight: Font.DemiBold
+                                color: root.inkColor
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.tool.eclipseActCode(34, "")
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "inlineDeleteBtn"
+                            visible: root.inlineEditor?.hasFocused === true
+                            width: inlineDelTxt.implicitWidth + 20 * root.unit
+                            height: 34 * root.unit
+                            radius: 17 * root.unit
+                            color: Qt.alpha(Kit.Tokens.error, 0.14)
+                            border.width: 1 * root.unit
+                            border.color: Qt.alpha(Kit.Tokens.error, 0.45)
+                            CardLine {
+                                id: inlineDelTxt
+                                anchors.centerIn: parent
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inlineEditor?.deleteLabel ?? ""
+                                size: 13
+                                weight: Font.DemiBold
+                                color: Kit.Tokens.error
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.tool.eclipseActCode(35, "")
+                            }
                         }
                     }
                 }
@@ -1168,6 +1746,18 @@ FocusScope {
                 }
 
                 CardLine {
+                    objectName: "dbBadgeLine"
+                    visible: (root.dbCard?.dbBadge ?? "").length > 0
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    text: root.dbCard?.dbBadge ?? ""
+                    family: Kit.Tokens.faceCode
+                    size: 12.5
+                    color: root.coronaColor
+                }
+
+                CardLine {
                     objectName: "dbCopy"
                     width: parent.width
                     unit: root.unit
@@ -1176,6 +1766,19 @@ FocusScope {
                     text: root.dbCard?.copy ?? ""
                     size: 15.5
                     color: root.mutedColor
+                    wrapMode: Text.WordWrap
+                }
+
+                CardLine {
+                    objectName: "dbStatusNote"
+                    visible: (root.dbCard?.statusNote ?? "").length > 0
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    text: root.dbCard?.statusNote ?? ""
+                    size: 13.5
+                    weight: Font.Medium
+                    color: root.coronaColor
                     wrapMode: Text.WordWrap
                 }
 
@@ -1387,6 +1990,7 @@ FocusScope {
                 anchors.fill: parent
                 onClicked: root.tool.eclipseActCode(4, "")
             }
+        }
         }
     }
 

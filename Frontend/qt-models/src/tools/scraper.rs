@@ -166,6 +166,63 @@ impl Scraper {
                     self.eclipse.refresh(&self.source, self.run.as_ref());
                 }
             }
+            "OpenEmuFallback" => {
+                let next = !self.eclipse.openemu_fallback;
+                if self.persist_setting("OpenEmuFallback", json!(next)) {
+                    self.eclipse.openemu_fallback = next;
+                    self.eclipse.provider = if self.eclipse.scraping_enabled && next {
+                        "auto".to_owned()
+                    } else if self.eclipse.scraping_enabled {
+                        "screenscraper".to_owned()
+                    } else {
+                        "openemu".to_owned()
+                    };
+                    self.eclipse.refresh(&self.source, self.run.as_ref());
+                }
+            }
+            "cycle-provider" => {
+                let (next_p, next_ss, next_oe) = match self.eclipse.provider.as_str() {
+                    "auto" => ("screenscraper", true, false),
+                    "screenscraper" => ("openemu", false, true),
+                    _ => ("auto", true, true),
+                };
+                self.persist_setting("Scraping", json!(next_ss));
+                self.persist_setting("OpenEmuFallback", json!(next_oe));
+                self.eclipse.provider = next_p.to_owned();
+                self.eclipse.scraping_enabled = next_ss;
+                self.eclipse.openemu_fallback = next_oe;
+                self.eclipse.refresh(&self.source, self.run.as_ref());
+            }
+            "step-threads" => {
+                let next = if self.eclipse.threads >= 6 { 1 } else { self.eclipse.threads + 1 };
+                self.eclipse.threads = next;
+                self.persist_setting("ScrapeThreads", json!(next));
+                self.eclipse.refresh(&self.source, self.run.as_ref());
+            }
+            "cycle-region" => {
+                const REGIONS: [&str; 5] = ["auto", "us", "eu", "jp", "wor"];
+                let at = REGIONS.iter().position(|r| *r == self.eclipse.region).unwrap_or(0);
+                let next = REGIONS[(at + 1) % REGIONS.len()];
+                self.eclipse.region = next.to_owned();
+                self.persist_setting("ScrapeRegion", json!(next));
+            }
+            "toggle-region-fallback" => {
+                let next = !self.eclipse.region_fallback;
+                self.eclipse.region_fallback = next;
+                self.persist_setting("ScrapeRegionFallback", json!(next));
+            }
+            "cycle-lang" => {
+                const LANGS: [&str; 5] = ["en", "fr", "de", "es", "ja"];
+                let at = LANGS.iter().position(|l| *l == self.eclipse.language).unwrap_or(0);
+                let next = LANGS[(at + 1) % LANGS.len()];
+                self.eclipse.language = next.to_owned();
+                self.persist_setting("ScrapeLanguage", json!(next));
+            }
+            "toggle-game-names" => {
+                let next = !self.eclipse.game_names;
+                self.eclipse.game_names = next;
+                self.persist_setting("ScrapeGameNames", json!(next));
+            }
             "login" | "scrape-account" => {
                 if self.eclipse.account_signed_in {
                     let res = self.source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.change(&json!({ "op": "sign_out" })).map_err(|e| e.to_string()));
@@ -675,6 +732,66 @@ impl Source for Scraper {
             10 => {
                 self.apply_config_action("cancel-login");
                 Effect::Done
+            }
+            11 => {
+                self.eclipse.choose_status_filter(&self.source, key.unwrap_or("all"));
+                Effect::Done
+            }
+            12 => {
+                if let Some(path) = key.filter(|s| !s.is_empty()) {
+                    self.eclipse.focused_row_key = Some(path.to_owned());
+                    self.eclipse.sync_focused_media(&self.source);
+                    return self.eclipse.ask_scrape_one(path);
+                }
+                Effect::Done
+            }
+            13 => {
+                let tab = match key.unwrap_or("media") {
+                    "account" => "account",
+                    "log" => "log",
+                    _ => "media",
+                };
+                self.eclipse.right_tab = tab.to_owned();
+                Effect::Done
+            }
+            14 => {
+                match key.unwrap_or("filtered") {
+                    "all" => {
+                        let paths: Vec<String> = self.eclipse.games.iter().filter(|g| !g.excluded).map(|g| g.path.clone()).collect();
+                        self.eclipse.marked = paths.into_iter().collect();
+                    }
+                    "filtered" => {
+                        self.eclipse.marked.clear();
+                    }
+                    _ => {}
+                }
+                self.eclipse.apply_question(self.running())
+            }
+            15 => {
+                self.apply_config_action("Scraping");
+                Effect::Done
+            }
+            16 => {
+                self.apply_config_action("cycle-provider");
+                Effect::Done
+            }
+            17 => {
+                self.apply_config_action("OpenEmuFallback");
+                Effect::Done
+            }
+            18 => {
+                self.apply_config_action("step-threads");
+                Effect::Done
+            }
+            19 => self.eclipse.apply_question(self.running()),
+            20 => {
+                let paths: Vec<String> = self.eclipse.games.iter().filter(|g| !g.excluded).map(|g| g.path.clone()).collect();
+                self.eclipse.marked = paths.into_iter().collect();
+                self.eclipse.apply_question(self.running())
+            }
+            21 => {
+                self.eclipse.marked.clear();
+                self.eclipse.apply_question(self.running())
             }
             _ => Effect::Done,
         }

@@ -32,6 +32,8 @@ pub fn is_built_in(id: &str) -> bool {
 
 /// The setting that holds the chosen theme's id (EmuSen_Config_Reference.md §7.3).
 pub const SETTING: &str = "EmuSenTheme";
+/// The setting that holds the startup splash pool ("Eclipse" or "Moonrise").
+pub const SPLASH_SETTING: &str = "EmuSenSplash";
 
 /// The tab's navigation, one word a kind, in `Kind`'s order.
 pub const KINDS: [&str; 2] = ["EmuSen", "ES-DE"];
@@ -78,6 +80,7 @@ pub struct Row {
     pub preview: String,
     pub current: bool,
     pub dual_face: bool,
+    pub licence: String,
     pub checked: Checked,
 }
 
@@ -214,20 +217,21 @@ fn url_in(folder: &str, path: &str) -> String {
 pub fn package_row(id: &str, manifest: &str, folder: &str) -> Row {
     let parsed = emusen_theme_manifest::parse(manifest).ok().map(|(m, _)| m);
     let named = |name: &str| if name.is_empty() { id.to_owned() } else { name.to_owned() };
-    let (name, author, api, variants, preview, dual_face) = match &parsed {
+    let (name, author, api, variants, preview, dual_face, licence) = match &parsed {
         Some(m) => {
             let names: Vec<&str> = m.variants.iter().map(|v| v.name()).collect();
             let preview = m.previews.first().map(|p| url_in(folder, &p.path)).unwrap_or_default();
-            (named(&m.name), m.author.clone(), format!("{}.{}", m.api.0, m.api.1), names.join(" and "), preview, !m.desktop_screens.is_empty())
+            let lic = if m.licence.is_empty() { "MIT".to_owned() } else { m.licence.clone() };
+            (named(&m.name), m.author.clone(), format!("{}.{}", m.api.0, m.api.1), names.join(" and "), preview, !m.desktop_screens.is_empty(), lic)
         }
-        None => (id.to_owned(), String::new(), String::new(), String::new(), String::new(), false),
+        None => (id.to_owned(), String::new(), String::new(), String::new(), String::new(), false, String::new()),
     };
-    Row { id: id.to_owned(), name, kind: Kind::EmuSen, author, api, variants, preview, current: false, dual_face, checked: Checked::Not }
+    Row { id: id.to_owned(), name, kind: Kind::EmuSen, author, api, variants, preview, current: false, dual_face, licence, checked: Checked::Not }
 }
 
 /// A built-in's row: its manifest from the resources, held clean by the build's own tests, so checked.
 pub fn built_in_row(id: &str, manifest: &str) -> Row {
-    Row { checked: Checked::Ok, ..package_row(id, manifest, &built_in_folder(id)) }
+    Row { checked: Checked::Ok, licence: "EmuSen Built-In".to_owned(), ..package_row(id, manifest, &built_in_folder(id)) }
 }
 
 /// An ES-DE theme's row from its `capabilities.xml`: its name, and its selectable variants as a count.
@@ -241,7 +245,7 @@ fn esde_row(id: &str, folder: &Path) -> Row {
         n => format!("{n} variants"),
     };
     let name = if caps.theme_name.is_empty() { id.to_owned() } else { caps.theme_name };
-    Row { id: id.to_owned(), name, kind: Kind::Esde, author: String::new(), api: "ES-DE".to_owned(), variants, preview: String::new(), current: false, dual_face: false, checked: Checked::Not }
+    Row { id: id.to_owned(), name, kind: Kind::Esde, author: String::new(), api: "ES-DE".to_owned(), variants, preview: String::new(), current: false, dual_face: false, licence: "ES-DE".to_owned(), checked: Checked::Not }
 }
 
 /// Every theme folder directly under the store, in name order; hidden, partial and replaced folders, and one named as a built-in, left out.
@@ -273,7 +277,47 @@ pub struct Listing {
     pub words: String,
     /// The ES-DE theme the library is drawn with, where it is one of the store's.
     pub esde: Option<InUse>,
+    /// The startup splash pool stored in settings ("Eclipse" or "Moonrise").
+    pub splash_pool: String,
 }
+
+/// The splash pool the settings hold, defaulting to "Eclipse".
+pub fn splash_pool_of(settings: &Value) -> String {
+    let raw = settings.get(SPLASH_SETTING).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if raw.eq_ignore_ascii_case("moonrise") { "Moonrise".to_owned() } else { "Eclipse".to_owned() }
+}
+
+/// Stores the startup splash pool ("Eclipse" or "Moonrise") in settings.
+pub fn store_splash_pool(settings: &mut Value, pool: &str) {
+    object(settings);
+    let val = if pool.eq_ignore_ascii_case("moonrise") { "Moonrise" } else { "Eclipse" };
+    settings[SPLASH_SETTING] = Value::from(val);
+}
+
+/// Static survey metadata for the planned ES-DE Theme Catalog browser.
+#[derive(Clone, Copy, Debug)]
+pub struct CatalogEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub author: &'static str,
+    pub licence: &'static str,
+    pub compat: &'static str,
+    pub variant: &'static str,
+    pub scheme: &'static str,
+    pub survey: &'static str,
+    pub accent: &'static str,
+}
+
+pub const CATALOG_ENTRIES: [CatalogEntry; 8] = [
+    CatalogEntry { id: "iconic-esde", name: "Iconic (ES-DE)", author: "Samael", licence: "CC BY-NC-SA", compat: "Verified", variant: "Carousel", scheme: "Obsidian", survey: "Survey 58/71 Clean · Drawn Whole", accent: "#60A5FA" },
+    CatalogEntry { id: "linear-esde", name: "Linear (ES-DE)", author: "anthonycaccese", licence: "MIT", compat: "Verified", variant: "Horizontal Belt", scheme: "Amber", survey: "Survey 58/71 Clean · Drawn Whole", accent: "#E8B34B" },
+    CatalogEntry { id: "canvas-esde", name: "Canvas (ES-DE)", author: "anthonycaccese", licence: "MIT", compat: "Verified", variant: "Editorial", scheme: "Emerald", survey: "Survey 58/71 Clean · Drawn Whole", accent: "#45C49E" },
+    CatalogEntry { id: "slate-esde", name: "Slate (ES-DE)", author: "anthonycaccese", licence: "MIT", compat: "Verified", variant: "Tiles", scheme: "Violet", survey: "Survey 58/71 Clean · Drawn Whole", accent: "#A78BFA" },
+    CatalogEntry { id: "artflix-esde", name: "Artflix Reimagined", author: "Luka", licence: "CC BY-NC-SA", compat: "Compatible", variant: "Rows", scheme: "Crimson", survey: "Compatible · Minor Layout Notes", accent: "#EE4E66" },
+    CatalogEntry { id: "nordic-esde", name: "Nordic Clean", author: "nord-esde", licence: "CC0", compat: "Verified", variant: "Grid", scheme: "Frost", survey: "Survey 58/71 Clean · Drawn Whole", accent: "#7DD3FC" },
+    CatalogEntry { id: "catppuccin-esde", name: "Catppuccin Mocha", author: "cat-esde", licence: "MIT", compat: "Verified", variant: "Tiles", scheme: "Mocha", survey: "Survey 58/71 Clean · Drawn Whole", accent: "#CBA6F7" },
+    CatalogEntry { id: "alekfull-esde", name: "Alekfull NX", author: "fagnerpc", licence: "CC BY-NC-SA", compat: "Experimental", variant: "NX Carousel", scheme: "Switch", survey: "Experimental · Partial View Support", accent: "#F87171" },
+];
 
 /// The listing from the settings, the store and the built-ins' manifests, each by its id, as the resources hold them.
 pub fn listing(settings: &Value, store: Option<&Path>, built_ins: &[(&str, &str)]) -> Listing {
@@ -282,7 +326,8 @@ pub fn listing(settings: &Value, store: Option<&Path>, built_ins: &[(&str, &str)
     let mut rows: Vec<Row> = built_ins.iter().map(|(id, manifest)| built_in_row(id, manifest)).collect();
     rows.extend(store.map(scan).unwrap_or_default());
     let esde = mark(&mut rows, settings, store);
-    Listing { rows, store: store.map(Path::to_path_buf), words: resolved.words(&chosen), chosen, esde }
+    let splash_pool = splash_pool_of(settings);
+    Listing { rows, store: store.map(Path::to_path_buf), words: resolved.words(&chosen), chosen, esde, splash_pool }
 }
 
 /// Marks the row in use: the ES-DE theme the settings make the library's look, else the EmuSen theme they choose (the

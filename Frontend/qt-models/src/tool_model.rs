@@ -511,7 +511,9 @@ fn jobs_source(platform_library: &str, cores: &str, world: &str, key: &str) -> R
         Box::new(move |request| scripted.start(request))
     };
     let mut jobs = crate::tools::jobs::Jobs::new(key, starter).ok_or_else(|| format!("{key} is no tool of jobs"))?;
-    if world.is_empty() && (key == crate::tools::jobs::LIBRARY_TOOL || key == crate::tools::jobs::PACKAGES_TOOL) {
+    if world.is_empty()
+        && matches!(key, crate::tools::jobs::LIBRARY_TOOL | crate::tools::jobs::PACKAGES_TOOL | crate::tools::jobs::COMPRESSED_TOOL)
+    {
         jobs.attach_client(platform_library, cores);
     }
     Ok(Box::new(jobs))
@@ -1201,7 +1203,7 @@ fn split_eclipse_view(screen: i32, view: Option<&Value>) -> SplitEclipseView {
             out.aux_rows_json = Value::Array(aux_rows).to_string();
             out.state_json = Value::Object(map).to_string();
         }
-        2..=4 => {
+        2..=4 | 9 => {
             let rows = strip_focused_rows(map.remove("rows"));
             out.rows_json = Value::Array(rows).to_string();
             out.focused_index = take_i32(&mut map, "focusedIndex", -1);

@@ -21,8 +21,8 @@ Kit.NormalizedCanvas {
     readonly property real boardUnit: Kit.CanvasUnits.designHeight / 1200
     readonly property string shownClock: screen.clock ? screen.clock.shortTime : (screen.clockText.length > 0 ? screen.clockText : fallbackClock.shortTime)
     readonly property int shownBattery: screen.battery >= 0 ? screen.battery : fallbackBattery.level
-    readonly property Item activeView: screen.eclipseScreen === 1 ? eclipseView : screen.eclipseScreen === 2 ? scraperLoader : screen.eclipseScreen === 3 ? scrapeStatusView : screen.eclipseScreen === 4 ? libraryView : screen.eclipseScreen === 5 ? packagesLoader : screen.eclipseScreen === 6 ? packageLayersLoader : screen.eclipseScreen === 7 ? packagePageLoader : screen.eclipseScreen === 8 ? cheatsLoader : frame
-    readonly property var activeController: screen.eclipseScreen === 1 ? eclipseView.controller : screen.eclipseScreen === 2 && scraperLoader.item ? (scraperLoader.item as ScraperEclipse).controller : screen.eclipseScreen === 3 ? scrapeStatusView.controller : screen.eclipseScreen === 4 ? libraryView.controller : screen.eclipseScreen === 5 && packagesLoader.item ? (packagesLoader.item as PackagesEclipse).controller : screen.eclipseScreen === 6 && packageLayersLoader.item ? (packageLayersLoader.item as PackageLayersEclipse).controller : screen.eclipseScreen === 7 && packagePageLoader.item ? (packagePageLoader.item as PackagePageEclipse).controller : screen.eclipseScreen === 8 && cheatsLoader.item ? (cheatsLoader.item as CheatsEclipse).controller : frame.controller
+    readonly property Item activeView: screen.eclipseScreen === 1 ? eclipseView : screen.eclipseScreen === 2 ? scraperLoader : screen.eclipseScreen === 3 ? scrapeStatusView : screen.eclipseScreen === 4 ? libraryView : screen.eclipseScreen === 5 ? packagesLoader : screen.eclipseScreen === 6 ? packageLayersLoader : screen.eclipseScreen === 7 ? packagePageLoader : screen.eclipseScreen === 8 ? cheatsLoader : screen.eclipseScreen === 9 ? compressedView : frame
+    readonly property var activeController: screen.eclipseScreen === 1 ? eclipseView.controller : screen.eclipseScreen === 2 && scraperLoader.item ? (scraperLoader.item as ScraperEclipse).controller : screen.eclipseScreen === 3 ? scrapeStatusView.controller : screen.eclipseScreen === 4 ? libraryView.controller : screen.eclipseScreen === 5 && packagesLoader.item ? (packagesLoader.item as PackagesEclipse).controller : screen.eclipseScreen === 6 && packageLayersLoader.item ? (packageLayersLoader.item as PackageLayersEclipse).controller : screen.eclipseScreen === 7 && packagePageLoader.item ? (packagePageLoader.item as PackagePageEclipse).controller : screen.eclipseScreen === 8 && cheatsLoader.item ? (cheatsLoader.item as CheatsEclipse).controller : screen.eclipseScreen === 9 ? compressedView.controller : frame.controller
     // Whether it takes the keys: while it is shown and the splash has gone.
     property bool inputs: true
     // B on the screen.
@@ -132,6 +132,7 @@ Kit.NormalizedCanvas {
         anchors.fill: parent
         visible: screen.eclipseCoresActive && !screen.tool.cardOpen
         focus: screen.eclipseCoresActive && screen.inputs && !screen.tool.cardOpen
+        onVisibleChanged: if (visible && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys) forceActiveFocus()
         tool: screen.tool
         padFamily: screen.padFamily
         pixelScale: screen.unit
@@ -146,6 +147,7 @@ Kit.NormalizedCanvas {
         visible: active && !screen.tool.cardOpen
         focus: active && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys
         onLoaded: if (focus) forceActiveFocus()
+        onVisibleChanged: if (visible && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys) forceActiveFocus()
         sourceComponent: ScraperEclipse {
             focus: true
             tool: screen.tool
@@ -172,11 +174,28 @@ Kit.NormalizedCanvas {
         anchors.fill: parent
         visible: screen.eclipseScreen === 4 && !screen.tool.cardOpen
         focus: screen.eclipseScreen === 4 && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys
+        onVisibleChanged: if (visible && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys) forceActiveFocus()
         tool: screen.tool
         padFamily: screen.padFamily
         pixelScale: screen.unit
         battery: screen.shownBattery
         clockText: screen.shownClock
+        onBacked: screen.backed()
+    }
+    ToolTableEclipse {
+        id: compressedView
+        objectName: "compressedEclipse"
+        anchors.fill: parent
+        visible: screen.eclipseScreen === 9 && !screen.tool.cardOpen
+        focus: screen.eclipseScreen === 9 && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys
+        onVisibleChanged: if (visible && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys) forceActiveFocus()
+        tool: screen.tool
+        padFamily: screen.padFamily
+        pixelScale: screen.unit
+        battery: screen.shownBattery
+        clockText: screen.shownClock
+        tableShown: true
+        screenCode: 9
         onBacked: screen.backed()
     }
     Loader {
@@ -186,6 +205,7 @@ Kit.NormalizedCanvas {
         visible: screen.eclipseScreen === 5 && !screen.tool.cardOpen
         focus: screen.eclipseScreen === 5 && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys
         onLoaded: if (focus) forceActiveFocus()
+        onVisibleChanged: if (visible && screen.inputs && !screen.tool.cardOpen && !screen.tool.asking && !screen.tool.searchKeys) forceActiveFocus()
         sourceComponent: PackagesEclipse {
             focus: true
             tool: screen.tool
@@ -404,6 +424,7 @@ Kit.NormalizedCanvas {
         anchors.fill: parent
         visible: card.open || card.leaving
         open: screen.tool.cardOpen
+        instantClose: screen.eclipseAnyActive
         eclipse: screen.eclipseMode
         pixelScale: screen.unit
         battery: screen.shownBattery
@@ -431,6 +452,14 @@ Kit.NormalizedCanvas {
         onFocused: (index) => screen.tool.cardFocus(index)
         onBacked: screen.tool.cardBack()
         onActed: (key) => screen.tool.cardBack()
+        onOpenChanged: {
+            if (!card.open && screen.eclipseAnyActive && !screen.tool.asking && !screen.tool.searchKeys && screen.activeView.visible)
+                screen.activeView.forceActiveFocus()
+        }
+        onGone: {
+            if (!card.open && screen.eclipseAnyActive && !screen.tool.asking && !screen.tool.searchKeys)
+                screen.activeView.forceActiveFocus()
+        }
         Column {
             id: detailAside
             visible: card.paneDrawn

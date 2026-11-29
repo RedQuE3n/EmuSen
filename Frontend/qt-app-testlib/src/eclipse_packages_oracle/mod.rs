@@ -266,34 +266,64 @@ pub fn packages(backend: &str) {
 
     let mut differences = Vec::new();
 
-    // Board #22: Packages Library.
-    check_board(
-        &mut scene,
-        "packagesLibraryScreen",
-        "jobs",
-        TABLE_LIBRARY,
-        &[
-            ("trailWords.0", "Tools", false),
-            ("trailWords.1", "Packages", false),
-            ("battery", "82%", false),
-            ("clock", "9:41 PM", false),
-            ("centerEyebrow", "ALL GAMES · 4", false),
-            ("positionCounterText", "1 of 4", false),
-        ],
-        "packagesHelpBar",
-        &["Open package", "Mark for batch", "Queue job", "Filter", "Console", "Review queue", "Search", "Back"],
-        &["A", "Y", "X", "LB", "LT", "MENU", "VIEW", "B"],
-        &mut differences,
-    );
+    // Board #22: Eclipse 2.0 Packages Library workbench assertions across all gate sizes.
+    for (width, height) in SIZES {
+        scene.resize(width, height);
+        scene.wait(250);
+        let tree = scene.tree();
+        let at = format!("packagesLibraryScreen {width}x{height}");
+        for must_show in [
+            "packagesLibraryScreen",
+            "openPackagesRootBtn",
+            "filterRow.all",
+            "filterRow.packaged",
+            "filterRow.unpackaged",
+            "filterRow.patched",
+            "filterRow.linked",
+            "filterRow.self",
+            "filterRow.zip",
+            "filterRow.needs_check",
+            "inlineLayersCard",
+            "plannedUnpackBadge",
+        ] {
+            assert_eq!(
+                tree.nodes.iter().any(|n| n.name == must_show && n.visible),
+                true,
+                "{at}: Eclipse 2.0 Packages element {must_show} must be visible"
+            );
+        }
+        for (name, want) in [
+            ("trailWords.0", "Tools"),
+            ("trailWords.1", "Packages"),
+            ("battery", "82%"),
+            ("clock", "9:41 PM"),
+            ("centerEyebrow", "ALL ENTRIES · 4"),
+            ("positionCounterText", "1 of 4"),
+        ] {
+            assert_eq!(read(&tree, name, "text"), want, "{at}: {name}");
+        }
+        assert_eq!(
+            words_under(&tree, "packagesHelpBar"),
+            ["Open package", "Mark for batch", "Queue job", "Filter", "Console", "Review queue", "Search", "Back"],
+            "{at}: packagesHelpBar words"
+        );
+        assert_eq!(
+            glyphs_in(&tree, "packagesHelpBar"),
+            ["A", "Y", "X", "LB", "LT", "MENU", "VIEW", "B"],
+            "{at}: packagesHelpBar glyphs"
+        );
+    }
+    scene.resize(1280, 800);
+    scene.wait(250);
     if backend == "card" {
         picture(&mut scene, "packages_library.png");
     }
 
-    // Filter switching (RB -> Packaged -> LB -> All games) and batch mark + confirm execution.
+    // Filter switching (RB -> Folder Package -> LB -> All Entries) and batch mark + confirm execution.
     scene.pad(UiButton::PageDown);
-    wait_node(&mut scene, "centerEyebrow", "text", "PACKAGED · 3", 3000);
+    wait_node(&mut scene, "centerEyebrow", "text", "FOLDER PACKAGE · 3", 3000);
     scene.pad(UiButton::PageUp);
-    wait_node(&mut scene, "centerEyebrow", "text", "ALL GAMES · 4", 3000);
+    wait_node(&mut scene, "centerEyebrow", "text", "ALL ENTRIES · 4", 3000);
 
     let metroid_idx = find_row_index_by_title(&mut scene, "Super Metroid").expect("Super Metroid row");
     click_named(&mut scene, &format!("packageRow.{metroid_idx}"));
@@ -439,7 +469,7 @@ pub fn packages(backend: &str) {
     scene.wait(150);
     scene.pad(UiButton::Accept);
     wait_for(&mut scene, "jobsModel", "asking", "false", 3000);
-    wait_node(&mut scene, "centerEyebrow", "text", "ALL GAMES · 4", 3000);
+    wait_node(&mut scene, "centerEyebrow", "text", "ALL ENTRIES · 4", 3000);
     wait_node(&mut scene, "batchChip", "text", "0 marked", 10000);
 
     // Confirm Super Mario Land package page now omits Make Package after packaging.

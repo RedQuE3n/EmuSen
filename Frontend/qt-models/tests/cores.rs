@@ -603,22 +603,26 @@ fn eclipse_cores_projection_filters_view_toggle_and_immediate_subpages() {
     // Game counts omitted when consoleCounts is not supplied.
     assert_eq!(view["cards"][0]["makerLine"], "Nintendo");
     assert_eq!(view["cards"][0]["coreName"], "Venus");
-    // Attention filter pills hide 0 counts; updates + approval are present on world.json.
+    // All 5 Eclipse 2.0 Pilot status filters are present on world.json.
     let filter_keys: Vec<&str> = view["filters"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap()).collect();
-    assert_eq!(filter_keys, ["ready", "updates", "approval"]);
+    assert_eq!(filter_keys, ["ready", "native", "updates", "approval", "firmware"]);
+    assert_eq!(view["aside"]["inspector"]["name"], "Venus");
+    assert!(view["aside"]["inspector"]["firmware"].is_array());
+    assert!(view["aside"]["inspector"]["options"].is_array());
 
     tool.set_console_counts(parse_console_counts(r#"{"systems":{"SNES":214,"PlayStation":88,"PlayStation 2":56}}"#));
     let view = tool.eclipse_view().unwrap();
     assert_eq!(view["cards"][0]["makerLine"], "Nintendo · 214 games");
 
-    // Pad navigation: grid row 0 Up enters top strip, Down returns to grid, Right from row end enters aside, Left returns.
+    // Pad navigation: console rail row 0 Up enters top strip, Down returns to rail, Right enters middle core pane, Left returns.
     tool.eclipse_navigate("up");
     assert_eq!(tool.eclipse_view().unwrap()["focusZone"], "top");
     tool.eclipse_navigate("down");
     assert_eq!(tool.eclipse_view().unwrap()["focusZone"], "grid");
-    tool.eclipse_navigate("right");
-    tool.eclipse_navigate("right");
-    assert_eq!(tool.eclipse_view().unwrap()["focusZone"], "grid");
+    tool.eclipse_navigate("down");
+    assert_eq!(tool.eclipse_view().unwrap()["focusedConsole"], "PlayStation");
+    tool.eclipse_navigate("up");
+    assert_eq!(tool.eclipse_view().unwrap()["focusedConsole"], "SNES");
     tool.eclipse_navigate("right");
     assert_eq!(tool.eclipse_view().unwrap()["focusZone"], "aside");
     tool.eclipse_navigate("left");

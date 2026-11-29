@@ -222,6 +222,7 @@ Kit.NormalizedCanvas {
                         }
 
                         Rectangle {
+                            objectName: "debugEclipseStepBtn"
                             width: bpStepTxt.width + 22 * canvas.boardUnit
                             height: 36 * canvas.boardUnit
                             radius: 18 * canvas.boardUnit
@@ -243,6 +244,51 @@ Kit.NormalizedCanvas {
                         }
 
                         Rectangle {
+                            objectName: "debugEclipseStepOverBtn"
+                            width: bpStepOverTxt.width + 22 * canvas.boardUnit
+                            height: 36 * canvas.boardUnit
+                            radius: 18 * canvas.boardUnit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * canvas.boardUnit
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: bpStepOverTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.labels.stepOverBtn ?? ""
+                                size: 15
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.runControl(canvas.ops.stepOver ?? "")
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "debugEclipseStepOutBtn"
+                            width: bpStepOutTxt.width + 22 * canvas.boardUnit
+                            height: 36 * canvas.boardUnit
+                            radius: 18 * canvas.boardUnit
+                            color: Kit.Tokens.inputSurface
+                            border.width: 1 * canvas.boardUnit
+                            border.color: ThemeInk.hairline
+                            CardLine {
+                                id: bpStepOutTxt
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: canvas.labels.stepOutBtn ?? ""
+                                size: 15
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler {
+                                onTapped: canvas.debugModel.runControl(canvas.ops.stepOut ?? "")
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "debugEclipseStepFrameBtn"
                             width: bpFrameTxt.width + 22 * canvas.boardUnit
                             height: 36 * canvas.boardUnit
                             radius: 18 * canvas.boardUnit
@@ -1034,16 +1080,82 @@ Kit.NormalizedCanvas {
                             border.color: ThemeInk.hairline
                         }
 
-                        // Tiles Panel.
-                        Image {
+                        // Tiles Panel with VRAM/Tile BPP selector chips and click-to-probe.
+                        ColumnLayout {
                             visible: canvas.activeTab === (canvas.keys.tiles ?? "")
-                            anchors.centerIn: parent
-                            width: parent.width - 48 * canvas.boardUnit
-                            height: parent.height - 48 * canvas.boardUnit
-                            fillMode: Image.PreserveAspectFit
-                            smooth: false
-                            asynchronous: false
-                            source: canvas.view.tileImageUrl ?? ""
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            spacing: 12 * canvas.boardUnit
+
+                            RowLayout {
+                                objectName: "debugEclipseBppBar"
+                                Layout.fillWidth: true
+                                spacing: 10 * canvas.boardUnit
+                                CardLine {
+                                    unit: canvas.boardUnit
+                                    boardLine: true
+                                    text: canvas.labels.tileBppLabel ?? ""
+                                    size: 16
+                                    weight: Font.DemiBold
+                                    color: Kit.Tokens.muted
+                                }
+                                Repeater {
+                                    model: canvas.view.bppChoices ?? []
+                                    delegate: Rectangle {
+                                        id: bpBppChip
+                                        required property int modelData
+                                        readonly property bool active: (canvas.view.tileConfig?.bpp ?? 4) === bpBppChip.modelData
+                                        objectName: "debugEclipseBpp." + bpBppChip.modelData
+                                        Layout.preferredWidth: bpBppTxt.width + 26 * canvas.boardUnit
+                                        Layout.preferredHeight: 34 * canvas.boardUnit
+                                        radius: 17 * canvas.boardUnit
+                                        color: bpBppChip.active ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                        border.width: 1 * canvas.boardUnit
+                                        border.color: bpBppChip.active ? Kit.Tokens.accent : ThemeInk.hairline
+                                        CardLine {
+                                            id: bpBppTxt
+                                            anchors.centerIn: parent
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: bpBppChip.modelData + (canvas.view.tileConfig?.bppSuffix ?? "")
+                                            size: 14
+                                            weight: Font.Bold
+                                            family: Kit.Tokens.faceCode
+                                            color: bpBppChip.active ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                        }
+                                        TapHandler {
+                                            onTapped: canvas.debugModel.setTileBpp(bpBppChip.modelData)
+                                        }
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Image {
+                                    id: bpTileImg
+                                    anchors.centerIn: parent
+                                    width: parent.width
+                                    height: parent.height
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: false
+                                    asynchronous: false
+                                    source: canvas.view.tileImageUrl ?? ""
+                                    TapHandler {
+                                        onTapped: (pt) => {
+                                            const cols = Math.max(1, canvas.view.tileConfig?.cols ?? 16)
+                                            const rows = Math.max(1, canvas.view.tileConfig?.rows ?? 1)
+                                            const pw = Math.max(1, bpTileImg.paintedWidth)
+                                            const ph = Math.max(1, bpTileImg.paintedHeight)
+                                            const col = Math.max(0, Math.min(cols - 1, Math.floor(((pt.position.x - (bpTileImg.width - pw) / 2) / pw) * cols)))
+                                            const row = Math.max(0, Math.min(rows - 1, Math.floor(((pt.position.y - (bpTileImg.height - ph) / 2) / ph) * rows)))
+                                            canvas.debugModel.probeTile(col, row)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         // Sprites Panel.
@@ -1350,133 +1462,367 @@ Kit.NormalizedCanvas {
                             }
                         }
 
-                        // Memory Panel.
-                        ListView {
+                        // Memory Panel with space chips, seek/page controls, hex write, and cursor decode.
+                        ColumnLayout {
                             visible: canvas.activeTab === (canvas.keys.memory ?? "")
                             anchors.fill: parent
                             anchors.margins: 24 * canvas.boardUnit
-                            clip: true
-                            spacing: 6 * canvas.boardUnit
-                            model: canvas.view.memoryRows ?? []
-                            delegate: Row {
-                                id: bpHexRow
-                                required property int index
-                                required property var modelData
-                                spacing: 14 * canvas.boardUnit
-                                Text {
-                                    text: bpHexRow.modelData.addr_hex ?? ""
-                                    color: ThemeInk.corona
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 17 * canvas.boardUnit
-                                }
-                                Row {
-                                    spacing: 6 * canvas.boardUnit
-                                    Repeater {
-                                        model: bpHexRow.modelData.hex_cells ?? []
-                                        delegate: Text {
-                                            id: bpHexCell
-                                            required property int index
-                                            required property string modelData
-                                            text: bpHexCell.modelData
-                                            color: Kit.Tokens.text
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: 17 * canvas.boardUnit
-                                            TapHandler {
-                                                onTapped: canvas.debugModel.selectMemoryCursor(bpHexRow.index * 16 + bpHexCell.index)
-                                            }
+                            spacing: 12 * canvas.boardUnit
+
+                            Flow {
+                                objectName: "debugEclipseMemSpaces"
+                                Layout.fillWidth: true
+                                spacing: 8 * canvas.boardUnit
+                                Repeater {
+                                    model: canvas.view.spaces ?? []
+                                    delegate: Rectangle {
+                                        id: bpMemSp
+                                        required property var modelData
+                                        readonly property bool current: (canvas.view.selectedSpace ?? "") === (bpMemSp.modelData.name ?? "")
+                                        width: bpMemSpTxt.width + 22 * canvas.boardUnit
+                                        height: 34 * canvas.boardUnit
+                                        radius: 17 * canvas.boardUnit
+                                        color: bpMemSp.current ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                        border.width: 1 * canvas.boardUnit
+                                        border.color: bpMemSp.current ? Kit.Tokens.accent : ThemeInk.hairline
+                                        CardLine {
+                                            id: bpMemSpTxt
+                                            anchors.centerIn: parent
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: bpMemSp.modelData.name ?? ""
+                                            size: 14
+                                            weight: Font.Bold
+                                            family: Kit.Tokens.faceCode
+                                            color: bpMemSp.current ? Kit.Tokens.overAccent : Kit.Tokens.text
                                         }
+                                        TapHandler { onTapped: canvas.debugModel.selectSpace(bpMemSp.modelData.name ?? "") }
                                     }
                                 }
-                                Text {
-                                    text: bpHexRow.modelData.ascii ?? ""
-                                    color: Kit.Tokens.muted
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 17 * canvas.boardUnit
+                            }
+
+                            RowLayout {
+                                objectName: "debugEclipseMemoryControls"
+                                Layout.fillWidth: true
+                                spacing: 10 * canvas.boardUnit
+                                Rectangle {
+                                    Layout.preferredWidth: 190 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpMemAddrField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpMemAddrField
+                                        objectName: "debugEclipseMemAddrInput"
+                                        anchors.fill: parent
+                                        leftPadding: 12 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.memoryAddrPlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                        onAccepted: canvas.debugModel.seekMemory(bpMemAddrField.text)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "debugEclipseSeekBtn"
+                                    Layout.preferredWidth: bpSeekLbl.width + 26 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+                                    CardLine { id: bpSeekLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.seekBtn ?? ""; size: 15; color: Kit.Tokens.text }
+                                    TapHandler { onTapped: canvas.debugModel.seekMemory(bpMemAddrField.text) }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: bpPrevLbl.width + 22 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+                                    CardLine { id: bpPrevLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.prevPageBtn ?? ""; size: 14; family: Kit.Tokens.faceCode; color: Kit.Tokens.text }
+                                    TapHandler { onTapped: canvas.debugModel.stepMemoryPage(-1) }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: bpNextLbl.width + 22 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+                                    CardLine { id: bpNextLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.nextPageBtn ?? ""; size: 14; family: Kit.Tokens.faceCode; color: Kit.Tokens.text }
+                                    TapHandler { onTapped: canvas.debugModel.stepMemoryPage(1) }
+                                }
+                                Item { Layout.fillWidth: true }
+                                Rectangle {
+                                    Layout.preferredWidth: 140 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpMemWriteField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpMemWriteField
+                                        objectName: "debugEclipseMemWriteInput"
+                                        anchors.fill: parent
+                                        leftPadding: 12 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.writePlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                        onAccepted: canvas.debugModel.writeMemory(canvas.view.memoryCursor?.addrHex ?? "", bpMemWriteField.text, 1)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "debugEclipseMemWriteBtn"
+                                    Layout.preferredWidth: bpWriteLbl.width + 26 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: Kit.Tokens.accent
+                                    CardLine { id: bpWriteLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.writeBtn ?? ""; size: 15; weight: Font.Bold; color: Kit.Tokens.overAccent }
+                                    TapHandler { onTapped: canvas.debugModel.writeMemory(canvas.view.memoryCursor?.addrHex ?? "", bpMemWriteField.text, 1) }
                                 }
                             }
-                        }
-
-                        // CPU & Registers + Call Stack Panel.
-                        RowLayout {
-                            visible: canvas.activeTab === (canvas.keys.cpu ?? "")
-                            anchors.fill: parent
-                            anchors.margins: 24 * canvas.boardUnit
-                            spacing: 20 * canvas.boardUnit
 
                             ListView {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 clip: true
                                 spacing: 6 * canvas.boardUnit
-                                model: canvas.view.disasm ?? []
+                                model: canvas.view.memoryRows ?? []
                                 delegate: Row {
-                                    id: bpDisRow
+                                    id: bpHexRow
+                                    required property int index
                                     required property var modelData
                                     spacing: 14 * canvas.boardUnit
                                     Text {
-                                        text: bpDisRow.modelData.addrHex ?? ""
+                                        text: bpHexRow.modelData.addr_hex ?? ""
                                         color: ThemeInk.corona
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: 17 * canvas.boardUnit
                                     }
-                                    Text {
-                                        text: bpDisRow.modelData.mnemonic ?? ""
-                                        color: Kit.Tokens.textStrong
-                                        font.family: Kit.Tokens.faceCode
-                                        font.pixelSize: 17 * canvas.boardUnit
-                                        font.weight: Font.Bold
+                                    Row {
+                                        spacing: 6 * canvas.boardUnit
+                                        Repeater {
+                                            model: bpHexRow.modelData.hex_cells ?? []
+                                            delegate: Text {
+                                                id: bpHexCell
+                                                required property int index
+                                                required property string modelData
+                                                readonly property int cellOff: bpHexRow.index * 16 + bpHexCell.index
+                                                readonly property bool selected: (canvas.view.memoryCursor?.offset ?? 0) === bpHexCell.cellOff
+                                                text: bpHexCell.modelData
+                                                color: bpHexCell.selected ? Kit.Tokens.accent : Kit.Tokens.text
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: 17 * canvas.boardUnit
+                                                font.weight: bpHexCell.selected ? Font.Bold : Font.Normal
+                                                TapHandler {
+                                                    onTapped: canvas.debugModel.selectMemoryCursor(bpHexCell.cellOff)
+                                                }
+                                            }
+                                        }
                                     }
                                     Text {
-                                        text: bpDisRow.modelData.operands ?? ""
-                                        color: Kit.Tokens.text
+                                        text: bpHexRow.modelData.ascii ?? ""
+                                        color: Kit.Tokens.muted
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: 17 * canvas.boardUnit
                                     }
                                 }
                             }
 
-                            ColumnLayout {
-                                Layout.preferredWidth: 320 * canvas.boardUnit
-                                Layout.fillHeight: true
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 16 * canvas.boardUnit
+                                CardLine { unit: canvas.boardUnit; boardLine: true; text: canvas.labels.cursorHeading ?? ""; size: 15; color: Kit.Tokens.muted }
+                                CardLine { unit: canvas.boardUnit; boardLine: true; text: canvas.view.memoryCursor?.addrHex ?? ""; size: 15; family: Kit.Tokens.faceCode; color: ThemeInk.corona }
+                                CardLine { unit: canvas.boardUnit; boardLine: true; text: canvas.view.memoryCursor?.u8 ?? ""; size: 15; family: Kit.Tokens.faceCode; color: Kit.Tokens.text }
+                                CardLine { unit: canvas.boardUnit; boardLine: true; text: canvas.view.memoryCursor?.u16le ?? ""; size: 15; family: Kit.Tokens.faceCode; color: Kit.Tokens.text }
+                                CardLine { unit: canvas.boardUnit; boardLine: true; text: canvas.view.memoryCursor?.u32le ?? ""; size: 15; family: Kit.Tokens.faceCode; color: Kit.Tokens.text }
+                                Item { Layout.fillWidth: true }
+                            }
+                        }
+
+                        // CPU & Registers + Processor switcher + Register edit + Call Stack Panel.
+                        ColumnLayout {
+                            visible: canvas.activeTab === (canvas.keys.cpu ?? "")
+                            anchors.fill: parent
+                            anchors.margins: 24 * canvas.boardUnit
+                            spacing: 12 * canvas.boardUnit
+
+                            RowLayout {
+                                objectName: "debugEclipseCpuControls"
+                                Layout.fillWidth: true
                                 spacing: 10 * canvas.boardUnit
+                                Repeater {
+                                    model: canvas.view.processors ?? []
+                                    delegate: Rectangle {
+                                        id: bpCpuChip
+                                        required property var modelData
+                                        readonly property bool current: (canvas.view.selectedCpu ?? 0) === (bpCpuChip.modelData.index ?? 0)
+                                        Layout.preferredWidth: bpCpuTxt.width + 22 * canvas.boardUnit
+                                        Layout.preferredHeight: 36 * canvas.boardUnit
+                                        radius: 18 * canvas.boardUnit
+                                        color: bpCpuChip.current ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                        border.width: 1 * canvas.boardUnit
+                                        border.color: bpCpuChip.current ? Kit.Tokens.accent : ThemeInk.hairline
+                                        CardLine { id: bpCpuTxt; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: bpCpuChip.modelData.name ?? ""; size: 14; weight: Font.Bold; family: Kit.Tokens.faceCode; color: bpCpuChip.current ? Kit.Tokens.overAccent : Kit.Tokens.text }
+                                        TapHandler { onTapped: canvas.debugModel.selectCpu(bpCpuChip.modelData.index ?? 0) }
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                                Rectangle {
+                                    Layout.preferredWidth: 110 * canvas.boardUnit
+                                    Layout.preferredHeight: 38 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpRegNameField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpRegNameField
+                                        objectName: "debugEclipseRegNameInput"
+                                        anchors.fill: parent
+                                        leftPadding: 10 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.regNamePlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 140 * canvas.boardUnit
+                                    Layout.preferredHeight: 38 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpRegValField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpRegValField
+                                        objectName: "debugEclipseRegValInput"
+                                        anchors.fill: parent
+                                        leftPadding: 10 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.regValPlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                        onAccepted: canvas.debugModel.setRegister(bpRegNameField.text, bpRegValField.text)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "debugEclipseSetRegBtn"
+                                    Layout.preferredWidth: bpSetRegLbl.width + 24 * canvas.boardUnit
+                                    Layout.preferredHeight: 38 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: Kit.Tokens.accent
+                                    CardLine { id: bpSetRegLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.setRegBtn ?? ""; size: 15; weight: Font.Bold; color: Kit.Tokens.overAccent }
+                                    TapHandler { onTapped: canvas.debugModel.setRegister(bpRegNameField.text, bpRegValField.text) }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                spacing: 20 * canvas.boardUnit
+
                                 ListView {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     clip: true
                                     spacing: 6 * canvas.boardUnit
-                                    model: canvas.view.registers ?? []
-                                    delegate: RowLayout {
-                                        id: bpRegRow
+                                    model: canvas.view.disasm ?? []
+                                    delegate: Row {
+                                        id: bpDisRow
                                         required property var modelData
-                                        width: ListView.view.width
+                                        spacing: 14 * canvas.boardUnit
                                         Text {
-                                            text: bpRegRow.modelData.name ?? ""
-                                            color: Kit.Tokens.muted
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: 16 * canvas.boardUnit
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                        Text {
-                                            text: bpRegRow.modelData.valueHex ?? ""
+                                            text: bpDisRow.modelData.addrHex ?? ""
                                             color: ThemeInk.corona
                                             font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: 16 * canvas.boardUnit
+                                            font.pixelSize: 17 * canvas.boardUnit
+                                        }
+                                        Text {
+                                            text: bpDisRow.modelData.mnemonic ?? ""
+                                            color: Kit.Tokens.textStrong
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 17 * canvas.boardUnit
+                                            font.weight: Font.Bold
+                                        }
+                                        Text {
+                                            text: bpDisRow.modelData.operands ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 17 * canvas.boardUnit
                                         }
                                     }
                                 }
-                                ListView {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 160 * canvas.boardUnit
-                                    clip: true
-                                    spacing: 4 * canvas.boardUnit
-                                    model: canvas.view.callStack ?? []
-                                    delegate: Text {
-                                        id: bpStkRow
-                                        required property var modelData
-                                        text: bpStkRow.modelData.summary ?? ""
-                                        color: Kit.Tokens.muted
-                                        font.family: Kit.Tokens.faceCode
-                                        font.pixelSize: 14 * canvas.boardUnit
+
+                                ColumnLayout {
+                                    Layout.preferredWidth: 320 * canvas.boardUnit
+                                    Layout.fillHeight: true
+                                    spacing: 10 * canvas.boardUnit
+                                    ListView {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+                                        spacing: 6 * canvas.boardUnit
+                                        model: canvas.view.registers ?? []
+                                        delegate: Rectangle {
+                                            id: bpRegRow
+                                            required property var modelData
+                                            width: ListView.view.width
+                                            height: 32 * canvas.boardUnit
+                                            radius: 8 * canvas.boardUnit
+                                            color: ThemeInk.surfaceRaised
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 10 * canvas.boardUnit
+                                                anchors.rightMargin: 10 * canvas.boardUnit
+                                                Text {
+                                                    text: bpRegRow.modelData.name ?? ""
+                                                    color: Kit.Tokens.muted
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: 16 * canvas.boardUnit
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                                Text {
+                                                    text: bpRegRow.modelData.valueHex ?? ""
+                                                    color: ThemeInk.corona
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: 16 * canvas.boardUnit
+                                                }
+                                            }
+                                            TapHandler {
+                                                onTapped: {
+                                                    bpRegNameField.text = bpRegRow.modelData.name ?? ""
+                                                    bpRegValField.text = bpRegRow.modelData.valueHex ?? ""
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ListView {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 150 * canvas.boardUnit
+                                        clip: true
+                                        spacing: 4 * canvas.boardUnit
+                                        model: canvas.view.callStack ?? []
+                                        delegate: Text {
+                                            id: bpStkRow
+                                            required property var modelData
+                                            text: bpStkRow.modelData.summary ?? ""
+                                            color: Kit.Tokens.muted
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 14 * canvas.boardUnit
+                                        }
                                     }
                                 }
                             }
@@ -1560,12 +1906,14 @@ Kit.NormalizedCanvas {
                             }
                         }
 
-                        // Breakpoints & Data Watches Panel.
+                        // Breakpoints & Data Watches Panel with add/remove forms.
                         ColumnLayout {
+                            objectName: "debugEclipseBpControls"
                             visible: canvas.activeTab === (canvas.keys.breakpoints ?? "")
                             anchors.fill: parent
                             anchors.margins: 24 * canvas.boardUnit
                             spacing: 12 * canvas.boardUnit
+
                             CardLine {
                                 unit: canvas.boardUnit
                                 boardLine: true
@@ -1573,21 +1921,79 @@ Kit.NormalizedCanvas {
                                 size: 22
                                 color: ThemeInk.corona
                             }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10 * canvas.boardUnit
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpAddrField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpAddrField
+                                        objectName: "debugEclipseBpInput"
+                                        anchors.fill: parent
+                                        leftPadding: 12 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.bpPlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                        onAccepted: canvas.debugModel.toggleBreakpoint(bpAddrField.text)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "debugEclipseToggleBpBtn"
+                                    Layout.preferredWidth: bpToggleLbl.width + 26 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: Kit.Tokens.accent
+                                    CardLine { id: bpToggleLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.toggleBpBtn ?? ""; size: 15; weight: Font.Bold; color: Kit.Tokens.overAccent }
+                                    TapHandler { onTapped: canvas.debugModel.toggleBreakpoint(bpAddrField.text) }
+                                }
+                            }
+
                             ListView {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 clip: true
                                 spacing: 6 * canvas.boardUnit
                                 model: canvas.view.breakpoints?.code ?? []
-                                delegate: Text {
+                                delegate: Rectangle {
                                     id: bpCodeRow
                                     required property var modelData
-                                    text: bpCodeRow.modelData.summary ?? ""
-                                    color: Kit.Tokens.text
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 17 * canvas.boardUnit
+                                    width: ListView.view.width
+                                    height: 38 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14 * canvas.boardUnit
+                                        anchors.rightMargin: 14 * canvas.boardUnit
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: bpCodeRow.modelData.summary ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 16 * canvas.boardUnit
+                                        }
+                                        CardLine {
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: canvas.labels.removeBtn ?? ""
+                                            size: 14
+                                            weight: Font.Bold
+                                            color: ThemeInk.error
+                                            TapHandler { onTapped: canvas.debugModel.toggleBreakpoint(bpCodeRow.modelData.addrHex ?? "") }
+                                        }
+                                    }
                                 }
                             }
+
                             CardLine {
                                 unit: canvas.boardUnit
                                 boardLine: true
@@ -1595,19 +2001,98 @@ Kit.NormalizedCanvas {
                                 size: 22
                                 color: ThemeInk.corona
                             }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10 * canvas.boardUnit
+                                Rectangle {
+                                    Layout.preferredWidth: 160 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpWatchSpaceField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpWatchSpaceField
+                                        objectName: "debugEclipseWatchSpaceInput"
+                                        anchors.fill: parent
+                                        leftPadding: 12 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.watchSpacePlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: bpWatchAddrField.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                                    TextField {
+                                        id: bpWatchAddrField
+                                        objectName: "debugEclipseWatchAddrInput"
+                                        anchors.fill: parent
+                                        leftPadding: 12 * canvas.boardUnit
+                                        color: Kit.Tokens.text
+                                        placeholderTextColor: ThemeInk.dim
+                                        placeholderText: canvas.labels.watchAddrPlaceholder ?? ""
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: 15 * canvas.boardUnit
+                                        background: Item {}
+                                        onAccepted: canvas.debugModel.addWatch(bpWatchSpaceField.text, bpWatchAddrField.text, 1)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "debugEclipseAddWatchBtn"
+                                    Layout.preferredWidth: bpAddWatchLbl.width + 26 * canvas.boardUnit
+                                    Layout.preferredHeight: 40 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.coronaSoft
+                                    CardLine { id: bpAddWatchLbl; anchors.centerIn: parent; unit: canvas.boardUnit; boardLine: true; text: canvas.labels.addWatchBtn ?? ""; size: 15; weight: Font.DemiBold; color: Kit.Tokens.text }
+                                    TapHandler { onTapped: canvas.debugModel.addWatch(bpWatchSpaceField.text, bpWatchAddrField.text, 1) }
+                                }
+                            }
+
                             ListView {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 clip: true
                                 spacing: 6 * canvas.boardUnit
                                 model: canvas.view.watches ?? []
-                                delegate: Text {
+                                delegate: Rectangle {
                                     id: bpWchRow
                                     required property var modelData
-                                    text: bpWchRow.modelData.summary ?? ""
-                                    color: Kit.Tokens.text
-                                    font.family: Kit.Tokens.faceCode
-                                    font.pixelSize: 17 * canvas.boardUnit
+                                    width: ListView.view.width
+                                    height: 38 * canvas.boardUnit
+                                    radius: 10 * canvas.boardUnit
+                                    color: ThemeInk.surfaceRaised
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14 * canvas.boardUnit
+                                        anchors.rightMargin: 14 * canvas.boardUnit
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: bpWchRow.modelData.summary ?? ""
+                                            color: Kit.Tokens.text
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: 16 * canvas.boardUnit
+                                        }
+                                        CardLine {
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: canvas.labels.removeBtn ?? ""
+                                            size: 14
+                                            weight: Font.Bold
+                                            color: ThemeInk.error
+                                            TapHandler { onTapped: canvas.debugModel.removeWatch(bpWchRow.modelData.id ?? -1) }
+                                        }
+                                    }
                                 }
                             }
                         }

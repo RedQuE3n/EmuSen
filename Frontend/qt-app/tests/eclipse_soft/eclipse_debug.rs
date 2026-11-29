@@ -62,8 +62,22 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     let after: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
     assert!(after["frame"].as_u64().unwrap_or(0) > f0);
 
-    // Verify switching across panels (tiles, memory, cpu, cli + EclipseKeyboard focus, typing, and action close).
-    for tab in ["tiles", "memory", "cpu", "cli"] {
+    // Verify interactive debugger controls are instantiated and tab switching works cleanly.
+    for control in [
+        "debugEclipseStepOverBtn",
+        "debugEclipseStepOutBtn",
+        "debugEclipseBppBar",
+        "debugEclipseMemSpaces",
+        "debugEclipseMemAddrInput",
+        "debugEclipseMemWriteInput",
+        "debugEclipseRegNameInput",
+        "debugEclipseRegValInput",
+        "debugEclipseBpInput",
+        "debugEclipseWatchAddrInput",
+    ] {
+        assert!(!scene.object(control).is_null(), "DebugEclipse mounts {control}");
+    }
+    for tab in ["tiles", "memory", "cpu", "breakpoints", "cli"] {
         unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from(tab));
         scene.wait(40);
         assert_eq!(scene.property("debugWorkbench", "activeTab"), tab);

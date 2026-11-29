@@ -6,7 +6,7 @@ import EmuSen.Kit as Kit
 import EmuSen.Models
 import EmuSen.App
 
-// Eclipse Cores board (#10): console filter strip, 3-column console grid, right aside, and dynamic help footer.
+// Eclipse 2.0 Cores & BIOS 3-pane inline workbench: status/console rail, core selector, and details/options/firmware inspector.
 FocusScope {
     id: root
     required property ToolModel tool
@@ -15,11 +15,13 @@ FocusScope {
     property int battery: -1
     property string clockText: ""
     signal backed()
-    readonly property real unit: Kit.CanvasUnits.designHeight / 1200
+    readonly property real boardHeight: 1200
+    readonly property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
     readonly property bool isCores: root.tool.eclipseScreen === 1
     readonly property var view: root.isCores ? root.tool.eclipseState : null
     readonly property var labels: root.view?.labels ?? null
     readonly property var aside: root.view?.aside ?? null
+    readonly property var inspector: root.aside?.inspector ?? null
     readonly property var statusPill: root.view?.statusPill ?? null
     readonly property int focusZone: root.isCores ? root.tool.eclipseFocusedZone : 1
     readonly property int focusedTopIndex: root.isCores ? root.tool.eclipseFilterIndex : 0
@@ -30,6 +32,15 @@ FocusScope {
     readonly property bool sheetOpen: frame.controller.sheetOpen
     objectName: "coresEclipse"
     property bool backdrop: root.tool.cardOpen || root.tool.asking
+
+    readonly property real outerPadX: 56 * root.unit
+    readonly property real paneTopY: 126 * root.unit
+    readonly property real paneGap: 18 * root.unit
+    readonly property real paneH: Math.max(200 * root.unit, root.height - root.paneTopY - 96 * root.unit)
+    readonly property real contentW: Math.max(400 * root.unit, root.width - root.outerPadX * 2)
+    readonly property real leftPaneW: Math.round(root.contentW * 0.21)
+    readonly property real rightPaneW: Math.round(root.contentW * 0.34)
+    readonly property real midPaneW: Math.max(220 * root.unit, root.contentW - root.leftPaneW - root.rightPaneW - root.paneGap * 2)
 
     EclipseListModel {
         id: cardsModel
@@ -66,80 +77,43 @@ FocusScope {
         }
     }
 
-    component CoreHelpGlyph: Item {
-        id: cg
-        property int button: Kit.Pad.Accept
-        property int family: root.padFamily
-        property bool lead: false
-        property int pair: -1
-        readonly property bool drawsPair: cg.button === Kit.Pad.Left || cg.button === Kit.Pad.PageUp
-        readonly property bool pairedShoulders: cg.button === Kit.Pad.PageUp && cg.pair >= 0
-        readonly property bool named: primaryGlyph.named
-        readonly property string word: primaryGlyph.word
-        readonly property string letter: primaryGlyph.letter
-        readonly property bool filled: primaryGlyph.filled
-        readonly property real wordSize: primaryGlyph.wordSize
-        readonly property real letterSize: primaryGlyph.letterSize
-        readonly property real leadLetterSize: primaryGlyph.leadLetterSize
-        readonly property int leadWeight: primaryGlyph.leadWeight
-        readonly property real corner: primaryGlyph.corner
-        readonly property real inset: primaryGlyph.inset
-        implicitWidth: pairRow.implicitWidth
-        implicitHeight: pairRow.implicitHeight
-        width: implicitWidth
-        height: implicitHeight
-        Row {
-            id: pairRow
-            spacing: 5 * root.unit
-            CardGlyph {
-                id: primaryGlyph
-                anchors.verticalCenter: parent.verticalCenter
-                unit: root.unit
-                button: cg.button
-                family: cg.family
-                lead: cg.lead
-                pair: cg.button === Kit.Pad.Left ? cg.pair : -1
-                side: 34
-                boxSide: 30
-                boxRadius: 9
-                boxPadding: 10
-                wordSize: 14
-                letterSize: 16
-                leadLetterSize: 17
-                leadWeight: Font.Bold
-                padding: 10
-                boxMenu: true
-                boxOptions: true
-                ink: ThemeInk.body
-                ring: Kit.Tokens.muted
-            }
-            CardGlyph {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: cg.pairedShoulders
-                unit: root.unit
-                button: cg.pair >= 0 ? cg.pair : Kit.Pad.PageDown
-                family: cg.family
-                lead: false
-                side: 34
-                boxSide: 30
-                boxRadius: 9
-                boxPadding: 10
-                wordSize: 14
-                letterSize: 16
-                padding: 10
-                boxMenu: true
-                boxOptions: true
-                ink: ThemeInk.body
-                ring: Kit.Tokens.muted
-            }
+    component CoreActionPill: Rectangle {
+        id: btn
+        required property string label
+        property bool primary: false
+        property bool danger: false
+        signal triggered()
+        height: 36 * root.unit
+        width: btnText.implicitWidth + 24 * root.unit
+        radius: 18 * root.unit
+        color: btn.primary ? Kit.Tokens.accent : (btn.danger ? ThemeInk.errorFill : Kit.Tokens.inputSurface)
+        border.width: btn.primary ? 0 : 1 * root.unit
+        border.color: btn.danger ? Kit.Tokens.error : ThemeInk.pillBorder
+        CardLine {
+            id: btnText
+            anchors.centerIn: parent
+            unit: root.unit
+            boardLine: true
+            text: btn.label
+            size: 14
+            weight: Font.DemiBold
+            color: btn.primary ? Kit.Tokens.overAccent : (btn.danger ? Kit.Tokens.error : Kit.Tokens.textStrong)
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: btn.triggered()
         }
     }
 
+    onFocusedConsoleIndexChanged: {
+        if (root.focusedConsoleIndex >= 0 && root.focusedConsoleIndex < cardsModel.count)
+            consoleList.positionViewAtIndex(root.focusedConsoleIndex, ListView.Contain)
+    }
+
     onFocusedAsideIndexChanged: {
-        if (root.focusedAsideIndex < 0)
-            asideFlick.contentY = -24 * root.unit
-        else if (root.focusedAsideIndex < asideModel.count)
-            asideFlick.positionViewAtIndex(root.focusedAsideIndex, ListView.Contain)
+        if (root.focusedAsideIndex >= 0 && root.focusedAsideIndex < asideModel.count)
+            coreList.positionViewAtIndex(root.focusedAsideIndex, ListView.Contain)
     }
 
     Kit.Backdrop {
@@ -185,12 +159,13 @@ FocusScope {
         }
     }
 
+    // Header bar with breadcrumb trail, live status pill, Update All button, battery, and clock.
     Item {
         objectName: "coresHeader"
-        x: 96 * root.unit
-        y: 48 * root.unit
-        width: root.width - 192 * root.unit
-        height: 64 * root.unit
+        x: root.outerPadX
+        y: 44 * root.unit
+        width: root.contentW
+        height: 62 * root.unit
         Item {
             objectName: "coresMark"
             x: 0
@@ -213,7 +188,7 @@ FocusScope {
         }
         Row {
             objectName: "coresTrail"
-            x: 62 * root.unit
+            x: 56 * root.unit
             y: (parent.height - height) / 2
             spacing: 14 * root.unit
             CardLine {
@@ -226,6 +201,7 @@ FocusScope {
                 color: Kit.Tokens.muted
                 MouseArea {
                     anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: root.backed()
                 }
             }
@@ -251,1169 +227,965 @@ FocusScope {
         Row {
             anchors.right: parent.right
             y: (parent.height - height) / 2
-            spacing: 22 * root.unit
+            spacing: 16 * root.unit
             Rectangle {
                 id: statusPillBox
                 objectName: "coresStatusPill"
                 visible: root.statusPill?.visible === true
-                y: (parent.height - height) / 2
-                height: 44 * root.unit
-                width: statusLine.implicitWidth + 32 * root.unit
-                radius: 22 * root.unit
+                anchors.verticalCenter: parent.verticalCenter
+                height: 40 * root.unit
+                width: statusLine.implicitWidth + 28 * root.unit
+                radius: 20 * root.unit
                 color: root.statusPill?.error ? ThemeInk.errorFill : Kit.Tokens.surfaceRaised
-                border.width: 2 * root.unit
+                border.width: 1.5 * root.unit
                 border.color: root.statusPill?.error ? Kit.Tokens.error : ThemeInk.pillBorder
                 CardLine {
                     id: statusLine
                     objectName: "coresStatusText"
-                    x: (parent.width - width) / 2
-                    y: (parent.height - height) / 2
+                    anchors.centerIn: parent
                     unit: root.unit
                     boardLine: true
                     text: root.statusPill?.text ?? ""
-                    size: 17
+                    size: 16
                     weight: Font.Normal
                     color: root.statusPill?.error ? Kit.Tokens.error : Kit.Tokens.textStrong
                 }
             }
+            CoreActionPill {
+                objectName: "coresUpdateAllBtn"
+                visible: (root.view?.updateAllCount ?? 0) > 0
+                anchors.verticalCenter: parent.verticalCenter
+                primary: true
+                label: root.view?.updateAllLabel ?? ""
+                onTriggered: root.tool.eclipseActCode(12, "")
+            }
             CardLine {
                 objectName: "battery"
-                y: (parent.height - height) / 2
+                anchors.verticalCenter: parent.verticalCenter
                 visible: root.battery >= 0
                 unit: root.unit
                 boardLine: true
                 text: root.battery >= 0 ? Words.percent(root.battery) : ""
-                size: 22
+                size: 20
                 weight: Font.Normal
                 color: Kit.Tokens.textStrong
             }
             CardLine {
                 objectName: "clock"
-                y: (parent.height - height) / 2
+                anchors.verticalCenter: parent.verticalCenter
                 visible: root.clockText.length > 0
                 unit: root.unit
                 boardLine: true
                 text: root.clockText
-                size: 22
+                size: 20
                 weight: Font.DemiBold
                 color: Kit.Tokens.textStrong
             }
         }
     }
 
+    // 3-pane Pilot workbench container.
     Item {
-        id: coresTopStrip
-        objectName: "coresTopStrip"
-        x: 96 * root.unit
-        y: 146 * root.unit
-        width: 1124 * root.unit
-        height: 52 * root.unit
-        Row {
-            objectName: "coresFilters"
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 12 * root.unit
-            Repeater {
-                id: filterRep
-                model: root.view?.filters ?? null
-                Item {
-                    id: filterPill
-                    required property int index
-                    required property var modelData
-                    objectName: "filterPill." + filterPill.modelData.key
-                    TextMetrics {
-                        id: filterMetrics
-                        font.family: Kit.Tokens.faceText
-                        font.pixelSize: 21
-                        font.weight: filterPill.modelData.active ? Font.DemiBold : Font.Normal
-                        text: filterPill.modelData.label ?? ""
-                    }
-                    readonly property real naturalWidth: filterMetrics.advanceWidth * root.unit + 44 * root.unit
-                    readonly property real maxWidth: Math.max(120 * root.unit, (coresTopStrip.width - viewButton.width - 12 * root.unit - Math.max(0, filterRep.count - 1) * 12 * root.unit) / Math.max(1, filterRep.count))
-                    height: 52 * root.unit
-                    width: Math.min(filterPill.naturalWidth, filterPill.maxWidth)
-                    readonly property bool focused: root.focusZone === 0 && root.focusedTopIndex === filterPill.index
-                    Kit.FocusRing {
-                        visible: filterPill.focused
-                        anchors.fill: parent
-                        gap: 3 * root.unit
-                        thickness: 3 * root.unit
-                        bandRadius: 29 * root.unit
-                        glowBlur: 36 * root.unit
-                        glowSpread: 6 * root.unit
-                        glowColor: ThemeInk.glowMid
-                        pixelScale: root.pixelScale
-                    }
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 26 * root.unit
-                        color: filterPill.modelData.active ? Kit.Tokens.accent : "transparent"
-                        border.width: filterPill.modelData.active ? 0 : 2 * root.unit
-                        border.color: filterPill.modelData.attention ? Kit.Tokens.error : ThemeInk.pillBorder
-                    }
-                    CardLine {
-                        id: filterWords
-                        objectName: "filterWords." + filterPill.modelData.key
-                        anchors.centerIn: parent
-                        width: Math.max(1, filterPill.width - 24 * root.unit)
-                        unit: root.unit
-                        boardLine: true
-                        text: filterPill.modelData.label ?? ""
-                        size: 21
-                        weight: filterPill.modelData.active ? Font.DemiBold : Font.Normal
-                        color: filterPill.modelData.active ? Kit.Tokens.overAccent : (filterPill.modelData.attention ? Kit.Tokens.textStrong : ThemeInk.body)
-                        wrapMode: Text.WordWrap
-                        maximumLineCount: 2
-                        horizontalAlignment: Text.AlignHCenter
-                        lineHeight: 0.95
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            root.tool.eclipseFocusZoneCode(0)
-                            root.tool.eclipseChooseFilter(filterPill.modelData.key)
-                        }
-                    }
-                }
-            }
-        }
-        Item {
-            id: viewButton
-            objectName: "coresViewButton"
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            TextMetrics {
-                id: viewMetrics
-                font.family: Kit.Tokens.faceText
-                font.pixelSize: 21
-                font.weight: viewButton.active ? Font.DemiBold : Font.Normal
-                text: root.view?.viewLabel ?? ""
-            }
-            readonly property real maxLabelWidth: Math.max(120 * root.unit, 424 * root.unit - viewBadge.width - 42 * root.unit)
-            height: 52 * root.unit
-            width: viewBadge.width + viewLabel.width + 42 * root.unit
-            readonly property bool focused: root.focusZone === 0 && root.focusedTopIndex === (root.view?.filters?.length ?? 1)
-            readonly property bool active: root.view?.showingRemaining === true
-            Kit.FocusRing {
-                visible: viewButton.focused
+        objectName: "coresWorkbench"
+        x: root.outerPadX
+        y: root.paneTopY
+        width: root.contentW
+        height: root.paneH
+
+        // Pane 1 (Left): Status filters and console selector rail.
+        Rectangle {
+            id: leftPane
+            objectName: "coresLeftPane"
+            x: 0
+            y: 0
+            width: root.leftPaneW
+            height: parent.height
+            radius: 20 * root.unit
+            color: ThemeInk.glass
+            border.width: 1 * root.unit
+            border.color: ThemeInk.hairline
+
+            Column {
                 anchors.fill: parent
-                gap: 3 * root.unit
-                thickness: 3 * root.unit
-                bandRadius: 29 * root.unit
-                glowBlur: 36 * root.unit
-                glowSpread: 6 * root.unit
-                glowColor: ThemeInk.glowMid
-                pixelScale: root.pixelScale
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: 26 * root.unit
-                color: viewButton.active ? Kit.Tokens.accent : "transparent"
-                border.width: viewButton.active ? 0 : 2 * root.unit
-                border.color: ThemeInk.pillBorder
-            }
-            Row {
-                id: viewContent
-                x: 10 * root.unit
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 10 * root.unit
-                CardGlyph {
-                    id: viewBadge
-                    objectName: "viewBadge"
-                    anchors.verticalCenter: parent.verticalCenter
-                    unit: root.unit
-                    family: root.padFamily
-                    button: Kit.Pad.Options
-                    side: 28
-                    boxSide: 28
-                    boxRadius: 8
-                    boxPadding: 8
-                    wordSize: 13
-                    padding: 10
-                    boxMenu: false
-                    boxOptions: true
-                    ink: viewButton.active ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                    ring: viewButton.active ? Kit.Tokens.overAccent : Kit.Tokens.muted
-                }
+                anchors.margins: 16 * root.unit
+                spacing: 8 * root.unit
+
                 CardLine {
-                    id: viewLabel
-                    objectName: "viewLabel"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(viewMetrics.advanceWidth * root.unit, viewButton.maxLabelWidth)
                     unit: root.unit
                     boardLine: true
-                    text: root.view?.viewLabel ?? ""
-                    size: 21
-                    weight: viewButton.active ? Font.DemiBold : Font.Normal
-                    color: viewButton.active ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    horizontalAlignment: Text.AlignHCenter
-                    lineHeight: 0.95
+                    text: root.labels?.statusFiltersHeading ?? ""
+                    size: 13
+                    weight: Font.DemiBold
+                    spacing: 1.4
+                    color: Kit.Tokens.muted
                 }
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: root.tool.eclipseToggleView()
-            }
-        }
-    }
 
-    GridView {
-        id: grid
-        objectName: "coresGrid"
-        x: (96 - 64) * root.unit
-        y: (232 - 28) * root.unit
-        width: (1124 + 128) * root.unit
-        height: (814 + 72) * root.unit
-        topMargin: 28 * root.unit
-        bottomMargin: 22 * root.unit
-        leftMargin: 64 * root.unit
-        rightMargin: 42 * root.unit
-        cellWidth: ((1124 + 20) / 3) * root.unit
-        cellHeight: (258 + 20) * root.unit
-        clip: cardsModel.count > 9
-        interactive: cardsModel.count > 9
-        reuseItems: true
-        boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: 0
-        readonly property int targetFocusIndex: root.focusedConsoleIndex >= 0 && root.focusedConsoleIndex < cardsModel.count ? root.focusedConsoleIndex : -1
-        model: cardsModel
-        Binding {
-            target: grid
-            property: "currentIndex"
-            value: grid.targetFocusIndex
-        }
-        onCountChanged: {
-            if (grid.currentIndex !== grid.targetFocusIndex) grid.currentIndex = grid.targetFocusIndex
-            if (grid.targetFocusIndex >= 0) grid.positionViewAtIndex(grid.targetFocusIndex, GridView.Contain)
-        }
-        onCurrentIndexChanged: {
-            if (grid.currentIndex !== grid.targetFocusIndex) grid.currentIndex = grid.targetFocusIndex
-            if (grid.currentIndex >= 0) grid.positionViewAtIndex(grid.currentIndex, GridView.Contain)
-        }
-        delegate: Item {
-            id: cardCell
-            required property int index
-            required property var model
-            readonly property var modelData: cardCell.model.item
-            width: grid.cellWidth
-            height: grid.cellHeight
-            readonly property bool cardFocused: root.focusZone === 1 && root.focusedConsoleIndex === cardCell.index
-            readonly property bool cardSelected: root.focusZone !== 1 && root.focusedConsoleIndex === cardCell.index
-            Item {
-                id: cardBox
-                objectName: "consoleCard." + cardCell.index
-                x: 0
-                y: 0
-                width: 361.3333 * root.unit
-                height: 258 * root.unit
-                Kit.FocusRing {
-                    objectName: "consoleRing." + cardCell.index
-                    visible: cardCell.cardFocused
-                    anchors.fill: parent
-                    gap: 4 * root.unit
-                    thickness: 3 * root.unit
-                    bandRadius: 29 * root.unit
-                    glowBlur: 44 * root.unit
-                    glowSpread: 10 * root.unit
-                    glowColor: ThemeInk.glowMid
-                    pixelScale: root.pixelScale
-                }
-                Rectangle {
-                    objectName: "consoleBg." + cardCell.index
-                    anchors.fill: parent
-                    radius: 22 * root.unit
-                    color: cardCell.cardSelected ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
-                    border.width: (cardCell.cardSelected ? 1.5 : 1) * root.unit
-                    border.color: cardCell.cardSelected ? ThemeInk.accentSoft : ThemeInk.hairline
-                }
-                Item {
-                    anchors.fill: parent
-                    anchors.leftMargin: 24 * root.unit
-                    anchors.rightMargin: 24 * root.unit
-                    anchors.topMargin: 22 * root.unit
-                    anchors.bottomMargin: 22 * root.unit
-                    Item {
-                        id: topBlock
-                        width: parent.width
-                        height: Math.max(topTitles.implicitHeight, cardFlag.visible ? cardFlag.height : 0)
-                        Column {
-                            id: topTitles
-                            width: cardFlag.visible ? parent.width - cardFlag.width - 12 * root.unit : parent.width
-                            spacing: 4 * root.unit
-                            CardLine {
-                                objectName: "consoleName." + cardCell.index
-                                unit: root.unit
-                                boardLine: true
-                                boardLineHeight: 23 * 1.15
-                                width: parent.width
-                                text: cardCell.modelData.name ?? ""
-                                size: 23
-                                weight: Font.DemiBold
-                                color: Kit.Tokens.textStrong
-                                wrapMode: Text.WordWrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                            }
-                            CardLine {
-                                objectName: "consoleMaker." + cardCell.index
-                                unit: root.unit
-                                boardLine: true
-                                visible: text.length > 0
-                                width: parent.width
-                                text: cardCell.modelData.makerLine ?? ""
-                                size: 16
-                                weight: Font.Normal
-                                color: Kit.Tokens.muted
-                                elide: Text.ElideRight
-                            }
-                        }
+                Column {
+                    id: filterCol
+                    width: parent.width
+                    spacing: 5 * root.unit
+                    Repeater {
+                        model: root.view?.filters ?? []
                         Rectangle {
-                            id: cardFlag
-                            objectName: "consoleFlag." + cardCell.index
-                            visible: (cardCell.modelData.flag ?? "").length > 0
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            height: 32 * root.unit
-                            width: flagText.implicitWidth + 24 * root.unit
-                            radius: 16 * root.unit
-                            color: cardCell.modelData.flagRose ? ThemeInk.rose : "transparent"
-                            border.width: cardCell.modelData.flagRose ? 0 : 2 * root.unit
-                            border.color: Kit.Tokens.muted
+                            id: fRow
+                            required property int index
+                            required property var modelData
+                            readonly property bool active: fRow.modelData.active === true
+                            readonly property bool focused: root.focusZone === 0 && root.focusedTopIndex === fRow.index
+                            objectName: "filterPill." + (fRow.modelData.key ?? fRow.index)
+                            width: filterCol.width
+                            height: 36 * root.unit
+                            radius: 10 * root.unit
+                            color: fRow.active ? Kit.Tokens.accent : (fRow.focused ? Kit.Tokens.surfaceRaised : "transparent")
+                            border.width: fRow.focused ? 2 * root.unit : 0
+                            border.color: Kit.Tokens.coronaColor
                             CardLine {
-                                id: flagText
-                                objectName: "consoleFlagWords." + cardCell.index
-                                x: (parent.width - width) / 2
-                                y: (parent.height - height) / 2
+                                objectName: "filterWords." + (fRow.modelData.key ?? fRow.index)
+                                anchors.left: parent.left
+                                anchors.leftMargin: 12 * root.unit
+                                anchors.right: parent.right
+                                anchors.rightMargin: 12 * root.unit
+                                anchors.verticalCenter: parent.verticalCenter
                                 unit: root.unit
                                 boardLine: true
-                                text: cardCell.modelData.flag ?? ""
+                                text: fRow.modelData.label ?? ""
                                 size: 15
-                                weight: Font.Bold
-                                color: cardCell.modelData.flagRose ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
-                            }
-                        }
-                    }
-                    Item {
-                        id: bottomBlock
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: Math.max(20 * root.unit, otherLineText.implicitHeight)
-                        Row {
-                            y: (parent.height - height) / 2
-                            width: parent.width
-                            spacing: 10 * root.unit
-                            LibretroMark {
-                                objectName: "consoleOtherMark." + cardCell.index
-                                y: (parent.height - height) / 2
-                                visible: cardCell.modelData.otherCheckerboard === true
-                                side: 18
-                                light: Kit.Tokens.muted
-                                dark: Kit.Tokens.surface
-                            }
-                            CardLine {
-                                id: otherLineText
-                                objectName: "consoleOther." + cardCell.index
-                                y: (parent.height - height) / 2
-                                unit: root.unit
-                                boardLine: true
-                                boardLineHeight: 20
-                                width: parent.width - (cardCell.modelData.otherCheckerboard ? 28 * root.unit : 0)
-                                text: cardCell.modelData.otherLine ?? ""
-                                size: 16
-                                weight: Font.Normal
-                                color: Kit.Tokens.muted
-                                wrapMode: Text.WordWrap
-                                maximumLineCount: 2
+                                weight: fRow.active ? Font.DemiBold : Font.Normal
+                                color: fRow.active ? Kit.Tokens.overAccent : (fRow.modelData.attention ? Kit.Tokens.attention : Kit.Tokens.text)
                                 elide: Text.ElideRight
                             }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.tool.eclipseChooseFilter(fRow.modelData.key ?? "")
+                            }
                         }
                     }
-                    Item {
-                        anchors.top: topBlock.bottom
-                        anchors.bottom: bottomBlock.top
-                        width: parent.width
-                        Row {
+
+                    Rectangle {
+                        objectName: "coresViewButton"
+                        readonly property bool focused: root.focusZone === 0 && root.focusedTopIndex === (root.view?.filters?.length ?? 0)
+                        width: filterCol.width
+                        height: 36 * root.unit
+                        radius: 10 * root.unit
+                        color: root.view?.showingRemaining === true ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
+                        border.width: focused ? 2 * root.unit : 1 * root.unit
+                        border.color: focused ? Kit.Tokens.coronaColor : ThemeInk.hairline
+                        CardLine {
+                            objectName: "viewLabel"
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12 * root.unit
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12 * root.unit
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width
-                            spacing: 16 * root.unit
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.viewLabel ?? ""
+                            size: 14
+                            weight: Font.Medium
+                            color: Kit.Tokens.textStrong
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseToggleView()
+                        }
+                    }
+                }
+
+                CardLine {
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.consolesHeading ?? ""
+                    size: 13
+                    weight: Font.DemiBold
+                    spacing: 1.4
+                    color: Kit.Tokens.muted
+                }
+
+                ListView {
+                    id: consoleList
+                    objectName: "coresConsoleList"
+                    width: parent.width
+                    height: Math.max(80 * root.unit, leftPane.height - filterCol.height - 96 * root.unit)
+                    clip: true
+                    spacing: 5 * root.unit
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: cardsModel
+                    delegate: Rectangle {
+                        id: cRow
+                        required property int index
+                        required property var model
+                        readonly property var item: cRow.model.item
+                        readonly property bool selected: root.focusedConsoleIndex === cRow.index
+                        readonly property bool focused: root.focusZone === 1 && cRow.selected
+                        objectName: "consoleRow." + cRow.index
+                        width: consoleList.width
+                        height: 44 * root.unit
+                        radius: 10 * root.unit
+                        color: cRow.focused ? Kit.Tokens.accent : (cRow.selected ? Kit.Tokens.surfaceRaised : "transparent")
+                        border.width: cRow.selected && !cRow.focused ? 1.5 * root.unit : 0
+                        border.color: ThemeInk.accentSoft
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10 * root.unit
+                            anchors.rightMargin: 10 * root.unit
+                            spacing: 9 * root.unit
+
                             Item {
-                                objectName: "consoleMark." + cardCell.index
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 54 * root.unit
-                                height: 54 * root.unit
+                                width: 18 * root.unit
+                                height: 18 * root.unit
                                 CardPlanet {
                                     anchors.fill: parent
-                                    visible: (cardCell.modelData.planet ?? -2) >= 0
+                                    visible: (cRow.item.planet ?? -2) >= 0
                                     unit: root.unit
-                                    planet: cardCell.modelData.planet ?? 0
-                                    side: 54
-                                    glowBlur: 18
-                                    glowSpread: 3
-                                    glowAlpha: 0.533
+                                    planet: cRow.item.planet ?? 0
+                                    side: 18
+                                    glowBlur: 6
+                                    glowSpread: 1
+                                    glowAlpha: 0.4
                                     pixelScale: root.pixelScale
                                 }
                                 LibretroMark {
                                     anchors.fill: parent
-                                    visible: cardCell.modelData.planet === -1
-                                    side: 54
-                                    light: Kit.Tokens.accent
-                                    dark: Kit.Tokens.overAccent
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: (cardCell.modelData.planet ?? 0) <= -2
-                                    radius: width / 2
-                                    color: "transparent"
-                                    border.width: 2 * root.unit
-                                    border.color: cardCell.modelData.planet === -3 ? Kit.Tokens.error : ThemeInk.pillBorder
+                                    visible: (cRow.item.planet ?? -2) === -1
+                                    side: 18
+                                    light: cRow.focused ? Kit.Tokens.overAccent : Kit.Tokens.muted
+                                    dark: cRow.focused ? Kit.Tokens.accent : Kit.Tokens.surface
                                 }
                             }
+
                             Column {
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 70 * root.unit
-                                spacing: 2 * root.unit
+                                width: parent.width - 42 * root.unit
+                                spacing: 1 * root.unit
                                 CardLine {
-                                    objectName: "consoleCore." + cardCell.index
+                                    objectName: "consoleName." + cRow.index
+                                    width: parent.width
                                     unit: root.unit
                                     boardLine: true
+                                    text: cRow.item.railTitle ?? ""
+                                    size: 14.5
+                                    weight: cRow.selected ? Font.DemiBold : Font.Normal
+                                    color: cRow.focused ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                    elide: Text.ElideRight
+                                }
+                                CardLine {
+                                    objectName: "consoleMaker." + cRow.index
                                     width: parent.width
-                                    text: cardCell.modelData.coreName ?? ""
-                                    size: 30
-                                    weight: Font.DemiBold
+                                    unit: root.unit
+                                    boardLine: true
+                                    text: cRow.item.makerLine ?? ""
+                                    size: 11
+                                    color: cRow.focused ? Kit.Tokens.overAccent : Kit.Tokens.muted
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Rectangle {
+                                visible: (cRow.item.flag ?? "").length > 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 8 * root.unit
+                                height: 8 * root.unit
+                                radius: 4 * root.unit
+                                color: cRow.item.flagRose ? Kit.Tokens.attention : Kit.Tokens.coronaColor
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.tool.eclipseFocusZoneCode(1)
+                                root.tool.eclipseFocusConsole(cRow.item.console ?? "")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pane 2 (Middle): Core selector cards for the active console.
+        Rectangle {
+            id: midPane
+            objectName: "coresMiddlePane"
+            x: root.leftPaneW + root.paneGap
+            y: 0
+            width: root.midPaneW
+            height: parent.height
+            radius: 20 * root.unit
+            color: ThemeInk.glass
+            border.width: 1 * root.unit
+            border.color: ThemeInk.hairline
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 20 * root.unit
+                spacing: 14 * root.unit
+
+                Row {
+                    id: midHead
+                    width: parent.width
+                    spacing: 14 * root.unit
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 40 * root.unit
+                        height: 40 * root.unit
+                        CardPlanet {
+                            anchors.fill: parent
+                            visible: (root.aside?.consolePlanet ?? -2) >= 0
+                            unit: root.unit
+                            planet: root.aside?.consolePlanet ?? 0
+                            side: 40
+                            glowBlur: 12
+                            glowSpread: 2
+                            glowAlpha: 0.45
+                            pixelScale: root.pixelScale
+                        }
+                        LibretroMark {
+                            anchors.fill: parent
+                            visible: (root.aside?.consolePlanet ?? -2) === -1
+                            side: 40
+                            light: Kit.Tokens.muted
+                            dark: Kit.Tokens.surface
+                        }
+                    }
+                    Column {
+                        width: parent.width - 54 * root.unit
+                        spacing: 3 * root.unit
+                        CardLine {
+                            objectName: "asideHeading"
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: root.aside?.headingCores ?? ""
+                            size: 24
+                            weight: Font.Bold
+                            color: Kit.Tokens.textStrong
+                            elide: Text.ElideRight
+                        }
+                        CardLine {
+                            objectName: "asideEyebrow"
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: root.aside?.activeDefaultLine ?? ""
+                            size: 14
+                            weight: Font.Normal
+                            color: Kit.Tokens.muted
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1 * root.unit
+                    color: ThemeInk.hairline
+                }
+
+                ListView {
+                    id: coreList
+                    objectName: "coresListView"
+                    width: parent.width
+                    height: Math.max(100 * root.unit, midPane.height - midHead.height - 60 * root.unit)
+                    clip: true
+                    spacing: 10 * root.unit
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: asideModel
+                    delegate: Item {
+                        id: coreRow
+                        required property int index
+                        required property var model
+                        readonly property var item: coreRow.model.item
+                        readonly property int kind: coreRow.item.kind ?? 0
+                        readonly property bool isSelected: (coreRow.kind === 2 || coreRow.kind === 3) && (coreRow.item.key ?? "") === root.focusedAsideKey
+                        readonly property bool isFocused: root.focusZone === 2 && coreRow.isSelected
+                        width: coreList.width
+                        height: coreRow.kind === 0 ? 28 * root.unit : (coreRow.kind === 1 || coreRow.kind === 4) ? 38 * root.unit : 92 * root.unit
+
+                        CardLine {
+                            visible: coreRow.kind === 0
+                            objectName: coreRow.item.objectName ?? ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: (coreRow.item.text ?? "").toUpperCase()
+                            size: 13
+                            weight: Font.DemiBold
+                            spacing: 1.4
+                            color: Kit.Tokens.muted
+                        }
+
+                        CardLine {
+                            visible: coreRow.kind === 1 || coreRow.kind === 4
+                            objectName: coreRow.item.objectName ?? ""
+                            width: parent.width
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: coreRow.item.text ?? ""
+                            size: 14
+                            color: Kit.Tokens.muted
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                        }
+
+                        Rectangle {
+                            visible: coreRow.kind === 2 || coreRow.kind === 3
+                            objectName: coreRow.item.objectName ?? ""
+                            anchors.fill: parent
+                            radius: 14 * root.unit
+                            color: coreRow.isSelected ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
+                            border.width: coreRow.isFocused ? 2.5 * root.unit : (coreRow.isSelected ? 1.5 * root.unit : 1 * root.unit)
+                            border.color: coreRow.isFocused ? Kit.Tokens.coronaColor : (coreRow.isSelected ? ThemeInk.accentSoft : ThemeInk.hairline)
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.tool.eclipseFocusZoneCode(2)
+                                    root.tool.eclipseFocusCore(coreRow.item.key ?? "")
+                                }
+                            }
+
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14 * root.unit
+                                anchors.rightMargin: 14 * root.unit
+                                spacing: 12 * root.unit
+
+                                Item {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 30 * root.unit
+                                    height: 30 * root.unit
+                                    CardPlanet {
+                                        anchors.fill: parent
+                                        visible: coreRow.kind === 2 && (coreRow.item.planet ?? -2) >= 0
+                                        unit: root.unit
+                                        planet: coreRow.item.planet ?? 0
+                                        side: 30
+                                        glowBlur: 8
+                                        glowSpread: 1
+                                        glowAlpha: 0.4
+                                        pixelScale: root.pixelScale
+                                    }
+                                    LibretroMark {
+                                        anchors.fill: parent
+                                        visible: coreRow.kind === 3 || (coreRow.item.planet ?? -2) < 0
+                                        side: 28
+                                        light: Kit.Tokens.muted
+                                        dark: Kit.Tokens.surface
+                                    }
+                                }
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(120 * root.unit, parent.width - coreBtnRow.width - 56 * root.unit)
+                                    spacing: 4 * root.unit
+
+                                    Row {
+                                        width: parent.width
+                                        spacing: 8 * root.unit
+                                        CardLine {
+                                            objectName: coreRow.item.nameObjectName ?? ""
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: coreRow.item.name ?? ""
+                                            size: 18
+                                            weight: Font.DemiBold
+                                            color: Kit.Tokens.textStrong
+                                        }
+                                        Rectangle {
+                                            visible: coreRow.kind === 2 && (coreRow.item.badge ?? "").length > 0
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 22 * root.unit
+                                            width: bdgTxt.implicitWidth + 14 * root.unit
+                                            radius: 11 * root.unit
+                                            color: coreRow.item.badgeRose ? ThemeInk.attentionFill : ThemeInk.successFill
+                                            CardLine {
+                                                id: bdgTxt
+                                                anchors.centerIn: parent
+                                                unit: root.unit
+                                                boardLine: true
+                                                text: coreRow.item.badge ?? ""
+                                                size: 11
+                                                weight: Font.DemiBold
+                                                color: coreRow.item.badgeRose ? Kit.Tokens.attention : Kit.Tokens.success
+                                            }
+                                        }
+                                        Rectangle {
+                                            visible: coreRow.kind === 2 && coreRow.item.hasUpdate === true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            height: 22 * root.unit
+                                            width: updTxt.implicitWidth + 14 * root.unit
+                                            radius: 11 * root.unit
+                                            color: ThemeInk.attentionFill
+                                            CardLine {
+                                                id: updTxt
+                                                anchors.centerIn: parent
+                                                unit: root.unit
+                                                boardLine: true
+                                                text: root.labels?.updateReadyTag ?? ""
+                                                size: 11
+                                                weight: Font.DemiBold
+                                                color: Kit.Tokens.coronaColor
+                                            }
+                                        }
+                                        CardLine {
+                                            visible: coreRow.kind === 3 && (coreRow.item.size ?? "").length > 0
+                                            objectName: coreRow.item.sizeObjectName ?? ""
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            unit: root.unit
+                                            boardLine: true
+                                            text: coreRow.item.size ?? ""
+                                            size: 12
+                                            family: Kit.Tokens.faceCode
+                                            color: Kit.Tokens.muted
+                                        }
+                                    }
+
+                                    CardLine {
+                                        objectName: coreRow.item.subObjectName ?? ""
+                                        width: parent.width
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: coreRow.kind === 2 ? (coreRow.item.subtitle ?? "") : (coreRow.item.description ?? "")
+                                        size: 14
+                                        color: Kit.Tokens.muted
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Row {
+                                    id: coreBtnRow
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 8 * root.unit
+                                    CoreActionPill {
+                                        visible: coreRow.kind === 2 && coreRow.item.canApprove === true
+                                        primary: true
+                                        label: root.labels?.approveBtn ?? ""
+                                        onTriggered: root.tool.eclipseActCode(11, coreRow.item.key ?? "")
+                                    }
+                                    CoreActionPill {
+                                        visible: coreRow.kind === 2 && coreRow.item.canDefault === true
+                                        label: root.labels?.makeDefaultBtn ?? ""
+                                        onTriggered: root.tool.eclipseActCode(2, coreRow.item.key ?? "")
+                                    }
+                                    CoreActionPill {
+                                        visible: coreRow.kind === 2 && coreRow.item.canUpdate === true
+                                        primary: true
+                                        label: root.labels?.updateBtn ?? ""
+                                        onTriggered: root.tool.eclipseActCode(1, coreRow.item.key ?? "")
+                                    }
+                                    CoreActionPill {
+                                        visible: coreRow.kind === 3
+                                        primary: true
+                                        label: root.labels?.installBtn ?? ""
+                                        onTriggered: root.tool.eclipseActCode(4, coreRow.item.key ?? "")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pane 3 (Right): Core Details, SHA-256, Verify/Rollback/Open Folder, Inline Core Options, and Firmware/BIOS.
+        Rectangle {
+            id: rightPane
+            objectName: "coresInspectorPane"
+            x: root.leftPaneW + root.midPaneW + root.paneGap * 2
+            y: 0
+            width: root.rightPaneW
+            height: parent.height
+            radius: 20 * root.unit
+            color: ThemeInk.glass
+            border.width: 1 * root.unit
+            border.color: ThemeInk.hairline
+
+            Flickable {
+                anchors.fill: parent
+                anchors.margins: 18 * root.unit
+                clip: true
+                contentWidth: width
+                contentHeight: inspectorCol.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: inspectorCol
+                    width: parent.width
+                    spacing: 12 * root.unit
+
+                    Item {
+                        width: parent.width
+                        height: 28 * root.unit
+                        CardLine {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: root.labels?.detailsHeading ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            spacing: 1.4
+                            color: Kit.Tokens.muted
+                        }
+                        Rectangle {
+                            visible: (root.inspector?.trustBadge ?? "").length > 0
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 24 * root.unit
+                            width: trustTxt.implicitWidth + 16 * root.unit
+                            radius: 12 * root.unit
+                            color: root.inspector?.trustOk === true ? ThemeInk.successFill : ThemeInk.attentionFill
+                            CardLine {
+                                id: trustTxt
+                                objectName: "inspectorTrustBadge"
+                                anchors.centerIn: parent
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inspector?.trustBadge ?? ""
+                                size: 12
+                                weight: Font.DemiBold
+                                color: root.inspector?.trustOk === true ? Kit.Tokens.success : Kit.Tokens.attention
+                            }
+                        }
+                    }
+
+                    // Provenance & SHA-256 summary card.
+                    Rectangle {
+                        width: parent.width
+                        height: metaCol.implicitHeight + 22 * root.unit
+                        radius: 14 * root.unit
+                        color: Kit.Tokens.surfaceRaised
+                        border.width: 1 * root.unit
+                        border.color: ThemeInk.hairline
+                        Column {
+                            id: metaCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 11 * root.unit
+                            spacing: 7 * root.unit
+
+                            CardLine {
+                                objectName: "inspectorCoreName"
+                                width: parent.width
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inspector?.name ?? ""
+                                size: 17
+                                weight: Font.Bold
+                                color: Kit.Tokens.textStrong
+                                elide: Text.ElideRight
+                            }
+                            CardLine {
+                                width: parent.width
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inspector?.licenceLine ?? ""
+                                size: 13
+                                color: Kit.Tokens.muted
+                                elide: Text.ElideRight
+                            }
+                            CardLine {
+                                width: parent.width
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inspector?.buildLine ?? ""
+                                size: 13
+                                family: Kit.Tokens.faceCode
+                                color: ThemeInk.body
+                                elide: Text.ElideRight
+                            }
+                            CardLine {
+                                objectName: "inspectorSha256"
+                                width: parent.width
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inspector?.shaLine ?? ""
+                                size: 13
+                                family: Kit.Tokens.faceCode
+                                color: Kit.Tokens.coronaColor
+                                elide: Text.ElideRight
+                            }
+                            CardLine {
+                                visible: (root.inspector?.sandboxPerms ?? "").length > 0
+                                width: parent.width
+                                unit: root.unit
+                                boardLine: true
+                                text: root.inspector?.sandboxPerms ?? ""
+                                size: 12
+                                color: Kit.Tokens.muted
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+
+                    // Inline Verify Hash, Roll Back, Open Folder, Remove actions.
+                    Flow {
+                        width: parent.width
+                        spacing: 8 * root.unit
+                        CoreActionPill {
+                            objectName: "inspectorVerifyBtn"
+                            visible: root.inspector?.canVerify === true
+                            label: root.labels?.verifyHashBtn ?? ""
+                            onTriggered: root.tool.eclipseActCode(5, root.inspector?.key ?? "")
+                        }
+                        CoreActionPill {
+                            objectName: "inspectorRollbackBtn"
+                            visible: root.inspector?.hasRollback === true
+                            label: root.labels?.rollbackBtn ?? ""
+                            onTriggered: root.tool.eclipseActCode(6, root.inspector?.key ?? "")
+                        }
+                        CoreActionPill {
+                            objectName: "inspectorOpenFolderBtn"
+                            visible: (root.inspector?.binaryFolder ?? "").length > 0
+                            label: root.labels?.openFolderBtn ?? ""
+                            onTriggered: root.tool.eclipseActCode(7, root.inspector?.key ?? "")
+                        }
+                        CoreActionPill {
+                            objectName: "inspectorRemoveBtn"
+                            visible: root.inspector?.canRemove === true
+                            danger: true
+                            label: root.labels?.removePill ?? ""
+                            onTriggered: root.tool.eclipseActCode(3, root.inspector?.key ?? "")
+                        }
+                    }
+
+                    // Inline Core Options section.
+                    CardLine {
+                        unit: root.unit
+                        boardLine: true
+                        text: root.inspector?.optionsHeading ?? ""
+                        size: 13
+                        weight: Font.DemiBold
+                        spacing: 1.4
+                        color: Kit.Tokens.muted
+                    }
+
+                    CardLine {
+                        visible: (root.inspector?.options?.length ?? 0) === 0
+                        width: parent.width
+                        unit: root.unit
+                        boardLine: true
+                        text: root.inspector?.optionsEmptyNote ?? ""
+                        size: 13
+                        color: ThemeInk.dim
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Column {
+                        objectName: "inspectorOptionsList"
+                        width: parent.width
+                        spacing: 6 * root.unit
+                        Repeater {
+                            model: root.inspector?.options ?? []
+                            Rectangle {
+                                id: optRow
+                                required property int index
+                                required property var modelData
+                                objectName: "coreOptionRow." + optRow.index
+                                width: parent.width
+                                height: 42 * root.unit
+                                radius: 10 * root.unit
+                                color: Kit.Tokens.inputSurface
+                                border.width: 1 * root.unit
+                                border.color: ThemeInk.hairline
+                                CardLine {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 12 * root.unit
+                                    anchors.right: optBadge.left
+                                    anchors.rightMargin: 8 * root.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    unit: root.unit
+                                    boardLine: true
+                                    text: optRow.modelData.label ?? ""
+                                    size: 14
+                                    weight: Font.Medium
                                     color: Kit.Tokens.textStrong
                                     elide: Text.ElideRight
                                 }
-                                CardLine {
-                                    objectName: "consoleCoreKind." + cardCell.index
-                                    unit: root.unit
-                                    boardLine: true
-                                    width: parent.width
-                                    text: cardCell.modelData.coreSubtitle ?? ""
-                                    size: 16
-                                    weight: Font.Normal
-                                    color: Kit.Tokens.muted
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
-                    }
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        root.tool.eclipseFocusZoneCode(1)
-                        root.tool.eclipseFocusConsole(cardCell.modelData.console)
-                    }
-                }
-            }
-        }
-    }
-
-    Item {
-        objectName: "coresAside"
-        x: 1280 * root.unit
-        y: 146 * root.unit
-        width: 544 * root.unit
-        height: 940 * root.unit
-        Column {
-            id: asideHeader
-            width: parent.width
-            spacing: 6 * root.unit
-            CardLine {
-                objectName: "asideEyebrow"
-                unit: root.unit
-                boardLine: true
-                boardLineHeight: 22
-                width: parent.width
-                visible: text.length > 0
-                text: root.aside?.eyebrow ?? ""
-                size: 18
-                weight: Font.DemiBold
-                spacing: 18 * 0.2
-                capitalization: Font.AllUppercase
-                color: ThemeInk.rose
-                elide: Text.ElideRight
-            }
-            CardLine {
-                objectName: "asideHeading"
-                unit: root.unit
-                boardLine: true
-                width: parent.width
-                text: root.aside?.heading ?? ""
-                size: 46
-                weight: Font.DemiBold
-                color: Kit.Tokens.textStrong
-                elide: Text.ElideRight
-            }
-        }
-        ListView {
-            id: asideFlick
-            x: -48 * root.unit
-            y: asideHeader.height
-            width: 544 * root.unit + 96 * root.unit
-            height: parent.height - asideHeader.height + 24 * root.unit
-            leftMargin: 48 * root.unit
-            rightMargin: 48 * root.unit
-            topMargin: 24 * root.unit
-            bottomMargin: 24 * root.unit
-            spacing: 16 * root.unit
-            reuseItems: true
-            clip: contentHeight > height - 48 * root.unit
-            interactive: contentHeight > height - 48 * root.unit
-            boundsBehavior: Flickable.StopAtBounds
-            readonly property int targetFocusIndex: root.focusedAsideIndex >= 0 && root.focusedAsideIndex < asideModel.count ? root.focusedAsideIndex : -1
-            model: asideModel
-            Binding {
-                target: asideFlick
-                property: "currentIndex"
-                value: asideFlick.targetFocusIndex
-            }
-            onCountChanged: {
-                if (asideFlick.currentIndex !== asideFlick.targetFocusIndex) asideFlick.currentIndex = asideFlick.targetFocusIndex
-                if (asideFlick.targetFocusIndex < 0) asideFlick.contentY = -24 * root.unit
-                else asideFlick.positionViewAtIndex(asideFlick.targetFocusIndex, ListView.Contain)
-            }
-            onCurrentIndexChanged: {
-                if (asideFlick.currentIndex !== asideFlick.targetFocusIndex) asideFlick.currentIndex = asideFlick.targetFocusIndex
-                if (asideFlick.currentIndex >= 0) asideFlick.positionViewAtIndex(asideFlick.currentIndex, ListView.Contain)
-            }
-            delegate: DelegateChooser {
-                role: "kind"
-
-                DelegateChoice {
-                    roleValue: 0
-                    delegate: Item {
-                        id: hdrItem
-                        required property var model
-                        readonly property var itemData: hdrItem.model.item
-                        width: 544 * root.unit
-                        height: hdrItem.itemData.first === true ? asideHeadLine.implicitHeight : (asideHeadLine.implicitHeight + 8 * root.unit)
-                        CardLine {
-                            id: asideHeadLine
-                            objectName: hdrItem.itemData.objectName ?? ""
-                            y: hdrItem.itemData.first === true ? 0 : 8 * root.unit
-                            unit: root.unit
-                            boardLine: true
-                            width: parent.width
-                            text: hdrItem.itemData.text ?? ""
-                            size: 14
-                            weight: Font.DemiBold
-                            spacing: 2.1
-                            capitalization: Font.AllUppercase
-                            color: ThemeInk.dim
-                        }
-                    }
-                }
-
-                DelegateChoice {
-                    roleValue: 1
-                    delegate: CardLine {
-                        id: emptyLine
-                        required property var model
-                        unit: root.unit
-                        boardLine: true
-                        width: 544 * root.unit
-                        text: emptyLine.model.item.text ?? ""
-                        size: 17
-                        weight: Font.Normal
-                        color: Kit.Tokens.muted
-                    }
-                }
-
-                DelegateChoice {
-                    roleValue: 2
-                    delegate: Item {
-                        id: instCard
-                        required property int index
-                        required property var model
-                        readonly property var modelData: instCard.model.item
-                        readonly property int coreIndex: instCard.modelData.coreIndex ?? 0
-                        objectName: instCard.modelData.objectName ?? ""
-                        readonly property bool cardFocused: root.focusZone === 2 && root.focusedAsideKey === (instCard.modelData.key ?? "")
-                        width: 544 * root.unit
-                        height: instInner.implicitHeight + 36 * root.unit
-                        Kit.FocusRing {
-                            objectName: "asideCoreRing." + instCard.coreIndex
-                            visible: instCard.cardFocused
-                            anchors.fill: parent
-                            gap: 3 * root.unit
-                            thickness: 3 * root.unit
-                            bandRadius: 24 * root.unit
-                            glowBlur: 40 * root.unit
-                            glowSpread: 8 * root.unit
-                            glowColor: ThemeInk.glowRing
-                            pixelScale: root.pixelScale
-                        }
-                        Rectangle {
-                            objectName: "asideCoreBg." + instCard.coreIndex
-                            anchors.fill: parent
-                            radius: 18 * root.unit
-                            color: instCard.cardFocused ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
-                            border.width: instCard.cardFocused ? 0 : 1 * root.unit
-                            border.color: ThemeInk.hairline
-                        }
-                        Column {
-                            id: instInner
-                            x: 20 * root.unit
-                            y: 18 * root.unit
-                            width: parent.width - 40 * root.unit
-                            spacing: 12 * root.unit
-                            Item {
-                                width: parent.width
-                                height: Math.max(40 * root.unit, instTitles.implicitHeight)
-                                Row {
-                                    anchors.left: parent.left
-                                    y: (parent.height - height) / 2
-                                    width: instBadge.visible ? parent.width - instBadge.width - 14 * root.unit : parent.width
-                                    spacing: 14 * root.unit
-                                    Item {
-                                        objectName: "asideCoreMark." + instCard.coreIndex
-                                        y: (parent.height - height) / 2
-                                        width: 40 * root.unit
-                                        height: 40 * root.unit
-                                        CardPlanet {
-                                            anchors.fill: parent
-                                            visible: (instCard.modelData.planet ?? -2) >= 0
-                                            unit: root.unit
-                                            planet: instCard.modelData.planet ?? 0
-                                            side: 40
-                                            glowBlur: 18
-                                            glowSpread: 3
-                                            glowAlpha: 0.533
-                                            pixelScale: root.pixelScale
-                                        }
-                                        LibretroMark {
-                                            anchors.fill: parent
-                                            visible: instCard.modelData.planet === -1
-                                            side: 40
-                                            light: Kit.Tokens.accent
-                                            dark: Kit.Tokens.overAccent
-                                        }
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            visible: (instCard.modelData.planet ?? 0) <= -2
-                                            radius: width / 2
-                                            color: "transparent"
-                                            border.width: 2 * root.unit
-                                            border.color: Kit.Tokens.error
-                                        }
-                                    }
-                                    Column {
-                                        id: instTitles
-                                        y: (parent.height - height) / 2
-                                        width: parent.width - 54 * root.unit
-                                        spacing: 2 * root.unit
-                                        CardLine {
-                                            objectName: "asideCoreName." + instCard.coreIndex
-                                            unit: root.unit
-                                            boardLine: true
-                                            width: parent.width
-                                            text: instCard.modelData.name ?? ""
-                                            size: 25
-                                            weight: Font.DemiBold
-                                            color: Kit.Tokens.textStrong
-                                            elide: Text.ElideRight
-                                        }
-                                        CardLine {
-                                            objectName: "asideCoreKind." + instCard.coreIndex
-                                            unit: root.unit
-                                            boardLine: true
-                                            width: parent.width
-                                            text: instCard.modelData.subtitle ?? ""
-                                            size: 16
-                                            weight: Font.Normal
-                                            color: Kit.Tokens.muted
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                }
                                 Rectangle {
-                                    id: instBadge
-                                    objectName: "asideCoreBadge." + instCard.coreIndex
-                                    visible: (instCard.modelData.badge ?? "").length > 0
+                                    id: optBadge
                                     anchors.right: parent.right
-                                    y: (parent.height - height) / 2
-                                    height: 32 * root.unit
-                                    width: instBadgeText.implicitWidth + 24 * root.unit
-                                    radius: 16 * root.unit
-                                    color: instCard.modelData.badgeRose ? ThemeInk.rose : "transparent"
-                                    border.width: instCard.modelData.badgeRose ? 0 : 2 * root.unit
-                                    border.color: Kit.Tokens.accent
+                                    anchors.rightMargin: 10 * root.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 26 * root.unit
+                                    width: optValTxt.implicitWidth + 18 * root.unit
+                                    radius: 13 * root.unit
+                                    color: optRow.modelData.isSwitch && optRow.modelData.isOn ? ThemeInk.successFill : ThemeInk.attentionFill
                                     CardLine {
-                                        id: instBadgeText
-                                        x: (parent.width - width) / 2
-                                        y: (parent.height - height) / 2
+                                        id: optValTxt
+                                        objectName: "coreOptionValue." + optRow.index
+                                        anchors.centerIn: parent
                                         unit: root.unit
                                         boardLine: true
-                                        text: instCard.modelData.badge ?? ""
-                                        size: 15
+                                        text: optRow.modelData.valuePill ?? ""
+                                        size: 12
                                         weight: Font.DemiBold
-                                        color: instCard.modelData.badgeRose ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                        color: optRow.modelData.isSwitch && optRow.modelData.isOn ? Kit.Tokens.success : Kit.Tokens.coronaColor
                                     }
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: {
-                                        root.tool.eclipseFocusZoneCode(2)
-                                        root.tool.eclipseFocusCore(instCard.modelData.key)
-                                        root.tool.eclipseActCode(0, instCard.modelData.key)
-                                    }
-                                }
-                            }
-                            Column {
-                                visible: instCard.modelData.hasUpdate === true
-                                width: parent.width
-                                spacing: 12 * root.unit
-                                Rectangle {
-                                    objectName: "asideTimelineBox." + instCard.coreIndex
-                                    width: parent.width
-                                    height: 40 * root.unit
-                                    radius: 12 * root.unit
-                                    color: Kit.Tokens.surface
-                                    border.width: 1 * root.unit
-                                    border.color: ThemeInk.hairline
-                                    Item {
-                                        x: 14 * root.unit
-                                        width: parent.width - 28 * root.unit
-                                        height: parent.height
-                                        Row {
-                                            id: haveDateRow
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            CardLine {
-                                                unit: root.unit
-                                                boardLine: true
-                                                text: root.labels?.youHavePrefix ?? ""
-                                                size: 14.5
-                                                color: Kit.Tokens.muted
-                                            }
-                                            CardLine {
-                                                objectName: "asideYouHave." + instCard.coreIndex
-                                                unit: root.unit
-                                                boardLine: true
-                                                text: instCard.modelData.youHaveDate ?? ""
-                                                size: 14.5
-                                                family: Kit.Tokens.faceCode
-                                                color: Kit.Tokens.textStrong
-                                            }
-                                        }
-                                        Rectangle {
-                                            objectName: "asideTimelineRule." + instCard.coreIndex
-                                            x: haveDateRow.width + 12 * root.unit
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: Math.max(12 * root.unit, parent.width - haveDateRow.width - newerDateRow.width - 24 * root.unit)
-                                            height: 2 * root.unit
-                                            gradient: Gradient {
-                                                orientation: Gradient.Horizontal
-                                                GradientStop { position: 0.0; color: ThemeInk.pillBorder }
-                                                GradientStop { position: 1.0; color: ThemeInk.rose }
-                                            }
-                                        }
-                                        Row {
-                                            id: newerDateRow
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            CardLine {
-                                                unit: root.unit
-                                                boardLine: true
-                                                text: root.labels?.newerPrefix ?? ""
-                                                size: 14.5
-                                                weight: Font.DemiBold
-                                                color: ThemeInk.rose
-                                            }
-                                            CardLine {
-                                                objectName: "asideNewer." + instCard.coreIndex
-                                                unit: root.unit
-                                                boardLine: true
-                                                text: (instCard.modelData.newerDate ?? "") + (instCard.modelData.newerSize ?? "")
-                                                size: 14.5
-                                                family: Kit.Tokens.faceCode
-                                                color: Kit.Tokens.textStrong
-                                            }
-                                        }
-                                    }
-                                }
-                                Item {
-                                    width: parent.width
-                                    height: 36 * root.unit
-                                    Row {
-                                        anchors.left: parent.left
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 8 * root.unit
-                                        Item {
-                                            objectName: "asidePillUpdate." + instCard.coreIndex
-                                            visible: instCard.modelData.canUpdate === true
-                                            height: 36 * root.unit
-                                            width: updRow.implicitWidth + 18 * root.unit
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: 18 * root.unit
-                                                color: Kit.Tokens.accent
-                                            }
-                                            Row {
-                                                id: updRow
-                                                x: 6 * root.unit
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 6 * root.unit
-                                                CardGlyph {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    unit: root.unit
-                                                    family: root.padFamily
-                                                    button: Kit.Pad.Accept
-                                                    lead: true
-                                                    leads: true
-                                                    side: 24
-                                                    leadLetterSize: 12.5
-                                                    leadWeight: Font.Bold
-                                                    leadFill: Kit.Tokens.overAccent
-                                                    leadInk: Kit.Tokens.accent
-                                                }
-                                                CardLine {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    unit: root.unit
-                                                    boardLine: true
-                                                    text: root.labels?.updatePill ?? ""
-                                                    size: 14
-                                                    weight: Font.DemiBold
-                                                    color: Kit.Tokens.overAccent
-                                                }
-                                            }
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                onClicked: root.tool.eclipseActCode(1, instCard.modelData.key)
-                                            }
-                                        }
-                                        Item {
-                                            objectName: "asidePillDefault." + instCard.coreIndex
-                                            visible: instCard.modelData.canDefault === true
-                                            height: 36 * root.unit
-                                            width: defRow.implicitWidth + 18 * root.unit
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: 18 * root.unit
-                                                color: Kit.Tokens.surface
-                                                border.width: 1 * root.unit
-                                                border.color: ThemeInk.pillBorder
-                                            }
-                                            Row {
-                                                id: defRow
-                                                x: 6 * root.unit
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 6 * root.unit
-                                                CardGlyph {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    unit: root.unit
-                                                    family: root.padFamily
-                                                    button: Kit.Pad.Screensaver
-                                                    side: 22
-                                                    letterSize: 11.5
-                                                    ring: Kit.Tokens.muted
-                                                    ink: Kit.Tokens.muted
-                                                }
-                                                CardLine {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    unit: root.unit
-                                                    boardLine: true
-                                                    text: root.labels?.defaultPill ?? ""
-                                                    size: 14
-                                                    weight: Font.Normal
-                                                    color: Kit.Tokens.textStrong
-                                                }
-                                            }
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                onClicked: root.tool.eclipseActCode(2, instCard.modelData.key)
-                                            }
-                                        }
-                                        Item {
-                                            objectName: "asidePillRemove." + instCard.coreIndex
-                                            visible: instCard.modelData.canRemove === true
-                                            height: 36 * root.unit
-                                            width: remRow.implicitWidth + 18 * root.unit
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: 18 * root.unit
-                                                color: Kit.Tokens.surface
-                                                border.width: 1 * root.unit
-                                                border.color: ThemeInk.pillBorder
-                                            }
-                                            Row {
-                                                id: remRow
-                                                x: 6 * root.unit
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 6 * root.unit
-                                                CardGlyph {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    unit: root.unit
-                                                    family: root.padFamily
-                                                    button: Kit.Pad.Search
-                                                    side: 22
-                                                    letterSize: 11.5
-                                                    ring: Kit.Tokens.muted
-                                                    ink: Kit.Tokens.muted
-                                                }
-                                                CardLine {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    unit: root.unit
-                                                    boardLine: true
-                                                    text: root.labels?.removePill ?? ""
-                                                    size: 14
-                                                    weight: Font.Normal
-                                                    color: Kit.Tokens.textStrong
-                                                }
-                                            }
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                onClicked: root.tool.eclipseActCode(3, instCard.modelData.key)
-                                            }
-                                        }
-                                    }
-                                    Item {
-                                        objectName: "asidePillPage." + instCard.coreIndex
-                                        visible: instCard.modelData.canUpdate === true
-                                        anchors.right: parent.right
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        height: 36 * root.unit
-                                        width: pagePillLine.width + 24 * root.unit
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: 18 * root.unit
-                                            color: Kit.Tokens.surface
-                                            border.width: 1 * root.unit
-                                            border.color: ThemeInk.pillBorder
-                                        }
-                                        CardLine {
-                                            id: pagePillLine
-                                            anchors.centerIn: parent
-                                            unit: root.unit
-                                            boardLine: true
-                                            text: root.labels?.pagePill ?? ""
-                                            size: 14
-                                            weight: Font.Normal
-                                            color: Kit.Tokens.textStrong
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: root.tool.eclipseActCode(0, instCard.modelData.key)
-                                        }
-                                    }
+                                    enabled: optRow.modelData.locked !== true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.tool.eclipseActCode(8, optRow.modelData.key ?? "")
                                 }
                             }
                         }
                     }
-                }
 
-                DelegateChoice {
-                    roleValue: 3
-                    delegate: Item {
-                        id: availCard
-                        required property int index
-                        required property var model
-                        readonly property var modelData: availCard.model.item
-                        readonly property int availIndex: availCard.modelData.availIndex ?? 0
-                        readonly property bool cardFocused: root.focusZone === 2 && root.focusedAsideKey === (availCard.modelData.key ?? "")
-                        objectName: availCard.modelData.objectName ?? ""
-                        width: 544 * root.unit
-                        height: 84 * root.unit
-                        Kit.FocusRing {
-                            objectName: "asideAvailRing." + availCard.availIndex
-                            visible: availCard.cardFocused
-                            anchors.fill: parent
-                            gap: 3 * root.unit
-                            thickness: 3 * root.unit
-                            bandRadius: 24 * root.unit
-                            glowBlur: 40 * root.unit
-                            glowSpread: 8 * root.unit
-                            glowColor: ThemeInk.glowRing
-                            pixelScale: root.pixelScale
-                        }
-                        Rectangle {
-                            objectName: "asideAvailBg." + availCard.availIndex
-                            anchors.fill: parent
-                            radius: 18 * root.unit
-                            color: availCard.cardFocused ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
-                            border.width: availCard.cardFocused ? 0 : 1 * root.unit
-                            border.color: ThemeInk.hairline
+                    // Inline Firmware / BIOS section.
+                    Item {
+                        width: parent.width
+                        height: 30 * root.unit
+                        CardLine {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: root.labels?.firmwareHeading ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            spacing: 1.4
+                            color: Kit.Tokens.muted
                         }
                         Row {
-                            anchors.fill: parent
-                            anchors.leftMargin: 20 * root.unit
-                            anchors.rightMargin: 20 * root.unit
-                            spacing: 14 * root.unit
-                            LibretroMark {
-                                objectName: "asideAvailMark." + availCard.availIndex
-                                anchors.verticalCenter: parent.verticalCenter
-                                side: 34
-                                light: ThemeInk.hairline
-                                dark: Kit.Tokens.muted
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6 * root.unit
+                            CoreActionPill {
+                                objectName: "inspectorFwCheckBtn"
+                                label: root.labels?.checkAgainBtn ?? ""
+                                onTriggered: root.tool.eclipseActCode(9, "")
                             }
-                            Column {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 34 * root.unit - availRight.width - 28 * root.unit
-                                spacing: 2 * root.unit
-                                CardLine {
-                                    objectName: "asideAvailName." + availCard.availIndex
-                                    unit: root.unit
-                                    boardLine: true
-                                    width: parent.width
-                                    text: availCard.modelData.name ?? ""
-                                    size: 22
-                                    weight: Font.DemiBold
-                                    color: Kit.Tokens.textStrong
-                                    elide: Text.ElideRight
-                                }
-                                CardLine {
-                                    objectName: "asideAvailDesc." + availCard.availIndex
-                                    unit: root.unit
-                                    boardLine: true
-                                    width: parent.width
-                                    text: availCard.modelData.description ?? ""
-                                    size: 16
-                                    weight: Font.Normal
-                                    color: Kit.Tokens.muted
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            Row {
-                                id: availRight
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 8 * root.unit
-                                Item {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 22 * root.unit
-                                    height: 22 * root.unit
-                                    Shape {
-                                        width: 24
-                                        height: 24
-                                        scale: (22 * root.unit) / 24
-                                        transformOrigin: Item.TopLeft
-                                        preferredRendererType: Shape.CurveRenderer
-                                        ShapePath {
-                                            fillColor: "transparent"
-                                            strokeColor: ThemeInk.body
-                                            strokeWidth: 2
-                                            capStyle: ShapePath.RoundCap
-                                            joinStyle: ShapePath.RoundJoin
-                                            PathMove { x: 12; y: 4 }
-                                            PathLine { x: 12; y: 15 }
-                                            PathMove { x: 7.5; y: 10.5 }
-                                            PathLine { x: 12; y: 15 }
-                                            PathLine { x: 16.5; y: 10.5 }
-                                            PathMove { x: 5; y: 19 }
-                                            PathLine { x: 19; y: 19 }
-                                        }
-                                    }
-                                }
-                                CardLine {
-                                    objectName: "asideAvailSize." + availCard.availIndex
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: text.length > 0
-                                    unit: root.unit
-                                    boardLine: true
-                                    text: availCard.modelData.size ?? ""
-                                    size: 17
-                                    weight: Font.Normal
-                                    color: ThemeInk.body
-                                }
-                            }
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                root.tool.eclipseFocusZoneCode(2)
-                                root.tool.eclipseFocusCore(availCard.modelData.key)
-                                root.tool.eclipseActCode(4, availCard.modelData.key)
+                            CoreActionPill {
+                                objectName: "inspectorFwFolderBtn"
+                                visible: (root.inspector?.firmwareFolder ?? "").length > 0
+                                label: root.labels?.openFolderBtn ?? ""
+                                onTriggered: root.tool.eclipseActCode(10, "")
                             }
                         }
                     }
-                }
 
-                DelegateChoice {
-                    roleValue: 4
-                    delegate: CardLine {
-                        id: noteLine
-                        required property var model
-                        objectName: noteLine.model.item.objectName ?? ""
+                    CardLine {
+                        visible: (root.inspector?.firmware?.length ?? 0) === 0
+                        width: parent.width
                         unit: root.unit
                         boardLine: true
-                        boardLineHeight: 17 * 1.5
-                        width: 544 * root.unit
-                        text: noteLine.model.item.text ?? ""
-                        size: 17
-                        weight: Font.Normal
-                        color: Kit.Tokens.muted
-                        wrapMode: Text.Wrap
+                        text: root.inspector?.firmwareEmptyNote ?? ""
+                        size: 13
+                        color: ThemeInk.dim
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Column {
+                        objectName: "inspectorFirmwareList"
+                        width: parent.width
+                        spacing: 6 * root.unit
+                        Repeater {
+                            model: root.inspector?.firmware ?? []
+                            Rectangle {
+                                id: fwRow
+                                required property int index
+                                required property var modelData
+                                objectName: "coreFirmwareRow." + fwRow.index
+                                width: parent.width
+                                height: 54 * root.unit
+                                radius: 10 * root.unit
+                                color: Kit.Tokens.inputSurface
+                                border.width: 1 * root.unit
+                                border.color: fwRow.modelData.missing === true ? Kit.Tokens.error : ThemeInk.hairline
+                                Column {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 12 * root.unit
+                                    anchors.right: fwPill.left
+                                    anchors.rightMargin: 8 * root.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 2 * root.unit
+                                    CardLine {
+                                        width: parent.width
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: fwRow.modelData.file ?? ""
+                                        size: 13
+                                        weight: Font.DemiBold
+                                        family: Kit.Tokens.faceCode
+                                        color: Kit.Tokens.textStrong
+                                        elide: Text.ElideRight
+                                    }
+                                    CardLine {
+                                        width: parent.width
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: fwRow.modelData.note ?? ""
+                                        size: 12
+                                        color: Kit.Tokens.muted
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                Rectangle {
+                                    id: fwPill
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 10 * root.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 24 * root.unit
+                                    width: fwStatTxt.implicitWidth + 14 * root.unit
+                                    radius: 12 * root.unit
+                                    color: fwRow.modelData.ok === true ? ThemeInk.successFill : (fwRow.modelData.missing === true ? ThemeInk.errorFill : Kit.Tokens.surfaceRaised)
+                                    CardLine {
+                                        id: fwStatTxt
+                                        objectName: "coreFirmwareStatus." + fwRow.index
+                                        anchors.centerIn: parent
+                                        unit: root.unit
+                                        boardLine: true
+                                        text: fwRow.modelData.status ?? ""
+                                        size: 11
+                                        weight: Font.DemiBold
+                                        color: fwRow.modelData.ok === true ? Kit.Tokens.success : (fwRow.modelData.missing === true ? Kit.Tokens.error : Kit.Tokens.muted)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
+    // Bottom help bar and active selection counter.
     Item {
         objectName: "coresFooter"
-        x: 96 * root.unit
-        y: 1122 * root.unit
-        width: root.width - 192 * root.unit
-        height: 38 * root.unit
-        Kit.HelpBar {
-            id: helpBar
+        x: root.outerPadX
+        y: root.height - 64 * root.unit
+        width: root.contentW
+        height: 44 * root.unit
+        EclipseBoardHelpBar {
+            id: helpRow
             objectName: "coresHelp"
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            controller: frame.controller
-            family: root.padFamily
-            fitted: true
-            ruled: false
-            color: "transparent"
-            labelColor: ThemeInk.body
-            iconColor: Kit.Tokens.muted
-            leadStyle: Kit.GlyphStyles.Filled
-            leadColor: Kit.Tokens.accent
-            entrySpacing: 24 * root.unit
-            glyphGap: 9 * root.unit
-            glyphSize: 34 * root.unit
-            snapped: false
-            model: RowsModel {
-                rows: root.tool.eclipseHelp
-            }
-            label: Component {
-                CardLine {
-                    objectName: "helpWords-" + text
-                    unit: root.unit
-                    boardLine: true
-                    size: 19
-                }
-            }
-            glyph: Component {
-                CoreHelpGlyph {}
-            }
+            unit: root.unit
+            padFamily: root.padFamily
+            entriesJson: root.isCores ? root.tool.eclipseHelp : ""
         }
-        Rectangle {
-            objectName: "coresSummaryPill"
-            visible: summaryLine.text.length > 0
+        CardLine {
+            objectName: "coresSummary"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            height: 38 * root.unit
-            width: summaryLine.width + 32 * root.unit
-            radius: 19 * root.unit
-            color: ThemeInk.glassPill
-            border.width: 1 * root.unit
-            border.color: ThemeInk.hairline
-            CardLine {
-                id: summaryLine
-                objectName: "coresSummary"
-                anchors.centerIn: parent
-                unit: root.unit
-                boardLine: true
-                boardLineHeight: 20
-                text: root.isCores ? root.tool.eclipseCounter : ""
-                size: 16
-                weight: Font.Normal
-                family: Kit.Tokens.faceCode
-                color: Kit.Tokens.muted
-            }
+            unit: root.unit
+            boardLine: true
+            text: root.tool.eclipseCounter
+            size: 16
+            color: Kit.Tokens.muted
         }
     }
 }

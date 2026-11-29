@@ -1300,6 +1300,7 @@ pub fn collect_workbench(
         json!({
             "space": state.tile_space,
             "bpp": state.tile_bpp,
+            "bppSuffix": " BPP",
             "cols": state.tile_cols,
             "rows": tile_rows,
             "bytesPerTile": tile_bytes_per_tile,

@@ -392,16 +392,46 @@ FocusScope {
                 }
             }
 
-            CardLine {
-                objectName: "storageNote"
+            Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                unit: root.unit
-                boardLine: true
-                size: 15
-                weight: Font.Normal
-                color: root.dimColor
-                text: root.view?.storageNote ?? ""
+                spacing: 12 * root.unit
+                CardLine {
+                    objectName: "storageNote"
+                    anchors.verticalCenter: parent.verticalCenter
+                    unit: root.unit
+                    boardLine: true
+                    size: 14
+                    weight: Font.Normal
+                    color: root.dimColor
+                    text: root.view?.storageSummaryLine ?? ""
+                }
+                Rectangle {
+                    objectName: "openPackagesRootBtn"
+                    visible: root.view?.hasPackagesRoot === true
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 28 * root.unit
+                    width: rootBtnTxt.implicitWidth + 18 * root.unit
+                    radius: 14 * root.unit
+                    color: root.raisedColor
+                    border.width: 1 * root.unit
+                    border.color: root.outlineColor
+                    CardLine {
+                        id: rootBtnTxt
+                        anchors.centerIn: parent
+                        unit: root.unit
+                        boardLine: true
+                        size: 13
+                        weight: Font.Medium
+                        color: root.inkColor
+                        text: root.view?.openRootLabel ?? ""
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tool.eclipseActCode(11, "")
+                    }
+                }
             }
         }
     }
@@ -443,7 +473,7 @@ FocusScope {
 
                     objectName: "filterRow." + filterItem.modelData.key
                     width: 304 * root.unit
-                    height: 52 * root.unit
+                    height: 39 * root.unit
 
                     Kit.FocusRing {
                         anchors.fill: parent
@@ -883,13 +913,23 @@ FocusScope {
         }
     }
 
-    Column {
-        id: rightColumn
-        objectName: "rightInspector"
+    Flickable {
+        id: rightFlick
+        objectName: "rightInspectorFlick"
         x: 1196 * root.unit
         y: 218 * root.unit
         width: 636 * root.unit
-        spacing: 16 * root.unit
+        height: 882 * root.unit
+        clip: true
+        contentWidth: width
+        contentHeight: rightColumn.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+
+    Column {
+        id: rightColumn
+        objectName: "rightInspector"
+        width: parent.width
+        spacing: 14 * root.unit
 
         Rectangle {
             objectName: "noticeBanner"
@@ -1120,6 +1160,338 @@ FocusScope {
             }
         }
 
+        // Inline Soft-Patch Layers workbench panel directly inside the 3-pane Packages screen.
+        Rectangle {
+            id: inlineLayersCard
+            objectName: "inlineLayersCard"
+            visible: root.view?.inspector?.hasEntry === true
+            width: parent.width
+            height: inlineLayersCol.implicitHeight + 36 * root.unit
+            radius: 22 * root.unit
+            color: root.surfaceColor
+            border.width: 1 * root.unit
+            border.color: root.hairlineColor
+
+            Column {
+                id: inlineLayersCol
+                x: 24 * root.unit
+                y: 18 * root.unit
+                width: 588 * root.unit
+                spacing: 10 * root.unit
+
+                Flow {
+                    width: parent.width
+                    spacing: 8 * root.unit
+                    Rectangle {
+                        objectName: "inlineIdentityBtn"
+                        visible: root.view?.inspector?.packaged === true && root.view?.inspector?.isDisc !== true
+                        height: 30 * root.unit
+                        width: idBtnTxt.implicitWidth + 18 * root.unit
+                        radius: 15 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.outlineColor
+                        CardLine {
+                            id: idBtnTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 13
+                            weight: Font.Medium
+                            color: root.inkColor
+                            text: root.view?.inspector?.identityButtonLabel ?? ""
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(12, "")
+                        }
+                    }
+                    Rectangle {
+                        objectName: "inlineVerifyBtn"
+                        visible: root.view?.inspector?.packaged === true
+                        height: 30 * root.unit
+                        width: verBtnTxt.implicitWidth + 18 * root.unit
+                        radius: 15 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.outlineColor
+                        CardLine {
+                            id: verBtnTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 13
+                            weight: Font.Medium
+                            color: root.inkColor
+                            text: root.view?.inspector?.verifyLabel ?? ""
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(13, "")
+                        }
+                    }
+                    Rectangle {
+                        objectName: "inlineMigrateBtn"
+                        visible: root.view?.inspector?.packaged === true
+                        height: 30 * root.unit
+                        width: migBtnTxt.implicitWidth + 18 * root.unit
+                        radius: 15 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.outlineColor
+                        CardLine {
+                            id: migBtnTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 13
+                            weight: Font.Medium
+                            color: root.inkColor
+                            text: root.view?.inspector?.migrateLabel ?? ""
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(14, "")
+                        }
+                    }
+                    Rectangle {
+                        objectName: "inlineOpenFolderBtn"
+                        visible: root.view?.inspector?.hasFolder === true
+                        height: 30 * root.unit
+                        width: fldBtnTxt.implicitWidth + 18 * root.unit
+                        radius: 15 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.outlineColor
+                        CardLine {
+                            id: fldBtnTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 13
+                            weight: Font.Medium
+                            color: root.inkColor
+                            text: root.view?.inspector?.openFolderLabel ?? ""
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(15, "")
+                        }
+                    }
+                    Rectangle {
+                        objectName: "plannedUnpackBadge"
+                        height: 30 * root.unit
+                        width: plnTxt.implicitWidth + 18 * root.unit
+                        radius: 15 * root.unit
+                        color: root.raisedColor
+                        border.width: 1 * root.unit
+                        border.color: root.hairlineColor
+                        CardLine {
+                            id: plnTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 12
+                            color: root.mutedColor
+                            text: root.view?.plannedUnpackLabel ?? ""
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 30 * root.unit
+                    CardLine {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        unit: root.unit
+                        boardLine: true
+                        size: 13
+                        weight: Font.DemiBold
+                        spacing: 1.2
+                        color: root.mutedColor
+                        text: root.view?.inspector?.layersHeading ?? ""
+                    }
+                    Rectangle {
+                        objectName: "inlineAttachPatchBtn"
+                        visible: root.view?.inspector?.canAttachPatch === true
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 28 * root.unit
+                        width: attTxt.implicitWidth + 18 * root.unit
+                        radius: 14 * root.unit
+                        color: root.coronaColor
+                        CardLine {
+                            id: attTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 12.5
+                            weight: Font.DemiBold
+                            color: root.groundColor
+                            text: root.view?.inspector?.attachPatchLabel ?? ""
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(16, "")
+                        }
+                    }
+                    Rectangle {
+                        objectName: "inlineDiscPlannedBadge"
+                        visible: root.view?.inspector?.isDisc === true
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 26 * root.unit
+                        width: discPlnTxt.implicitWidth + 14 * root.unit
+                        radius: 13 * root.unit
+                        color: Qt.alpha(Kit.Tokens.attention, 0.2)
+                        CardLine {
+                            id: discPlnTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            size: 12
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.attention
+                            text: root.view?.inspector?.discPlannedLabel ?? ""
+                        }
+                    }
+                }
+
+                CardLine {
+                    visible: root.view?.inspector?.isDisc === true
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    size: 13
+                    color: root.mutedColor
+                    wrapMode: Text.WordWrap
+                    text: root.view?.inspector?.discPlannedNote ?? ""
+                }
+
+                CardLine {
+                    visible: root.view?.inspector?.isDisc !== true && (root.view?.inspector?.inlineLayers?.length ?? 0) === 0
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    size: 13
+                    color: root.dimColor
+                    wrapMode: Text.WordWrap
+                    text: root.view?.inspector?.emptyLayersNote ?? ""
+                }
+
+                Repeater {
+                    model: root.view?.inspector?.inlineLayers ?? []
+                    Rectangle {
+                        id: lyCard
+                        required property var modelData
+                        objectName: lyCard.modelData.objectName ?? ""
+                        width: parent.width
+                        height: 66 * root.unit
+                        radius: 12 * root.unit
+                        color: root.groundColor
+                        border.width: 1 * root.unit
+                        border.color: root.hairlineColor
+
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 10 * root.unit
+                            spacing: 4 * root.unit
+                            Item {
+                                width: parent.width
+                                height: 22 * root.unit
+                                CardLine {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 130 * root.unit
+                                    unit: root.unit
+                                    boardLine: true
+                                    size: 14
+                                    weight: Font.DemiBold
+                                    color: root.inkColor
+                                    elide: Text.ElideRight
+                                    text: lyCard.modelData.titleLine ?? ""
+                                }
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 6 * root.unit
+                                    CardLine {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        unit: root.unit
+                                        boardLine: true
+                                        size: 11.5
+                                        weight: Font.Bold
+                                        family: Kit.Tokens.faceCode
+                                        color: root.coronaColor
+                                        text: lyCard.modelData.format ?? ""
+                                    }
+                                    CardLine {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        unit: root.unit
+                                        boardLine: true
+                                        size: 11.5
+                                        weight: Font.DemiBold
+                                        color: lyCard.modelData.crcMatch === true ? Kit.Tokens.success : Kit.Tokens.attention
+                                        text: lyCard.modelData.crcLabel ?? ""
+                                    }
+                                }
+                            }
+                            Item {
+                                width: parent.width
+                                height: 22 * root.unit
+                                CardLine {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    unit: root.unit
+                                    boardLine: true
+                                    size: 11.5
+                                    color: root.dimColor
+                                    text: lyCard.modelData.plannedNote ?? ""
+                                }
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 6 * root.unit
+                                    Rectangle {
+                                        visible: lyCard.modelData.canUp === true
+                                        width: 24 * root.unit
+                                        height: 22 * root.unit
+                                        radius: 6 * root.unit
+                                        color: root.raisedColor
+                                        CardLine { anchors.centerIn: parent; unit: root.unit; boardLine: true; size: 12; color: root.inkColor; text: lyCard.modelData.upGlyph ?? "" }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.tool.eclipseActCode(17, lyCard.modelData.indexKey ?? "") }
+                                    }
+                                    Rectangle {
+                                        visible: lyCard.modelData.canDown === true
+                                        width: 24 * root.unit
+                                        height: 22 * root.unit
+                                        radius: 6 * root.unit
+                                        color: root.raisedColor
+                                        CardLine { anchors.centerIn: parent; unit: root.unit; boardLine: true; size: 12; color: root.inkColor; text: lyCard.modelData.downGlyph ?? "" }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.tool.eclipseActCode(18, lyCard.modelData.indexKey ?? "") }
+                                    }
+                                    Rectangle {
+                                        width: 24 * root.unit
+                                        height: 22 * root.unit
+                                        radius: 6 * root.unit
+                                        color: Qt.alpha(Kit.Tokens.error, 0.22)
+                                        CardLine { anchors.centerIn: parent; unit: root.unit; boardLine: true; size: 12; color: root.roseColor; text: lyCard.modelData.rmGlyph ?? "" }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.tool.eclipseActCode(19, lyCard.modelData.indexKey ?? "") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Rectangle {
             id: actionsCard
             objectName: "actionsCard"
@@ -1263,6 +1635,7 @@ FocusScope {
                 }
             }
         }
+    }
     }
 
     Item {

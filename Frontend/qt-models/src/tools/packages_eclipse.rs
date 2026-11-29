@@ -25,13 +25,15 @@ const DISC_EXTENSIONS: [&str; 6] = ["cue", "chd", "iso", "cso", "m3u", "gdi"];
 const PATCH_FILTER_LABEL: &str = "Patches (*.ips *.bps *.ups)";
 const ALL_FILES_FILTER_LABEL: &str = "All files (*)";
 
-const FILTERS: [(&str, &str); 6] = [
-    ("all", "All games"),
-    ("packaged", "Packaged"),
-    ("unpackaged", "Not packaged"),
-    ("convertible", "Discs to convert"),
-    ("patched", "With soft patches"),
-    ("needs_check", "Needs a check"),
+const FILTERS: [(&str, &str); 8] = [
+    ("all", "All Entries"),
+    ("packaged", "Folder Package"),
+    ("unpackaged", "Loose ROMs"),
+    ("patched", "Has Soft-Patches"),
+    ("linked", "Linked Mode"),
+    ("self", "Self-Contained"),
+    ("zip", ".zip Archive"),
+    ("needs_check", "Needs Verify"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -788,9 +790,12 @@ impl EclipsePackages {
     fn matches_filter(entry: &PackageEntry, filter_key: &str) -> bool {
         match filter_key {
             "packaged" => entry.packaged,
-            "unpackaged" => !entry.packaged,
+            "unpackaged" | "loose" => !entry.packaged,
             "convertible" => entry.convertible,
             "patched" => entry.packaged && !entry.patches.is_empty(),
+            "linked" => entry.packaged && entry.mode == "linked",
+            "self" => entry.packaged && entry.mode == "self-contained",
+            "zip" => entry.has_zip,
             "needs_check" => entry.needs_check(),
             _ => true,
         }
@@ -1354,6 +1359,61 @@ impl EclipsePackages {
                 if let Some(k) = target {
                     let ret = if self.screen_code() == SCREEN_PAGE { SCREEN_PAGE } else { SCREEN_LIBRARY };
                     self.open_layers(&k, ret);
+                }
+                Effect::Done
+            }
+            "inline-attach-patch" => {
+                if let Some(entry) = self.focused_entry().cloned() {
+                    if entry.packaged && !entry.is_disc {
+                        return self.begin_add_patch_for(&entry);
+                    }
+                }
+                Effect::Done
+            }
+            "inline-identity" => {
+                if let Some(entry) = self.focused_entry().cloned() {
+                    if entry.packaged && !entry.is_disc {
+                        self.enqueue_identity(&entry);
+                    }
+                }
+                Effect::Done
+            }
+            "inline-open-folder" => {
+                if let Some(dir) = self.focused_entry().and_then(PackageEntry::open_folder_target) {
+                    return Effect::Host(format!("{OPEN_FOLDER}{dir}"));
+                }
+                Effect::Done
+            }
+            "inline-open-root" => {
+                if let Some(dir) = self.packages_root.clone().filter(|s| !s.is_empty()) {
+                    return Effect::Host(format!("{OPEN_FOLDER}{dir}"));
+                }
+                Effect::Done
+            }
+            "inline-layer-up" | "inline-layer-down" => {
+                let Some(entry) = self.focused_entry().cloned() else { return Effect::Done };
+                let Some(idx) = key.and_then(|s| s.parse::<usize>().ok()) else { return Effect::Done };
+                let n = entry.patches.len();
+                if idx < n && n >= 2 {
+                    self.layers_key = Some(entry.key.clone());
+                    self.focused_stack_idx = n - 1 - idx;
+                    let delta = if action == "inline-layer-up" { 1 } else { -1 };
+                    return self.start_reorder_focused(delta);
+                }
+                Effect::Done
+            }
+            "inline-layer-rm" => {
+                let Some(entry) = self.focused_entry().cloned() else { return Effect::Done };
+                let Some(idx) = key.and_then(|s| s.parse::<usize>().ok()) else { return Effect::Done };
+                if let Some(patch) = entry.patches.get(idx).cloned() {
+                    return self.confirm_remove_patch(&entry, &patch, false);
+                }
+                Effect::Done
+            }
+            "inline-run-op" => {
+                if let (Some(entry), Some(op)) = (self.focused_entry().cloned(), key) {
+                    self.page_key = Some(entry.key);
+                    return self.activate_page_action(op);
                 }
                 Effect::Done
             }
@@ -2007,11 +2067,70 @@ impl EclipsePackages {
                         })
                     })
                     .collect();
+                let inline_layers: Vec<Value> = e
+                    .patches
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let name = if p.name.is_empty() { p.file.clone() } else { p.name.clone() };
+                        let src_crc = p.source_crc32.clone().unwrap_or_else(|| e.dump_crc32.clone());
+                        let tgt_crc = p.target_crc32.clone().unwrap_or_else(|| e.patched_crc32.clone());
+                        let crc_ok = e.state != "changed" && e.state != "missing";
+                        json!({
+                            "index": i,
+                            "indexKey": i.to_string(),
+                            "objectName": format!("inlineLayerRow.{i}"),
+                            "layerNum": i + 1,
+                            "titleLine": format!("Layer {} \u{00B7} {name}", i + 1),
+                            "name": name,
+                            "format": p.format.to_ascii_uppercase(),
+                            "sourceCrc32": src_crc,
+                            "targetCrc32": tgt_crc,
+                            "crcMatch": crc_ok,
+                            "crcLabel": if crc_ok { "CRC \u{2713}" } else { "Mismatch" },
+                            "plannedNote": "Mute Switch / Notes [Planned] \u{00B7} .xdelta [Planned]",
+                            "upGlyph": "\u{2191}",
+                            "downGlyph": "\u{2193}",
+                            "rmGlyph": "\u{2715}",
+                            "canUp": i + 1 < e.patches.len(),
+                            "canDown": i > 0,
+                        })
+                    })
+                    .collect();
+                let save_iso = if e.packaged && !e.patches.is_empty() {
+                    if e.patched_crc32.is_empty() {
+                        format!("{}.patched.srm", e.title)
+                    } else {
+                        format!("{}.patched-{}.srm", e.title, e.patched_crc32)
+                    }
+                } else {
+                    "Vanilla (.srm / Card)".to_owned()
+                };
                 json!({
                     "hasEntry": true,
                     "eyebrow": format!("{} · {kind_word}", e.console),
                     "title": e.title,
                     "path": if e.game_rel.is_empty() { format!("Packages/{}", e.pkg_rel) } else { e.game_rel.clone() },
+                    "mode": mode_text,
+                    "packaged": e.packaged,
+                    "isDisc": e.is_disc,
+                    "console": e.console,
+                    "identity": if e.identity == "patched" { "Patched" } else { "Original" },
+                    "identityButtonLabel": format!("Scraper ID: {}", if e.identity == "patched" { "Patched" } else { "Original" }),
+                    "verifyLabel": "Verify",
+                    "migrateLabel": "Migrate Saves/Art",
+                    "openFolderLabel": "Open Folder",
+                    "layersHeading": "SOFT-PATCH LAYERS (IPS \u{00B7} BPS \u{00B7} UPS \u{2264} 64 MiB)",
+                    "attachPatchLabel": "+ Attach Patch",
+                    "discPlannedLabel": "Disc [Planned]",
+                    "discPlannedNote": "Optical disc soft-patching and .xdelta layers are [Planned]. Cartridge ROMs support IPS, BPS, and UPS up to 64 MiB.",
+                    "emptyLayersNote": "No soft-patch layers attached. Attach .ips, .bps, or .ups files without modifying library ROMs.",
+                    "baseCrc32": if e.dump_crc32.is_empty() { "—".to_owned() } else { format!("0x{}", e.dump_crc32) },
+                    "patchedCrc32": if e.patched_crc32.is_empty() { "—".to_owned() } else { format!("0x{}", e.patched_crc32) },
+                    "saveIsolation": save_iso,
+                    "canAttachPatch": e.packaged && !e.is_disc,
+                    "hasFolder": e.open_folder_target().is_some(),
+                    "inlineLayers": inline_layers,
                     "kv": kv,
                     "tiles": tiles,
                 })
@@ -2021,6 +2140,17 @@ impl EclipsePackages {
                 "eyebrow": "PACKAGES",
                 "title": "No games in view",
                 "path": "",
+                "mode": "",
+                "packaged": false,
+                "isDisc": false,
+                "console": "",
+                "identity": "Original",
+                "baseCrc32": "—",
+                "patchedCrc32": "—",
+                "saveIsolation": "",
+                "canAttachPatch": false,
+                "hasFolder": false,
+                "inlineLayers": [],
                 "kv": [],
                 "tiles": [],
             }),
@@ -2063,6 +2193,14 @@ impl EclipsePackages {
             { "button": UiButton::Back.index(), "pair": -1, "label": "Back", "menu": false, "options": false },
         ]);
 
+        let cnt_packaged = self.entries.iter().filter(|e| e.packaged).count();
+        let cnt_linked = self.entries.iter().filter(|e| e.packaged && e.mode == "linked").count();
+        let cnt_self = self.entries.iter().filter(|e| e.packaged && e.mode == "self-contained").count();
+        let cnt_patched = self.entries.iter().filter(|e| !e.patches.is_empty()).count();
+        let cnt_loose = self.entries.len().saturating_sub(cnt_packaged);
+        let storage_summary_line = format!(
+            "{cnt_packaged} Packaged \u{00B7} {cnt_linked} Linked \u{00B7} {cnt_self} Self-Contained \u{00B7} {cnt_patched} Soft-Patched \u{00B7} {cnt_loose} Loose"
+        );
         let mut out = json!({
             "screen": SCREEN_LIBRARY,
             "busy": running,
@@ -2071,6 +2209,15 @@ impl EclipsePackages {
             "trailSep": "/",
             "trailPackages": "Packages",
             "percentSuffix": "%",
+            "cntPackaged": cnt_packaged,
+            "cntLinked": cnt_linked,
+            "cntSelf": cnt_self,
+            "cntPatched": cnt_patched,
+            "cntLoose": cnt_loose,
+            "storageSummaryLine": storage_summary_line,
+            "openRootLabel": "Open Packages Folder",
+            "hasPackagesRoot": self.packages_root.as_deref().is_some_and(|s| !s.is_empty()),
+            "plannedUnpackLabel": "Unpack / .emu [Planned]",
             "storagePkgAmount": format_bytes(pkg_bytes),
             "storagePkgLabel": format!("in {pkg_count} packages & CHDs"),
             "storageRomAmount": format_bytes(rom_bytes),

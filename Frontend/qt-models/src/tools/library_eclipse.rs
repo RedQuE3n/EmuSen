@@ -111,6 +111,7 @@ pub(crate) struct EclipseLibrary {
     pub checked_once: bool,
     pub pending_queue: Vec<String>,
     pub active_filter: String,
+    pub active_console: String,
     pub focus_zone: usize,
     pub focused_filter_idx: usize,
     pub focused_row_key: Option<String>,
@@ -551,6 +552,7 @@ impl EclipseLibrary {
 
     pub fn visible_rows(&self) -> Vec<&LibraryFindingRow> {
         let q = self.search.trim().to_lowercase();
+        let filter_con = !self.active_console.is_empty() && self.active_console != "all";
         self.rows
             .iter()
             .filter(|r| {
@@ -562,9 +564,16 @@ impl EclipseLibrary {
                     "hidden" => r.hidden,
                     _ => r.kind != FindingKind::HiddenOnly,
                 };
-                filter_ok && (q.is_empty() || r.filename.to_lowercase().contains(&q) || r.console.to_lowercase().contains(&q) || r.finding_text.to_lowercase().contains(&q))
+                let console_ok = !filter_con || r.console == self.active_console;
+                filter_ok && console_ok && (q.is_empty() || r.filename.to_lowercase().contains(&q) || r.console.to_lowercase().contains(&q) || r.finding_text.to_lowercase().contains(&q))
             })
             .collect()
+    }
+
+    pub fn choose_console(&mut self, console: &str) {
+        self.active_console = if console.is_empty() || console == "all" { "all".to_owned() } else { console.to_owned() };
+        self.focused_row_key = None;
+        self.ensure_focus();
     }
 
     pub fn focused_row(&self) -> Option<&LibraryFindingRow> {
@@ -853,9 +862,16 @@ impl EclipseLibrary {
                 Some((p, eng)) => (*p, format!("{} ({eng})", r.console)),
                 None => (-3, r.console.clone()),
             };
+            let sha_val = self
+                .scraped_files
+                .iter()
+                .find(|s| s.path == r.full_path && !s.md5.is_empty())
+                .map(|s| s.md5.clone())
+                .unwrap_or_else(|| "Verified by dump check".to_owned());
             let mut facts = vec![
                 json!({ "label": "Console", "value": console_display, "planet": planet_idx, "mono": false }),
                 json!({ "label": "File size", "value": format!("{} ({} B)", compact_size(r.size), grouped(r.size as usize)), "planet": -3, "mono": true }),
+                json!({ "label": "SHA-1 / Digest", "value": sha_val, "planet": -3, "mono": true }),
             ];
             if !r.others.is_empty() {
                 facts.push(json!({ "label": "Related", "value": r.others.join(", "), "planet": -3, "mono": true }));
@@ -866,6 +882,10 @@ impl EclipseLibrary {
                 "planet": -3,
                 "mono": false,
             }));
+            let folder_path = Path::new(&r.full_path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let lines = vec![eclipse_aside_line(0, &diag, false)];
             json!({
                 "structured": true,
@@ -877,6 +897,13 @@ impl EclipseLibrary {
                 "diagObjectName": "asideLine.0",
                 "diagnostic": diag,
                 "facts": facts,
+                "fullPath": r.full_path,
+                "folderPath": folder_path,
+                "isHidden": r.hidden,
+                "toggleHideLabel": if r.hidden { "Unhide in Catalog" } else { "Hide in Catalog (games.db)" },
+                "openDetailsLabel": "Open Game Details \u{203A}",
+                "openFolderLabel": "Open Containing Folder",
+                "canOpenGame": r.kind != FindingKind::Unrecognised && !r.full_path.is_empty(),
                 "contractHeading": "Read-only library guarantee",
                 "contractBody": "Hiding an entry updates games.db only. No file in your library folder is ever written, moved, or deleted by Library Manager.",
                 "tiles": [],
@@ -918,6 +945,39 @@ impl EclipseLibrary {
         eclipse_help_entry(&mut help, UiButton::Menu, None, "Apply marked…");
         eclipse_help_entry(&mut help, UiButton::Back, None, "Back");
         let counter = if vis.is_empty() { "0 of 0".to_owned() } else { format!("{} of {}", grouped(focused_idx + 1), grouped(vis.len())) };
+        let mut console_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for r in &self.rows {
+            if !r.console.is_empty() {
+                *console_counts.entry(r.console.clone()).or_default() += 1;
+            }
+        }
+        let active_con = if self.active_console.is_empty() { "all" } else { self.active_console.as_str() };
+        let mut console_filters = vec![json!({
+            "key": "all",
+            "label": "All Systems",
+            "chipLabel": format!("All Systems ({})", self.rows.len()),
+            "count": self.rows.len(),
+            "active": active_con == "all",
+            "objectName": "libConsoleFilter.all",
+        })];
+        for (idx, (con, cnt)) in console_counts.into_iter().enumerate() {
+            console_filters.push(json!({
+                "key": con,
+                "label": con,
+                "chipLabel": format!("{con} ({cnt})"),
+                "count": cnt,
+                "active": active_con == con,
+                "objectName": format!("libConsoleFilter.{idx}"),
+            }));
+        }
+        let sort_label = self.sort_by.label().to_ascii_uppercase();
+        let ui_labels = json!({
+            "checkLabel": "Check Every Dump",
+            "dupsLabel": "Find Duplicates",
+            "scanLabel": "Scan New Files",
+            "sortButtonLabel": format!("Sort: {sort_label}"),
+            "readOnlyLabel": "ROM Library Read-Only",
+        });
         json!({
             "mode": "library",
             "statusOpen": false,
@@ -925,6 +985,9 @@ impl EclipseLibrary {
             "trail": eclipse_trail(&["Tools", "Library Manager"]),
             "title": "Library Manager",
             "subtitle": subtitle,
+            "sortLabel": sort_label,
+            "ui": ui_labels,
+            "consoleFilters": console_filters,
             "filters": filters,
             "columns": columns,
             "colWidths": col_widths,

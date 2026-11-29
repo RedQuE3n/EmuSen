@@ -95,15 +95,16 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
     assert_eq!(marked(&mut scene), ["home"], "the nav marks Home");
 
     let all = |s: &str| s.to_owned();
-    // Home's LB wraps to Collections; B back to Home.
+    // Home's LB wraps to Settings & Tools; B back to Home.
     shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
-    wait_for(&mut scene, "screens", "shown", "Collections", 2000);
+    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
     settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["collections"], "LB on Home wraps to Collections");
+    assert_eq!(scene.property("screens", "section"), "settings");
+    assert_eq!(marked(&mut scene), ["settings"], "LB on Home wraps to Settings & Tools");
     back(&mut scene, "Home");
     assert_eq!(marked(&mut scene), ["home"], "back on Home, the nav marks Home");
 
-    // Home's RB: Library, the games view at every game; RB goes to Consoles, B returns to Home.
+    // Home's RB: Library, the games view at every game; RB goes to Collections, B returns to Home.
     shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
     settle(&mut scene);
@@ -116,44 +117,48 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
     settle(&mut scene);
     shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+    wait_for(&mut scene, "screens", "shown", "Collections", 3000);
     settle(&mut scene);
-    assert_eq!(scene.property("screens", "section"), "consoles");
-    assert_eq!(marked(&mut scene), ["consoles"], "Choose a console's nav marks Consoles");
+    assert_eq!(scene.property("screens", "section"), "collections");
+    assert_eq!(marked(&mut scene), ["collections"], "RB from Library opens Collections");
 
-    // Choose a console's RB: Collections hub; LB back to Consoles.
-    shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
-    wait_for(&mut scene, "screens", "shown", "Collections", 2000);
-    settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["collections"], "RB on Consoles opens Collections");
-    shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
-    wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
-    settle(&mut scene);
-
-    // Choose a console's LB: Library; RB back to Consoles.
+    // Collections' LB returns to Library; RB back to Collections, then RB to Settings & Tools.
     shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
     settle(&mut scene);
-    assert_eq!(at(&mut scene)[..2], [all("Grid"), all(games::ALL)], "LB on Consoles opens Library");
-    assert_eq!(marked(&mut scene), ["library"], "LB from Consoles marks Library");
+    assert_eq!(at(&mut scene)[..2], [all("Grid"), all(games::ALL)], "LB on Collections opens Library");
+    assert_eq!(marked(&mut scene), ["library"], "LB from Collections marks Library");
     shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+    wait_for(&mut scene, "screens", "shown", "Collections", 3000);
     settle(&mut scene);
+    shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    settle(&mut scene);
+    assert_eq!(scene.property("screens", "section"), "settings");
+    assert_eq!(marked(&mut scene), ["settings"], "RB from Collections opens Settings & Tools");
 
-    // A tap: Collections from Choose a console, Back to Home, and Consoles from Home.
+    // Verify Pilot nav hint, search shortcut badge, and pad seat pill are drawn on the unified header.
+    {
+        let tree = scene.tree();
+        for name in ["navHint", "searchKbd", "padPill"] {
+            assert!(tree.nodes.iter().any(|n| n.name == name && n.visible), "{name} is drawn on Settings header");
+        }
+    }
+
+    // A tap: Collections from Settings, Back to Home, Settings from Home, and Home from Settings.
     tap(&mut scene, "collections");
     wait_for(&mut scene, "screens", "shown", "Collections", 2000);
     settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["collections"], "Collections tapped on Consoles");
+    assert_eq!(marked(&mut scene), ["collections"], "Collections tapped on Settings");
     back(&mut scene, "Home");
-    tap(&mut scene, "consoles");
-    wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
+    tap(&mut scene, "settings");
+    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
     settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["consoles"], "Consoles tapped on Home");
+    assert_eq!(marked(&mut scene), ["settings"], "Settings tapped on Home");
     tap(&mut scene, "home");
     wait_for(&mut scene, "screens", "shown", "Home", 2000);
     settle(&mut scene);
-    assert_eq!(marked(&mut scene), ["home"], "Home tapped on Consoles");
+    assert_eq!(marked(&mut scene), ["home"], "Home tapped on Settings");
     // The section shown, tapped, stays.
     tap(&mut scene, "home");
     scene.wait(400);

@@ -33,10 +33,9 @@ Window {
     // What was last asked of the window, apart from the visibility the compositor gives it: the start's (`full_screen`), then the Fullscreen hotkey's.
     property bool fullScreenAsked: false
     property bool bigScreen: true
-    // The window's size has one owner at a time (EmuSen_Qt.md §7.7.H7, The window's size): full screen, its screen, followed as
-    // the screen's geometry or the window's screen changes, and overridden by a compositor that names a size; out of it, the setting.
-    Binding { target: program; property: "width"; value: program.screen.width; when: program.fullScreenAsked; restoreMode: Binding.RestoreNone }
-    Binding { target: program; property: "height"; value: program.screen.height; when: program.fullScreenAsked; restoreMode: Binding.RestoreNone }
+    // Seed pre-show full-screen geometry outside nested Game Mode so the compositor owns live dimensions once shown.
+    Binding { target: program; property: "width"; value: program.screen.width; when: program.fullScreenAsked && !program.visible && !program.gameMode && program.screen !== null; restoreMode: Binding.RestoreNone }
+    Binding { target: program; property: "height"; value: program.screen.height; when: program.fullScreenAsked && !program.visible && !program.gameMode && program.screen !== null; restoreMode: Binding.RestoreNone }
     // Out of full screen, the setting's size, given when the window is asked out of it and again at the compositor's answer,
     // which Qt's Wayland plugin applies as a size of its own; never later, so a size the player gives the window stays
     // (EmuSen_Qt.md §7.7.H7, The window's size). Nothing is given or held where the setting was not read whole.
@@ -1082,7 +1081,6 @@ Window {
             onActiveChanged: if (!active) program.settleFocus()
             sourceComponent: Kit.NormalizedCanvas {
                 id: settingsThemeTypingCanvas
-                anchors.fill: parent
                 Kit.Frame {
                     id: settingsThemeTyping
                     objectName: "settingsTyping"

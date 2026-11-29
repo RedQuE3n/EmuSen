@@ -629,7 +629,7 @@ fn detailed(mut r: Read) -> Read {
 
 #[test]
 fn qt_3_4_12_a_themes_trail_opens_choose_a_console_and_the_consoles_games() {
-    assert_eq!(page_step(false, Shown::Home, &Ask::Section(emusen_qt_models::screens::CONSOLES_KEY.into())), Some(Shown::Consoles));
+    assert_eq!(page_step(false, Shown::Home, &Ask::Section("consoles".into())), Some(Shown::Consoles));
     assert_eq!(page_step(false, Shown::Home, &Ask::Open("snes".into())), Some(Shown::Grid));
     assert_eq!(page_step(false, Shown::Home, &Ask::Section("library".into())), None, "a section that opens at a key is not a trail's");
 }

@@ -101,15 +101,10 @@ pub struct Section {
     pub page: Option<&'static str>,
 }
 
-/// The program's sections in a nav's order (Main.dc.html:34-38, R-20261115-7), each opening the program's screen that holds
-/// it today (EmuSen_Qt.md §3.4.8).
-/// The Consoles section's key, which the game page's trail opens.
-pub const CONSOLES_KEY: &str = "consoles";
-
+/// The program's four top sections in nav order (R-20261128-7).
 pub const SECTIONS: [Section; 4] = [
     Section { key: HOME, name: crate::words::HOME_SECTION, screen: Shown::Home, at: None, page: None },
     Section { key: "library", name: crate::words::LIBRARY_SECTION, screen: Shown::Grid, at: Some(crate::library::ALL), page: None },
-    Section { key: CONSOLES_KEY, name: crate::words::CONSOLES_SECTION, screen: Shown::Consoles, at: None, page: None },
     Section {
         key: "collections",
         name: crate::words::COLLECTIONS_SECTION,
@@ -117,6 +112,7 @@ pub const SECTIONS: [Section; 4] = [
         at: Some(crate::library::ALL),
         page: Some(crate::list_card::FILTER),
     },
+    Section { key: "settings", name: crate::words::SETTINGS_TITLE, screen: Shown::Settings, at: None, page: None },
 ];
 
 /// Home's Settings and Power places, by their index in `words::HOME_PLACES`.
@@ -295,7 +291,8 @@ pub fn page_step(themed: bool, origin: Shown, ask: &Ask) -> Option<Shown> {
         Ask::Act(key) if key == HOME => Some(library_of(themed)),
         Ask::Act(key) if key == crate::home_card::CHEATS => Some(Shown::Tool),
         Ask::Play => Some(Shown::Game),
-        // A theme's trail (Eclipse's game page, EclipseGame:30-32): a section that opens at no key, and a console's games.
+        // A theme's trail opens a section without a fixed key, Consoles internally, or a console's games.
+        Ask::Section(key) if key == "consoles" => Some(Shown::Consoles),
         Ask::Section(key) => crate::sections::by_key(key).filter(|s| s.at.is_none() && s.page.is_none()).map(|s| s.screen),
         Ask::Open(_) => Some(Shown::Grid),
         _ => None,
@@ -397,8 +394,9 @@ fn eclipse_section_at(shown: Shown, key: &str) -> Option<&'static str> {
     match shown {
         Shown::Home => Some(HOME),
         Shown::Grid if key == crate::library::ALL => Some("library"),
-        Shown::Consoles => Some(CONSOLES_KEY),
+        Shown::Consoles => Some("library"),
         Shown::Collections => Some("collections"),
+        Shown::Settings => Some("settings"),
         _ => None,
     }
 }
@@ -419,19 +417,20 @@ pub fn step_in_look_at(eclipse: bool, themed: bool, shown: Shown, at: &str, ask:
     match (shown, ask) {
         (_, Ask::Section(key)) => {
             let current = eclipse_section_at(shown, at)?;
-            if current == key.as_str() {
+            if current == key.as_str() && !(shown == Shown::Consoles && key == "library") {
                 return None;
             }
             match key.as_str() {
                 HOME => Some((Shown::Home, None)),
                 "library" => Some((Shown::Grid, Some(crate::library::ALL.to_owned()))),
-                CONSOLES_KEY => Some((Shown::Consoles, None)),
                 "collections" => Some((Shown::Collections, None)),
+                "settings" => Some((Shown::Settings, None)),
+                "consoles" => Some((Shown::Consoles, None)),
                 _ => None,
             }
         }
         (Shown::Grid, Ask::Act(key)) if at == crate::library::ALL && key == PREVIOUS => Some((Shown::Home, None)),
-        (Shown::Grid, Ask::Act(key)) if at == crate::library::ALL && key == NEXT => Some((Shown::Consoles, None)),
+        (Shown::Grid, Ask::Act(key)) if at == crate::library::ALL && key == NEXT => Some((Shown::Collections, None)),
         (Shown::Collections, Ask::Open(key)) => Some((Shown::Grid, Some(key.clone()))),
         (Shown::Collections | Shown::Tools, Ask::Back) => Some((Shown::Home, None)),
         (Shown::Collections | Shown::Tools, Ask::Act(key)) if key == HOME => Some((Shown::Home, None)),
@@ -1010,6 +1009,7 @@ impl qobject::Screens {
                 (s, key)
             }),
             Shown::Settings if self.over_card && step_ask == Ask::Back => Some((Shown::Pause, None)),
+            Shown::Settings if self.over_card && matches!(step_ask, Ask::Section(_)) => None,
             Shown::Settings if self.over_tools && step_ask == Ask::Back => Some((Shown::Tools, None)),
             Shown::Settings if self.over_consoles && step_ask == Ask::Back => Some((Shown::Consoles, None)),
             Shown::Grid if step_ask == Ask::Back => self
@@ -1233,11 +1233,17 @@ mod tests {
     }
 
     #[test]
-    fn eclipse_top_level_library_steps_between_home_and_consoles() {
+    fn eclipse_top_level_library_steps_between_home_and_collections() {
         assert_eq!(eclipse_section_at(Shown::Grid, crate::library::ALL), Some("library"));
         assert_eq!(eclipse_section_at(Shown::Grid, "snes"), None);
+        assert_eq!(eclipse_section_at(Shown::Settings, ""), Some("settings"));
+        assert_eq!(eclipse_section_at(Shown::Consoles, ""), Some("library"));
         assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(PREVIOUS.into())), Some((Shown::Home, None)));
-        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(NEXT.into())), Some((Shown::Consoles, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(NEXT.into())), Some((Shown::Collections, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Home, "", &Ask::Section("settings".into())), Some((Shown::Settings, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Settings, "", &Ask::Section("home".into())), Some((Shown::Home, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Settings, "", &Ask::Section("collections".into())), Some((Shown::Collections, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Settings, "", &Ask::Section("settings".into())), None);
         assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Section("tools".into())), None);
         assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Section("library".into())), None);
         assert_eq!(step_in_look_at(true, false, Shown::Grid, "snes", &Ask::Act(PREVIOUS.into())), None);

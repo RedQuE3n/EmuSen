@@ -14,6 +14,7 @@ use emusen_qt_play::window::ffi::{QGuiApplication as App, QQuickWindow};
 const RHI: &str = "vulkan";
 
 fn main() {
+    emusen_qt::window::apply_hidpi_guard();
     if std::env::var_os("QSG_RHI_BACKEND").is_none() {
         std::env::set_var("QSG_RHI_BACKEND", RHI);
     }
@@ -38,6 +39,7 @@ fn main() {
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {
         let mut initial = start::initial(&start);
+        initial.insert(QString::from("splashMoonrise"), QVariant::from(&start::splash_moonrise_for(&library)));
         #[cfg(feature = "gate-pad")]
         if let Some(id) = &gate_pad {
             initial.insert(QString::from("onlyPads"), QVariant::from(&QString::from(id)));

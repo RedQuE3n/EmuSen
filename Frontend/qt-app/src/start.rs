@@ -61,6 +61,18 @@ pub fn splash_from(settings: &Value) -> bool {
     settings.get("StartupSplash").and_then(Value::as_bool).unwrap_or(true)
 }
 
+/// Returns true when AppSettings.EmuSenSplash selects the Moonrise splash variant instead of the solar Eclipse splash.
+pub fn splash_moonrise_from(settings: &Value) -> bool {
+    settings.get("EmuSenSplash").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("moonrise"))
+}
+
+/// Reads AppSettings.EmuSenSplash through the platform library at `library` for the window's initial splashMoonrise flag.
+pub fn splash_moonrise_for(library: &Path) -> bool {
+    let platform = Platform::load(library).ok();
+    let settings = platform.as_ref().and_then(|p| emusen_qt_models::clients::app_settings(p).ok()).unwrap_or(Value::Null);
+    splash_moonrise_from(&settings)
+}
+
 /// The navigation sounds from the settings; on when the key is missing, as Galaxia's model has it.
 pub fn navigation_sounds_from(settings: &Value) -> bool {
     settings.get("NavigationSounds").and_then(Value::as_bool).unwrap_or(true)
@@ -202,4 +214,18 @@ pub fn initial(start: &Start) -> QMap<QMapPair_QString_QVariant> {
     start.cover_stores.iter().for_each(|s| stores.append(QString::from(s)));
     initial.insert(QString::from("coverStores"), QVariant::from(&stores));
     initial
+}
+
+#[cfg(test)]
+mod tests {
+    use super::splash_moonrise_from;
+    use serde_json::json;
+
+    #[test]
+    fn splash_moonrise_reads_emusen_splash_setting() {
+        assert!(!splash_moonrise_from(&json!({})));
+        assert!(!splash_moonrise_from(&json!({"EmuSenSplash": "Eclipse"})));
+        assert!(splash_moonrise_from(&json!({"EmuSenSplash": "Moonrise"})));
+        assert!(splash_moonrise_from(&json!({"EmuSenSplash": "moonrise"})));
+    }
 }

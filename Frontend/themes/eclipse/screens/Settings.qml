@@ -57,44 +57,54 @@ ThemeScreen {
                 help: root.help
                 padFamily: Device.family
                 focus: true
-                controller.navigationShown: false
+                controller.navigationShown: true
                 Connections {
                     target: frame.controller
                     function onActionInvoked(key) { Actions.act(key) }
                     function onBackDeclined() { Actions.settingsBack() }
                 }
                 Item {
-                    x: -frame.safeX
-                    y: -frame.safeY
+                    x: -parent.x
+                    y: -parent.y
                     width: root.width
                     height: root.height
+                    Rectangle {
+                        objectName: "headerPill"
+                        visible: ink.isLight
+                        x: brand.x - 16 * design.unit
+                        y: 80 * design.unit - height / 2
+                        width: (nav.x + nav.width - brand.x) + 36 * design.unit
+                        height: 54 * design.unit
+                        radius: height / 2
+                        color: ink.glass
+                        border.width: 1 * design.unit
+                        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 56 / 255)
+                    }
                     Brand {
                         id: brand
                         objectName: "settingsBrand"
                         unit: design.unit
-                        named: false
+                        named: true
                         x: 96 * design.unit
                         y: 80 * design.unit - height / 2
                     }
-                    Line {
-                        objectName: "settingsTitle"
+                    Nav {
+                        id: nav
                         unit: design.unit
-                        x: brand.x + brand.width + 20 * design.unit
+                        controller: frame.controller
+                        x: brand.x + brand.width + 46 * design.unit
                         y: 80 * design.unit - height / 2
-                        text: Settings.title
-                        color: Tokens.text
-                        size: 34
-                        weight: Tokens.weightTitle
                     }
                     Status {
+                        id: status
                         objectName: "settingsStatus"
                         unit: design.unit
                         controller: frame.controller
-                        searchable: false
-                        glass: false
+                        glass: true
+                        glassColor: ink.glass
+                        pixelScale: canvas.unit
                         battery: true
-                        // No glass, so no inset: the clock ends at the margin (G:93, 98).
-                        pad: 0
+                        batteryPicture: true
                         x: parent.width - 96 * design.unit - width
                         y: 80 * design.unit - height / 2
                     }

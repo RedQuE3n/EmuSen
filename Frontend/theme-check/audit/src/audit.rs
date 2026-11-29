@@ -398,7 +398,7 @@ impl GameHost {
             cards: card_rows(&self.page.cards_now()),
             note: self.page.cards_note().to_owned(),
             trail: self.page.trail(),
-            trail_section: emusen_qt_models::screens::CONSOLES_KEY.to_owned(),
+            trail_section: "consoles".to_owned(),
             help: kind(self.page.help(self.focus.0, self.focus.1)),
             board_help: self.page.board_help(self.focus.0, self.focus.1).map_or(-1, kind),
             focused: (self.focus.0.map_or(-1, |a| a as i32), self.focus.1 as i32),

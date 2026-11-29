@@ -47,11 +47,15 @@ fn write_schema1_theme(root: &Path, dir_name: &str, light_variant: bool) -> Path
     let mut doc: serde_json::Value = serde_json::from_str(include_str!("../../../themes/eclipse/theme.json")).expect("parse eclipse theme.json");
     if let Some(map) = doc.as_object_mut() {
         map.insert("schema".into(), serde_json::json!(1));
+        map.insert("variants".into(), serde_json::json!(["dark"]));
         map.remove("faces");
         if !map.contains_key("screens") {
             let bp = serde_json::json!(["home", "consoles", "games", "settings", "game"]);
             map.insert("screens".into(), bp);
         }
+    }
+    if let Some(tokens) = doc["tokens"].as_object_mut() {
+        tokens.remove("light");
     }
     let dark = doc["tokens"]["dark"].as_object_mut().expect("dark token map");
     if let Some(d) = dark.get("desktop").cloned() {

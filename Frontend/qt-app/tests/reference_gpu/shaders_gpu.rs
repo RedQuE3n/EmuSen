@@ -1,8 +1,8 @@
-//! Tools ▸ Shaders and Settings ▸ Consoles ▸ <console> ▸ Shader levers over a running PlayStation core on Vulkan (EmuSen_Qt.md §7.7, §1.8.10). A GPU job.
+//! Tools ▸ Shaders and Pause ▸ Game Options ▸ Display ▸ Shader levers over a running PlayStation core on Vulkan. A GPU job.
 
 use crate::common;
 
-use common::console::{back_to_library, console_owns_the_pad, list_card_start_console, picture_points, until};
+use common::console::{back_to_library, card_words, choose_row, console_owns_the_pad, list_card_start_console, pause, picture_points, until};
 use common::{approved_console_core, sandbox, wait_for};
 
 use emusen_client_fixture::cores::installation_with_snes;
@@ -95,39 +95,27 @@ fn choose_by_sentence(scene: &mut Scene<'_>, sentence: &str) {
     panic!("no row whose pane says {sentence}");
 }
 
-/// Settings from Home's Settings place, into Consoles ▸ PlayStation ▸ Shader levers.
-fn open_console_levers(scene: &mut Scene<'_>) {
-    until(scene, 5, "Home holding the focus", |s| s.property("screens", "shown") == "Home" && s.property("home", "activeFocus") == "true");
-    let tree = scene.tree();
-    let place = tree.find_named("place.5").expect("Home's Settings place");
-    assert!(scene.focus_item(&tree, place));
-    scene.pad(UiButton::Accept);
-    wait_for(scene, "screens", "shown", "Settings", 2000);
+/// Pauses the running game and opens Game Options ▸ Display ▸ Shader levers.
+fn open_pause_levers(scene: &mut Scene<'_>, sdl: &Sdl, pad: &emusen_qt_test::virtual_pad::VirtualPad) {
+    pause(scene, sdl, pad, "PlayStation (no disc)");
     wait_for(scene, "settingsModel", "ready", "true", 5000);
-    while scene.property("settingsModel", "section") != "3" {
-        scene.pad(UiButton::PageDown);
-        scene.wait(30);
+    choose_row(scene, "Game Options");
+    until(scene, 5, "Game Options' page", |s| s.property("pause", "title") == "Game Options");
+    choose_row(scene, "Display");
+    until(scene, 5, "Display's page", |s| s.property("pause", "title") == "Display");
+    choose_row(scene, "Shader levers");
+    until(scene, 5, "Shader levers page", |s| s.property("pause", "title") == "Shader levers" && !card_words(s).is_empty());
+}
+
+/// Closes Pause back into the running game.
+fn resume_from_pause(scene: &mut Scene<'_>) {
+    while scene.property("screens", "shown") == "Pause" {
+        scene.pad(UiButton::Back);
+        scene.wait(150);
     }
-    for _ in 0..24 {
-        if common::console::focused_words(scene).starts_with("PlayStation") {
-            break;
-        }
-        scene.pad(UiButton::Down);
-        scene.wait(40);
-    }
-    assert!(common::console::focused_words(scene).starts_with("PlayStation"), "focused PlayStation: {}", common::console::focused_words(scene));
-    scene.pad(UiButton::Accept);
-    scene.wait(200);
-    for _ in 0..16 {
-        if common::console::focused_words(scene).starts_with("Shader levers") {
-            break;
-        }
-        scene.pad(UiButton::Down);
-        scene.wait(40);
-    }
-    assert!(common::console::focused_words(scene).starts_with("Shader levers"), "focused Shader levers: {}", common::console::focused_words(scene));
-    scene.pad(UiButton::Accept);
-    scene.wait(200);
+    until(scene, 5, "Pause resumed to Game", |s| s.property("screens", "shown") == "Game" && s.property("session", "paused") == "false");
+    until(scene, 5, "the cards gone", |s| s.property("cardCanvas", "visible") == "false");
+    scene.wait(500);
 }
 
 fn graphics(platform: &Platform) -> serde_json::Value {
@@ -212,36 +200,30 @@ fn qt_7_7_shaders_and_levers_change_the_running_console_s_picture_and_are_kept()
     let tinted = mean(&mut scene);
     eprintln!("tinted: {tinted:?}");
 
-    // Consoles ▸ PlayStation ▸ Shader levers: the tint's lever, a slider, moved to nothing with Left.
-    back_to_library(&mut scene, &sdl, &pad, "PlayStation (no disc)", "Home");
-    open_console_levers(&mut scene);
-    wait_for(&mut scene, "settingsModel", "focused", "0", 1000);
-    assert_eq!(scene.property("settingsSentence", "text"), "1 is the shader's own value.");
+    // Pause ▸ Display ▸ Shader levers: the tint's lever moved to nothing with Left.
+    open_pause_levers(&mut scene, &sdl, &pad);
+    assert_eq!(card_words(&mut scene)[0].1, "1", "tint lever starts at 1");
     for _ in 0..20 {
         scene.pad(UiButton::Left);
-        scene.wait(20);
+        scene.wait(40);
     }
     until(&mut scene, 5, "the lever stored at nothing", |_| graphics(&platform)["ShaderParameters"]["PlayStation"]["slang:test/magenta_tint.slangp"]["tint"] == "0");
-    resume(&mut scene);
+    until(&mut scene, 5, "the row turned to 0", |s| card_words(s)[0].1 == "0");
+    resume_from_pause(&mut scene);
     until(&mut scene, 10, "the picture drawn without the tint", |s| {
         let back = mean(s);
         (0..3).all(|i| (back[i] - plain[i]).abs() < 6.0)
     });
 
-    // Both kept: Settings and Tools opened again read them back, on the consoles' list and the lever's page.
+    // Both kept: Settings and Pause opened again read them back, on the shaders' list and the lever's page.
     back_to_library(&mut scene, &sdl, &pad, "PlayStation (no disc)", "Home");
     open_tools_shaders(&mut scene);
     choose_by_sentence(&mut scene, "PlayStation · magenta tint");
     assert!(scene.tree().nodes.iter().any(|n| n.visible && n.text.as_deref() == Some("Default")), "the tint marked as the one chosen");
-    while scene.property("screens", "shown") == "Settings" {
-        scene.pad(UiButton::Back);
-        scene.wait(100);
-    }
-    open_console_levers(&mut scene);
-    wait_for(&mut scene, "settingsModel", "focused", "0", 1000);
-    assert_eq!(scene.property("settingsSentence", "text"), "1 is the shader's own value.");
-    let tree = scene.tree();
-    assert!(tree.nodes.iter().any(|n| n.visible && n.text.as_deref() == Some("0")), "the lever's value read back as 0");
+    resume(&mut scene);
+    open_pause_levers(&mut scene, &sdl, &pad);
+    assert_eq!(card_words(&mut scene)[0].1, "0", "the lever's value read back as 0");
+    resume_from_pause(&mut scene);
 
     assert_eq!(host.feed.problem(), None, "the render thread met no failure");
     sdl.detach(pad);

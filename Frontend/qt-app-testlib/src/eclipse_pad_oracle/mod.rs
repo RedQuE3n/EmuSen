@@ -170,12 +170,6 @@ fn check_pad_board(
         held(&tree, &table, k, unit, canvas_w, &tokens, &at_size, &|_, _, _| false, differences);
         let got = boxes(&tree, unit);
         // Verify responsive horizontal centering and 4-column widths across 16:10 and 16:9 viewports.
-        if let Some(f) = got.get("backdropField.0") {
-            let want = (canvas_w - 800.0 * k) / 2.0;
-            if !same(f.x, want) {
-                differences.push(format!("{at_size}: backdropField.0 x={} != {want}", f.x));
-            }
-        }
         if let Some(d) = got.get("detailCard") {
             let want = (canvas_w - 1040.0 * k) / 2.0;
             if !same(d.x, want) {

@@ -307,17 +307,11 @@ FocusScope {
             anchors.fill: parent
             ground: Kit.Tokens.surface
             pixelScale: canvas.unit
-            fields: [
-                Kit.BackdropField {
-                    x: (root.width - 800 * root.px) / 2
-                    y: 180 * root.px
-                    width: 800 * root.px
-                    height: 640 * root.px
-                    color: ThemeInk.backdropHalo
-                    blur: 170 * root.px
-                    opacity: 0.28
-                }
-            ]
+        }
+        EclipseLimbBackdrop {
+            anchors.fill: parent
+            unit: root.px
+            pixelScale: canvas.unit
         }
         // Top header bar (left 96, right 96, top 36, height 60, center y 66).
         Item {

@@ -1,6 +1,6 @@
 //! The oracle of Eclipse's Home, run by eclipse_home.rs on the software backend and by eclipse_home_gpu.rs on the card.
 
-use crate::eclipse_board::{held, object, read, rows, Row};
+use crate::eclipse_board::{held, object, read, rows};
 use emusen_qt_test::Scene;
 use cxx_qt_lib::QString;
 use emusen_client_fixture::{library, World};
@@ -315,71 +315,36 @@ pub fn oracle(backend: &str) {
             }
         }
     }
-    // R-20261115-27, -28: the board's fields in the shown game's hues, over the first two covers. Each field's colour is its
-    // board colour's saturation and lightness with the art hue the table gives it, the art's three spread by the board's
-    // offsets where it has fewer (Home.qml `hues`). At the second field's centre, which no other field nor the disc reaches,
-    // the window shows that colour at its opacity over the ground: on the card blurred (3.45 deviations inside the ellipse's
-    // edge, so all but a trace of it), on the software backend unblurred (R-20261115-6). The cover's own colours are not there.
+    // The landscape's dynamic valley mist glow and moon rim track the focused game's primary art hue across cover changes.
     {
         scene.resize(1920, 1200);
         scene.wait(500);
-        let fields: Vec<(&Row, Colour, usize)> = rows
-            .iter()
-            .filter(|r| r.kind.starts_with("field "))
-            .map(|r| {
-                let p: Vec<&str> = r.kind.split(' ').collect();
-                (r, Colour::parse(p[3]).expect("a field's board colour"), p[4].parse().expect("a field's hue"))
-            })
-            .collect();
-        assert_eq!(fields.len(), 5, "the board's five fields");
-        for (cover, (title, ext)) in GAMES.iter().take(2).enumerate() {
+        for cover in 0..2 {
             if cover > 0 {
                 scene.key(RIGHT, 0);
                 scene.wait(500);
             }
             let tree = scene.tree();
-            let game = view.game(&rom(&world, title, ext)).expect("a game of the library");
+            let game = view.game(&rom(&world, GAMES[cover].0, GAMES[cover].1)).expect("a game of the library");
             let hero = if game.hero.is_empty() { game.cover } else { game.hero };
             let art = emusen_qt_models::art_hues::hues_of_file(&hero, 3);
             assert!(!art.is_empty(), "cover {cover} has hues: {hero}");
-            // The board's three hues, 168, 251 and 218 degrees: the second 83 past the first, the third 50 past it.
-            let spread = |from: f64, to: f64| from + (((to - from) % 360.0 + 540.0) % 360.0 - 180.0) * 50.0 / 83.0;
-            let hues = match art.len() {
-                1 => vec![art[0], art[0] + 83.0, art[0] + 50.0],
-                2 => vec![art[0], art[1], spread(art[0], art[1])],
-                _ => art.clone(),
-            };
-            for (row, board, which) in &fields {
-                let have = Colour::parse(&read(&tree, &row.name, "paint")).expect("a field's paint").to_hsl();
-                let (want, board) = (hues[*which], board.to_hsl());
-                // Two degrees and a hundredth of saturation and lightness: the colour read back as 8 bits a channel.
-                if emusen_kit_core::world::wrap_hue(have.0 - want).abs() > 2.0 || (have.1 - board.1).abs() > 0.01 || (have.2 - board.2).abs() > 0.01 {
-                    differences.push(format!("{backend}: cover {cover}: {} painted {have:?} where the board's colour with hue {want:.1} gives {:?}", row.name, (want, board.1, board.2)));
-                }
+            let want_hue = art[0];
+            let glow_rgb = Colour::parse(&read(&tree, "valleyGlow", "paint")).expect("valley glow paint");
+            let glow = glow_rgb.to_hsl();
+            if emusen_kit_core::world::wrap_hue(glow.0 - want_hue).abs() > 2.0 {
+                differences.push(format!("{backend}: cover {cover}: valleyGlow hue {:.1} where art gives {want_hue:.1}", glow.0));
             }
-            let board = fields[1].1.to_hsl();
-            let field = Colour::hsl(hues[1], board.1, board.2, 1.0);
-            let opacity: f64 = read(&tree, "backdropField.1", "opacity").parse().expect("the field's opacity");
-            let ground = Colour::parse(&read(&tree, "backdrop", "ground")).expect("the backdrop's ground");
-            let mix = |a: u8, b: u8| (f64::from(a) * opacity + f64::from(b) * (1.0 - opacity)).round() as u8;
-            let want = Colour::rgb(mix(field.r, ground.r), mix(field.g, ground.g), mix(field.b, ground.b));
-            let centre = (1380.0 + 380.0, 420.0 + 380.0);
-            let seen = scene.colours_at(&[centre])[0];
-            // Two levels of 255: an 8-bit blend's rounding, and on the card the blur's trace from the edge.
-            let near = |a: Colour, b: Colour| a.r.abs_diff(b.r) <= 2 && a.g.abs_diff(b.g) <= 2 && a.b.abs_diff(b.b) <= 2;
-            if !seen.is_some_and(|c| near(c, want)) {
-                differences.push(format!("{backend}: cover {cover}: the second field's centre is {seen:?} where the art's hue {:.1} in the board's field gives {want:?}", hues[1]));
-            }
-            for band in emusen_qt_test::covers::art(cover) {
-                if seen.is_some_and(|c| near(c, Colour::rgb(band.0, band.1, band.2))) {
-                    differences.push(format!("{backend}: cover {cover}: the second field's centre shows the cover's own colour {band:?}"));
-                }
-            }
-            // The disc's rim takes the first hue at the look's rim's saturation and lightness.
+            let base_mid = Colour::rgb(0xF6, 0xE7, 0xD8);
+            let want_rim = Colour::rgb(
+                (0.42 * f64::from(base_mid.r) + 0.58 * f64::from(glow_rgb.r)).round() as u8,
+                (0.42 * f64::from(base_mid.g) + 0.58 * f64::from(glow_rgb.g)).round() as u8,
+                (0.42 * f64::from(base_mid.b) + 0.58 * f64::from(glow_rgb.b)).round() as u8,
+            )
+            .to_hsl();
             let rim = Colour::parse(&read(&tree, "disc", "rimColor")).expect("the rim's colour").to_hsl();
-            // Two degrees: the rim's colour read as 8 bits a channel, whose chroma near white leaves a step of about two degrees.
-            if emusen_kit_core::world::wrap_hue(rim.0 - hues[0]).abs() > 2.0 {
-                differences.push(format!("{backend}: cover {cover}: the rim's hue {:.1} where the art's first is {:.1}", rim.0, hues[0]));
+            if emusen_kit_core::world::wrap_hue(rim.0 - want_rim.0).abs() > 2.0 {
+                differences.push(format!("{backend}: cover {cover}: the rim's hue {:.1} where blend gives {:.1}", rim.0, want_rim.0));
             }
         }
         scene.key(LEFT, 0);
@@ -432,23 +397,30 @@ pub fn oracle(backend: &str) {
             let game = view.game(&rom(&world, GAMES[i].0, GAMES[i].1)).expect("a game of the library");
             if game.hero.is_empty() { game.cover } else { game.hero }
         };
-        let (shown, other) = (cover(0), cover(2));
+        let shown = cover(0);
         let was = emusen_qt_models::art_hues::hues_of_file(&shown, 3);
+        let other = (1..GAMES.len())
+            .map(&cover)
+            .find(|p| {
+                let h = emusen_qt_models::art_hues::hues_of_file(p, 3);
+                !h.is_empty() && !was.is_empty() && emusen_kit_core::world::wrap_hue(h[0] - was[0]).abs() > 10.0
+            })
+            .expect("another cover with a distinct primary hue");
         std::fs::copy(&other, &shown).expect("the cover written again");
         let now = emusen_qt_models::art_hues::hues_of_file(&shown, 3);
-        assert!(now.len() > 1 && was.len() > 1 && emusen_kit_core::world::wrap_hue(now[1] - was[1]).abs() > 10.0, "the new picture's hues differ: {was:?} {now:?}");
+        assert!(!now.is_empty() && !was.is_empty() && emusen_kit_core::world::wrap_hue(now[0] - was[0]).abs() > 10.0, "the new picture's hues differ: {was:?} {now:?}");
         host::library(object(screen)).expect("Library").show(&view, "[]");
         let mut seen = f64::NAN;
         for _ in 0..40 {
             scene.wait(50);
             let tree = scene.tree();
-            seen = Colour::parse(&read(&tree, "backdropField.1", "paint")).expect("a field's paint").to_hsl().0;
-            if emusen_kit_core::world::wrap_hue(seen - now[1]).abs() <= 2.0 {
+            seen = Colour::parse(&read(&tree, "valleyGlow", "paint")).expect("valley glow paint").to_hsl().0;
+            if emusen_kit_core::world::wrap_hue(seen - now[0]).abs() <= 2.0 {
                 break;
             }
         }
-        if emusen_kit_core::world::wrap_hue(seen - now[1]).abs() > 2.0 {
-            differences.push(format!("{backend}: the cover written again keeps the hue {seen:.1} where its new picture gives {:.1}", now[1]));
+        if emusen_kit_core::world::wrap_hue(seen - now[0]).abs() > 2.0 {
+            differences.push(format!("{backend}: the cover written again keeps the hue {seen:.1} where its new picture gives {:.1}", now[0]));
         }
     }
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));

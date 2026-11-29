@@ -85,7 +85,8 @@ FocusScope {
                         width: 18 * root.unit
                         height: width
                         source: "../assets/check.svg"
-                        sourceSize: Qt.size(72, 72)
+                        sourceSize: Qt.size(72, 144)
+                        sourceClipRect: Qt.rect(0, Tokens.variant === Tokens.Light ? 72 : 0, 72, 72)
                         smooth: true
                     }
                     Rectangle {

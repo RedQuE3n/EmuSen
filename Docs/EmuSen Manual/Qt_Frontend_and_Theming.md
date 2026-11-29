@@ -29,7 +29,7 @@ The 9 excluded crates carry independent `Cargo.lock` files so dependency-fence t
 | `emusen-theme-host` | `Frontend/theme-host` | Member | Sandboxed QML engine host (`ThemeHost`) enforcing URL interception, module allow-listing, package loading, and verified engine teardown. |
 | `emusen-qml-rules` | `Frontend/qml-rules` | Standalone | Pure-Rust static analyzer enforcing the QML zero-logic boundary on internal views and external theme packages. |
 | `emusen-theme-check` | `Frontend/theme-check` | Standalone | Static theme package validator verifying directory layout, `theme.json`, tokens, QML rules, and asset constraints. |
-| `emusen-theme-manifest` | `Frontend/theme-check/manifest` | Standalone | Plain-data parser and schema validator for `theme.json` (`SCHEMA = 2`, API `1.25`). |
+| `emusen-theme-manifest` | `Frontend/theme-check/manifest` | Standalone | Plain-data parser and schema validator for `theme.json` (`SCHEMA = 2`, API `1.26`). |
 | `theme-audit` | `Frontend/theme-check/audit` | Member | Loaded offscreen theme auditor (`theme-audit`) running `ThemeHost` across viewport sizes, variants, reduced motion, and 15 synthetic library states. |
 | `emusen-esde` | `Frontend/esde` | Standalone | Pure-Rust ES-DE theme engine: XML theme loader, element resolution, scene timeline, built-in icon marks, shelf text mapping, font lookup, and corpus measurement (`esde-check`). |
 | `emusen-esde-text` | `Frontend/esde-text` | Standalone | HarfRust + `read-fonts` text shaper reproducing ES-DE's pixel-rounded glyph advances, word wrapping, `lineSpacing` pitch, and `"..."` ellipsis rules. |
@@ -121,12 +121,12 @@ Themes can completely redesign EmuSen's visual experience without gaining filesy
 
 ### 3.3 `theme.json` Manifest Schema
 
-Every QML theme package is described by `theme.json`, validated by `Frontend/theme-check/manifest` (`SCHEMA = 2`, current runtime API `1.25`):
+Every QML theme package is described by `theme.json`, validated by `Frontend/theme-check/manifest` (`SCHEMA = 2`, current runtime API `1.26`):
 
 | Key | Required | Description |
 |---|---|---|
 | `schema` | Yes | Manifest schema version (`1` or `2`). |
-| `api` | Yes | Target `EmuSen.Theme` minor API version string (for example `"1.25"` or `"1.24"`). |
+| `api` | Yes | Target `EmuSen.Theme` minor API version string (for example `"1.26"` or `"1.25"`). |
 | `name` | Yes | Human-readable theme name. |
 | `author` | Yes | Author or project credit. |
 | `licence` | Yes | Licence identifier or text. |
@@ -146,9 +146,9 @@ Two QML themes ship under `Frontend/themes/`:
 
 | Attribute | `Eclipse` (`Frontend/themes/eclipse/`) | `EmuSen` (`Frontend/themes/emusen/`) |
 |---|---|---|
-| Role | Primary flagship dark theme | Reference baseline and fallback theme |
-| `theme.json` API | `1.20` | `1.3` |
-| Variants | `["dark"]` | `["dark", "light"]` |
+| Role | Primary flagship dark and light theme | Reference baseline and fallback theme |
+| `theme.json` API | `1.26` | `1.3` |
+| Variants | `["dark", "light"]` | `["dark", "light"]` |
 | Declared `fontSizes` | Host default scaling | `[1, 1.3]` |
 | Screens Provided | All 6 (`home`, `games`, `consoles`, `splash`, `settings`, `game`) | 3 browsing screens (`home`, `consoles`, `games`) |
 | Reusable QML Parts | Modular components under `parts/` (`Board`, `Brand`, `CoverCard`, `EmptyCard`, `MediaCard`, `PlanetSphere`, `Horizon`, `HelpLine`, `Nav`, `Pill`, `PageRow`, `LineBox`, etc.) | Minimal reference screen views |
@@ -175,7 +175,7 @@ Theme packages are validated in two stages: pure-Rust static analysis (`Frontend
 
 Static checking runs without Qt or a display server and verifies:
 
-1. **Manifest (`manifest`):** Schema version (`1`), API version (`<= 1.20`), recognized keys, valid variant and screen names, and valid cue slot names.
+1. **Manifest (`manifest`):** Schema version (`1`), API version (`<= 1.26`), recognized keys, valid variant and screen names, and valid cue slot names.
 2. **Package (`package`):** Presence of every declared screen QML file and preview PNG, safe relative paths (no traversal outside package root), and zero-logic compliance via `qml-rules::check_theme`.
 3. **Tokens (`tokens`):** Valid hex colours, positive dimensions, finite numeric values, and contrast compliance across semantic token pairs.
 

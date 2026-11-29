@@ -64,83 +64,37 @@ ThemeScreen {
             }
             readonly property var artHues: shownHues.art
             readonly property var hues: shownHues.hues
-            // Each board field's colour with the shown game's hue; the streaks take the hues of the two fields they are pale tints of
-            // (Main:22 of 19, Main:23 of 20).
-            FieldInk { id: field0; board: ink.field0; hue: root.hues.length > 0 ? root.hues[0] : NaN }
-            FieldInk { id: field1; board: ink.field1; hue: root.hues.length > 0 ? root.hues[1] : NaN }
-            FieldInk { id: field2; board: ink.field2; hue: root.hues.length > 0 ? root.hues[2] : NaN }
-            FieldInk { id: field3; board: ink.field3; hue: root.hues.length > 0 ? root.hues[0] : NaN }
-            FieldInk { id: field4; board: ink.field4; hue: root.hues.length > 0 ? root.hues[1] : NaN }
-            // The ground and the board's five blurred colour fields, each at its place, size, turn, blur and opacity (Main:17-23).
-            Backdrop {
+            readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : Tokens.coronaColor
+            // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with dynamic game-tinted valley mist.
+            EclipseLandscape {
+                id: backdrop
                 objectName: "backdrop"
                 anchors.fill: parent
-                ground: ink.ground
+                unit: design.unit
                 pixelScale: canvas.unit
-                fields: [
-                    BackdropField { x: 1060 * design.unit; y: -140 * design.unit; width: 900 * design.unit; height: 760 * design.unit; color: field0.color; blur: 90 * design.unit; opacity: 0.85 },
-                    BackdropField { x: 1380 * design.unit; y: 420 * design.unit; width: 760 * design.unit; height: 760 * design.unit; color: field1.color; blur: 110 * design.unit; opacity: 0.9 },
-                    BackdropField { x: 900 * design.unit; y: -260 * design.unit; width: 700 * design.unit; height: 520 * design.unit; color: field2.color; blur: 100 * design.unit; opacity: 0.8 },
-                    BackdropField { x: 1240 * design.unit; y: 250 * design.unit; width: 620 * design.unit; height: 46 * design.unit; corner: 40 * design.unit; color: field3.color; blur: 22 * design.unit; opacity: 0.55 * encore.handed; rotation: -18 },
-                    BackdropField { x: 1330 * design.unit; y: 380 * design.unit; width: 520 * design.unit; height: 30 * design.unit; corner: 40 * design.unit; color: field4.color; blur: 18 * design.unit; opacity: 0.5 * encore.handed; rotation: -14 }
-                ]
+                tone: Tokens.tone
+                accentColor: root.heroAccent
+                moonVisible: !encore.splashing
+                terrainOffsetY: encore.splashing ? 56 * (1 - encore.h3.value) : 0
+                Item {
+                    id: disc
+                    objectName: "disc"
+                    readonly property bool backdrop: true
+                    readonly property real pixelScale: canvas.unit
+                    readonly property color rimColor: backdrop.coronaMid
+                    readonly property color fill: backdrop.groundInk
+                    visible: !encore.splashing
+                    x: (backdrop.moonX - backdrop.moonR) * design.unit
+                    y: (backdrop.moonY - backdrop.moonR) * design.unit
+                    width: 2 * backdrop.moonR * design.unit
+                    height: width
+                }
             }
-            // The splash, while it enters Home: its ground, stars, planets and the disc that becomes Home's (EclipseSplashPlay.dc.html).
+            // The splash, while it enters Home: its ground, stars, planets and the moon that lands on Home's.
             Item {
                 id: splashPlace
                 objectName: "splashPlace"
                 anchors.fill: parent
-            }
-            CoronaDisc {
-                id: disc
-                objectName: "disc"
-                // The splash's own disc stands for it until the splash has gone, and the hand-over's until Home is whole.
-                visible: !encore.splashing && !encore.easing
-                // The shown game's first hue at the look's rim's own saturation and lightness; its glows take it at their own strengths (R-20261114-38, R-20261115-27).
-                corona: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : "transparent"
-                pixelScale: canvas.unit
-                x: -900 * design.unit
-                y: -450 * design.unit
-                width: 2100 * design.unit
-                height: width
-            }
-            // The hand-over (R-20261123-9): the splash's opened disc, its rim, three glows and ground, eased into Home's disc, which it gives way to once equal.
-            SplashCorona {
-                id: splashCorona
-            }
-            Blend { id: rimInk; from: Tokens.coronaColor; to: disc.rimColor; t: encore.handed }
-            Blend { id: fillInk; from: ink.splashGround; to: disc.fill; t: encore.handed }
-            Blend { id: nearInk; from: ink.coronaNear; to: disc.glowColor; t: encore.handed }
-            Blend { id: middleInk; from: ink.coronaMiddle; to: disc.haloColor; t: encore.handed }
-            Blend { id: farInk; from: ink.coronaFar; to: Qt.rgba(ink.coronaFar.r, ink.coronaFar.g, ink.coronaFar.b, 0); t: encore.handed }
-            CoronaDisc {
-                objectName: "handoverDisc"
-                visible: encore.easing
-                fill: fillInk.value
-                corona: rimInk.value
-                rim: splashCorona.rim * splashCorona.opened * design.unit * (1 - encore.handed) + disc.rim * encore.handed
-                pixelScale: canvas.unit
-                x: disc.x
-                y: disc.y
-                width: disc.width
-                height: disc.height
-                glows: [
-                    CoronaGlow {
-                        blur: splashCorona.nearBlur * splashCorona.opened * design.unit * (1 - encore.handed) + disc.glows[0].blur * encore.handed
-                        spread: splashCorona.nearSpread * splashCorona.opened * design.unit * (1 - encore.handed) + disc.glows[0].spread * encore.handed
-                        color: nearInk.value
-                    },
-                    CoronaGlow {
-                        blur: splashCorona.middleBlur * splashCorona.opened * design.unit * (1 - encore.handed) + disc.glows[1].blur * encore.handed
-                        spread: splashCorona.middleSpread * splashCorona.opened * design.unit * (1 - encore.handed) + disc.glows[1].spread * encore.handed
-                        color: middleInk.value
-                    },
-                    CoronaGlow {
-                        blur: splashCorona.farBlur * splashCorona.opened * design.unit * (1 - encore.handed)
-                        spread: splashCorona.farSpread * splashCorona.opened * design.unit * (1 - encore.handed)
-                        color: farInk.value
-                    }
-                ]
             }
             Frame {
                 id: frame
@@ -167,6 +121,18 @@ ThemeScreen {
                         anchors.fill: parent
                         opacity: encore.headerOpacity
                         transform: Translate { y: encore.headerY * design.unit }
+                        Rectangle {
+                            objectName: "headerPill"
+                            visible: ink.isLight
+                            x: brand.x - 16 * design.unit
+                            y: 80 * design.unit - height / 2
+                            width: (nav.x + nav.width - brand.x) + 36 * design.unit
+                            height: 54 * design.unit
+                            radius: height / 2
+                            color: ink.glass
+                            border.width: 1 * design.unit
+                            border.color: root.glassStroke
+                        }
                         Brand {
                             id: brand
                             unit: design.unit
@@ -242,7 +208,7 @@ ThemeScreen {
                             // "Continue · Super Nintendo" in capitals, as the board draws it (Main:54).
                             text: root.resuming ? Words.continueLine(Session.console) : (root.currentTile ? root.currentTile.consoleName : "")
                             capitalization: Font.AllUppercase
-                            color: ink.rose
+                            color: ink.overSceneRose
                             elide: Text.ElideRight
                             size: 20
                             weight: Font.DemiBold
@@ -290,7 +256,7 @@ ThemeScreen {
                             y: titleLine.y + (titleLine.height - height) / 2
                             width: 980 * design.unit
                             text: root.resuming ? Session.title : root.currentTile?.title ?? (Library.consoles.count === 0 ? Words.addFolder : Words.noRecent)
-                            color: Tokens.textStrong
+                            color: ink.overScene
                             // A game's name keeps the board's one line; the program's own words in its place (Words.addFolder, Words.noRecent) take a second.
                             wrapMode: root.currentTile === null ? Text.WordWrap : Text.NoWrap
                             maximumLineCount: 2
@@ -310,7 +276,7 @@ ThemeScreen {
                             width: 980 * design.unit
                             // The board's line (Main:56): when it was last played and the time played; it follows the clock, which ticks each minute.
                             text: root.resuming ? (Device.clock.length >= 0 ? Words.playedFacts(Session.pausedSince, Session.played) : "") : root.currentTile?.facts ?? ""
-                            color: Tokens.muted
+                            color: ink.overSceneSub
                             elide: Text.ElideRight
                             size: 26
                             weight: Tokens.weightSentence
@@ -324,7 +290,7 @@ ThemeScreen {
                             width: 760 * design.unit
                             visible: !root.resuming && root.heroDescription.length > 0
                             text: root.heroDescription
-                            color: Tokens.muted
+                            color: ink.overSceneSub
                             wrapMode: Text.WordWrap
                             maximumLineCount: 2
                             elide: Text.ElideRight
@@ -541,7 +507,7 @@ ThemeScreen {
                             x: 96 * design.unit
                             y: 790 * design.unit
                             text: Words.recentEntry
-                            color: Tokens.text
+                            color: ink.overScene
                             size: 28
                             weight: Font.DemiBold
                         }
@@ -875,7 +841,7 @@ ThemeScreen {
                         controller: frame.controller
                         // The board's words for the frame's entries: X Options, Start the Home card, no Select search (Main:94-97).
                         model: Help.entries(root.helpKind, { card: true })
-                        ink: ink.help
+                        ink: ink.overSceneHelp
                         SectionsHelp {
                             unit: design.unit
                             controller: frame.controller

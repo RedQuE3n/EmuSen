@@ -40,6 +40,7 @@ pub mod qobject {
         #[qml_singleton]
         #[qproperty(Form, form)]
         #[qproperty(Variant, variant)]
+        #[qproperty(QString, tone)]
         #[qproperty(f64, text_scale)]
         /// A text size by the word the setting stores; setting it sets `textScale` to that size's scale (EmuSen_Kit.md §7.47).
         #[qproperty(QString, text_size)]
@@ -163,6 +164,7 @@ pub mod qobject {
 pub struct TokensRust {
     form: Form,
     variant: Variant,
+    tone: QString,
     text_scale: f64,
     text_size: QString,
     reduced_motion: bool,
@@ -275,6 +277,7 @@ impl Default for TokensRust {
         let mut tokens = TokensRust {
             form: Form::BigScreen,
             variant: Variant::Dark,
+            tone: QString::from("night"),
             text_scale: 1.0,
             text_size: QString::default(),
             reduced_motion: false,

@@ -114,7 +114,7 @@ ThemeScreen {
                 // Drawn behind everything, as a sky is, not beside it.
                 readonly property bool backdrop: true
                 anchors.fill: parent
-                ground: root.noLibrary ? ink.emptyGround : ink.ground
+                ground: (root.noLibrary && !ink.isLight) ? ink.emptyGround : ink.ground
                 pixelScale: canvas.unit
                 fields: [
                     BackdropField {
@@ -606,7 +606,7 @@ ThemeScreen {
                                     x: 22 * root.px + chip.line
                                     y: (parent.height - height) / 2
                                     text: chip.chip
-                                    color: chip.chosen ? Tokens.overAccent : ink.tileFacts
+                                    color: chip.chosen ? Tokens.overAccent : ink.chipWords
                                     size: 21
                                     weight: chip.chosen ? Font.DemiBold : Font.Normal
                                 }
@@ -663,7 +663,7 @@ ThemeScreen {
                             width: Math.max(0, genrePill.width - 2 * 22 * root.px)
                             elide: Text.ElideRight
                             text: Words.line([Words.desktopFactGenre, Browse.genreFilter.length > 0 ? Browse.genreFilter : Words.consoleShows[0]])
-                            color: Browse.genreFilter.length > 0 ? Tokens.overAccent : ink.tileFacts
+                            color: Browse.genreFilter.length > 0 ? Tokens.overAccent : ink.chipWords
                             size: 20
                             weight: Browse.genreFilter.length > 0 ? Font.DemiBold : Font.Normal
                         }
@@ -711,7 +711,7 @@ ThemeScreen {
                             x: 18 * root.px
                             y: (parent.height - height) / 2
                             text: Words.bigPictureArtModes.length > 0 ? Words.bigPictureArtModes[root.viewMode % Words.bigPictureArtModes.length] : ""
-                            color: ink.tileFacts
+                            color: ink.chipWords
                             size: 20
                         }
                         FocusRing {

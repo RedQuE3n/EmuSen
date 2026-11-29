@@ -38,33 +38,15 @@ ThemeScreen {
             SettingsInk {
                 id: own
             }
-            // The ground, the page's glow 620 px short of the board's right edge, and the limb's glow (G:88-91): blurred fields, the page's colour the section's own.
-            Backdrop {
+            // Shared dimmed night/dawn/dusk forest-mountain-moon landscape backdrop tinted by the page's shade.
+            EclipseLandscape {
                 objectName: "settingsBackdrop"
                 anchors.fill: parent
-                ground: Tokens.surface
+                unit: design.unit
                 pixelScale: canvas.unit
-                fields: [
-                    BackdropField { x: (root.wide - 620) * design.unit; y: 60 * design.unit; width: 900 * design.unit; height: 900 * design.unit; color: own.pageGlow; blur: 150 * design.unit; opacity: 0.4 },
-                    BackdropField { x: (-1620 - 6) * design.unit; y: (-700 - 6) * design.unit; width: (2000 + 12) * design.unit; height: (2600 + 12) * design.unit; color: own.limbGlow; blur: 20 * design.unit; opacity: own.limbGlowOpacity }
-                ]
-            }
-            // The limb: its 2 px rim, then the dark ellipse (G:91).
-            Limb {
-                objectName: "limbRim"
-                x: (-1620 - 2) * design.unit
-                y: (-700 - 2) * design.unit
-                width: (2000 + 4) * design.unit
-                height: (2600 + 4) * design.unit
-                fill: own.limbRim
-            }
-            Limb {
-                objectName: "limb"
-                x: -1620 * design.unit
-                y: -700 * design.unit
-                width: 2000 * design.unit
-                height: 2600 * design.unit
-                fill: own.limb
+                tone: Tokens.tone
+                accentColor: own.pageGlow
+                dimmed: true
             }
             Frame {
                 id: frame

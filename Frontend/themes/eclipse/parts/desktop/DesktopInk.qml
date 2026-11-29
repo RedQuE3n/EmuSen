@@ -3,6 +3,7 @@ import EmuSen.Theme
 
 // Derived desktop chrome inks and translucent fills anchored to Tokens.
 QtObject {
+    readonly property bool isLight: Tokens.surface.r + Tokens.surface.g + Tokens.surface.b > 1.5
     readonly property color surface: Tokens.surface
     readonly property color surfaceRaised: Tokens.surfaceRaised
     readonly property color inputSurface: Tokens.inputSurface
@@ -28,7 +29,7 @@ QtObject {
     readonly property color accentSoft: Qt.alpha(Tokens.accent, 0.45)
     readonly property color glowWeak: Qt.alpha(Tokens.glowColor, 0.16)
     readonly property color glowMid: Qt.alpha(Tokens.glowColor, 0.30)
-    readonly property color rose: Qt.alpha(Tokens.glowColor, 1.0)
+    readonly property color rose: isLight ? Qt.rgba(Tokens.glowColor.r * 0.55 + Tokens.textStrong.r * 0.45, Tokens.glowColor.g * 0.55 + Tokens.textStrong.g * 0.45, Tokens.glowColor.b * 0.55 + Tokens.textStrong.b * 0.45, 1) : Qt.alpha(Tokens.glowColor, 1.0)
     readonly property color glass: Qt.alpha(Tokens.surface, 0.80)
     readonly property color glassStrong: Qt.alpha(Tokens.surface, 0.90)
     readonly property color railSurface: Qt.alpha(Tokens.inputSurface, 0.84)

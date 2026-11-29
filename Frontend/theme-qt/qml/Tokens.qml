@@ -8,6 +8,7 @@ QtObject {
     enum Form { Desktop, BigScreen, Card }
     readonly property int form: Kit.Tokens.form
     readonly property int variant: Kit.Tokens.variant
+    readonly property string tone: Kit.Tokens.tone
     readonly property real textScale: Kit.Tokens.textScale
     readonly property string textSize: Kit.Tokens.textSize
     readonly property bool reducedMotion: Kit.Tokens.reducedMotion

@@ -13,6 +13,7 @@ Window {
     property alias section: settings.section
     property alias ready: settings.ready
     property alias light: settings.light
+    property alias appearanceTone: settings.appearanceTone
     property alias problem: settings.problem
     property int row: -1
     property int turn: 0

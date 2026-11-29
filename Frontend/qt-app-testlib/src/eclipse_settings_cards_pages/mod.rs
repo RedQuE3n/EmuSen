@@ -111,8 +111,8 @@ fn check_board(
         let tokens = crate::eclipse_board::tokens(screen);
         held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, differences);
         lines_held(&tree, lines_tsv, k, &at_size, differences);
-        if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse("#4A7890") {
-            differences.push(format!("{at_size}: glow is {}", read(&tree, "backdropField.0", "paint")));
+        if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse("#4A7890") {
+            differences.push(format!("{at_size}: glow is {}", read(&tree, "valleyGlow", "paint")));
         }
         for (name, want) in words {
             let got = read(&tree, name, "text");
@@ -193,7 +193,7 @@ pub fn cards(backend: &str) {
             || read(&drawer, "rowName.0", "text") != "Card 1"
             || read(&drawer, "rowAbout.0", "text") != "A card in the drawer."
             || shown(scene, "rowDoor.0")
-            || Colour::parse(&read(&drawer, "backdropField.0", "paint")) != Colour::parse("#4A7890")
+            || Colour::parse(&read(&drawer, "valleyGlow", "paint")) != Colour::parse("#4A7890")
         {
             differences.push(format!("Drawer page check failed: at={:?}, heading={:?}, door0={}", at(scene), read(&drawer, "settingsHeading", "text"), shown(scene, "rowDoor.0")));
         }
@@ -329,7 +329,7 @@ pub fn cards(backend: &str) {
             || read(&del, "asideSentence", "text") != "Delete Tower Set from Card 1? It cannot be brought back."
             || read(&del, "rowName.0", "text") != "No"
             || read(&del, "rowName.1", "text") != "Yes"
-            || Colour::parse(&read(&del, "backdropField.0", "paint")) != Colour::parse("#4A7890")
+            || Colour::parse(&read(&del, "valleyGlow", "paint")) != Colour::parse("#4A7890")
         {
             differences.push(format!("Delete confirmation mismatch: at={:?}, heading={:?}, sentence={:?}", at(scene), read(&del, "settingsHeading", "text"), read(&del, "asideSentence", "text")));
         }

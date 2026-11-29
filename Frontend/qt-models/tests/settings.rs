@@ -227,9 +227,17 @@ fn emusen_lists_neither_logging_nor_shell_until_their_screens_are_built() {
 
 #[test]
 fn qt_7_7_text_size_light_and_motion_apply_to_the_program() {
+    let legacy_source = fake(json!({"Appearance": "light"}), json!({}));
+    let mut legacy = view(&legacy_source);
+    section(&mut legacy, "Display");
+    assert!(legacy.light());
+    assert_eq!(legacy.appearance_tone(), "dawn");
+    assert_eq!(legacy.rows()[index(&legacy, "variant")].value, "Dawn");
+
     let source = fake(json!({"TextSize": "default", "Appearance": "dark", "ReducedMotion": "system"}), json!({}));
     let mut view = view(&source);
     section(&mut view, "Display");
+    assert!(view.rows().iter().all(|r| r.id != "art"), "HomeArt row removed from Display");
     let size = index(&view, "textsize");
     let pane = view.pane(size);
     assert_eq!(pane.preview, Preview::Sizes);
@@ -237,12 +245,16 @@ fn qt_7_7_text_size_light_and_motion_apply_to_the_program() {
         pane.samples,
         [("Default · The quick brown fox".to_string(), 1.0), ("Large · The quick brown fox".to_string(), 1.15), ("Larger · The quick brown fox".to_string(), 1.3)]
     );
-    assert_eq!((view.text_size().as_str(), view.light(), view.reduced_motion()), ("default", false, false));
+    assert_eq!((view.text_size().as_str(), view.light(), view.appearance_tone(), view.reduced_motion()), ("default", false, "night", false));
     view.step(size, 1);
     assert_eq!(view.text_size(), "large");
     view.step(index(&view, "variant"), 1);
     assert!(view.light());
-    assert_eq!(view.pane(index(&view, "variant")).samples.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Dark", "Light"]);
+    assert_eq!(view.appearance_tone(), "dawn");
+    view.step(index(&view, "variant"), 1);
+    assert!(view.light());
+    assert_eq!(view.appearance_tone(), "dusk");
+    assert_eq!(view.pane(index(&view, "variant")).samples.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Dark", "Dawn", "Dusk"]);
     view.step(index(&view, "motion"), 1);
     assert!(view.reduced_motion());
     assert_eq!(view.pane(index(&view, "motion")).sentence, "Nothing moves: a page appears at once, and a fade takes a moment.");
@@ -360,12 +372,11 @@ fn qt_3_4_11_display_s_rows_carry_their_board_s_short_lines_and_the_others_their
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
     section(&mut view, "Display");
-    // EclipseSettings.dc.html's renderVals (gen_settings.py:153-161), without removed CRT row.
+    // EclipseSettings.dc.html's renderVals (gen_settings.py:153-161), without removed CRT and HomeArt rows.
     let board = [
         ("shape", "The screen each console was made for, or each of the frame's pixels square."),
         ("crop", "What is hidden at the frame's edges on television consoles."),
         ("textsize", "Scales every screen and card through the interface type scale."),
-        ("art", "The focused game's art behind Home, dimmed and blurred."),
         ("motion", "No movement, shorter fades. System follows the desktop's own setting."),
         ("splash", "The eclipse while big picture starts. Any button skips it."),
     ];
@@ -410,13 +421,13 @@ fn qt_3_4_11_x_takes_a_row_back_to_its_default_and_declines_a_door() {
     section(&mut view, "Display");
     assert_eq!((view.title(), view.heading()), ("Settings & Tools".to_owned(), "Display".to_owned()));
     // A row of the app's settings: stepped away and back to Galaxia's default.
-    let art = index(&view, "art");
-    let before = view.rows()[art].value.clone();
-    view.step(art, 1);
-    assert_ne!(view.rows()[art].value, before);
-    assert!(view.defaultable(art));
-    assert!(matches!(view.to_default(art), Outcome::Saved(Model::App, _)));
-    assert_eq!(view.rows()[art].value, before, "Background art back to its default");
+    let splash = index(&view, "splash");
+    let before = view.rows()[splash].value.clone();
+    view.step(splash, 1);
+    assert_ne!(view.rows()[splash].value, before);
+    assert!(view.defaultable(splash));
+    assert!(matches!(view.to_default(splash), Outcome::Saved(Model::App, _)));
+    assert_eq!(view.rows()[splash].value, before, "Start-up splash back to its default");
     // A row set per console: each console's own stored value forgotten.
     let crop = index(&view, "crop");
     let before = view.rows()[crop].value.clone();
@@ -429,7 +440,7 @@ fn qt_3_4_11_x_takes_a_row_back_to_its_default_and_declines_a_door() {
     use emusen_qt_models::settings_shown::Form;
     let (rows, facets) = (view.rows(), view.facets());
     assert_eq!(Form::of(&rows[shape], facets[shape].switch), Form::Choice);
-    assert_eq!(Form::of(&rows[art], facets[art].switch), Form::Switch);
+    assert_eq!(Form::of(&rows[splash], facets[splash].switch), Form::Switch);
     // A door: X declines it, and on a page the heading is the page's.
     section(&mut view, "Library");
     let collections = index(&view, "collections");
@@ -459,7 +470,7 @@ fn qt_3_4_11_the_picture_preview_names_the_newest_screenshot() {
     view.read.catalogue["filters"][0]["settings"] = json!([{"id": "scanline", "name": "Scanlines", "initial": 0.5f32.to_bits(), "min": 0.0, "max": 1.0, "step": 0.1}]);
     section(&mut view, "Display");
     view.read.shot = Some(newer.to_string_lossy().into_owned());
-    assert_eq!(view.pane(index(&view, "art")).shot, "", "only a picture preview names it");
+    assert_eq!(view.pane(index(&view, "splash")).shot, "", "only a picture preview names it");
     assert_eq!(view.open_shader_consoles(true), Outcome::Opened);
     let snes = index(&view, "shaders:SNES");
     assert_eq!(view.choose(snes), Outcome::Opened);

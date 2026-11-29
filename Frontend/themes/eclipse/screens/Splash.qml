@@ -51,11 +51,11 @@ ThemeScreen {
                 y2: 1
                 progress: (root.t - 0.76) / 0.24
             }
-            readonly property real preX: design.width * 0.50 + (492 - design.width * 0.50) * shiftLeft.value
+            readonly property real preX: (root.width / root.u) * 0.50 + (492 - (root.width / root.u) * 0.50) * shiftLeft.value
             readonly property real preY: design.height * 0.438
-            readonly property real ex: preX + (150 - preX) * morph.value
-            readonly property real ey: preY + (600 - preY) * morph.value
-            readonly property real discScale: 1.0 + (splashCorona.opened - 1.0) * morph.value
+            readonly property real ex: Tokens.reducedMotion ? 230 : preX + (230 - preX) * morph.value
+            readonly property real ey: Tokens.reducedMotion ? 226 : preY + (226 - preY) * morph.value
+            readonly property real discScale: Tokens.reducedMotion ? (116 / 210) : 1.0 + ((116 / 210) - 1.0) * morph.value
             readonly property real orbitA: (452 - 94 * shiftLeft.value) * (1.0 + 0.18 * morph.value)
             readonly property real orbitB: (208 - 12 * shiftLeft.value) * (1.0 + 0.18 * morph.value)
             readonly property real innerR: 254 - 14 * shiftLeft.value
@@ -285,7 +285,7 @@ ThemeScreen {
                 y: (root.ey - 210) * root.u
                 width: 420 * root.u
                 height: width
-                scale: Tokens.reducedMotion ? splashCorona.opened : root.discScale
+                scale: root.discScale
                 CoronaDisc {
                     objectName: "splashCorona"
                     anchors.fill: parent
@@ -410,7 +410,7 @@ ThemeScreen {
                     x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
                     y: 0
                     text: Words.name
-                    color: Tokens.text
+                    color: ink.splashWordmark
                     size: 104
                     weight: Tokens.weightWordmark
                     spacing: 0.06 * 104

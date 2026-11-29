@@ -193,10 +193,9 @@ ThemeScreen {
                     Accessible.name: Words.desktopStripRewind
                     Layout.preferredHeight: Math.round(28 * root.px)
                     radius: Math.round(7 * root.px)
-                    color: ink.surfaceRaised
+                    color: Session.hasRewind ? ink.surfaceRaised : ink.glass
                     border.width: rewindStripBtn.activeFocus ? Math.max(1.5, Tokens.ringThickness) : 1
                     border.color: rewindStripBtn.activeFocus ? ink.corona : ink.hairline
-                    opacity: Session.hasRewind ? 1.0 : 0.55
                     implicitWidth: rewindTxt.implicitWidth + Math.round(16 * root.px)
 
                     Keys.onPressed: (event) => {
@@ -210,7 +209,7 @@ ThemeScreen {
                         id: rewindTxt
                         anchors.centerIn: parent
                         text: Words.desktopStripRewind
-                        color: ink.textStrong
+                        color: Session.hasRewind ? ink.textStrong : ink.muted
                         font.family: Tokens.faceInterface
                         font.pixelSize: Math.max(11, Math.round(12 * root.px))
                     }

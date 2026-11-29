@@ -106,7 +106,7 @@ fn qt_3_4_7_eclipse_is_listed_chosen_and_sets_every_override_on_both_engines() {
     scene.pad(UiButton::Down);
     wait_for(&mut scene, "themesModel", "name", "Eclipse", 2000);
     let api = serde_json::from_str::<serde_json::Value>(ECLIPSE).expect("Eclipse's theme.json")["api"].as_str().unwrap_or_default().to_owned();
-    assert_eq!(scene.property("themesModel", "line"), format!("By The EmuSen project · EmuSen.Theme {api} · dark"));
+    assert_eq!(scene.property("themesModel", "line"), format!("By The EmuSen project · EmuSen.Theme {api} · dark and light"));
     assert_eq!(scene.property("themesModel", "findings"), "Checked: nothing found.");
     assert_eq!(scene.property("themesModel", "usable"), "true");
 
@@ -122,10 +122,11 @@ fn qt_3_4_7_eclipse_is_listed_chosen_and_sets_every_override_on_both_engines() {
     assert_eq!((scene.property("theme", "consoles").as_str(), scene.property("reference", "consoles").as_str()), ("true", "false"));
     assert_eq!(scene.property("themesModel", "findings"), "In use.");
 
-    // Every override, on the theme's engine and on the program's, is theme.json's value; every other token is the kit's.
+    // Every dark override, on the theme's engine and on the program's, is theme.json's value; every other token is the kit's.
     let package = emusen_theme_host::package::read(ECLIPSE).expect("Eclipse's theme.json is read");
-    let overrides = package.overrides();
-    assert!(!overrides.is_empty() && overrides.iter().all(|(light, _, _)| !light), "dark overrides only");
+    let all_overrides = package.overrides();
+    assert!(!all_overrides.is_empty() && all_overrides.iter().any(|(light, _, _)| !*light) && all_overrides.iter().any(|(light, _, _)| *light), "dark and light overrides");
+    let overrides: Vec<_> = all_overrides.into_iter().filter(|(light, _, _)| !*light).collect();
     let text_scale = *scene.kit_tokens().expect("the program's tokens").text_scale();
     let face = overrides.iter().find(|(_, name, _)| name == "faceInterface").map(|(_, _, family)| family.clone()).unwrap_or_default();
     let theirs = engine_tokens(&mut scene, "host.theme");

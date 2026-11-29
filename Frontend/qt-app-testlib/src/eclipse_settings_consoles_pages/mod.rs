@@ -143,8 +143,8 @@ pub fn consoles(backend: &str) {
             let tokens = crate::eclipse_board::tokens(screen);
             held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
             lines_held(&tree, CONSOLES_LINES, k, &at_size, &mut differences);
-            if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse("#4A7890") {
-                differences.push(format!("{at_size}: PlayStation glow is {}", read(&tree, "backdropField.0", "paint")));
+            if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse("#4A7890") {
+                differences.push(format!("{at_size}: PlayStation glow is {}", read(&tree, "valleyGlow", "paint")));
             }
             for (name, want) in [
                 ("consolesHeading", "Consoles"),
@@ -184,15 +184,15 @@ pub fn consoles(backend: &str) {
         // Dynamic page glow: Super Nintendo (index 4, Venus #7A5416), Dreamcast (index 7, libretro fallback #4A7890).
         press(scene, sdl, pad, PadControl::Left);
         settle(scene);
-        if Colour::parse(&read(&scene.tree(), "backdropField.0", "paint")) != Colour::parse("#7A5416") {
-            differences.push(format!("SNES glow is {}", read(&scene.tree(), "backdropField.0", "paint")));
+        if Colour::parse(&read(&scene.tree(), "valleyGlow", "paint")) != Colour::parse("#7A5416") {
+            differences.push(format!("SNES glow is {}", read(&scene.tree(), "valleyGlow", "paint")));
         }
         press(scene, sdl, pad, PadControl::Down);
         press(scene, sdl, pad, PadControl::Right);
         settle(scene);
         assert_eq!(at(scene).0, 7, "Down then Right reaches Dreamcast");
-        if Colour::parse(&read(&scene.tree(), "backdropField.0", "paint")) != Colour::parse("#4A7890") {
-            differences.push(format!("Dreamcast libretro fallback glow is {}", read(&scene.tree(), "backdropField.0", "paint")));
+        if Colour::parse(&read(&scene.tree(), "valleyGlow", "paint")) != Colour::parse("#4A7890") {
+            differences.push(format!("Dreamcast libretro fallback glow is {}", read(&scene.tree(), "valleyGlow", "paint")));
         }
 
         // Scroll past row 6 to cards 12 and 13 (Game Boy Advance, GameCube).
@@ -295,8 +295,8 @@ pub fn console(backend: &str) {
             held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
             lines_held(&tree, CONSOLE_LINES, k, &at_size, &mut differences);
             check_ellipses(scene, want_rows.len(), &want_cut, k, &at_size, &mut differences);
-            if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse("#4A7890") {
-                differences.push(format!("{at_size}: glow is {}", read(&tree, "backdropField.0", "paint")));
+            if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse("#4A7890") {
+                differences.push(format!("{at_size}: glow is {}", read(&tree, "valleyGlow", "paint")));
             }
             let mut words = vec![
                 ("settingsCrumb".to_owned(), "Consoles".to_owned()),
@@ -363,7 +363,7 @@ pub fn console(backend: &str) {
         settle(scene);
         let snes = scene.tree();
         if read(&snes, "settingsHeading", "text") != "Super Nintendo"
-            || Colour::parse(&read(&snes, "backdropField.0", "paint")) != Colour::parse("#7A5416")
+            || Colour::parse(&read(&snes, "valleyGlow", "paint")) != Colour::parse("#7A5416")
             || read(&snes, "rowWords.1", "text") != "None needed"
             || read(&snes, "rowAbout.2", "text") != "The Super Nintendo's games keep their saves in the cartridge."
         {
@@ -420,8 +420,8 @@ pub fn core(backend: &str) {
             held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
             lines_held(&tree, CORE_LINES, k, &at_size, &mut differences);
             check_ellipses(scene, want_rows.len(), &[false, false, false], k, &at_size, &mut differences);
-            if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse("#4A7890") {
-                differences.push(format!("{at_size}: glow is {}", read(&tree, "backdropField.0", "paint")));
+            if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse("#4A7890") {
+                differences.push(format!("{at_size}: glow is {}", read(&tree, "valleyGlow", "paint")));
             }
             let mut words = vec![
                 ("settingsCrumb".to_owned(), "Consoles  ›  PlayStation".to_owned()),
@@ -531,8 +531,8 @@ pub fn firmware(backend: &str) {
             held(&tree, &table, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
             lines_held(&tree, FIRMWARE_LINES, k, &at_size, &mut differences);
             check_ellipses(scene, want_rows.len(), &want_cut, k, &at_size, &mut differences);
-            if Colour::parse(&read(&tree, "backdropField.0", "paint")) != Colour::parse("#4A7890") {
-                differences.push(format!("{at_size}: glow is {}", read(&tree, "backdropField.0", "paint")));
+            if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse("#4A7890") {
+                differences.push(format!("{at_size}: glow is {}", read(&tree, "valleyGlow", "paint")));
             }
             let mut words = vec![
                 ("settingsCrumb".to_owned(), "Consoles  ›  PlayStation".to_owned()),

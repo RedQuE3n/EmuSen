@@ -106,26 +106,6 @@ Kit.NormalizedCanvas {
                 objectName: "toolsBackdrop"
                 anchors.fill: parent
                 pixelScale: canvas.unit
-                fields: [
-                    Kit.BackdropField {
-                        x: 1100 * canvas.boardUnit
-                        y: -300 * canvas.boardUnit
-                        width: 1100 * canvas.boardUnit
-                        height: 900 * canvas.boardUnit
-                        color: ThemeInk.backdropGlow
-                        blur: 160 * canvas.boardUnit
-                        opacity: 0.35
-                    },
-                    Kit.BackdropField {
-                        x: -300 * canvas.boardUnit
-                        y: 700 * canvas.boardUnit
-                        width: 900 * canvas.boardUnit
-                        height: Kit.CanvasUnits.designHeight * canvas.boardUnit
-                        color: ThemeInk.backdropHalo
-                        blur: 170 * canvas.boardUnit
-                        opacity: 0.25
-                    }
-                ]
             }
 
             EclipseLimbBackdrop {

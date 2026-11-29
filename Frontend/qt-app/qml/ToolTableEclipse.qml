@@ -163,10 +163,6 @@ FocusScope {
         anchors.fill: parent
         ground: Kit.Tokens.surface
         pixelScale: root.pixelScale
-        fields: [
-            Kit.BackdropField { x: 1240 * root.unit; y: -420 * root.unit; width: 900 * root.unit; height: 2 * 360 * root.unit; color: Kit.Tokens.success; blur: 110 * root.unit; opacity: 0.5 },
-            Kit.BackdropField { x: 1500 * root.unit; y: -200 * root.unit; width: 700 * root.unit; height: 600 * root.unit; color: ThemeInk.backdropHalo; blur: 120 * root.unit; opacity: 0.55 }
-        ]
     }
 
     EclipseLimbBackdrop {

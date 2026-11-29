@@ -3,6 +3,11 @@
 The theme API is the QML module `EmuSen.Theme` and the `theme.json` schema (EmuSen_Qt.md §3.2–§3.4). A minor adds and
 never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 
+## 1.26, an addition: `Tokens.tone` for dual-tone light variants (2026-11-29)
+
+- **`Tokens.tone`**: active appearance tone string (`"night"`, `"dawn"`, or `"dusk"`, mirrored read-only from `EmuSen.Kit` `1.14` `Tokens.tone`) so dual-tone themes select sky and terrain tones cleanly across Big Picture and Desktop Mode (`EmuSen_Qt.md` §3.2).
+- The module is 1.26 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.26.*`.
+
 ## 1.25, an addition: Eclipse 2.0 Big Picture & Desktop Debug surfaces (2026-11-28)
 
 - **`Actions`**: `skipSplash()`, `playFresh(game)`, `startConsole(console)`, `stepGenre(by)`, `setGenre(genre)`, and `workspaceDebug()`.

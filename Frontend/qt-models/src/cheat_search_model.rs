@@ -153,6 +153,10 @@ pub mod qobject {
         fn reset_scan(self: Pin<&mut CheatSearchModel>);
 
         #[qinvokable]
+        #[cxx_name = "advancePlay"]
+        fn advance_play(self: Pin<&mut CheatSearchModel>);
+
+        #[qinvokable]
         #[cxx_name = "selectAddress"]
         fn select_address(self: Pin<&mut CheatSearchModel>, addr_hex: &QString, val: &QString);
 
@@ -247,6 +251,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSaveTitle"]
         fn set_save_title(self: Pin<&mut CheatSearchModel>, text: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "setSaveNotes"]
+        fn set_save_notes(self: Pin<&mut CheatSearchModel>, text: &QString);
 
         #[qinvokable]
         #[cxx_name = "toggleSaveEnable"]
@@ -752,11 +760,16 @@ impl qobject::CheatSearchModel {
                     if advance_round {
                         r.state.has_search = true;
                         r.state.scan_round += 1;
+                        r.state.history.push(total);
+                        if r.state.history.len() > 8 {
+                            r.state.history.remove(0);
+                        }
                         if !was_search && r.state.op == "unknown" {
                             r.state.op = "changed".to_string();
                         }
                     } else {
                         r.state.scan_round = r.state.scan_round.saturating_sub(1);
+                        r.state.history.pop();
                     }
                     match list_res {
                         Ok(list_out) => match parse_search_list(&list_out) {
@@ -832,6 +845,34 @@ impl qobject::CheatSearchModel {
             Ok(_) => r.state.error_text.clear(),
             Err(e) => r.state.error_text = e,
         }
+        self.publish();
+    }
+
+    pub fn advance_play(mut self: Pin<&mut Self>) {
+        if !self.as_mut().ensure_shell() {
+            self.as_mut().rust_mut().state.error_text = "No active game session.".to_string();
+            self.publish();
+            return;
+        }
+        let stepped = match (self.service.as_ref(), self.attached_serial) {
+            (Some(svc), Some(serial)) => {
+                let cur = svc.info(serial).map(|i| i.frame).unwrap_or(0);
+                svc.run_control(serial, consts::RUN_TO_FRAME, 0, cur.saturating_add(120) as i64).map(drop).map_err(|e| e.to_string())
+            }
+            _ => Err("No active game session.".to_string()),
+        };
+        match stepped {
+            Ok(()) => {
+                self.as_mut().rust_mut().state.error_text.clear();
+                self.as_mut().rust_mut().state.notice_text = "Advanced +2s gameplay · Live RAM refreshed.".to_string();
+            }
+            Err(e) => {
+                self.as_mut().rust_mut().state.error_text = e;
+            }
+        }
+        self.as_mut().refresh_freezes();
+        self.as_mut().refresh_hits_if_active();
+        self.as_mut().refresh_inspect_data();
         self.publish();
     }
 
@@ -1155,6 +1196,11 @@ impl qobject::CheatSearchModel {
 
     pub fn set_save_title(mut self: Pin<&mut Self>, text: &QString) {
         self.as_mut().rust_mut().state.save_title = text.to_string();
+        self.publish();
+    }
+
+    pub fn set_save_notes(mut self: Pin<&mut Self>, text: &QString) {
+        self.as_mut().rust_mut().state.save_notes = text.to_string();
         self.publish();
     }
 

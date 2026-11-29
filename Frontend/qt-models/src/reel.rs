@@ -318,27 +318,40 @@ impl RewindWindow {
         let next = self.marks.get(self.at + 1);
         let strip_indices = self.filmstrip_indices();
         let active_thumb = strip_indices.iter().copied().min_by_key(|&idx| idx.abs_diff(self.at)).unwrap_or(self.at);
+        let strip_len = strip_indices.len();
         let filmstrip: Vec<serde_json::Value> = strip_indices
             .into_iter()
-            .filter_map(|idx| {
+            .enumerate()
+            .filter_map(|(pos, idx)| {
                 self.marks.get(idx).map(|m| {
+                    let milestone = strip_len >= 4 && (pos == 0 || pos == strip_len / 2 || pos + 2 == strip_len);
                     serde_json::json!({
                         "index": idx,
                         "frame": m.frame,
                         "label": if m.now { "Now".to_string() } else { format!("-{}", m.short()) },
                         "picture": moment_picture(pictures, m.frame, m.now),
                         "active": idx == active_thumb,
+                        "milestone": milestone,
                     })
                 })
             })
             .collect();
         let _ = hz;
+        let cur_time = if cur.now { "Now".to_string() } else { format!("-{}", cur.short()) };
+        let state_index_badge = format!("State {} / {}", self.at + 1, self.marks.len());
+        let state_badge = format!("{state_index_badge} · {cur_time} · Frame {}", crate::words::grouped(cur.frame as usize));
+        let hud_line = format!("{cur_time} · Frame {}", crate::words::grouped(cur.frame as usize));
+        let window_title = if game_title.is_empty() { "Rewind".to_string() } else { format!("{game_title} · Rewind") };
         serde_json::json!({
             "open": true,
             "heading": "Rewind",
+            "windowTitle": window_title,
             "gameTitle": game_title,
             "bufferSummary": buffer_summary,
-            "modeLabel": if self.holding { "Rewinding" } else { "Paused" },
+            "modeLabel": if self.holding { "● REWINDING" } else { "PAUSED AT STATE" },
+            "stateBadge": state_badge,
+            "stateIndexBadge": state_index_badge,
+            "hudLine": hud_line,
             "holding": self.holding,
             "count": self.marks.len(),
             "at": self.at,
@@ -346,27 +359,28 @@ impl RewindWindow {
             "canForward": next.is_some(),
             "isNow": cur.now,
             "selectedFrame": cur.frame,
-            "timeBadge": if cur.now { "LIVE · Now".to_string() } else { format!("-{}", cur.short()) },
-            "frameBadge": format!("Frame {}", crate::words::grouped(cur.frame as usize)),
+            "timeBadge": if cur.now { "LIVE · Now".to_string() } else { cur_time.clone() },
+            "frameBadge": state_index_badge,
             "mainPicture": moment_picture(pictures, cur.frame, cur.now),
             "prevAvailable": prev.is_some(),
-            "prevLabel": prev.map_or_else(|| "Start of Buffer".to_string(), |m| format!("-{}", m.short())),
+            "prevLabel": prev.map_or_else(|| "Buffer Start".to_string(), |m| format!("-{}", m.short())),
             "prevPicture": prev.map_or_else(String::new, |m| moment_picture(pictures, m.frame, m.now)),
             "nextAvailable": next.is_some(),
-            "nextLabel": next.map_or_else(|| "Live Edge".to_string(), |m| if m.now { "Now".to_string() } else { format!("-{}", m.short()) }),
+            "nextLabel": next.map_or_else(|| "Buffer End".to_string(), |m| if m.now { "Now".to_string() } else { format!("-{}", m.short()) }),
             "nextPicture": next.map_or_else(String::new, |m| moment_picture(pictures, m.frame, m.now)),
-            "oldestLabel": self.marks.first().map_or_else(String::new, |m| format!("-{}", m.short())),
-            "newestLabel": "Now",
+            "oldestLabel": self.marks.first().map_or_else(String::new, |m| format!("-{} (Oldest)", m.short())),
+            "newestLabel": "Now (Latest)",
             "filmstrip": filmstrip,
             "labels": {
-                "prevTag": "-1 Frame",
-                "nextTag": "+1 Frame",
-                "holdRewind": "Hold Rewind",
-                "stepBack": "-1",
-                "stepForward": "+1",
-                "back": "Back",
-                "commit": if cur.now { "Resume From Now" } else { "Resume From Here" },
-                "hintBar": "[← / →] Step · [LB / RB] ±5s · [Hold ◀] Rewind · [A] Resume Here · [B] Back",
+                "prevTag": "◀ EARLIER STATE",
+                "nextTag": "LATER STATE ▶",
+                "holdRewind": "◀◀ Hold to Rewind",
+                "stepBack": "◀ -1 State",
+                "stepForward": "+1 State ▶",
+                "saveSlot": "Save State to Slot…",
+                "back": "Back to Pause",
+                "commit": if cur.now { "Resume From Now".to_string() } else { format!("Resume From {cur_time}") },
+                "hintBar": "[←/→ or LB/RB] Scrub",
                 "noPicture": "No Preview",
             }
         })

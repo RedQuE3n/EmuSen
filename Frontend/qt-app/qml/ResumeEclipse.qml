@@ -36,6 +36,9 @@ Kit.Sheet {
     readonly property bool stageHasPicture: root.session.resumePicture.length > 0 && stageImage.status === Image.Ready
     readonly property bool stageHasCover: !root.stageHasPicture && !root.stageWaitingPicture && root.cover.length > 0 && stageCover.status === Image.Ready
     readonly property bool stageShowTier2: !root.stageHasPicture && !root.stageWaitingPicture && !root.stageHasCover && !root.stageCoverWaiting
+    readonly property var eclipseChoices: root.question.choices.length >= 2
+        ? [root.question.choices[0], root.question.choices[1], root.session.resumePickSlotLabel]
+        : root.question.choices
 
     signal chosen(int index)
     signal pick(int index)
@@ -521,8 +524,8 @@ Kit.Sheet {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 height: contentHeight
-                                model: root.question.choices
-                                spacing: root.desktopMode ? Math.max(8 * root.u, 8 / root.canvasUnit) : 16 * root.u
+                                model: root.eclipseChoices
+                                spacing: root.desktopMode ? Math.max(8 * root.u, 8 / root.canvasUnit) : 14 * root.u
                                 focus: true
                                 keyNavigationWraps: false
                                 interactive: false
@@ -633,7 +636,7 @@ Kit.Sheet {
                                         unit: root.u
                                         text: answer.index === 0
                                             ? (root.session.resumeWhen.length > 0 ? root.session.resumeWhen : Words.resumeContinueFallbackSub)
-                                            : Words.resumeStartAgainSub
+                                            : (answer.index === 1 ? Words.resumeStartAgainSub : root.session.resumePickSlotSub)
                                         size: Math.max(16.5, Math.ceil(13 / root.screenPerBoard))
                                         weight: Font.Normal
                                         color: answer.current ? ThemeInk.overAccentMuted : ThemeInk.dim
@@ -1038,7 +1041,7 @@ Kit.Sheet {
                     anchors.rightMargin: (root.desktopMode ? 28 : 56) * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     unit: root.u
-                    text: Words.positionLine(actionList.currentIndex, root.question.choices.length)
+                    text: Words.positionLine(actionList.currentIndex, root.eclipseChoices.length)
                     size: Math.max(21, Math.ceil(13 / root.screenPerBoard))
                     family: Kit.Tokens.faceCode
                     color: ThemeInk.muted

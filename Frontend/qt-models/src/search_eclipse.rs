@@ -182,6 +182,7 @@ pub mod qobject {
         #[qproperty(*mut GameModel, games)]
         #[qproperty(*mut Screens, screens)]
         #[qproperty(QString, query)]
+        #[qproperty(QString, selected_system, cxx_name = "selectedSystem")]
         #[qproperty(bool, on_keys, cxx_name = "onKeys")]
         #[qproperty(i32, focused_result, cxx_name = "focusedResult")]
         #[qproperty(QString, view, READ, NOTIFY)]
@@ -194,6 +195,10 @@ pub mod qobject {
     extern "RustQt" {
         #[qinvokable]
         fn refresh(self: Pin<&mut SearchEclipseModel>);
+
+        #[qinvokable]
+        #[cxx_name = "setSystemFilter"]
+        fn set_system_filter(self: Pin<&mut SearchEclipseModel>, system_id: &QString);
 
         #[qinvokable]
         #[cxx_name = "moveResult"]
@@ -220,6 +225,7 @@ pub struct SearchEclipseModelRust {
     games: *mut qobject::GameModel,
     screens: *mut qobject::Screens,
     query: QString,
+    selected_system: QString,
     on_keys: bool,
     focused_result: i32,
     view: QString,
@@ -236,6 +242,7 @@ impl Default for SearchEclipseModelRust {
             games: std::ptr::null_mut(),
             screens: std::ptr::null_mut(),
             query: QString::default(),
+            selected_system: QString::from("all"),
             on_keys: true,
             focused_result: 0,
             view: QString::from("{}"),
@@ -253,12 +260,22 @@ impl cxx_qt::Initialize for qobject::SearchEclipseModel {
         self.as_mut().on_library_changed(|m| m.refresh()).release();
         self.as_mut().on_games_changed(|m| m.refresh()).release();
         self.as_mut().on_query_changed(|m| m.refresh()).release();
+        self.as_mut().on_selected_system_changed(|m| m.refresh()).release();
         self.as_mut().on_on_keys_changed(|m| m.refresh()).release();
         self.as_mut().on_focused_result_changed(|m| m.refresh()).release();
     }
 }
 
 impl qobject::SearchEclipseModel {
+    pub fn set_system_filter(mut self: Pin<&mut Self>, system_id: &QString) {
+        let next = system_id.to_string();
+        let target = if next.is_empty() { "all".to_owned() } else { next };
+        if self.selected_system.to_string() != target {
+            self.as_mut().set_focused_result(0);
+            self.as_mut().set_selected_system(QString::from(target.as_str()));
+        }
+    }
+
     pub fn move_result(mut self: Pin<&mut Self>, delta: i32) -> i32 {
         let len = self.paths.len() as i32;
         let next = if len == 0 { 0 } else { (self.focused_result + delta).clamp(0, len - 1) };
@@ -293,7 +310,7 @@ impl qobject::SearchEclipseModel {
             return false;
         }
         match qt_nav_key(key) {
-            Some(NavKey::Left) => {
+            Some(NavKey::Left) | Some(NavKey::Up) => {
                 self.as_mut().move_result(-1);
                 true
             }
@@ -302,7 +319,10 @@ impl qobject::SearchEclipseModel {
                 true
             }
             Some(NavKey::Down) => {
-                if !self.screens.is_null() {
+                let len = self.paths.len() as i32;
+                if len > 0 && self.focused_result + 1 < len {
+                    self.as_mut().move_result(1);
+                } else if !self.screens.is_null() {
                     unsafe { Pin::new_unchecked(&mut *self.screens) }.keys_focused(true);
                 }
                 true
@@ -330,8 +350,12 @@ impl qobject::SearchEclipseModel {
         let query = self.query.to_string();
         let q = query.trim().to_owned();
         let q_lower = q.to_lowercase();
+        let selected_sys = {
+            let s = self.selected_system.to_string();
+            if s.is_empty() { "all".to_owned() } else { s }
+        };
 
-        let (total_count, meta_by_path, matching_consoles, matching_collections) = if let Some(lib) = lib {
+        let (total_count, meta_by_path, path_system, system_chips, matching_consoles, matching_collections) = if let Some(lib) = lib {
             let view = lib.view();
             let catalog = &view.catalog;
             let section = games.map(|g| g.section().to_string()).unwrap_or_else(|| ALL.to_owned());
@@ -342,11 +366,36 @@ impl qobject::SearchEclipseModel {
             };
             let meta = lib.effective_metadata();
             let meta_map: HashMap<&str, &Metadata> = meta.iter().map(|(p, m)| (p.as_str(), m)).collect();
+            let path_sys: HashMap<&str, &str> = catalog.games.iter().filter_map(|g| g.system.as_deref().map(|s| (g.path.as_str(), s))).collect();
+            let with_games: HashSet<&str> = catalog.games.iter().filter_map(|g| g.system.as_deref()).collect();
+            let mut chips = vec![json!({
+                "id": "all",
+                "label": "All",
+                "active": selected_sys == "all",
+                "objectName": "searchSysChip.all",
+            })];
+            for s in &view.systems {
+                if !with_games.contains(s.id.as_str()) {
+                    continue;
+                }
+                let short = if !s.name.is_empty() {
+                    s.name.as_str()
+                } else if !s.display_name.is_empty() {
+                    s.display_name.as_str()
+                } else {
+                    s.id.as_str()
+                };
+                chips.push(json!({
+                    "id": s.id,
+                    "label": short,
+                    "active": selected_sys.eq_ignore_ascii_case(&s.id),
+                    "objectName": format!("searchSysChip.{}", s.id),
+                }));
+            }
             let live_paths: HashSet<&str> = catalog.games.iter().map(|g| g.path.as_str()).collect();
             let mut consoles: Vec<String> = Vec::new();
             let mut collections: Vec<String> = Vec::new();
             if !q_lower.is_empty() {
-                let with_games: HashSet<&str> = catalog.games.iter().filter_map(|g| g.system.as_deref()).collect();
                 for s in &view.systems {
                     if !with_games.contains(s.id.as_str()) {
                         continue;
@@ -372,15 +421,25 @@ impl qobject::SearchEclipseModel {
                     }
                 }
             }
-            (total, meta_map, consoles, collections)
+            (total, meta_map, path_sys, chips, consoles, collections)
         } else {
-            (0, HashMap::new(), Vec::new(), Vec::new())
+            let chips = vec![json!({ "id": "all", "label": "All", "active": true, "objectName": "searchSysChip.all" })];
+            (0, HashMap::new(), HashMap::new(), chips, Vec::new(), Vec::new())
         };
 
-        let rows = games.map(|g| g.rows()).unwrap_or(&[]);
-        let shown_count = rows.len();
-        let total = total_count.max(shown_count);
-        let count_line = if q.is_empty() {
+        let all_rows = games.map(|g| g.rows()).unwrap_or(&[]);
+        let filtered: Vec<_> = all_rows
+            .iter()
+            .filter(|row| {
+                if selected_sys == "all" {
+                    return true;
+                }
+                path_system.get(row.path.as_str()).map(|s| s.eq_ignore_ascii_case(&selected_sys)).unwrap_or(false)
+            })
+            .collect();
+        let shown_count = filtered.len();
+        let total = total_count.max(all_rows.len());
+        let count_line = if q.is_empty() && selected_sys == "all" {
             crate::words::games(total)
         } else {
             format!("{} of {}", grouped(shown_count), crate::words::games(total))
@@ -388,15 +447,20 @@ impl qobject::SearchEclipseModel {
 
         let mut cards: Vec<Value> = Vec::new();
         let mut paths: Vec<String> = Vec::new();
-        for (i, row) in rows.iter().take(36).enumerate() {
-            let year = meta_by_path.get(row.path.as_str()).and_then(|m| release_date(m)).and_then(|d| year_of(&d)).unwrap_or_default();
+        for (i, row) in filtered.iter().take(36).enumerate() {
+            let meta = meta_by_path.get(row.path.as_str());
+            let year = meta.and_then(|m| release_date(m)).and_then(|d| year_of(&d)).unwrap_or_default();
+            let genre = meta.and_then(|m| m.get("genre")).map(|g| g.trim()).unwrap_or_default();
             let subtitle = if year.is_empty() { row.console.clone() } else { format!("{} · {year}", row.console) };
+            let detail = if genre.is_empty() { subtitle.clone() } else { format!("{subtitle} · {genre}") };
             let swatch = cover_swatch(&row.cover, i);
             paths.push(row.path.clone());
             cards.push(json!({
                 "index": i,
                 "title": row.title,
                 "subtitle": subtitle,
+                "detail": detail,
+                "genre": genre,
                 "cover": crate::game_model::cover_url(&row.cover),
                 "dot": swatch["dot"],
                 "wave": swatch["wave"],
@@ -441,11 +505,17 @@ impl qobject::SearchEclipseModel {
         let clamped_focus = if paths.is_empty() { 0 } else { self.focused_result.clamp(0, paths.len() as i32 - 1) };
         let payload = json!({
             "query": query,
-            "placeholder": "Search games",
+            "eyebrow": "INSTANT SEARCH",
+            "heading": "Search Games, Systems & Genres",
+            "toggleHint": "Toggle Keys / Results",
+            "closeLabel": "Close",
+            "placeholder": "Type or select keys below...",
             "countLine": count_line,
             "gamesHeading": "Games",
             "emptyLine": NO_GAMES_FOUND,
             "note": note,
+            "selectedSystem": selected_sys,
+            "systemChips": system_chips,
             "cards": cards,
             "focusedResult": clamped_focus,
             "magnifierIcon": MAGNIFIER_ICON,

@@ -43,11 +43,12 @@ pub fn start(setting: Setting, left_off: bool) -> Start {
     }
 }
 
-/// An answer to the Resume question, by the index the kit's `Question` gives: Continue, Start again, or B (-1).
+/// An answer to the Resume question: Continue, Start again, Pick State Slot, or Back (-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     Load,
     Fresh,
+    PickSlot,
     /// Back to the library, the game closed unplayed.
     Back,
 }
@@ -56,6 +57,7 @@ pub fn answer(index: i32) -> Answer {
     match index {
         0 => Answer::Load,
         1 => Answer::Fresh,
+        2 => Answer::PickSlot,
         _ => Answer::Back,
     }
 }

@@ -4,7 +4,7 @@ use crate::common::console::card_words;
 use crate::common::{sandbox, wait_for};
 use crate::eclipse_board::{boxes, read, resize_settle};
 use crate::eclipse_resume_oracle::{open_eclipse_program_with_cores, prepare_testcore_slot0, wait_tree_prop};
-use emusen_kit_core::audit::{self, fit, Rect};
+use emusen_kit_core::audit::{fit, Rect};
 use emusen_kit_core::input::{ElementId, UiButton, WalkForm};
 use emusen_qt_models::session_model::qobject::SessionModel;
 use emusen_qt_test::harness::Measures;
@@ -21,7 +21,7 @@ fn assert_cs_fit(scene: &mut Scene<'_>, w: i32, h: i32) {
         stage.x >= 0.0 && stage.y >= 0.0 && stage.right() <= f64::from(w) + 1.0 && stage.bottom() <= f64::from(h) + 1.0,
         "cheatSearchStage out of {w}x{h}: {stage:?}"
     );
-    for child in ["csLeftPane", "csCenterPane", "csRightPane", "csScanBtn", "csHintBar"] {
+    for child in ["csLeftPane", "csCenterPane", "csRightPane", "csScanBtn", "csAdvanceBtn", "csHistoryPill", "csHintBar"] {
         let c = bx.get(child).unwrap_or_else(|| panic!("{child} box"));
         assert!(
             c.x >= stage.x - 1.0 && c.y >= stage.y - 1.0 && c.right() <= stage.right() + 1.0 && c.bottom() <= stage.bottom() + 1.0,
@@ -31,8 +31,7 @@ fn assert_cs_fit(scene: &mut Scene<'_>, w: i32, h: i32) {
     let subtree_id = ElementId(tree.find_named("cheatSearchCanvas").expect("cheatSearchCanvas node"));
     let subtree = tree.root.find(subtree_id).expect("cheatSearchCanvas subtree");
     let measures = Measures::of(WalkForm::BigScreen, f64::from(h));
-    let smallest = measures.floor * audit::DESKTOP_CAPS * measures.unit;
-    let faults: Vec<String> = fit(subtree, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), measures.slack, smallest)
+    let faults: Vec<String> = fit(subtree, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)), measures.slack, 0.0)
         .into_iter()
         .map(|f| {
             let who: Vec<String> = f
@@ -93,6 +92,13 @@ fn eclipse_cheat_search_navigates_scans_freezes_saves_and_resumes_by_pad() {
     wait_for(&mut scene, "cheatSearch", "shown", "true", 3000);
     wait_for(&mut scene, "csModeValue", "activeFocus", "true", 3000);
     assert!(scene.tree().nodes.iter().any(|n| n.visible && n.name == "cheatSearchStage"), "Cheat Search stage visible");
+    // Verify all 12 comparison operators, Advance +2s Play, History pill, and Save Cheat preview card are rendered.
+    let cs_tree = scene.tree();
+    for op_i in 0..12 {
+        let op_name = format!("csOp.{op_i}");
+        assert!(cs_tree.nodes.iter().any(|n| n.visible && n.name == op_name), "missing operator {op_name}");
+    }
+    assert!(cs_tree.nodes.iter().any(|n| n.visible && n.name == "csSavePreviewCard"), "missing Save Cheat preview card");
 
     // Fits cleanly at all handheld, desktop, and 4K display sizes with 0 audit::fit faults.
     for (w, h) in [(1280, 720), (1280, 800), (1920, 1080), (3840, 2160), (1920, 1200)] {

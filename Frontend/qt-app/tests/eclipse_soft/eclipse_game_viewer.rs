@@ -34,8 +34,8 @@ fn qt_3_4_12_eclipse_s_game_viewer_is_its_board_and_steps_sets_cover_reads_manua
     until(&mut scene, "viewer picture loaded", 3000, |s| eclipse_board::read(&s.tree(), "viewerPicture", "status") == "Ready");
 
     let words = [
-        ("viewerCaption", "Screenshot 2 (2 of 5) · 1 November 2026 · 512 × 448".to_owned(), false),
-        ("packagePlace", "2 of 5".to_owned(), false),
+        ("viewerCaption", "Screenshot 2 (2 of 6) · 1 November 2026 · 512 × 448".to_owned(), false),
+        ("packagePlace", "2 of 6".to_owned(), false),
     ];
     let mut differences = Vec::new();
     game::hold_board(
@@ -49,23 +49,27 @@ fn qt_3_4_12_eclipse_s_game_viewer_is_its_board_and_steps_sets_cover_reads_manua
     game::picture(&mut scene, "game-viewer-1920x1200-software.png");
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
 
-    // Right steps to Scraped screenshot (3 of 5), then Title screen (4 of 5): shows X Set as cover and omits Y Delete….
+    // Right steps to 2D Box (3 of 6), Scraped screenshot (4 of 6), then Title screen (5 of 6): shows X Set as cover and omits Y Delete….
+    scene.pad(UiButton::Right);
+    until(&mut scene, "stepped to 2D Box", 2000, |s| {
+        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("2D Box (3 of 6)")
+    });
     scene.pad(UiButton::Right);
     until(&mut scene, "stepped to Scraped screenshot", 2000, |s| {
-        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Scraped screenshot (3 of 5)")
+        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Scraped screenshot (4 of 6)")
     });
     scene.pad(UiButton::Right);
     until(&mut scene, "stepped to Title screen", 2000, |s| {
-        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Title screen (4 of 5)")
+        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Title screen (5 of 6)")
     });
     assert_eq!(words_under(&scene.tree(), "help"), ["Step", "Set as cover", "Back"]);
     scene.pad(UiButton::Screensaver);
     until(&mut scene, "Title screen set as cover; X hidden", 2000, |s| words_under(&s.tree(), "help") == ["Step", "Back"]);
 
-    // Right steps to Clip (5 of 5): host-side VideoTile stage active, viewerBackdrop transparent, no X/Y.
+    // Right steps to Clip (6 of 6): host-side VideoTile stage active, viewerBackdrop transparent, no X/Y.
     scene.pad(UiButton::Right);
     until(&mut scene, "stepped to Clip", 2000, |s| {
-        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Clip (5 of 5)")
+        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Clip (6 of 6)")
     });
     assert_eq!(words_under(&scene.tree(), "help"), ["Step", "Back"]);
     assert!(scene.tree().nodes.iter().any(|n| n.name == "themeViewerClip" && n.visible), "host-side VideoTile active on Clip");
@@ -78,15 +82,15 @@ fn qt_3_4_12_eclipse_s_game_viewer_is_its_board_and_steps_sets_cover_reads_manua
     scene.pad(UiButton::Right);
     until(&mut scene, "manual turned to page 2", 2000, |s| eclipse_board::read(&s.tree(), "viewerCaption", "text") == "Manual · Page 2 of 3");
     scene.pad(UiButton::Down);
-    until(&mut scene, "returned from manual", 2000, |s| eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Clip (5 of 5)"));
+    until(&mut scene, "returned from manual", 2000, |s| eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Clip (6 of 6)"));
 
-    // Step left back to Screenshot 1 (1 of 5), press Y Delete…, confirm Delete, file is removed from disk.
-    for _ in 0..4 {
+    // Step left back to Screenshot 1 (1 of 6), press Y Delete…, confirm Delete, file is removed from disk.
+    for _ in 0..5 {
         scene.pad(UiButton::Left);
         scene.wait(120);
     }
     until(&mut scene, "back on Screenshot 1", 2000, |s| {
-        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Screenshot 1 (1 of 5)")
+        eclipse_board::read(&s.tree(), "viewerCaption", "text").starts_with("Screenshot 1 (1 of 6)")
     });
     assert!(shot1.is_file(), "Screenshot 1 exists before delete");
     scene.pad(UiButton::Search);
@@ -99,8 +103,8 @@ fn qt_3_4_12_eclipse_s_game_viewer_is_its_board_and_steps_sets_cover_reads_manua
     assert_eq!(focused(&mut scene), "answer.1", "Delete answer focused");
     scene.pad(UiButton::Accept);
     wait_for(&mut scene, "pageModel", "asking", "false", 2000);
-    until(&mut scene, "Screenshot 1 deleted and viewer updated to 1 of 4", 3000, |s| {
-        s.property("theme", "pageDrawn") == "true" && eclipse_board::read(&s.tree(), "packagePlace", "text") == "1 of 4"
+    until(&mut scene, "Screenshot 1 deleted and viewer updated to 1 of 5", 3000, |s| {
+        s.property("theme", "pageDrawn") == "true" && eclipse_board::read(&s.tree(), "packagePlace", "text") == "1 of 5"
     });
     assert!(!shot1.exists(), "Screenshot 1 deleted from disk");
 

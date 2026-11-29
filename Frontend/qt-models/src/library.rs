@@ -362,6 +362,16 @@ pub struct GameRow {
     pub disc_count: usize,
     /// Whether soft patches are active in its package.
     pub patched: bool,
+    /// Whether the game is held inside a game package.
+    pub packaged: bool,
+    /// Total seconds played from games.db.
+    pub play_seconds: i64,
+    /// Scraper developer metadata.
+    pub developer: String,
+    /// Scraper publisher metadata.
+    pub publisher: String,
+    /// Scraper players metadata (e.g. "1-2").
+    pub players: String,
 }
 
 /// The media store's type for a cover, 3D box, and miximage.
@@ -432,7 +442,7 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
     let played: HashMap<&str, i64> = catalog.played.iter().map(|(p, at)| (p.as_str(), *at)).collect();
     let favourites: HashSet<&str> = catalog.favourites.iter().map(String::as_str).collect();
     let consoles: HashMap<&str, &SystemRow> = systems.iter().map(|s| (s.id.as_str(), s)).collect();
-    let plays: HashMap<&str, i64> = catalog.plays.iter().map(|(p, n)| (p.as_str(), n.count)).collect();
+    let plays: HashMap<&str, crate::esde_shelves::Plays> = catalog.plays.iter().map(|(p, n)| (p.as_str(), *n)).collect();
     let metadata: HashMap<&str, &crate::esde_shelves::Metadata> = catalog.metadata.iter().map(|(p, m)| (p.as_str(), m)).collect();
     catalog
         .games
@@ -443,6 +453,7 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
             let console = of.map(|s| console_name(s)).unwrap_or_default();
             let when = played.get(g.path.as_str()).map(|at| words::ago(*at, now));
             let meta = metadata.get(g.path.as_str());
+            let play = plays.get(g.path.as_str()).copied().unwrap_or_default();
             GameRow {
                 title: names.get(&g.path).cloned().unwrap_or_else(|| title_of(&g.path)),
                 hue: of.map_or(0.0, |s| s.look.hue),
@@ -453,13 +464,18 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
                 miximage: miximages.get(&g.path).cloned().unwrap_or_default(),
                 facts: [Some(console.clone()), when].into_iter().flatten().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · "),
                 played_at: played.get(g.path.as_str()).copied().unwrap_or(0),
-                plays: plays.get(g.path.as_str()).copied().unwrap_or(0),
+                plays: play.count,
+                play_seconds: play.seconds,
                 year: meta.and_then(|m| crate::esde_shelves::release_date(m)).and_then(|d| crate::esde_shelves::year_of(&d)).unwrap_or_default(),
                 genre: meta.and_then(|m| m.get("genre")).cloned().unwrap_or_default(),
+                developer: meta.and_then(|m| m.get("developer")).cloned().unwrap_or_default(),
+                publisher: meta.and_then(|m| m.get("publisher")).cloned().unwrap_or_default(),
+                players: meta.and_then(|m| m.get("players")).cloned().unwrap_or_default(),
                 rating: meta.and_then(|m| crate::esde_shelves::rating(m)),
                 states_count: states.get(g.path.as_str()).copied().unwrap_or(0),
                 disc_count: disc_count_of(&g.path),
                 patched: is_patched_package(g.package.as_deref()),
+                packaged: g.package.is_some(),
                 path: g.path.clone(),
                 system,
                 console,

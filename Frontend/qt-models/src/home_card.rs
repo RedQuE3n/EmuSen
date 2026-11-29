@@ -226,7 +226,7 @@ fn first_page(f: &Facts) -> Page {
     Page { title: TITLE.to_owned(), breadcrumb: String::new(), rows, footer: f.unread.clone(), ..Page::default() }
 }
 
-/// Eclipse's Home Card first page as board #5 draws it (EclipseHomeCard.dc.html).
+/// Eclipse 2.0 Quick Menu first page (centered card-modal with Start Console subview).
 fn eclipse_first_page(f: &Facts) -> Page {
     let mut rows = Vec::new();
     let continue_card = (!f.suspended.is_empty()).then(|| {
@@ -240,12 +240,16 @@ fn eclipse_first_page(f: &Facts) -> Page {
     let search_hint = if f.total_games > 0 { crate::words::games(f.total_games) } else { String::new() };
     rows.push(Row::new(SEARCH, "Search").value(&search_hint).icon("menu.search"));
     rows.push(Row::new(LIBRARY, crate::words::LIBRARY_SECTION).icon("menu.library"));
+    if !f.startable.is_empty() {
+        let count_hint = crate::words::counted(f.startable.len(), "System", "Systems");
+        rows.push(Row::new(START_CONSOLE, "Start Console").value(&count_hint).opens().icon("menu.tools"));
+    }
     rows.push(Row::new(TOOLS, crate::words::TOOLS_SECTION).value("Cores, Scraper, Packages").icon("menu.tools"));
     rows.push(Row::new(SETTINGS, "Settings & Tools").icon("menu.settings"));
     rows.push(Row::new(POWER, "Power").value("Sleep, restart, shut down").icon("menu.power"));
     let (quit_key, quit_hint) = if f.suspended.is_empty() { (QUIT_EMUSEN, "") } else { (QUIT, "The game closes first") };
     rows.push(Row::new(quit_key, "Quit EmuSen").value(quit_hint).icon("menu.quit"));
-    Page { title: "Menu".to_owned(), breadcrumb: String::new(), rows, footer: f.unread.clone(), menu: true, continue_card, ..Page::default() }
+    Page { title: "EmuSen Quick Menu".to_owned(), breadcrumb: "QUICK MENU".to_owned(), rows, footer: f.unread.clone(), menu: true, continue_card, ..Page::default() }
 }
 
 fn tools_page(f: &Facts) -> Page {

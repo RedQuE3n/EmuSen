@@ -37,6 +37,10 @@ fn the_filter_choices_are_counted_once_and_are_the_filter_pages_rows() {
             c(list_card::EVERY_GAME, words::EVERY_GAME, 4),
             c(list_card::FAVOURITES_ONLY, words::FAVOURITES_FILTER, 2),
             c(list_card::NOT_PLAYED, words::NOT_PLAYED, 2),
+            c(emusen_qt_models::listing::PACKAGED, emusen_qt_models::listing::PACKAGED_LABEL, 0),
+            c(emusen_qt_models::listing::PATCHED, emusen_qt_models::listing::PATCHED_LABEL, 0),
+            c(emusen_qt_models::listing::MULTIDISC, emusen_qt_models::listing::MULTIDISC_LABEL, 0),
+            c(emusen_qt_models::listing::MISSING_MEDIA, emusen_qt_models::listing::MISSING_MEDIA_LABEL, 4),
             c("collection:7", "Couch", 1)
         ]
     );
@@ -138,4 +142,29 @@ fn genres_collects_distinct_genres_and_narrows_listing() {
     let titles: Vec<String> = shown(&rows, "all", &listing).into_iter().map(|g| g.title).collect();
     assert_eq!(titles, ["brass", "cobalt"]);
     assert!(listing.narrowed());
+}
+
+#[test]
+fn eclipse_v2_quick_filters_narrow_packaged_patched_multidisc_and_missing_art() {
+    let mut rows = games();
+    rows[0].packaged = true;
+    rows[1].patched = true;
+    rows[2].disc_count = 3;
+    for r in &mut rows[..3] {
+        r.cover = "/c/cover.png".into();
+        r.hero = "/c/hero.png".into();
+    }
+    let pick = |listing: Listing| -> Vec<String> {
+        assert!(listing.narrowed());
+        shown(&rows, "nes", &listing).into_iter().map(|g| g.title).collect()
+    };
+    assert_eq!(pick(Listing { packaged_only: true, ..Listing::default() }), ["Aurora", "brass"]);
+    assert_eq!(pick(Listing { patched_only: true, ..Listing::default() }), ["Aurora"]);
+    assert_eq!(pick(Listing { multidisc_only: true, ..Listing::default() }), ["cobalt"]);
+    assert_eq!(pick(Listing { missing_media_only: true, ..Listing::default() }), ["2 Tails"]);
+    let all_choices = choices(&rows, "nes", &[]);
+    assert!(all_choices.iter().any(|c| c.key == emusen_qt_models::listing::PACKAGED && c.count == 2));
+    assert!(all_choices.iter().any(|c| c.key == emusen_qt_models::listing::PATCHED && c.count == 1));
+    assert!(all_choices.iter().any(|c| c.key == emusen_qt_models::listing::MULTIDISC && c.count == 1));
+    assert!(all_choices.iter().any(|c| c.key == emusen_qt_models::listing::MISSING_MEDIA && c.count == 1));
 }

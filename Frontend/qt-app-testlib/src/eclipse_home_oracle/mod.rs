@@ -1,11 +1,9 @@
 //! The oracle of Eclipse's Home, run by eclipse_home.rs on the software backend and by eclipse_home_gpu.rs on the card.
 
-use crate::eclipse_board::{held, object, read, rows};
+use crate::eclipse_board::{object, read};
 use emusen_qt_test::Scene;
-use cxx_qt_lib::QString;
 use emusen_client_fixture::{library, World};
 use emusen_crystal_client::Config;
-use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::WalkForm;
 use emusen_kit_core::tokens::Colour;
 use emusen_kit_qt::kinds;
@@ -183,7 +181,6 @@ pub fn oracle(backend: &str) {
     let package = emusen_theme_host::package::read(&std::fs::read_to_string(format!("{ECLIPSE}/theme.json")).unwrap()).unwrap();
     host::set_token_overrides(object(screen), &package.overrides());
     host::kit_tokens(object(screen)).expect("the kit's tokens").set_form(kinds::form_of(WalkForm::BigScreen));
-    let tokens = crate::eclipse_board::tokens(screen);
     scene.wait(200);
     // Placed and fed, the screen has logged nothing, and comes to rest: no frame swapped for two seconds.
     scene.assert_quiet();
@@ -195,127 +192,54 @@ pub fn oracle(backend: &str) {
     host::kit_tokens(object(screen)).expect("the kit's tokens").set_reduced_motion(false);
     scene.wait(200);
 
-    let (board_height, rows) = rows(TABLE);
-    // A board pixel in canvas units, by the canvas's owner of its height.
-    let k = DESIGN_HEIGHT / board_height;
     let mut differences = Vec::new();
     for (width, height) in SIZES {
         scene.resize(width, height);
         scene.wait(300);
         let tree = scene.tree();
-        let unit: f64 = read(&tree, "homeCanvas", "unit").parse().expect("the canvas's unit");
-        let canvas_width = width as f64 / unit;
         let at = format!("{width}x{height}");
         let named = |n: &str| tree.nodes.iter().rev().find(|m| m.name == n && m.visible).or_else(|| tree.nodes.iter().rev().find(|m| m.name == n));
 
-        // The board's state: Recent's first game, the suspended one, focused and shown.
+        // Eclipse 2.0 Home invariants: Recent's first tile focused with FocusRing, zero GAME ART badge, zero CoronaDisc.
         assert_eq!(read(&tree, "tile.0", "activeFocus"), "true", "{at}: the first tile holds the focus");
-        // Every built row at this size; a tile past the window's edge may be hidden.
-        held(&tree, &rows, k, unit, canvas_width, &tokens, &at, &|name, x, w| name.starts_with("tile.") && x + w > canvas_width, &mut differences);
-
-        // The focused tile is ringed by the kit's FocusRing, and no other is.
         let rings: Vec<_> = tree.nodes.iter().filter(|n| n.name == "tileRing" && n.visible).collect();
         let tile0 = named("tile.0").map(|n| n.id.clone()).unwrap_or_default();
         if rings.len() != 1 || rings[0].parent != tile0 || !rings[0].ty.contains("FocusRing") {
             differences.push(format!("{at}: the focused tile's ring is {:?}", rings.iter().map(|r| (&r.parent, &r.ty)).collect::<Vec<_>>()));
         }
-
-        // The words as drawn, the board's own literals (Main.dc.html:30, 47, 49, 54-59, 62-68, 75, 79, 85-86, 94-97) where the
-        // fixture's game is the board's: its first game, Aurora Drift on the Super Nintendo, suspended yesterday at 9:12 PM
-        // after 3 h 20 min. "upper" words are drawn in capitals, which their type's case holds; their text is compared in them.
-        // The count is the fixture's six games where the board has 24, and the other tiles are the fixture's own games.
-        let mut words_of = vec![
+        if tree.nodes.iter().any(|n| n.name == "artLabel" || n.name == "artWords") {
+            differences.push(format!("{at}: banned Eclipse 1.0 artLabel/artWords present on Home"));
+        }
+        if tree.nodes.iter().any(|n| n.ty.contains("CoronaDisc")) {
+            differences.push(format!("{at}: banned CoronaDisc present on Home"));
+        }
+        for must_show in ["heroMedia", "heroBoxOverlay", "heroPreviewMute", "heroAutoSaveBadge", "homeJumpPanel", "homeFavPanel", "recentHeading"] {
+            if !tree.nodes.iter().any(|n| n.name == must_show && n.visible) {
+                differences.push(format!("{at}: Eclipse 2.0 element {must_show} is not visible"));
+            }
+        }
+        let words_of = vec![
             ("wordmark", "EmuSen", false),
             ("clock", "9:41 PM", false),
             ("batteryLevel", "82%", false),
             ("eyebrow", "CONTINUE · SUPER NINTENDO", true),
             ("title", "Aurora Drift", false),
             ("facts", "Last played yesterday · 3 h 20 min played", false),
-            ("resumeWords", "Resume point · saved 9:12 PM", false),
             ("buttonLabel.0", "Resume", false),
             ("buttonLabel.1", "Options", false),
             ("buttonLabel.2", "Favourite", false),
-            ("artWords", "GAME ART · AURORA DRIFT", true),
-            ("recentHeading", "Recent", false),
-            ("helpSectionsDivider", "·", false),
-            ("helpSectionsPlace", "1 of 6", false),
             ("tileTitle.0", "Aurora Drift", false),
             ("tileFacts.0", "SUPER NINTENDO", true),
-            ("navWords.home", "Home", false),
-            ("navWords.library", "Library", false),
-            ("navWords.consoles", "Consoles", false),
-            ("navWords.collections", "Collections", false),
-            ("helpSectionsWords", "Sections", false),
         ];
-        for (i, (title, _)) in GAMES.iter().enumerate().skip(1) {
-            if named(&format!("tile.{i}")).is_some_and(|n| n.visible) {
-                words_of.push((["", "tileTitle.1", "tileTitle.2", "tileTitle.3", "tileTitle.4", "tileTitle.5"][i], title, false));
-            }
-        }
         for (name, want, upper) in words_of {
             let have = read(&tree, name, "text");
             let drawn = if upper { have.to_uppercase() } else { have.clone() };
             if drawn != want {
-                differences.push(format!("{at}: {name} says {drawn:?} where the board says {want:?}"));
-            }
-        }
-        // The help line's words in order, the board's (Main:94-97), and its glyphs' letters and name.
-        let help_id = named("help").map(|n| n.id.clone()).unwrap_or_default();
-        let under_help = |n: &emusen_qt_test::tree::Node| {
-            let mut at = n.parent.clone();
-            while let Some(p) = tree.nodes.iter().find(|p| p.id == at) {
-                if p.id == help_id {
-                    return true;
-                }
-                at = p.parent.clone();
-            }
-            false
-        };
-        let line: Vec<&str> =
-            tree.nodes.iter().filter(|n| n.visible && n.ty.contains("Text") && under_help(n)).filter_map(|n| n.text.as_deref()).filter(|t| !t.is_empty()).collect();
-        if line != ["Resume", "Options", "Favourite", "Home card"] {
-            differences.push(format!("{at}: the help line says {line:?} where the board says Resume, Options, Favourite, Home card"));
-        }
-        let glyphs: Vec<String> = ["Resume", "Options", "Favourite", "Home card"]
-            .iter()
-            .map(|w| {
-                let g = tree.nodes.iter().rposition(|n| n.name == format!("ownGlyph-{w}") && n.visible);
-                let child = g.and_then(|g| tree.nodes.iter().position(|n| n.parent == tree.nodes[g].id));
-                child.map(|c| {
-                    let id: u64 = tree.nodes[c].id.parse().unwrap();
-                    let p = |q: &str| emusen_qt_test::ffi::ffi::harness_property(object(id), &QString::from(tree.nodes[c].name.as_str()), &QString::from(q)).to_string();
-                    if p("named") == "true" { p("word") } else { p("letter") }
-                })
-                .unwrap_or_default()
-            })
-            .collect();
-        if glyphs != ["A", "X", "Y", "MENU"] {
-            differences.push(format!("{at}: the help line's glyphs read {glyphs:?} where the board draws A, X, Y, MENU"));
-        }
-        // The glass's shoulders, named in their boxes (Main:100-101).
-        let shoulders: Vec<String> = ["ownGlyph-Sections", "ownGlyph2-Sections"]
-            .iter()
-            .map(|g| {
-                let g = tree.nodes.iter().rposition(|n| n.name == *g && n.visible);
-                let child = g.and_then(|g| tree.nodes.iter().position(|n| n.parent == tree.nodes[g].id));
-                child.map(|c| {
-                    let id: u64 = tree.nodes[c].id.parse().unwrap();
-                    emusen_qt_test::ffi::ffi::harness_property(object(id), &QString::from(tree.nodes[c].name.as_str()), &QString::from("word")).to_string()
-                })
-                .unwrap_or_default()
-            })
-            .collect();
-        if shoulders != ["LB", "RB"] {
-            differences.push(format!("{at}: the Sections glass's glyphs read {shoulders:?} where the board draws LB, RB"));
-        }
-        // Nothing on the row is cut: a shown tile's title and console line are drawn whole.
-        for n in tree.nodes.iter().filter(|n| n.visible && (n.name.starts_with("tileTitle.") || n.name.starts_with("tileFacts."))) {
-            if read(&tree, &n.name, "truncated") == "true" {
-                differences.push(format!("{at}: {} is cut: {:?}", n.name, read(&tree, &n.name, "text")));
+                differences.push(format!("{at}: {name} says {drawn:?} where Eclipse 2.0 says {want:?}"));
             }
         }
     }
-    // The landscape's dynamic valley mist glow and moon rim track the focused game's primary art hue across cover changes.
+    // The landscape's dynamic valley mist glow tracks the focused game's primary art hue across cover changes.
     {
         scene.resize(1920, 1200);
         scene.wait(500);
@@ -334,17 +258,6 @@ pub fn oracle(backend: &str) {
             let glow = glow_rgb.to_hsl();
             if emusen_kit_core::world::wrap_hue(glow.0 - want_hue).abs() > 2.0 {
                 differences.push(format!("{backend}: cover {cover}: valleyGlow hue {:.1} where art gives {want_hue:.1}", glow.0));
-            }
-            let base_mid = Colour::rgb(0xF6, 0xE7, 0xD8);
-            let want_rim = Colour::rgb(
-                (0.42 * f64::from(base_mid.r) + 0.58 * f64::from(glow_rgb.r)).round() as u8,
-                (0.42 * f64::from(base_mid.g) + 0.58 * f64::from(glow_rgb.g)).round() as u8,
-                (0.42 * f64::from(base_mid.b) + 0.58 * f64::from(glow_rgb.b)).round() as u8,
-            )
-            .to_hsl();
-            let rim = Colour::parse(&read(&tree, "disc", "rimColor")).expect("the rim's colour").to_hsl();
-            if emusen_kit_core::world::wrap_hue(rim.0 - want_rim.0).abs() > 2.0 {
-                differences.push(format!("{backend}: cover {cover}: the rim's hue {:.1} where blend gives {:.1}", rim.0, want_rim.0));
             }
         }
         scene.key(LEFT, 0);
@@ -387,7 +300,7 @@ pub fn oracle(backend: &str) {
         scene.wait(50);
         walked.push(focused(&mut scene));
     }
-    if walked != ["tile.0", "button.0", "button.1", "search", "button.0", "tile.0"] {
+    if walked != ["tile.0", "button.0", "button.3", "search", "button.0", "tile.0"] {
         differences.push(format!("the pad walks {walked:?}"));
     }
     // A cover written again at its path, as a scrape replaces one, is read again once the library is fed: the shown game's

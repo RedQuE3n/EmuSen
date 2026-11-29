@@ -1145,3 +1145,92 @@ fn fe_p0_02_and_be_p0_01_resume_pill_and_package_save_key() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn eclipse_v2_game_details_media_11_kinds_options_details_package_and_cheats() {
+    let mut r = read();
+    r.rom_path = "/roms/snes/Aurora Drift.chd".into();
+    r.rom_crc32 = "DEADBEEF".into();
+    r.rom_size = 4_194_304;
+    r.chd_verified = true;
+    r.collections = vec!["Favorites".into(), "Co-op".into()];
+    r.disc_count = 3;
+    r.active_disc = 1;
+    r.execution_faces = vec![
+        Choice { value: None, text: "Console's".into() },
+        Choice { value: Some("cycle".into()), text: "Cycle".into() },
+        Choice { value: Some("byte".into()), text: "Byte".into() },
+    ];
+    r.active_shader = "CRT Royale".into();
+    r.package = Package::Linked;
+    r.layers = 2;
+    r.package_identity = "base".into();
+    r.save_isolation = "e1842d59".into();
+    r.package_job = Some(PackageJob { key: CHECK, request: serde_json::json!({ "op": "pkg-check" }) });
+    r.cheats_master = true;
+    r.cheat_meta = vec![CheatMeta { codec: "Game Genie".into(), code: "DD64-6D6F".into(), effect: "Infinite lives".into(), not_with: "Hard Mode".into() }];
+    r.media = vec![
+        Media { path: "/m/cover.png".into(), kind: MediaKind::Cover },
+        Media { path: "/m/back.png".into(), kind: MediaKind::BackCover },
+        Media { path: "/m/box3d.png".into(), kind: MediaKind::Box3D },
+        Media { path: "/m/marquee.png".into(), kind: MediaKind::Marquee },
+        Media { path: "/m/shot.png".into(), kind: MediaKind::Screenshot },
+        Media { path: "/m/title.png".into(), kind: MediaKind::TitleScreen },
+        Media { path: "/m/mix.png".into(), kind: MediaKind::Miximage },
+        Media { path: "/m/disc.png".into(), kind: MediaKind::PhysicalMedia },
+        Media { path: "/m/fanart.png".into(), kind: MediaKind::Fanart },
+        Media { path: "/m/clip.mp4".into(), kind: MediaKind::Clip },
+        Media { path: "/m/manual.pdf".into(), kind: MediaKind::Manual },
+    ];
+    let mut page = GamePage::new(r, NOW);
+    // All 11 Pilot scraped media kinds map cleanly.
+    assert_eq!(page.media_tiles().len(), 11);
+    assert_eq!(media_word(MediaKind::Box3D), "3D Box");
+    assert_eq!(media_word(MediaKind::PhysicalMedia), "Physical media");
+    assert_eq!(kind_word(MediaKind::Miximage), "miximage");
+
+    // Details tab includes Exclude from Multi-Scraper switch and File Identity summary.
+    page.choose_tab(3);
+    let details = page.board_rows();
+    let excl = details.iter().find(|row| row.key == EXCLUDE_SCRAPER).expect("Exclude from Multi-Scraper row");
+    assert!(excl.is_switch && !excl.switch_on);
+    assert_eq!(page.choose_row(excl.row), Outcome::Changed(Change::Edit(EXCLUDE_SCRAPER, Some("1".into()))));
+    page.changed(&Change::Edit(EXCLUDE_SCRAPER, Some("1".into())));
+    assert!(page.read.nomultiscrape);
+    let fid = details.iter().find(|row| row.key == FILE_IDENTITY).expect("File Identity row");
+    assert!(fid.value.contains("CRC32 DEADBEEF") && fid.value.contains("4.0 MiB") && fid.value.contains("CHD Verified"));
+
+    // Options tab includes Execution Face, Active Shader, and Active Boot Disc.
+    page.choose_tab(4);
+    let opts = page.board_rows();
+    let face = opts.iter().find(|row| row.key == FACE).expect("Execution Face row");
+    assert_eq!(page.step_row(face.row, 1), Outcome::Changed(Change::Edit("execution_face", Some("cycle".into()))));
+    let shader = opts.iter().find(|row| row.key == SHADER).expect("Active Shader row");
+    assert_eq!(shader.value, "CRT Royale");
+    assert_eq!(page.choose_row(shader.row), Outcome::OpenTool("shaders"));
+    let disc = opts.iter().find(|row| row.key == DISC).expect("Active Boot Disc row");
+    assert_eq!(disc.value, "Disc 1 of 3");
+    assert_eq!(page.step_row(disc.row, 1), Outcome::Changed(Change::Edit("active_disc", Some("2".into()))));
+
+    // Package subpage exposes Source ROM, Base Checksum, Scraper Identity, Save Isolation, and Soft-Patch Layers.
+    page.packaging = true;
+    let pkg = page.board_rows();
+    assert!(pkg.iter().any(|row| row.key == PKG_SOURCE && row.value == "Aurora Drift.chd"));
+    assert!(pkg.iter().any(|row| row.key == PKG_CHECKSUM && row.value.contains("DEADBEEF")));
+    let id_row = pkg.iter().find(|row| row.key == PKG_IDENTITY).expect("Scraper Identity row");
+    assert_eq!(page.step_row(id_row.row, 1), Outcome::Changed(Change::Edit("package_identity", Some("patched".into()))));
+    assert!(pkg.iter().any(|row| row.key == PKG_ISOLATION && row.value == "e1842d59"));
+    assert!(pkg.iter().any(|row| row.key == PKG_LAYERS && row.value == "2 active layers"));
+
+    // Cheats tab includes Master switch, rich codec/code/effect/NotWith aside, and Open Full Cheats Suite.
+    page.choose_tab(5);
+    let cheats = page.board_rows();
+    assert_eq!(cheats[0].key, CHEATS_MASTER);
+    assert!(cheats[0].is_switch && cheats[0].switch_on);
+    assert_eq!(page.choose_row(cheats[0].row), Outcome::Changed(Change::CheatsMaster(false)));
+    let suite = cheats.last().unwrap();
+    assert_eq!(suite.key, CHEATS_SUITE);
+    assert_eq!(page.choose_row(suite.row), Outcome::OpenTool(emusen_qt_models::help::ALL_CHEATS));
+    let (aside, _) = page.board_aside(None, 0);
+    assert!(aside.contains("Game Genie") && aside.contains("DD64-6D6F") && aside.contains("Not with: Hard Mode"));
+}

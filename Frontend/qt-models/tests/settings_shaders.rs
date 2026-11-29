@@ -900,3 +900,60 @@ fn non_crt_levers_reset_omits_crt_tier_copy_and_resets_all_parameters() {
     let Outcome::All(_) = v.choose(reset) else { panic!("reset emits Outcome::All") };
     assert!(v.read.graphics["ShaderParameters"]["NES"]["Sharp"].is_null(), "non-CRT reset clears all keys");
 }
+
+#[test]
+fn shaders_board_eclipse_v2_sources_folders_bulk_apply_reset_and_headings() {
+    use emusen_qt_models::settings_shaders::{
+        ShadersBoard, ShadersOutcome, ACTION_APPLY_ALL_HANDHELD, ACTION_APPLY_ALL_TV, ACTION_OPEN_ALL_PARAMS, ACTION_RESET_CONSOLE_DEFAULT, FOLDER_ACTION_BASE,
+    };
+
+    let mut v = view(json!({
+        "Consoles": { "NES": { "ScreenFilter": "CRT" }, "GB": { "ScreenFilter": "None" } },
+        "RecentShaders": { "NES": ["CRT", "slang:crt/crt_glow.slangp"] },
+        "ShaderParameters": { "NES": { "CRT": { "curvature": "0.2" } } },
+    }));
+    let mut board = ShadersBoard::open_immediate(&v, 0);
+
+    // 5 source tabs: Built-in (0), Pack (1), All (2), Recent (3), Favorites (4).
+    board.set_source_in_memory(&v, 2);
+    assert!(board.visible_items(&v).len() >= 3, "All source combines built-in and pack presets");
+    board.set_source_in_memory(&v, 3);
+    assert!(!board.visible_items(&v).is_empty(), "Recent source returns active console recent shaders");
+    let _ = board.toggle_favourite_in_memory(&v);
+    board.set_source_in_memory(&v, 4);
+    assert_eq!(board.visible_items(&v).len(), 1, "Favorites source filters to starred presets");
+
+    // Folder filter pills narrow presets by .slangp folder.
+    board.set_source_in_memory(&v, 2);
+    board.set_category_in_memory(&v, FOLDER_ACTION_BASE + 1);
+    assert!(board.visible_items(&v).iter().all(|i| i.stored.contains("crt") || i.category == 1));
+    board.set_category_in_memory(&v, FOLDER_ACTION_BASE);
+
+    // Metadata emits GPU cost, SPIR-V Cached badge, extraSources, folders, and CRT parameter group headings.
+    board.set_source_in_memory(&v, 0);
+    let parts = board.to_parts_in_memory(&v, false, true);
+    assert_eq!(parts.meta["extraSources"].as_array().unwrap().len(), 3);
+    assert_eq!(parts.meta["folders"].as_array().unwrap().len(), 7);
+    assert_eq!(parts.meta["preview"]["spirvLabel"], "SPIR-V Cached");
+    let sliders: Vec<serde_json::Value> = serde_json::from_str(&parts.sliders_json).unwrap();
+    assert!(sliders.iter().any(|s| s["isHeading"] == true && s["label"] == "BOARD PRIORITY"));
+
+    // Bulk apply to all TV consoles & all handhelds, Reset Console Default, and All N parameters channel.
+    board.set_category_in_memory(&v, ACTION_APPLY_ALL_TV);
+    assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::Saved(_)));
+    assert_eq!(v.read.graphics["Consoles"]["NES"]["ScreenFilter"], "CRT");
+
+    board.set_category_in_memory(&v, ACTION_RESET_CONSOLE_DEFAULT);
+    assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::Saved(_)));
+    assert!(v.read.graphics["Consoles"]["NES"].get("ScreenFilter").is_none());
+
+    board.set_console_in_memory(&v, 1);
+    board.set_source_in_memory(&v, 1);
+    board.set_category_in_memory(&v, ACTION_APPLY_ALL_HANDHELD);
+    assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::Saved(_)));
+    assert_eq!(v.read.graphics["Consoles"]["GB"]["ScreenFilter"], "slang:handheld/lcd_grid.slangp");
+    assert!(v.read.graphics["Consoles"]["NES"].get("ScreenFilter").is_none());
+
+    board.set_category_in_memory(&v, ACTION_OPEN_ALL_PARAMS);
+    assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::OpenSettingsPage { .. }));
+}

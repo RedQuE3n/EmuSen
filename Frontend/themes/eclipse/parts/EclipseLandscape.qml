@@ -43,7 +43,7 @@ Item {
         sourceComponent: Image {
             objectName: "landscapeSky"
             source: "../assets/landscape/sky-night.svg"
-            sourceSize: Qt.size(1920, 1200)
+            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -54,7 +54,7 @@ Item {
         sourceComponent: Image {
             objectName: "landscapeSky"
             source: "../assets/landscape/sky-dawn.svg"
-            sourceSize: Qt.size(1920, 1200)
+            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -65,7 +65,7 @@ Item {
         sourceComponent: Image {
             objectName: "landscapeSky"
             source: "../assets/landscape/sky-dusk.svg"
-            sourceSize: Qt.size(1920, 1200)
+            sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
             fillMode: Image.PreserveAspectCrop
             asynchronous: false
         }
@@ -286,7 +286,7 @@ Item {
             sourceComponent: Image {
                 objectName: "landscapeTerrain"
                 source: "../assets/landscape/terrain-night.svg"
-                sourceSize: Qt.size(1920, 1200)
+                sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: false
             }
@@ -297,7 +297,7 @@ Item {
             sourceComponent: Image {
                 objectName: "landscapeTerrain"
                 source: "../assets/landscape/terrain-dawn.svg"
-                sourceSize: Qt.size(1920, 1200)
+                sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: false
             }
@@ -308,7 +308,7 @@ Item {
             sourceComponent: Image {
                 objectName: "landscapeTerrain"
                 source: "../assets/landscape/terrain-dusk.svg"
-                sourceSize: Qt.size(1920, 1200)
+                sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: false
             }

@@ -4,14 +4,12 @@ import QtQuick.Shapes
 import EmuSen.Theme
 import "../parts"
 
-// Eclipse's Home as its board draws it (Main.dc.html): the disc, the header, the focused game's name and buttons, the Recent row and the help line, every measure the board's in canvas units (EmuSen_Qt.md §3.4.8).
+// Eclipse 2.0 Home: landscape moon handover, hero media stage, vertical 2D cover shelf, and below-fold Jump to System + Pinned & Favorites panels.
 ThemeScreen {
     id: screen
     objectName: "homeScreen"
     role: ThemeScreen.Home
-    // Where the splash is placed while it enters Home: over the backdrop, under the disc and everything Home draws on it (1.10).
     splashPlace: splashPlace
-    // Where the focus starts, and where Start on Home takes it back: the first game of Recent, else the search.
     focusItems: [
         root.firstTile ?? status.search
     ]
@@ -23,28 +21,31 @@ ThemeScreen {
             objectName: "home"
             anchors.fill: parent
             focus: true
-            // The board's three buttons, the entries that act on the game (Main:61-71): a constant of the design.
             readonly property int gameButtons: 3
-            // The tile whose game the top shows: the focused one, else the last focused.
             property int current: 0
+            property bool previewMuted: true
             property Item firstTile: null
-            // The first button, read again whenever its Repeater's count moves.
             readonly property Item firstButton: buttons.count > 0 ? buttons.itemAt(0) : null
             property Item firstQuickConsole: null
-            property Item firstQuickCollection: null
-            readonly property Item firstQuickItem: firstQuickConsole && firstQuickConsole.visible ? firstQuickConsole : (firstQuickCollection && firstQuickCollection.visible ? firstQuickCollection : null)
+            property Item firstFavMini: null
+            readonly property Item firstQuickItem: firstQuickConsole && firstQuickConsole.visible ? firstQuickConsole : (firstFavMini && firstFavMini.visible ? firstFavMini : null)
             readonly property Item currentTile: tiles.count > 0 ? tiles.itemAt(Math.min(root.current, tiles.count - 1)) : null
             readonly property bool resuming: Session.hasGame && root.currentTile !== null && root.currentTile.key === Session.key
             readonly property int helpKind: root.resuming ? Help.Continue : Help.Game
             readonly property int heroStatesCount: root.currentTile ? root.currentTile.statesCount : 0
             readonly property int heroDiscCount: root.currentTile ? root.currentTile.discCount : 1
             readonly property bool heroPatched: root.currentTile ? root.currentTile.patched : false
+            readonly property bool heroFavourite: root.currentTile ? root.currentTile.favourite : false
             readonly property string heroDescription: root.currentTile ? root.currentTile.description : ""
             readonly property string heroBox3d: root.currentTile ? root.currentTile.box3d : ""
             readonly property string heroCover: root.currentTile ? root.currentTile.cover : ""
             readonly property string heroPicture: root.currentTile ? (root.currentTile.hero.length > 0 ? root.currentTile.hero : (root.currentTile.miximage.length > 0 ? root.currentTile.miximage : root.currentTile.cover)) : ""
             readonly property color accentHairline: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 148 / 255)
             readonly property color glassStroke: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 56 / 255)
+            readonly property color successInk: "#45C49E"
+            readonly property color successBg: Qt.rgba(69 / 255, 196 / 255, 158 / 255, 0.16)
+            readonly property color successEdge: Qt.rgba(69 / 255, 196 / 255, 158 / 255, 0.45)
+            readonly property color roseBg: Qt.rgba(243 / 255, 201 / 255, 210 / 255, 0.92)
             Board {
                 id: design
                 designHeight: canvas.designHeight
@@ -52,20 +53,17 @@ ThemeScreen {
             Ink {
                 id: ink
             }
-            // Home arriving as the splash's board times it, whole once the splash has gone.
             Encore {
                 id: encore
             }
-            // The shown game's hues for the board's fields (parts/ArtHues.qml).
             ArtHues {
                 id: shownHues
                 key: root.currentTile ? root.currentTile.key : ""
                 consoleHue: root.currentTile ? root.currentTile.consoleHue : NaN
             }
-            readonly property var artHues: shownHues.art
             readonly property var hues: shownHues.hues
             readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : Tokens.coronaColor
-            // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with dynamic game-tinted valley mist.
+            // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with smooth 0.88..1.00 moon handover.
             EclipseLandscape {
                 id: backdrop
                 objectName: "backdrop"
@@ -74,23 +72,9 @@ ThemeScreen {
                 pixelScale: canvas.unit
                 tone: Tokens.tone
                 accentColor: root.heroAccent
-                moonVisible: !encore.splashing
+                moonVisible: !encore.splashing || encore.t >= 0.88
                 terrainOffsetY: encore.splashing ? 56 * (1 - encore.h3.value) : 0
-                Item {
-                    id: disc
-                    objectName: "disc"
-                    readonly property bool backdrop: true
-                    readonly property real pixelScale: canvas.unit
-                    readonly property color rimColor: backdrop.coronaMid
-                    readonly property color fill: backdrop.groundInk
-                    visible: !encore.splashing
-                    x: (backdrop.moonX - backdrop.moonR) * design.unit
-                    y: (backdrop.moonY - backdrop.moonR) * design.unit
-                    width: 2 * backdrop.moonR * design.unit
-                    height: width
-                }
             }
-            // The splash, while it enters Home: its ground, stars, planets and the moon that lands on Home's.
             Item {
                 id: splashPlace
                 objectName: "splashPlace"
@@ -101,7 +85,6 @@ ThemeScreen {
                 anchors.fill: parent
                 surfaceDrawn: false
                 helpShown: false
-                // The help's entries are the frame's actions, which the pad's X, Y, Select and Start invoke; the help line draws them.
                 help: Help.entries(root.helpKind)
                 padFamily: Device.family
                 focus: true
@@ -115,7 +98,7 @@ ThemeScreen {
                     y: -frame.safeY
                     width: root.width
                     height: root.height
-                    // The header, arriving from 16 above (ec-h1).
+                    // Header arriving during splash handover.
                     Item {
                         objectName: "arrivalHeader"
                         anchors.fill: parent
@@ -139,7 +122,6 @@ ThemeScreen {
                             x: 96 * design.unit
                             y: 80 * design.unit - height / 2
                         }
-                        // The sections after the brand, the board's 64 px gap between them (Main:27).
                         Nav {
                             id: nav
                             unit: design.unit
@@ -159,92 +141,62 @@ ThemeScreen {
                             y: 80 * design.unit - height / 2
                             below: root.firstButton ?? root.currentTile ?? (allGamesChip.visible ? allGamesChip : root.firstQuickItem)
                         }
-                        // The art behind the disc named on the glass under the status, while the shown game's art gives its colours (Main:75).
-                        Rectangle {
-                            id: artLabel
-                            objectName: "artLabel"
-                            // The splash's board draws no label, so none while the splash shows.
-                            visible: root.artHues.length > 0 && !encore.splashing
-                            opacity: encore.handed
-                            x: parent.width - 96 * design.unit - width
-                            y: 150 * design.unit
-                            width: artWords.width + 2 * 16 * design.unit
-                            height: artWords.height + 2 * 8 * design.unit
-                            radius: 18 * design.unit
-                            color: ink.glass
-                            Line {
-                                id: artWords
-                                objectName: "artWords"
-                                unit: design.unit
-                                x: 16 * design.unit
-                                y: 8 * design.unit
-                                text: Words.gameArt(root.currentTile?.title ?? "")
-                                capitalization: Font.AllUppercase
-                                color: ink.help
-                                size: 16
-                                spacing: 0.14 * 16
-                            }
-                        }
-                        // With no game on the row the search is where the focus is, so the pad reaches it.
                         Binding {
                             target: status.search
                             property: "focus"
                             value: tiles.count === 0
                         }
                     }
-                    // The shown game's words and buttons, arriving from 30 to the left (ec-h2).
+                    // Hero stage: left metadata + marquee + CTAs + circular fav, right overlapping 3D box + video/still stage.
                     Item {
                         objectName: "arrivalMain"
                         anchors.fill: parent
                         opacity: encore.mainOpacity
                         transform: Translate { x: encore.mainX * design.unit }
-                        Line {
-                            id: eyebrow
-                            objectName: "eyebrow"
-                            unit: design.unit
-                            x: 96 * design.unit
-                            y: 250 * design.unit
-                            width: Math.max(180 * design.unit, (heroMedia.visible ? heroMedia.x - 24 * design.unit : root.width - 96 * design.unit) - eyebrow.x - (heroStateBadge.visible ? heroStateBadge.width + 16 * design.unit : 0))
-                            // "Continue · Super Nintendo" in capitals, as the board draws it (Main:54).
-                            text: root.resuming ? Words.continueLine(Session.console) : (root.currentTile ? root.currentTile.consoleName : "")
-                            capitalization: Font.AllUppercase
-                            color: ink.overSceneRose
-                            elide: Text.ElideRight
-                            size: 20
-                            weight: Font.DemiBold
-                            spacing: 0.22 * 20
-                        }
                         Rectangle {
-                            id: heroStateBadge
-                            objectName: "heroStateBadge"
-                            x: eyebrow.x + Math.min(eyebrow.implicitWidth, eyebrow.width) + 16 * design.unit
-                            y: eyebrow.y - 4 * design.unit
-                            visible: root.currentTile !== null && root.heroStatesCount > 0
-                            width: heroStateWords.implicitWidth + 24 * design.unit
-                            height: 28 * design.unit
+                            id: eyebrowPill
+                            objectName: "eyebrowPill"
+                            x: 96 * design.unit
+                            y: 160 * design.unit
+                            visible: eyebrow.text.length > 0
+                            width: Math.min(heroMedia.visible ? heroMedia.x - 120 * design.unit : 820 * design.unit, eyebrowDot.width + eyebrow.implicitWidth + 38 * design.unit)
+                            height: 34 * design.unit
                             radius: height / 2
                             color: ink.glass
                             border.width: 1 * design.unit
                             border.color: root.glassStroke
+                            Rectangle {
+                                id: eyebrowDot
+                                x: 14 * design.unit
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 8 * design.unit
+                                height: 8 * design.unit
+                                radius: 4 * design.unit
+                                color: root.successInk
+                            }
                             Line {
-                                id: heroStateWords
-                                objectName: "heroStateWords"
+                                id: eyebrow
+                                objectName: "eyebrow"
                                 unit: design.unit
-                                x: 12 * design.unit
-                                y: (parent.height - height) / 2
-                                text: Words.line([Words.count(root.heroStatesCount), Words.desktopStripStates])
-                                color: Tokens.text
-                                size: 14
+                                x: eyebrowDot.x + eyebrowDot.width + 10 * design.unit
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.max(40 * design.unit, parent.width - x - 14 * design.unit)
+                                text: root.resuming ? Words.continueLine(Session.console) : (root.currentTile ? Words.line([Words.continuePlaying, root.currentTile.consoleName]) : "")
+                                capitalization: Font.AllUppercase
+                                color: ink.overSceneRose
+                                elide: Text.ElideRight
+                                size: 15
                                 weight: Font.DemiBold
+                                spacing: 0.14 * 15
                             }
                         }
-                        // The title's line box, the board's line height of 1.02 (Main:55): the next line follows it, as the board's column does.
+                        // Clear Logo marquee typographic lockup.
                         Item {
                             id: titleLine
                             objectName: "titleLine"
                             x: 96 * design.unit
-                            y: eyebrow.y + eyebrow.height + 26 * design.unit
-                            width: 980 * design.unit
+                            y: eyebrowPill.y + eyebrowPill.height + 18 * design.unit
+                            width: heroMedia.visible ? Math.max(420 * design.unit, heroMedia.x - 130 * design.unit) : 980 * design.unit
                             height: title.lineCount * title.lineHeight * design.unit
                         }
                         Line {
@@ -252,130 +204,95 @@ ThemeScreen {
                             objectName: "title"
                             unit: design.unit
                             x: 96 * design.unit
-                            // The face's own height about the line box's middle, as CSS spreads a line's leading equally above and below.
                             y: titleLine.y + (titleLine.height - height) / 2
-                            width: 980 * design.unit
+                            width: titleLine.width
                             text: root.resuming ? Session.title : root.currentTile?.title ?? (Library.consoles.count === 0 ? Words.addFolder : Words.noRecent)
                             color: ink.overScene
-                            // A game's name keeps the board's one line; the program's own words in its place (Words.addFolder, Words.noRecent) take a second.
                             wrapMode: root.currentTile === null ? Text.WordWrap : Text.NoWrap
                             maximumLineCount: 2
                             elide: Text.ElideRight
                             lineHeightMode: Text.FixedHeight
-                            lineHeight: 1.02 * 112
-                            size: 112
+                            lineHeight: 1.04 * 78
+                            size: 78
                             weight: Tokens.weightTitle
-                            spacing: -0.02 * 112
+                            spacing: -0.02 * 78
                         }
-                        Line {
-                            id: facts
-                            objectName: "facts"
-                            unit: design.unit
+                        // Hero meta row with inline green Auto-Save Ready pill.
+                        Flow {
+                            id: heroMetaRow
+                            objectName: "heroMetaRow"
                             x: 96 * design.unit
-                            y: titleLine.y + titleLine.height + 26 * design.unit
-                            width: 980 * design.unit
-                            // The board's line (Main:56): when it was last played and the time played; it follows the clock, which ticks each minute.
-                            text: root.resuming ? (Device.clock.length >= 0 ? Words.playedFacts(Session.pausedSince, Session.played) : "") : root.currentTile?.facts ?? ""
-                            color: ink.overSceneSub
-                            elide: Text.ElideRight
-                            size: 26
-                            weight: Tokens.weightSentence
+                            y: titleLine.y + titleLine.height + 16 * design.unit
+                            width: titleLine.width
+                            spacing: 14 * design.unit
+                            Line {
+                                id: facts
+                                objectName: "facts"
+                                unit: design.unit
+                                width: Math.min(implicitWidth, heroMetaRow.width)
+                                text: root.resuming ? (Device.clock.length >= 0 ? Words.playedFacts(Session.pausedSince, Session.played) : "") : root.currentTile?.facts ?? ""
+                                color: ink.overSceneSub
+                                elide: Text.ElideRight
+                                size: 22
+                                weight: Tokens.weightSentence
+                            }
+                            Rectangle {
+                                id: heroAutoSaveBadge
+                                objectName: "heroAutoSaveBadge"
+                                visible: root.currentTile !== null && (root.resuming || root.heroStatesCount > 0)
+                                width: autoSaveDot.width + autoSaveWords.implicitWidth + 32 * design.unit
+                                height: 30 * design.unit
+                                radius: height / 2
+                                color: root.successBg
+                                border.width: 1 * design.unit
+                                border.color: root.successEdge
+                                Rectangle {
+                                    id: autoSaveDot
+                                    x: 12 * design.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 7 * design.unit
+                                    height: 7 * design.unit
+                                    radius: 3.5 * design.unit
+                                    color: root.successInk
+                                }
+                                Line {
+                                    id: autoSaveWords
+                                    objectName: "heroAutoSaveWords"
+                                    unit: design.unit
+                                    x: autoSaveDot.x + autoSaveDot.width + 8 * design.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.resuming ? Words.resumePoint(Session.pausedSince) : Words.line([Words.desktopResumeAutoLabel, Words.count(root.heroStatesCount), Words.desktopStripStates])
+                                    color: root.successInk
+                                    size: 14
+                                    weight: Font.DemiBold
+                                }
+                            }
                         }
                         Line {
                             id: heroBlurb
                             objectName: "heroBlurb"
                             unit: design.unit
                             x: 96 * design.unit
-                            y: facts.y + facts.height + 16 * design.unit
-                            width: 760 * design.unit
-                            visible: !root.resuming && root.heroDescription.length > 0
+                            y: heroMetaRow.y + heroMetaRow.height + 14 * design.unit
+                            width: Math.min(Math.round(root.width * 0.375), titleLine.width)
+                            visible: root.heroDescription.length > 0
                             text: root.heroDescription
                             color: ink.overSceneSub
                             wrapMode: Text.WordWrap
                             maximumLineCount: 2
                             elide: Text.ElideRight
                             lineHeightMode: Text.FixedHeight
-                            lineHeight: 1.38 * 20
-                            size: 20
+                            lineHeight: 1.4 * 19
+                            size: 19
                             weight: Font.Normal
                         }
-                        // The resume point (Main:57-60): framed in a rounded inputSurface card while the suspended game is shown.
-                        Rectangle {
-                            id: resume
-                            objectName: "resume"
-                            x: 96 * design.unit
-                            y: facts.y + facts.height + 26 * design.unit
-                            width: Math.min(980 * design.unit, Math.max(560 * design.unit, resumeWords.x + resumeWords.implicitWidth + 24 * design.unit))
-                            height: 84 * design.unit
-                            radius: 18 * design.unit
-                            color: Tokens.inputSurface
-                            border.width: 1 * design.unit
-                            border.color: ink.plateEdge
-                            visible: root.resuming
-                            // The game's own picture at its centre, cut to the board's 96 by 60.
-                            ShaderEffectSource {
-                                id: pausedTexture
-                                readonly property Item frame: Session.frame
-                                readonly property real cutWidth: pausedTexture.frame ? Math.min(pausedTexture.frame.width, pausedTexture.frame.height * 96 / 60) : 0
-                                readonly property real cutHeight: pausedTexture.cutWidth * 60 / 96
-                                sourceItem: root.resuming && resume.visible ? pausedTexture.frame : null
-                                hideSource: false
-                                visible: false
-                                sourceRect: pausedTexture.frame ? Qt.rect((pausedTexture.frame.width - pausedTexture.cutWidth) / 2, (pausedTexture.frame.height - pausedTexture.cutHeight) / 2, pausedTexture.cutWidth, pausedTexture.cutHeight) : Qt.rect(0, 0, 0, 0)
-                                textureSize: Qt.size(Math.ceil(resumePicture.width * canvas.unit), Math.ceil(resumePicture.height * canvas.unit))
-                            }
-                            Shape {
-                                id: resumePicture
-                                objectName: "resumePicture"
-                                x: 12 * design.unit
-                                y: (resume.height - height) / 2
-                                width: 96 * design.unit
-                                height: 60 * design.unit
-                                readonly property real radius: 10 * design.unit
-                                visible: Session.frame !== null
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    strokeColor: "transparent"
-                                    fillColor: "transparent"
-                                    fillItem: pausedTexture
-                                    fillTransform: PlanarTransform.fromScale(resumePicture.width / Math.max(1, pausedTexture.textureSize.width), resumePicture.height / Math.max(1, pausedTexture.textureSize.height))
-                                    PathRectangle {
-                                        width: resumePicture.width
-                                        height: resumePicture.height
-                                        radius: resumePicture.radius
-                                    }
-                                }
-                            }
-                            // The picture's inset rim, 2 px of rgba(246, 231, 216, 0.5) (Main:58).
-                            Rectangle {
-                                objectName: "resumeRim"
-                                // The rim's colour, which the test reads.
-                                readonly property color paint: ink.resumeRim
-                                anchors.fill: resumePicture
-                                radius: resumePicture.radius
-                                color: "transparent"
-                                border.color: paint
-                                border.width: 2 * design.unit
-                            }
-                            Line {
-                                id: resumeWords
-                                objectName: "resumeWords"
-                                unit: design.unit
-                                x: resumePicture.x + resumePicture.width + 16 * design.unit
-                                y: (resume.height - height) / 2
-                                text: root.resuming ? Words.resumePoint(Session.pausedSince) : ""
-                                color: ink.help
-                                size: 22
-                            }
-                        }
-                        Flow {
+                        // Primary actions + Launch Fresh + circular heart Favorite button.
+                        Row {
                             id: actionButtons
                             objectName: "buttons"
                             x: 96 * design.unit
-                            // The board's column gap and the buttons' own margin above them (Main:53, 61), under the resume point when it is drawn.
-                            y: (resume.visible ? resume.y + resume.height : (heroBlurb.visible ? heroBlurb.y + heroBlurb.height : facts.y + facts.height)) + (26 + 18) * design.unit
-                            width: heroMedia.visible ? Math.max(360 * design.unit, heroMedia.x - 120 * design.unit) : 980 * design.unit
-                            spacing: 18 * design.unit
+                            y: (heroBlurb.visible ? heroBlurb.y + heroBlurb.height : heroMetaRow.y + heroMetaRow.height) + 22 * design.unit
+                            spacing: 14 * design.unit
                             visible: root.currentTile !== null
                             Repeater {
                                 id: buttons
@@ -389,23 +306,23 @@ ThemeScreen {
                                     objectName: "button." + pill.index
                                     place: pill.index
                                     pixelScale: canvas.unit
-                                    visible: pill.index < root.gameButtons
+                                    visible: pill.index < 2
                                     live: pill.model.enabled ?? true
-                                    filled: pill.index === 0 && pill.activeFocus
+                                    filled: pill.index === 0
                                     fill: Tokens.surfaceRaised
+                                    tall: 62
                                     borderWidth: pill.index === 0 ? 1.5 * design.unit : Tokens.hoverBorder
                                     outline: pill.index === 0 ? root.accentHairline : ink.pillLine
                                     leadGlyph: pill.index === 0
                                     labelWeight: pill.index === 0 ? Font.DemiBold : Font.Normal
-                                    glyphSide: pill.filled ? 46 : (pill.index === 0 ? 38 : 44)
-                                    leadLetterSize: pill.filled ? 22 : 18
-                                    labelSize: pill.filled ? 26 : 24
-                                    trail: pill.filled ? 34 : 30
-                                    gap: pill.filled ? 16 : 14
-                                    // A plays the game; the others are their buttons' presses, which the host acts on as the help line does.
+                                    glyphSide: pill.index === 0 ? 38 : 36
+                                    leadLetterSize: 18
+                                    labelSize: 21
+                                    trail: 26
+                                    gap: 12
                                     onActivated: pill.index === 0 ? Actions.play(root.currentTile?.key ?? "") : frame.controller.offer(pill.button)
                                     KeyNavigation.left: pill.index > 0 ? buttons.itemAt(pill.index - 1) : null
-                                    KeyNavigation.right: pill.index + 1 < Math.min(root.gameButtons, buttons.count) ? buttons.itemAt(pill.index + 1) : (freshButton.visible ? freshButton : null)
+                                    KeyNavigation.right: pill.index === 0 ? (freshButton.visible ? freshButton : buttons.itemAt(1)) : favButton
                                     KeyNavigation.up: status.search
                                     KeyNavigation.down: root.currentTile
                                 }
@@ -421,37 +338,239 @@ ThemeScreen {
                                 button: PadGlyph.Random
                                 label: Words.bigPicturePlayFresh
                                 fill: Tokens.surfaceRaised
+                                tall: 62
+                                glyphSide: 36
+                                labelSize: 21
+                                trail: 24
+                                gap: 12
                                 borderWidth: Tokens.hoverBorder
                                 outline: ink.pillLine
                                 onActivated: Actions.playFresh(root.currentTile?.key ?? "")
-                                KeyNavigation.left: buttons.count > 0 ? buttons.itemAt(Math.min(root.gameButtons, buttons.count) - 1) : null
+                                KeyNavigation.left: buttons.count > 1 ? buttons.itemAt(1) : buttons.itemAt(0)
+                                KeyNavigation.right: favButton
                                 KeyNavigation.up: status.search
                                 KeyNavigation.down: root.currentTile
                             }
+                            // Circular Favorite heart toggle button matching Pilot .fav-btn.
+                            Walkable {
+                                id: favButton
+                                objectName: "heroFavButton"
+                                controller: frame.controller
+                                width: 62 * design.unit
+                                height: 62 * design.unit
+                                Accessible.name: root.heroFavourite ? Words.desktopUnfavouriteLabel : Words.desktopFavouriteLabel
+                                onActivated: Actions.favourite(root.currentTile?.key ?? "")
+                                KeyNavigation.left: freshButton.visible ? freshButton : (buttons.count > 1 ? buttons.itemAt(1) : buttons.itemAt(0))
+                                KeyNavigation.up: status.search
+                                KeyNavigation.down: root.currentTile
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: height / 2
+                                    color: root.heroFavourite ? root.roseBg : Tokens.surfaceRaised
+                                    border.width: root.heroFavourite ? 0 : 1.5 * design.unit
+                                    border.color: ink.pillLine
+                                }
+                                Shape {
+                                    anchors.centerIn: parent
+                                    width: 24 * design.unit
+                                    height: 22 * design.unit
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        strokeWidth: root.heroFavourite ? 0 : 2 * design.unit
+                                        strokeColor: Tokens.text
+                                        fillColor: root.heroFavourite ? Tokens.overAccent : "transparent"
+                                        PathMove { x: 12 * design.unit; y: 20 * design.unit }
+                                        PathCubic {
+                                            x: 2 * design.unit; y: 8 * design.unit
+                                            control1X: 5 * design.unit; control1Y: 15 * design.unit
+                                            control2X: 2 * design.unit; control2Y: 11.5 * design.unit
+                                        }
+                                        PathCubic {
+                                            x: 12 * design.unit; y: 6.5 * design.unit
+                                            control1X: 2 * design.unit; control1Y: 3.5 * design.unit
+                                            control2X: 9 * design.unit; control2Y: 2.5 * design.unit
+                                        }
+                                        PathCubic {
+                                            x: 22 * design.unit; y: 8 * design.unit
+                                            control1X: 15 * design.unit; control1Y: 2.5 * design.unit
+                                            control2X: 22 * design.unit; control2Y: 3.5 * design.unit
+                                        }
+                                        PathCubic {
+                                            x: 12 * design.unit; y: 20 * design.unit
+                                            control1X: 22 * design.unit; control1Y: 11.5 * design.unit
+                                            control2X: 19 * design.unit; control2Y: 15 * design.unit
+                                        }
+                                    }
+                                }
+                                FocusRing {
+                                    anchors.fill: parent
+                                    radius: height / 2
+                                    pixelScale: canvas.unit
+                                    visible: favButton.activeFocus
+                                }
+                            }
                         }
+                        // Right-hand Hero Media Stage: wide 16:9 preview frame with overlapping 3D box cover, live badge, mute pill, and progress bar.
                         Item {
                             id: heroMedia
                             objectName: "heroMedia"
                             x: parent.width - 96 * design.unit - width
-                            y: 206 * design.unit
-                            width: 676 * design.unit
-                            height: 360 * design.unit
-                            visible: root.currentTile !== null && root.heroPicture.length > 0 && encore.handed > 0.1
+                            y: 136 * design.unit
+                            width: Math.round(root.width * 0.375)
+                            height: 368 * design.unit
+                            visible: root.currentTile !== null && (root.heroPicture.length > 0 || (root.resuming && Session.frame !== null)) && encore.handed > 0.1
                             opacity: encore.mainOpacity
+                            ShaderEffectSource {
+                                id: pausedTexture
+                                readonly property Item frame: Session.frame
+                                sourceItem: root.resuming && heroMedia.visible ? pausedTexture.frame : null
+                                hideSource: false
+                                visible: false
+                                textureSize: Qt.size(Math.max(1, Math.ceil(heroPreviewFrame.width * canvas.unit)), Math.max(1, Math.ceil(heroPreviewFrame.height * canvas.unit)))
+                            }
+                            Rectangle {
+                                id: heroPreviewFrame
+                                objectName: "heroPreviewFrame"
+                                x: 84 * design.unit
+                                y: 0
+                                width: parent.width - x
+                                height: 356 * design.unit
+                                radius: 18 * design.unit
+                                color: Tokens.surface
+                                border.width: 1.5 * design.unit
+                                border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.28)
+                                TapHandler {
+                                    onTapped: Actions.openPage(root.currentTile?.key ?? "")
+                                }
+                                RoundPicture {
+                                    objectName: "heroPreviewPicture"
+                                    anchors.fill: parent
+                                    visible: !(root.resuming && Session.frame !== null)
+                                    source: heroMedia.visible ? root.heroPicture : ""
+                                    radius: 18 * design.unit
+                                    crop: true
+                                    pixelScale: canvas.unit
+                                }
+                                Shape {
+                                    id: liveSessionStage
+                                    objectName: "heroSessionPicture"
+                                    anchors.fill: parent
+                                    visible: root.resuming && Session.frame !== null
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        strokeColor: "transparent"
+                                        fillColor: "transparent"
+                                        fillItem: pausedTexture
+                                        fillTransform: PlanarTransform.fromScale(liveSessionStage.width / Math.max(1, pausedTexture.textureSize.width), liveSessionStage.height / Math.max(1, pausedTexture.textureSize.height))
+                                        PathRectangle {
+                                            width: liveSessionStage.width
+                                            height: liveSessionStage.height
+                                            radius: 18 * design.unit
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 18 * design.unit
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.28) }
+                                        GradientStop { position: 0.55; color: "transparent" }
+                                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.78) }
+                                    }
+                                }
+                                // Top-left preview status badge.
+                                Rectangle {
+                                    objectName: "heroPreviewBadge"
+                                    x: 16 * design.unit
+                                    y: 14 * design.unit
+                                    width: previewBadgeRow.implicitWidth + 24 * design.unit
+                                    height: 28 * design.unit
+                                    radius: height / 2
+                                    color: ink.glass
+                                    border.width: 1 * design.unit
+                                    border.color: root.glassStroke
+                                    Row {
+                                        id: previewBadgeRow
+                                        anchors.centerIn: parent
+                                        spacing: 7 * design.unit
+                                        Rectangle {
+                                            width: 7 * design.unit
+                                            height: 7 * design.unit
+                                            radius: 3.5 * design.unit
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            color: root.resuming ? root.successInk : Tokens.accent
+                                        }
+                                        Line {
+                                            unit: design.unit
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.resuming ? Words.desktopResumeBadge : Words.desktopStripShot
+                                            capitalization: Font.AllUppercase
+                                            color: Tokens.textStrong
+                                            size: 12
+                                            weight: Font.DemiBold
+                                            spacing: 0.08 * 12
+                                        }
+                                    }
+                                }
+                                // Top-right mute indicator pill.
+                                Rectangle {
+                                    id: previewMuteBadge
+                                    objectName: "heroPreviewMute"
+                                    x: parent.width - width - 16 * design.unit
+                                    y: 14 * design.unit
+                                    width: previewMuteWords.implicitWidth + 24 * design.unit
+                                    height: 28 * design.unit
+                                    radius: height / 2
+                                    color: ink.glass
+                                    border.width: 1 * design.unit
+                                    border.color: root.glassStroke
+                                    TapHandler {
+                                        onTapped: root.previewMuted = !root.previewMuted
+                                    }
+                                    Line {
+                                        id: previewMuteWords
+                                        unit: design.unit
+                                        anchors.centerIn: parent
+                                        text: root.previewMuted ? Words.desktopIdleStatus : Words.desktopRunningStatus
+                                        color: Tokens.muted
+                                        size: 12
+                                        weight: Font.Medium
+                                    }
+                                }
+                                // Bottom preview progress bar.
+                                Rectangle {
+                                    id: videoTrack
+                                    objectName: "heroPreviewTrack"
+                                    x: 16 * design.unit
+                                    y: parent.height - 20 * design.unit
+                                    width: parent.width - 32 * design.unit
+                                    height: 4 * design.unit
+                                    radius: 2 * design.unit
+                                    color: Qt.rgba(1, 1, 1, 0.22)
+                                    Rectangle {
+                                        width: parent.width * (root.resuming ? 0.62 : 0.34)
+                                        height: parent.height
+                                        radius: parent.radius
+                                        color: Tokens.accent
+                                    }
+                                }
+                            }
+                            // Overlapping 3D box cover perched on lower-left corner of preview stage.
                             Item {
                                 id: heroBoxOverlay
                                 objectName: "heroBoxOverlay"
+                                z: 2
                                 x: 0
-                                y: parent.height - height
-                                width: 156 * design.unit
-                                height: 202 * design.unit
+                                y: parent.height - height - 22 * design.unit
+                                width: 158 * design.unit
+                                height: 204 * design.unit
                                 visible: root.heroBox3d.length > 0 || root.heroCover.length > 0
                                 Glow {
                                     anchors.fill: parent
                                     radius: 12 * design.unit
-                                    color: Qt.rgba(0, 0, 0, 0.55)
-                                    blur: 24 * design.unit
-                                    offsetY: 10 * design.unit
+                                    color: Qt.rgba(0, 0, 0, 0.65)
+                                    blur: 28 * design.unit
+                                    offsetY: 12 * design.unit
                                     pixelScale: canvas.unit
                                 }
                                 RoundPicture {
@@ -463,38 +582,9 @@ ThemeScreen {
                                     pixelScale: canvas.unit
                                 }
                             }
-                            Rectangle {
-                                id: heroPreviewFrame
-                                objectName: "heroPreviewFrame"
-                                x: heroBoxOverlay.visible ? (heroBoxOverlay.width + 20 * design.unit) : 0
-                                y: 0
-                                width: heroBoxOverlay.visible ? (parent.width - heroBoxOverlay.width - 20 * design.unit) : parent.width
-                                height: parent.height
-                                radius: 18 * design.unit
-                                color: Tokens.surface
-                                border.width: 1.5 * design.unit
-                                border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.28)
-                                RoundPicture {
-                                    objectName: "heroPreviewPicture"
-                                    anchors.fill: parent
-                                    source: heroMedia.visible ? root.heroPicture : ""
-                                    radius: 18 * design.unit
-                                    crop: true
-                                    pixelScale: canvas.unit
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 18 * design.unit
-                                    gradient: Gradient {
-                                        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.22) }
-                                        GradientStop { position: 0.65; color: "transparent" }
-                                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.72) }
-                                    }
-                                }
-                            }
                         }
                     }
-                    // Recent, arriving from 36 below (ec-h3).
+                    // Continue Playing vertical 2D cover shelf + below-fold 2-column Jump to System / Pinned & Favorites panels.
                     Item {
                         objectName: "arrivalRecent"
                         anchors.fill: parent
@@ -505,25 +595,25 @@ ThemeScreen {
                             objectName: "recentHeading"
                             unit: design.unit
                             x: 96 * design.unit
-                            y: 790 * design.unit
-                            text: Words.recentEntry
+                            y: 556 * design.unit
+                            text: Words.continuePlaying
                             color: ink.overScene
-                            size: 28
+                            size: 24
                             weight: Font.DemiBold
                         }
                         Walkable {
                             id: allGamesChip
                             objectName: "allGamesChip"
                             controller: frame.controller
-                            x: recentHeading.x + recentHeading.width + 18 * design.unit
+                            x: parent.width - 96 * design.unit - width
                             y: recentHeading.y + (recentHeading.height - height) / 2
                             visible: Library.gameCount > 0 && encore.handed > 0.1
                             width: allGamesLabel.implicitWidth + 28 * design.unit
-                            height: 36 * design.unit
+                            height: 34 * design.unit
                             Accessible.name: Words.games(Library.gameCount)
                             onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
-                            KeyNavigation.up: root.currentTile ?? status.search
-                            KeyNavigation.down: root.firstQuickItem ?? root.currentTile ?? status.search
+                            KeyNavigation.up: root.firstButton ?? status.search
+                            KeyNavigation.down: root.currentTile ?? root.firstQuickItem
                             Rectangle {
                                 anchors.fill: parent
                                 radius: height / 2
@@ -537,9 +627,9 @@ ThemeScreen {
                                 unit: design.unit
                                 x: 14 * design.unit
                                 y: (parent.height - height) / 2
-                                text: Words.games(Library.gameCount)
+                                text: Words.line([Words.desktopAllGamesLabel, Words.count(Library.gameCount)])
                                 color: Tokens.text
-                                size: 15
+                                size: 14
                                 weight: Font.DemiBold
                             }
                             FocusRing {
@@ -555,16 +645,16 @@ ThemeScreen {
                                 visible: allGamesChip.visible && allGamesChip.activeFocus
                             }
                         }
+                        // Vertical 2D box-cover shelf (6 cards across 1728px).
                         Item {
                             id: row
                             objectName: "recent"
                             x: 96 * design.unit
-                            y: recentHeading.y + recentHeading.height + 22 * design.unit
-                            width: parent.width - x
-                            height: 196 * design.unit
+                            y: recentHeading.y + recentHeading.height + 16 * design.unit
+                            width: parent.width - 192 * design.unit
+                            height: 318 * design.unit
                             Repeater {
                                 id: tiles
-                                // Every game played, the suspended one first among them as the board puts it.
                                 model: Library.recent
                                 onItemAdded: (index, item) => root.firstTile = index === 0 ? item : root.firstTile
                                 Walkable {
@@ -580,21 +670,22 @@ ThemeScreen {
                                     required property string cover
                                     required property string box3d
                                     required property string miximage
+                                    required property bool favourite
+                                    required property string lastPlayedWords
                                     required property int statesCount
                                     required property int discCount
                                     required property bool patched
                                     readonly property bool big: tile.index === root.current
-                                    readonly property real radius: 18 * design.unit
+                                    readonly property real radius: 16 * design.unit
                                     controller: frame.controller
                                     objectName: "tile." + tile.index
                                     focus: tile.index === 0
                                     Accessible.name: tile.title
-                                    // The board's tiles, 264 by 165 and the shown one 312 by 196, 24 apart, their feet on the row's foot.
-                                    x: tile.index * (264 + 24) * design.unit + (tile.index > root.current ? (312 - 264) * design.unit : 0)
-                                    width: (tile.big ? 312 : 264) * design.unit
-                                    height: (tile.big ? 196 : 165) * design.unit
-                                    y: row.height - height
-                                    visible: tile.x + tile.width <= row.width
+                                    x: tile.index * (268 + 24) * design.unit
+                                    y: 0
+                                    width: 268 * design.unit
+                                    height: row.height
+                                    visible: tile.index < 6 && tile.x + tile.width <= row.width + 2 * design.unit
                                     onActivated: Actions.play(tile.key)
                                     onActiveFocusChanged: {
                                         if (!tile.activeFocus)
@@ -603,64 +694,102 @@ ThemeScreen {
                                         Actions.focus(tile.key)
                                     }
                                     KeyNavigation.left: tile.index > 0 ? tiles.itemAt(tile.index - 1) : null
-                                    KeyNavigation.right: tiles.count > tile.index + 1 ? tiles.itemAt(tile.index + 1) : null
+                                    KeyNavigation.right: tiles.count > tile.index + 1 && tile.index < 5 ? tiles.itemAt(tile.index + 1) : null
                                     KeyNavigation.up: root.firstButton ?? status.search
-                                    KeyNavigation.down: allGamesChip.visible ? allGamesChip : root.firstQuickItem
-                                    // A resting tile's shadow (Main:83): 0 10 px 30 px rgba(0, 0, 0, 0.45); the focused one has its ring instead.
+                                    KeyNavigation.down: root.firstQuickItem ?? allGamesChip
                                     Glow {
                                         objectName: "tileShadow." + tile.index
                                         anchors.fill: parent
                                         visible: tile.visible && !tile.activeFocus
                                         radius: tile.radius
                                         color: Qt.rgba(0, 0, 0, 0.45)
-                                        blur: 30 * design.unit
+                                        blur: 26 * design.unit
                                         offsetY: 10 * design.unit
                                         pixelScale: canvas.unit
                                     }
-                                    RoundPicture {
-                                        objectName: "tileArt." + tile.index
-                                        anchors.fill: parent
-                                        source: tile.visible ? tile.hero : ""
-                                        radius: tile.radius
-                                        crop: true
-                                        pixelScale: canvas.unit
-                                    }
                                     Rectangle {
-                                        objectName: "tileStateTag." + tile.index
-                                        x: 10 * design.unit
-                                        y: 10 * design.unit
-                                        visible: tile.visible && (tile.statesCount > 0 || tile.discCount > 1)
-                                        width: tileStateWords.implicitWidth + 18 * design.unit
-                                        height: 24 * design.unit
-                                        radius: height / 2
-                                        color: ink.glass
-                                        border.width: 1 * design.unit
-                                        border.color: root.glassStroke
-                                        Line {
-                                            id: tileStateWords
-                                            unit: design.unit
-                                            x: 9 * design.unit
-                                            y: (parent.height - height) / 2
-                                            text: Words.line([tile.statesCount > 0 ? Words.line([Words.count(tile.statesCount), Words.desktopStripStates]) : "", tile.discCount > 1 ? Words.count(tile.discCount) : ""])
-                                            color: Tokens.textStrong
-                                            size: 12
-                                            weight: Font.DemiBold
+                                        anchors.fill: parent
+                                        radius: tile.radius
+                                        color: Tokens.surface
+                                        border.width: tile.activeFocus ? 0 : 1 * design.unit
+                                        border.color: ink.plateEdge
+                                    }
+                                    // Vertical 2D box cover artwork.
+                                    Item {
+                                        id: tileCoverWrap
+                                        x: 0
+                                        y: 0
+                                        width: parent.width
+                                        height: 254 * design.unit
+                                        RoundPicture {
+                                            objectName: "tileArt." + tile.index
+                                            anchors.fill: parent
+                                            source: tile.visible ? (tile.cover.length > 0 ? tile.cover : tile.hero) : ""
+                                            radius: tile.radius
+                                            crop: true
+                                            pixelScale: canvas.unit
+                                        }
+                                        Rectangle {
+                                            objectName: "tileStateTag." + tile.index
+                                            x: 10 * design.unit
+                                            y: 10 * design.unit
+                                            visible: tile.visible && (tile.statesCount > 0 || tile.discCount > 1)
+                                            width: tileStateWords.implicitWidth + 18 * design.unit
+                                            height: 24 * design.unit
+                                            radius: height / 2
+                                            color: ink.glass
+                                            border.width: 1 * design.unit
+                                            border.color: root.glassStroke
+                                            Line {
+                                                id: tileStateWords
+                                                unit: design.unit
+                                                x: 9 * design.unit
+                                                y: (parent.height - height) / 2
+                                                text: Words.line([tile.statesCount > 0 ? Words.line([Words.count(tile.statesCount), Words.desktopStripStates]) : "", tile.discCount > 1 ? Words.line([Words.count(tile.discCount), Words.bigPictureDiscLabel]) : ""])
+                                                color: Tokens.textStrong
+                                                size: 12
+                                                weight: Font.DemiBold
+                                            }
                                         }
                                     }
-                                    TileWords {
+                                    // Card footer: title + console / last-played row.
+                                    Line {
+                                        objectName: "tileTitle." + tile.index
                                         unit: design.unit
-                                        place: tile.index
-                                        // The tile's corners, which clip the shade on the board (Main:83).
-                                        radius: 18
-                                        title: tile.title
-                                        // The console alone, as the board's tile line draws {{t.system}} (Main:86).
-                                        facts: tile.consoleName
-                                        titleInk: ink.tileTitle
-                                        factsInk: ink.tileFacts
-                                        shadeInk: ink.shade
-                                        shadeClear: ink.shadeClear
+                                        x: 14 * design.unit
+                                        y: tileCoverWrap.height + 10 * design.unit
+                                        width: parent.width - 28 * design.unit
+                                        text: tile.title
+                                        color: Tokens.textStrong
+                                        elide: Text.ElideRight
+                                        size: 16
+                                        weight: Font.DemiBold
                                     }
-                                    // Tile focus ring: 4 px gap, 3 px accent, 40 px glow 10 px out at rgba(240, 180, 196, 0.5) (Main:113).
+                                    Line {
+                                        objectName: "tileFacts." + tile.index
+                                        unit: design.unit
+                                        x: 14 * design.unit
+                                        y: tileCoverWrap.height + 34 * design.unit
+                                        width: parent.width - 28 * design.unit - tilePlayed.width - 8 * design.unit
+                                        text: tile.consoleName
+                                        color: Tokens.muted
+                                        elide: Text.ElideRight
+                                        size: 13
+                                        weight: Font.Normal
+                                    }
+                                    Line {
+                                        id: tilePlayed
+                                        objectName: "tilePlayed." + tile.index
+                                        unit: design.unit
+                                        x: parent.width - 14 * design.unit - width
+                                        y: tileCoverWrap.height + 34 * design.unit
+                                        width: Math.min(implicitWidth, 96 * design.unit)
+                                        text: tile.lastPlayedWords
+                                        color: Tokens.muted
+                                        elide: Text.ElideRight
+                                        size: 12
+                                        weight: Font.Normal
+                                    }
                                     FocusRing {
                                         objectName: "tileRing"
                                         anchors.fill: parent
@@ -678,168 +807,380 @@ ThemeScreen {
                                 }
                             }
                         }
-                        Flow {
-                            id: homeQuickAccess
-                            objectName: "homeQuickAccess"
+                        // Below-fold 2-column panels: left Jump to System, right Pinned & Favorites.
+                        Item {
+                            id: belowFold
+                            objectName: "homeBelowFold"
                             x: 96 * design.unit
-                            y: row.y + row.height + 14 * design.unit
+                            y: row.y + row.height + 24 * design.unit
                             width: parent.width - 192 * design.unit
-                            spacing: 12 * design.unit
-                            visible: Library.consoles.count > 0 && encore.handed > 0.1
+                            height: 132 * design.unit
+                            visible: (Library.consoles.count > 0 || Library.favourites.count > 0) && encore.handed > 0.1
                             opacity: encore.footerOpacity
-                            Repeater {
-                                id: quickConsoles
-                                model: Library.consoles
-                                onItemAdded: (index, item) => root.firstQuickConsole = index === 0 ? item : root.firstQuickConsole
+                            // Left panel: Jump to System.
+                            Rectangle {
+                                id: jumpPanel
+                                objectName: "homeJumpPanel"
+                                x: 0
+                                y: 0
+                                width: Math.round(parent.width * 0.52)
+                                height: parent.height
+                                radius: 18 * design.unit
+                                color: ink.glass
+                                border.width: 1 * design.unit
+                                border.color: ink.plateEdge
+                                Line {
+                                    id: jumpHeading
+                                    objectName: "homeJumpHeading"
+                                    unit: design.unit
+                                    x: 20 * design.unit
+                                    y: 16 * design.unit
+                                    text: Words.chooseAConsole
+                                    color: Tokens.textStrong
+                                    size: 16
+                                    weight: Font.DemiBold
+                                }
                                 Walkable {
-                                    id: quickConsole
-                                    required property int index
-                                    required property string key
-                                    required property string name
-                                    required property int count
-                                    required property real hue
+                                    id: browseAllConsoles
+                                    objectName: "homeBrowseConsoles"
                                     controller: frame.controller
-                                    objectName: "quickConsole." + quickConsole.index
-                                    visible: quickConsole.index < 4
-                                    width: visible ? (quickConWords.x + quickConWords.implicitWidth + 14 * design.unit) : 0
-                                    height: 36 * design.unit
-                                    Accessible.name: quickConsole.name
-                                    onActivated: Actions.openConsole(quickConsole.key)
-                                    KeyNavigation.up: allGamesChip.visible ? allGamesChip : (root.currentTile ?? status.search)
-                                    KeyNavigation.left: quickConsole.index > 0 ? quickConsoles.itemAt(quickConsole.index - 1) : null
-                                    Keys.onRightPressed: (event) => {
-                                        const nxt = quickConsole.index + 1 < Math.min(4, quickConsoles.count) ? quickConsoles.itemAt(quickConsole.index + 1) : null
-                                        let target = nxt
-                                        for (let i = 0; !target && i < Math.min(6, quickCollections.count); i++) {
-                                            const c = quickCollections.itemAt(i)
-                                            if (c && c.visible)
-                                                target = c
-                                        }
-                                        event.accepted = target !== null
-                                        target?.forceActiveFocus()
-                                    }
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 10 * design.unit
-                                        color: ink.glass
-                                        border.width: quickConsole.activeFocus ? 0 : 1 * design.unit
-                                        border.color: root.glassStroke
-                                    }
-                                    PlanetSphere {
-                                        id: quickSphere
-                                        unit: design.unit
-                                        planet: quickConsole.index
-                                        side: 18
-                                        pixelScale: canvas.unit
-                                        x: 10 * design.unit
-                                        y: (parent.height - height) / 2
-                                    }
+                                    x: parent.width - 20 * design.unit - width
+                                    y: 14 * design.unit
+                                    width: browseAllConsolesWords.implicitWidth + 16 * design.unit
+                                    height: 26 * design.unit
+                                    Accessible.name: Words.summary(Library.consoles.count, Library.gameCount)
+                                    onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
+                                    KeyNavigation.up: root.currentTile
+                                    KeyNavigation.down: root.firstQuickConsole
                                     Line {
-                                        id: quickConWords
+                                        id: browseAllConsolesWords
                                         unit: design.unit
-                                        x: quickSphere.x + quickSphere.width + 8 * design.unit
-                                        y: (parent.height - height) / 2
-                                        text: Words.line([quickConsole.name, Words.count(quickConsole.count)])
-                                        color: Tokens.text
-                                        size: 14
+                                        anchors.centerIn: parent
+                                        text: Words.summary(Library.consoles.count, Library.gameCount)
+                                        color: Tokens.muted
+                                        size: 13
                                         weight: Font.Medium
                                     }
                                     FocusRing {
                                         anchors.fill: parent
-                                        radius: 10 * design.unit
-                                        gap: 3 * design.unit
-                                        thickness: 2 * design.unit
-                                        glowColor: ink.ringGlow
-                                        glowBlur: 24 * design.unit
-                                        glowSpread: 6 * design.unit
-                                        bandRadius: 15 * design.unit
+                                        radius: 8 * design.unit
                                         pixelScale: canvas.unit
-                                        visible: quickConsole.visible && quickConsole.activeFocus
+                                        visible: browseAllConsoles.activeFocus
+                                    }
+                                }
+                                Row {
+                                    id: systemChipsRow
+                                    objectName: "homeSystemChips"
+                                    x: 20 * design.unit
+                                    y: 52 * design.unit
+                                    spacing: 10 * design.unit
+                                    Repeater {
+                                        id: quickConsoles
+                                        model: Library.consoles
+                                        onItemAdded: (index, item) => root.firstQuickConsole = index === 0 ? item : root.firstQuickConsole
+                                        Walkable {
+                                            id: quickConsole
+                                            required property int index
+                                            required property string key
+                                            required property string name
+                                            required property int count
+                                            required property real hue
+                                            readonly property real u: design ? design.unit : 1
+                                            controller: frame.controller
+                                            objectName: "quickConsole." + quickConsole.index
+                                            visible: quickConsole.index < 4
+                                            width: visible ? Math.floor((jumpPanel.width - 80 * quickConsole.u) / 5) : 0
+                                            height: 62 * quickConsole.u
+                                            Accessible.name: quickConsole.name
+                                            onActivated: Actions.openConsole(quickConsole.key)
+                                            KeyNavigation.up: root.currentTile ?? status.search
+                                            KeyNavigation.left: quickConsole.index > 0 ? quickConsoles.itemAt(quickConsole.index - 1) : null
+                                            KeyNavigation.right: quickConsole.index + 1 < Math.min(4, quickConsoles.count) ? quickConsoles.itemAt(quickConsole.index + 1) : allSystemsChip
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 12 * quickConsole.u
+                                                color: Tokens.surface
+                                                border.width: quickConsole.activeFocus ? 0 : 1 * quickConsole.u
+                                                border.color: ink.plateEdge
+                                            }
+                                            PlanetSphere {
+                                                id: quickSphere
+                                                unit: quickConsole.u
+                                                planet: quickConsole.index
+                                                side: 22
+                                                pixelScale: canvas ? canvas.unit : 1
+                                                x: 12 * quickConsole.u
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            Column {
+                                                x: quickSphere.x + quickSphere.width + 10 * quickConsole.u
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(20 * quickConsole.u, quickConsole.width - x - 10 * quickConsole.u)
+                                                spacing: 2 * quickConsole.u
+                                                Line {
+                                                    unit: quickConsole.u
+                                                    width: parent.width
+                                                    elide: Text.ElideRight
+                                                    text: quickConsole.name
+                                                    color: Tokens.textStrong
+                                                    size: 14
+                                                    weight: Font.DemiBold
+                                                }
+                                                Line {
+                                                    unit: quickConsole.u
+                                                    width: parent.width
+                                                    elide: Text.ElideRight
+                                                    text: Words.games(quickConsole.count)
+                                                    color: Tokens.muted
+                                                    size: 12
+                                                }
+                                            }
+                                            FocusRing {
+                                                anchors.fill: parent
+                                                radius: 12 * design.unit
+                                                pixelScale: canvas.unit
+                                                visible: quickConsole.visible && quickConsole.activeFocus
+                                            }
+                                        }
+                                    }
+                                    Walkable {
+                                        id: allSystemsChip
+                                        objectName: "homeAllSystemsChip"
+                                        controller: frame.controller
+                                        visible: Library.consoles.count > 0
+                                        width: Math.floor((jumpPanel.width - 40 * design.unit - 40 * design.unit) / 5)
+                                        height: 62 * design.unit
+                                        Accessible.name: Words.desktopConsolesHeading
+                                        onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
+                                        KeyNavigation.up: root.currentTile ?? status.search
+                                        KeyNavigation.left: quickConsoles.count > 0 ? quickConsoles.itemAt(Math.min(4, quickConsoles.count) - 1) : null
+                                        KeyNavigation.right: root.firstFavMini
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 12 * design.unit
+                                            color: Tokens.surface
+                                            border.width: allSystemsChip.activeFocus ? 0 : 1 * design.unit
+                                            border.color: root.accentHairline
+                                        }
+                                        Rectangle {
+                                            id: allSysBadge
+                                            x: 12 * design.unit
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 24 * design.unit
+                                            height: 24 * design.unit
+                                            radius: 12 * design.unit
+                                            color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.16)
+                                            Line {
+                                                unit: design.unit
+                                                anchors.centerIn: parent
+                                                text: Words.count(Library.consoles.count)
+                                                color: Tokens.accent
+                                                size: 12
+                                                weight: Font.Bold
+                                            }
+                                        }
+                                        Column {
+                                            x: allSysBadge.x + allSysBadge.width + 10 * design.unit
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.max(20 * design.unit, parent.width - x - 10 * design.unit)
+                                            spacing: 2 * design.unit
+                                            Line {
+                                                unit: design.unit
+                                                width: parent.width
+                                                elide: Text.ElideRight
+                                                text: Words.consoleShows[0]
+                                                color: Tokens.textStrong
+                                                size: 14
+                                                weight: Font.DemiBold
+                                            }
+                                            Line {
+                                                unit: design.unit
+                                                width: parent.width
+                                                elide: Text.ElideRight
+                                                text: Words.desktopConsolesHeading
+                                                color: Tokens.muted
+                                                size: 11
+                                            }
+                                        }
+                                        FocusRing {
+                                            anchors.fill: parent
+                                            radius: 12 * design.unit
+                                            pixelScale: canvas.unit
+                                            visible: allSystemsChip.activeFocus
+                                        }
                                     }
                                 }
                             }
-                            Repeater {
-                                id: quickCollections
-                                model: Library.collections
-                                onItemAdded: (index, item) => root.firstQuickCollection = (item.visible && (!root.firstQuickCollection || !root.firstQuickCollection.visible || index === 0)) ? item : root.firstQuickCollection
-                                Walkable {
-                                    id: quickCollection
-                                    required property int index
-                                    required property string key
-                                    required property string name
-                                    required property int count
-                                    required property bool pinned
-                                    controller: frame.controller
-                                    objectName: "quickCollection." + quickCollection.index
-                                    visible: quickCollection.pinned && quickCollection.index < 6
-                                    width: visible ? (quickColWords.implicitWidth + 24 * design.unit) : 0
-                                    height: 36 * design.unit
-                                    Accessible.name: quickCollection.name
-                                    onActivated: Actions.openPlace(quickCollection.key)
-                                    KeyNavigation.up: allGamesChip.visible ? allGamesChip : (root.currentTile ?? status.search)
-                                    Keys.onLeftPressed: (event) => {
-                                        let target = null
-                                        for (let i = quickCollection.index - 1; i >= 0 && !target; i--) {
-                                            const c = quickCollections.itemAt(i)
-                                            if (c && c.visible)
-                                                target = c
-                                        }
-                                        if (!target) {
-                                            const lastCon = Math.min(4, quickConsoles.count) - 1
-                                            target = lastCon >= 0 ? quickConsoles.itemAt(lastCon) : null
-                                        }
-                                        event.accepted = target !== null
-                                        target?.forceActiveFocus()
-                                    }
-                                    Keys.onRightPressed: (event) => {
-                                        let target = null
-                                        for (let i = quickCollection.index + 1; i < Math.min(6, quickCollections.count) && !target; i++) {
-                                            const c = quickCollections.itemAt(i)
-                                            if (c && c.visible)
-                                                target = c
-                                        }
-                                        event.accepted = target !== null
-                                        target?.forceActiveFocus()
-                                    }
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 10 * design.unit
-                                        color: ink.glass
-                                        border.width: quickCollection.activeFocus ? 0 : 1 * design.unit
-                                        border.color: root.glassStroke
-                                    }
+                            // Right panel: Pinned & Favorites.
+                            Rectangle {
+                                id: favPanel
+                                objectName: "homeFavPanel"
+                                x: jumpPanel.width + 20 * design.unit
+                                y: 0
+                                width: parent.width - x
+                                height: parent.height
+                                radius: 18 * design.unit
+                                color: ink.glass
+                                border.width: 1 * design.unit
+                                border.color: ink.plateEdge
+                                Row {
+                                    id: favHeadRow
+                                    x: 20 * design.unit
+                                    y: 14 * design.unit
+                                    spacing: 8 * design.unit
                                     Line {
-                                        id: quickColWords
+                                        objectName: "homeFavHeading"
                                         unit: design.unit
-                                        x: 12 * design.unit
-                                        y: (parent.height - height) / 2
-                                        text: Words.line([quickCollection.name, Words.count(quickCollection.count)])
-                                        color: Tokens.text
-                                        size: 14
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Words.desktopFavouriteLabel
+                                        color: Tokens.textStrong
+                                        size: 16
+                                        weight: Font.DemiBold
+                                    }
+                                    Repeater {
+                                        id: pinnedBadges
+                                        model: Library.collections
+                                        Rectangle {
+                                            id: pinBadge
+                                            required property int index
+                                            required property string key
+                                            required property string name
+                                            required property bool pinned
+                                            visible: pinBadge.pinned && pinBadge.index < 2
+                                            width: visible ? (pinBadgeWords.implicitWidth + 18 * design.unit) : 0
+                                            height: visible ? 24 * design.unit : 0
+                                            radius: height / 2
+                                            color: Qt.rgba(ink.rose.r, ink.rose.g, ink.rose.b, 0.16)
+                                            border.width: 1 * design.unit
+                                            border.color: Qt.rgba(ink.rose.r, ink.rose.g, ink.rose.b, 0.35)
+                                            TapHandler {
+                                                onTapped: Actions.openPlace(pinBadge.key)
+                                            }
+                                            Line {
+                                                id: pinBadgeWords
+                                                unit: design.unit
+                                                anchors.centerIn: parent
+                                                text: pinBadge.name
+                                                color: ink.rose
+                                                size: 12
+                                                weight: Font.DemiBold
+                                            }
+                                        }
+                                    }
+                                }
+                                Walkable {
+                                    id: openCollectionsLink
+                                    objectName: "homeOpenCollections"
+                                    controller: frame.controller
+                                    x: parent.width - 20 * design.unit - width
+                                    y: 14 * design.unit
+                                    width: openColWords.implicitWidth + 16 * design.unit
+                                    height: 26 * design.unit
+                                    Accessible.name: Words.places
+                                    onActivated: Actions.openSection(nav.keys.length > 2 ? nav.keys[2] : "")
+                                    KeyNavigation.up: root.currentTile
+                                    KeyNavigation.down: root.firstFavMini
+                                    Line {
+                                        id: openColWords
+                                        unit: design.unit
+                                        anchors.centerIn: parent
+                                        text: nav.keys.length > 2 ? Words.count(Library.collections.count) : Words.places
+                                        color: Tokens.muted
+                                        size: 13
                                         weight: Font.Medium
                                     }
                                     FocusRing {
                                         anchors.fill: parent
-                                        radius: 10 * design.unit
-                                        gap: 3 * design.unit
-                                        thickness: 2 * design.unit
-                                        glowColor: ink.ringGlow
-                                        glowBlur: 24 * design.unit
-                                        glowSpread: 6 * design.unit
-                                        bandRadius: 15 * design.unit
+                                        radius: 8 * design.unit
                                         pixelScale: canvas.unit
-                                        visible: quickCollection.visible && quickCollection.activeFocus
+                                        visible: openCollectionsLink.activeFocus
+                                    }
+                                }
+                                Row {
+                                    id: favMiniRow
+                                    objectName: "homeFavMiniRow"
+                                    x: 20 * design.unit
+                                    y: 52 * design.unit
+                                    spacing: 10 * design.unit
+                                    Repeater {
+                                        id: favMinis
+                                        model: Library.favourites
+                                        onItemAdded: (index, item) => root.firstFavMini = index === 0 ? item : root.firstFavMini
+                                        Walkable {
+                                            id: favCard
+                                            required property int index
+                                            required property string key
+                                            required property string title
+                                            required property string cover
+                                            required property string hero
+                                            required property string consoleName
+                                            controller: frame.controller
+                                            objectName: "homeFavCard." + favCard.index
+                                            visible: favCard.index < 4
+                                            width: visible ? Math.floor((favPanel.width - 40 * design.unit - 30 * design.unit) / 4) : 0
+                                            height: 62 * design.unit
+                                            Accessible.name: favCard.title
+                                            onActivated: Actions.openPage(favCard.key)
+                                            KeyNavigation.up: root.currentTile ?? status.search
+                                            KeyNavigation.left: favCard.index > 0 ? favMinis.itemAt(favCard.index - 1) : allSystemsChip
+                                            KeyNavigation.right: favCard.index + 1 < Math.min(4, favMinis.count) ? favMinis.itemAt(favCard.index + 1) : null
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: 12 * design.unit
+                                                color: Tokens.surface
+                                                border.width: favCard.activeFocus ? 0 : 1 * design.unit
+                                                border.color: ink.plateEdge
+                                            }
+                                            RoundPicture {
+                                                id: favThumb
+                                                x: 8 * design.unit
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 36 * design.unit
+                                                height: 48 * design.unit
+                                                radius: 6 * design.unit
+                                                crop: true
+                                                pixelScale: canvas.unit
+                                                source: favCard.visible ? (favCard.cover.length > 0 ? favCard.cover : favCard.hero) : ""
+                                            }
+                                            Column {
+                                                x: favThumb.x + favThumb.width + 8 * design.unit
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(20 * design.unit, parent.width - x - 8 * design.unit)
+                                                spacing: 2 * design.unit
+                                                Line {
+                                                    unit: design.unit
+                                                    width: parent.width
+                                                    elide: Text.ElideRight
+                                                    text: favCard.title
+                                                    color: Tokens.textStrong
+                                                    size: 13
+                                                    weight: Font.DemiBold
+                                                }
+                                                Line {
+                                                    unit: design.unit
+                                                    width: parent.width
+                                                    elide: Text.ElideRight
+                                                    text: favCard.consoleName
+                                                    color: Tokens.muted
+                                                    size: 11
+                                                }
+                                            }
+                                            FocusRing {
+                                                anchors.fill: parent
+                                                radius: 12 * design.unit
+                                                pixelScale: canvas.unit
+                                                visible: favCard.visible && favCard.activeFocus
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                     HelpLine {
-                        // The help line, fading in last (ec-h4).
                         opacity: encore.footerOpacity
                         unit: design.unit
                         controller: frame.controller
-                        // The board's words for the frame's entries: X Options, Start the Home card, no Select search (Main:94-97).
                         model: Help.entries(root.helpKind, { card: true })
                         ink: ink.overSceneHelp
                         SectionsHelp {

@@ -3,38 +3,29 @@ import QtQuick
 import EmuSen.Theme
 import "../parts"
 
-// Eclipse's games view as its board draws it (EclipseLibrary.dc.html), each element in qt-app/tests/eclipse/games.tsv; with no game in the library the first-run words over the waiting disc (EmuSen_Qt.md §3.4.10).
+// Eclipse 2.0 Unified Library: L2/R2 console ribbon, 5-mode toggle (Consoles | 2D | 3D | Mix | List), left A-Z rail, right preview pane, and empty onboarding CTAs.
 ThemeScreen {
     id: screen
     objectName: "gridScreen"
     role: ThemeScreen.Games
-    // A game of the section, as its row gives it.
     component Cell: Walkable {
         required property int index
         required property string key
         required property string title
         required property string cover
+        required property string hero
         required property string box3d
         required property string miximage
         required property string consoleName
         required property real consoleHue
         required property int year
+        required property string genre
+        required property bool favourite
         required property bool played
         required property string lastPlayedWords
         required property int statesCount
         required property int discCount
         required property bool patched
-    }
-    // A fact's chip as the board draws it (EclipseLibrary:41-42): its words 16 px in, 38 high, a 2 px line, no fill.
-    component Chip: Rectangle {
-        required property real unit
-        required property color line
-        width: childrenRect.width + 2 * 16 * unit
-        height: 38 * unit
-        radius: 19 * unit
-        color: "transparent"
-        border.width: 2 * unit
-        border.color: line
     }
     NormalizedCanvas {
         id: canvas
@@ -44,45 +35,44 @@ ThemeScreen {
             objectName: "grid"
             anchors.fill: parent
             focus: true
-            // A board pixel in canvas units, Board's.
             readonly property real px: board.unit
-            readonly property var focusedCell: cells.currentItem
-            // Browse's facts, read off the GUI thread, once they are the focused game's (EmuSen_Qt.md §3.4.10).
-            readonly property bool factsHere: root.focusedCell !== null && Browse.factsKey === root.focusedCell.key
-            // The height the description may take: the foot less the column's other rows and the gaps between them.
-            readonly property real aboutRoom: root.foot - aside.y - eyebrow.height - titleLine.height - actions.height
-                - (chips.visible ? chips.height + 22 * root.px : 0) - (plays.visible ? plays.height + 22 * root.px : 0) - 3 * 22 * root.px
-            readonly property string year: root.focusedCell && root.focusedCell.year > 0 ? String(root.focusedCell.year) : (root.factsHere ? Browse.year : "")
-            // No console has a game (Choose a console's "With games", Words.consoleShows[1]), so the library has none: the first-run state.
-            readonly property bool noLibrary: Library.consolesBy(1, 0, []).count === 0 && cells.count === 0 && !Browse.searched
-            // Top-level Library tab ("all") wears Brand + Nav + searchable Status bar; drill-downs wear the breadcrumb.
-            readonly property bool topLevel: !root.noLibrary && Library.section.length > 0 && Library.section === nav.keys[1]
-            // The board's measures in its pixels, constants of the design (EclipseLibrary:64-73, 88).
-            readonly property real margin: 96 * root.px
-            readonly property real gridX: 660 * root.px
-            readonly property real gridY: 236 * root.px
-            readonly property real gridRight: 150 * root.px
-            readonly property real tileWidth: 206 * root.px
-            readonly property real tileHeight: 170 * root.px
-            readonly property real tileGap: 20 * root.px
-            readonly property real foot: 1114 * root.px
-            // The columns that fit between the grid's left edge and its right margin, and the whole rows above the foot.
-            readonly property int columns: Math.max(1, Math.floor((root.width - root.gridX - root.gridRight + root.tileGap) / (root.tileWidth + root.tileGap)))
-            readonly property int rowsShown: Math.max(1, Math.floor((root.foot - root.gridY + root.tileGap) / (root.tileHeight + root.tileGap)))
-            readonly property real rowsHeight: root.rowsShown * (root.tileHeight + root.tileGap) - root.tileGap
-            // How far a tile's ring and glow reach past it, so the list's clip leaves them whole.
-            readonly property real reach: (4 + 3 + 40 + 10) * root.px
-            // The filter in force's place among the chips, for the walk up from the tiles.
+            readonly property real margin: 72 * root.px
+            readonly property real previewWidth: 436 * root.px
+            readonly property real railWidth: 34 * root.px
+            readonly property real workTop: 238 * root.px
+            readonly property real workFoot: 1094 * root.px
+            readonly property real workHeight: root.workFoot - root.workTop
+            readonly property real gridX: root.margin + root.railWidth + 14 * root.px
+            readonly property real gridRight: root.margin + root.previewWidth + 22 * root.px
+            readonly property real gridWidth: Math.max(240 * root.px, root.width - root.gridX - root.gridRight)
+            readonly property real tileGap: 16 * root.px
+            readonly property int columns: Math.max(2, Math.floor((root.gridWidth + root.tileGap) / (236 * root.px + root.tileGap)))
+            readonly property real tileWidth: Math.floor((root.gridWidth - (root.columns - 1) * root.tileGap) / root.columns)
+            readonly property real tileHeight: Math.round(root.tileWidth * 1.24)
+            readonly property int rowsShown: Math.max(1, Math.floor((root.workHeight + root.tileGap) / (root.tileHeight + root.tileGap)))
+            readonly property real reach: 28 * root.px
+            // 0 = Consoles, 1 = 2D Box, 2 = 3D Box, 3 = Miximage, 4 = List
+            property int viewMode: 1
+            property int consoleIndex: 0
             property int filterAt: 0
-            property int viewMode: 0
-            property string lastLetter: ""
-            property Item activeConsoleStart: null
-            // The help's words this board draws: A's and X's on the buttons, B's on the path, the triggers' at the right.
+            property bool previewMuted: true
             property string startWords
             property string pageWords
             property string backWords
             property string letterWords
+            readonly property bool inConsoles: root.viewMode === 0
+            readonly property bool inList: root.viewMode === 4
+            readonly property bool noLibrary: !root.inConsoles && Library.consoles.count === 0 && cells.count === 0 && !Browse.searched
+            readonly property var focusedCell: root.inList ? listCells.currentItem : cells.currentItem
+            readonly property bool factsHere: root.focusedCell !== null && Browse.factsKey === root.focusedCell.key
+            readonly property string focusedYear: root.focusedCell && root.focusedCell.year > 0 ? String(root.focusedCell.year) : (root.factsHere ? Browse.year : "")
+            readonly property string focusedArt: root.focusedCell ? (root.focusedCell.hero.length > 0 ? root.focusedCell.hero : (root.focusedCell.miximage.length > 0 ? root.focusedCell.miximage : root.focusedCell.cover)) : ""
+            readonly property var selectedConsole: consoleCards.count > 0 ? consoleCards.itemAt(Math.min(root.consoleIndex, consoleCards.count - 1)) : null
             readonly property var gamesHelp: Help.entries(Browse.searched ? Help.SectionSearched : Help.Section, { games: true })
+            readonly property color successInk: "#45C49E"
+            readonly property color successBg: Qt.rgba(69 / 255, 196 / 255, 158 / 255, 0.16)
+            readonly property color roseBg: Qt.rgba(243 / 255, 201 / 255, 210 / 255, 0.16)
+            readonly property color glassStroke: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 56 / 255)
             Board {
                 id: board
                 designHeight: canvas.designHeight
@@ -93,7 +83,6 @@ ThemeScreen {
             GamesInk {
                 id: own
             }
-            // The focused game's hues for the board's two fields and its disc (R-20261115-27, -28).
             ArtHues {
                 id: hues
                 key: root.focusedCell ? root.focusedCell.key : ""
@@ -102,80 +91,77 @@ ThemeScreen {
             FieldInk {
                 id: field0
                 board: ink.field0
-                hue: hues.hues.length > 0 ? hues.hues[0] : NaN
+                hue: root.inConsoles && root.selectedConsole ? Qt.color(root.selectedConsole.glow).hslHue * 360 : (hues.hues.length > 0 ? hues.hues[0] : NaN)
             }
             FieldInk {
                 id: field1
                 board: ink.field1
-                hue: hues.hues.length > 0 ? hues.hues[1] : NaN
+                hue: root.inConsoles && root.selectedConsole ? Qt.color(root.selectedConsole.glow).hslHue * 360 : (hues.hues.length > 1 ? hues.hues[1] : NaN)
             }
+            // Eclipse 2.0 atmospheric backdrop with ambient fanart wash and readability vignette.
             Backdrop {
                 objectName: "gamesBackdrop"
-                // Drawn behind everything, as a sky is, not beside it.
                 readonly property bool backdrop: true
                 anchors.fill: parent
-                ground: (root.noLibrary && !ink.isLight) ? ink.emptyGround : ink.ground
+                ground: ink.ground
                 pixelScale: canvas.unit
                 fields: [
                     BackdropField {
-                        x: 700 * root.px
-                        y: -200 * root.px
-                        width: 900 * root.px
-                        height: 800 * root.px
+                        x: 760 * root.px
+                        y: -180 * root.px
+                        width: 960 * root.px
+                        height: 820 * root.px
                         color: root.noLibrary ? "transparent" : field0.color
-                        blur: 120 * root.px
-                        opacity: 0.35
+                        blur: 130 * root.px
+                        opacity: 0.28
                     },
                     BackdropField {
-                        x: 1200 * root.px
-                        y: 500 * root.px
-                        width: 900 * root.px
-                        height: 900 * root.px
+                        x: 1180 * root.px
+                        y: 440 * root.px
+                        width: 860 * root.px
+                        height: 820 * root.px
                         color: root.noLibrary ? "transparent" : field1.color
-                        blur: 130 * root.px
-                        opacity: 0.4
+                        blur: 140 * root.px
+                        opacity: 0.24
                     }
                 ]
             }
-            CoronaDisc {
-                id: disc
-                objectName: "gamesDisc"
-                visible: !root.noLibrary
-                x: -1100 * root.px
-                y: -250 * root.px
-                width: 1700 * root.px
-                height: 1700 * root.px
-                // The focused game's first hue at the look's rim's saturation and lightness, its glows at the board's strengths (EclipseLibrary:20).
-                corona: hues.hues.length > 0 ? Qt.hsla((((hues.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : "transparent"
-                rim: 2 * root.px
+            RoundPicture {
+                objectName: "gamesFanartBackdrop"
+                visible: !root.noLibrary && !root.inConsoles && root.focusedArt.length > 0
+                x: parent.width * 0.28
+                y: 0
+                width: parent.width * 0.72
+                height: parent.height * 0.78
+                opacity: 0.24
+                crop: true
+                radius: 0
                 pixelScale: canvas.unit
-                glows: [
-                    CoronaGlow {
-                        blur: 44 * root.px
-                        spread: 8 * root.px
-                        color: Qt.rgba(disc.corona.r, disc.corona.g, disc.corona.b, 0.55)
-                    },
-                    CoronaGlow {
-                        blur: 170 * root.px
-                        spread: 46 * root.px
-                        color: Qt.rgba(disc.corona.r, disc.corona.g, disc.corona.b, 0.25)
-                    }
-                ]
+                source: visible ? root.focusedArt : ""
             }
-            CoronaDisc {
-                objectName: "emptyDisc"
-                visible: root.noLibrary
-                x: root.width - (190 + 600) * root.px
-                y: 250 * root.px
-                width: 600 * root.px
-                height: 600 * root.px
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: ink.ground }
+                    GradientStop { position: 0.56; color: Qt.rgba(ink.ground.r, ink.ground.g, ink.ground.b, 0.92) }
+                    GradientStop { position: 1.0; color: Qt.rgba(ink.ground.r, ink.ground.g, ink.ground.b, 0.62) }
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: ink.ground }
+                    GradientStop { position: 0.18; color: "transparent" }
+                    GradientStop { position: 0.74; color: "transparent" }
+                    GradientStop { position: 1.0; color: ink.ground }
+                }
             }
             Frame {
                 id: frame
                 anchors.fill: parent
                 surfaceDrawn: false
                 padFamily: Device.family
-                // The help line below draws the board's entries; the frame keeps every action, the triggers' letters among them.
                 helpShown: false
                 focus: true
                 controller.navigationShown: false
@@ -191,24 +177,9 @@ ThemeScreen {
                         id: declared
                         required property int button
                         required property string label
-                        Binding {
-                            when: declared.button === PadGlyph.Screensaver
-                            target: root
-                            property: "pageWords"
-                            value: declared.label
-                        }
-                        Binding {
-                            when: declared.button === PadGlyph.Back
-                            target: root
-                            property: "backWords"
-                            value: declared.label
-                        }
-                        Binding {
-                            when: declared.button === PadGlyph.First
-                            target: root
-                            property: "letterWords"
-                            value: declared.label
-                        }
+                        Binding { when: declared.button === PadGlyph.Screensaver; target: root; property: "pageWords"; value: declared.label }
+                        Binding { when: declared.button === PadGlyph.Back; target: root; property: "backWords"; value: declared.label }
+                        Binding { when: declared.button === PadGlyph.First; target: root; property: "letterWords"; value: declared.label }
                     }
                 }
                 Repeater {
@@ -217,12 +188,7 @@ ThemeScreen {
                         id: named
                         required property int button
                         required property string label
-                        Binding {
-                            when: named.button === PadGlyph.Accept
-                            target: root
-                            property: "startWords"
-                            value: named.label
-                        }
+                        Binding { when: named.button === PadGlyph.Accept; target: root; property: "startWords"; value: named.label }
                     }
                 }
                 Item {
@@ -230,802 +196,1552 @@ ThemeScreen {
                     y: -frame.safeY
                     width: root.width
                     height: root.height
-
-                    // The header: the mark, the path (the place B goes back to, then the section), and the status on its glass (EclipseLibrary:22-35).
+                    // Global 4-tab top header.
                     Brand {
                         id: brand
                         objectName: "gamesBrand"
                         unit: root.px
-                        named: root.noLibrary || root.topLevel
+                        named: true
                         x: root.margin
-                        // The header's middle line: the games board's 64-pixel header and the empty board's mark (EclipseLibrary:23, EclipseEmpty:22).
-                        y: (root.noLibrary ? 48 + 17 : 48 + 32) * root.px - height / 2
+                        y: 62 * root.px - height / 2
                     }
                     Nav {
                         id: nav
-                        visible: root.topLevel
                         unit: root.px
                         controller: frame.controller
-                        x: brand.x + brand.width + 64 * root.px
-                        y: 80 * root.px - height / 2
-                    }
-                    Walkable {
-                        id: crumb
-                        objectName: "gamesPath"
-                        visible: !root.noLibrary && !root.topLevel
-                        controller: frame.controller
-                        Accessible.name: crumbBack.text
-                        x: brand.x + brand.width + 28 * root.px
-                        y: 80 * root.px - height / 2
-                        width: crumbHere.x + crumbHere.width
-                        height: crumbBack.height
-                        onActivated: Actions.back()
-                        Keys.onDownPressed: (event) => {
-                            const chip = filterChips.itemAt(Math.max(0, root.filterAt))
-                            const target = (chip && chip.visible) ? chip : (genrePill.visible ? genrePill : (viewModePill.visible ? viewModePill : (sortPill.visible ? sortPill : null)))
-                            if (target && target.visible)
-                                target.forceActiveFocus()
-                            else
-                                (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
-                            event.accepted = true
-                        }
-                        Line {
-                            id: crumbBack
-                            objectName: "gamesPathBack"
-                            unit: root.px
-                            text: root.backWords
-                            color: Tokens.muted
-                            size: 24
-                        }
-                        Line {
-                            id: crumbSlash
-                            objectName: "gamesPathSlash"
-                            unit: root.px
-                            x: crumbBack.width + 14 * root.px
-                            text: Words.crumb
-                            color: own.slash
-                            size: 24
-                        }
-                        Line {
-                            id: crumbHere
-                            objectName: "gamesPathHere"
-                            unit: root.px
-                            x: crumbSlash.x + crumbSlash.width + 14 * root.px
-                            text: Browse.heading
-                            color: Tokens.text
-                            size: 24
-                            weight: Font.DemiBold
-                        }
-                        FocusRing {
-                            anchors.fill: parent
-                            visible: crumb.activeFocus
-                        }
+                        x: brand.x + brand.width + 52 * root.px
+                        y: 62 * root.px - height / 2
                     }
                     Status {
                         id: status
                         objectName: "gamesStatus"
                         unit: root.px
                         controller: frame.controller
-                        visible: !root.noLibrary
-                        searchable: root.topLevel
+                        searchable: true
                         battery: true
                         glassColor: ink.glass
                         pixelScale: canvas.unit
                         x: root.width - root.margin - width
-                        y: 80 * root.px - height / 2
-                        below: sortPill.visible ? sortPill : (viewModePill.visible ? viewModePill : (cells.count > 0 ? cells : (root.activeConsoleStart ?? startPill)))
+                        y: 62 * root.px - height / 2
+                        below: ribbonConsolesChip
                     }
-
-                    // The focused game's column: its console and year, its name, its genre and players, its description, its plays and states, and A and X as buttons (EclipseLibrary:37-53); a fact the game has none of is left out.
-                    Column {
-                        id: aside
-                        objectName: "gamesAside"
-                        visible: !root.noLibrary && root.focusedCell !== null
+                    // L2 / R2 Console Ribbon matching Pilot v2-library-consoles.png.
+                    Item {
+                        id: consoleRibbon
+                        objectName: "gamesConsoleRibbon"
                         x: root.margin
-                        y: 230 * root.px
-                        width: 440 * root.px
-                        spacing: 22 * root.px
-                        Line {
-                            id: eyebrow
-                            objectName: "gamesConsole"
-                            unit: root.px
-                            width: parent.width
-                            text: root.focusedCell ? Words.line([root.focusedCell.consoleName, root.year]) : ""
-                            wrapMode: Text.Wrap
-                            color: ink.rose
-                            size: 18
-                            weight: Font.DemiBold
-                            spacing: 0.2 * 18
-                            capitalization: Font.AllUppercase
+                        y: 112 * root.px
+                        width: root.width - 2 * root.margin
+                        height: 44 * root.px
+                        Walkable {
+                            id: ribbonPrev
+                            objectName: "gamesRibbonPrev"
+                            controller: frame.controller
+                            x: 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 44 * root.px
+                            height: 36 * root.px
+                            Accessible.name: Words.chooseAConsole
+                            onActivated: Actions.stepSection(-1)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 10 * root.px
+                                color: ink.glass
+                                border.width: 1 * root.px
+                                border.color: ink.plateEdge
+                            }
+                            Glyph {
+                                unit: root.px
+                                anchors.centerIn: parent
+                                button: PadGlyph.First
+                                wordSize: 13
+                                ink: Tokens.muted
+                            }
+                            FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: ribbonPrev.activeFocus }
                         }
-                        // The title's line box, the board's line height of 1.04 (EclipseLibrary:39), its words about the box's middle as CSS spreads a line's leading.
-                        Item {
-                            id: titleLine
-                            objectName: "gamesTitleLine"
-                            width: parent.width
-                            height: titleWords.lineCount * titleWords.lineHeight * root.px
-                        Line {
-                            id: titleWords
-                            objectName: "gamesTitle"
-                            unit: root.px
-                            y: (titleLine.height - height) / 2
-                            width: parent.width
-                            text: root.focusedCell ? root.focusedCell.title : ""
-                            wrapMode: Text.Wrap
-                            color: Tokens.text
-                            size: 62
-                            weight: Font.DemiBold
-                            spacing: -0.02 * 62
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 62 * 1.04
+                        Flickable {
+                            id: ribbonFlick
+                            objectName: "gamesRibbonFlick"
+                            x: ribbonPrev.width + 10 * root.px
+                            y: 0
+                            width: parent.width - ribbonPrev.width - ribbonNext.width - 20 * root.px
+                            height: parent.height
+                            clip: true
+                            contentWidth: ribbonRow.width
+                            contentHeight: height
+                            boundsBehavior: Flickable.StopAtBounds
+                            Row {
+                                id: ribbonRow
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 10 * root.px
+                                Walkable {
+                                    id: ribbonConsolesChip
+                                    objectName: "gamesRibbonConsoles"
+                                    controller: frame.controller
+                                    height: 38 * root.px
+                                    width: rcRow.implicitWidth + 28 * root.px
+                                    Accessible.name: Words.desktopConsolesHeading
+                                    onActivated: root.viewMode = 0
+                                    KeyNavigation.right: ribbonAllChip
+                                    KeyNavigation.down: filterCyclePill
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: height / 2
+                                        color: root.inConsoles ? Tokens.accent : ink.glass
+                                        border.width: root.inConsoles ? 0 : 1 * root.px
+                                        border.color: ink.plateEdge
+                                    }
+                                    Row {
+                                        id: rcRow
+                                        anchors.centerIn: parent
+                                        spacing: 8 * root.px
+                                        Line {
+                                            unit: root.px
+                                            text: Words.desktopConsolesHeading
+                                            color: root.inConsoles ? Tokens.overAccent : Tokens.text
+                                            size: 14
+                                            weight: Font.DemiBold
+                                        }
+                                        Line {
+                                            unit: root.px
+                                            text: Words.count(Library.consoles.count)
+                                            color: root.inConsoles ? Tokens.overAccent : Tokens.muted
+                                            size: 13
+                                        }
+                                    }
+                                    FocusRing { anchors.fill: parent; radius: height / 2; visible: ribbonConsolesChip.activeFocus }
+                                }
+                                Walkable {
+                                    id: ribbonAllChip
+                                    objectName: "gamesRibbonAll"
+                                    controller: frame.controller
+                                    readonly property bool active: !root.inConsoles && Browse.kind === Library.shelves.count ? false : (!root.inConsoles && Browse.section === Library.section)
+                                    height: 38 * root.px
+                                    width: raRow.implicitWidth + 28 * root.px
+                                    Accessible.name: Words.desktopAllGamesLabel
+                                    onActivated: {
+                                        if (root.inConsoles)
+                                            root.viewMode = 1
+                                        Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
+                                    }
+                                    KeyNavigation.left: ribbonConsolesChip
+                                    KeyNavigation.right: ribbonSystems.count > 0 ? ribbonSystems.itemAt(0) : null
+                                    KeyNavigation.down: filterCyclePill
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: height / 2
+                                        color: !root.inConsoles && Browse.section === (nav.keys.length > 1 ? nav.keys[1] : "") ? Tokens.accent : ink.glass
+                                        border.width: 1 * root.px
+                                        border.color: ink.plateEdge
+                                    }
+                                    Row {
+                                        id: raRow
+                                        anchors.centerIn: parent
+                                        spacing: 8 * root.px
+                                        Line {
+                                            unit: root.px
+                                            text: Words.desktopAllGamesLabel
+                                            color: !root.inConsoles && Browse.section === (nav.keys.length > 1 ? nav.keys[1] : "") ? Tokens.overAccent : Tokens.text
+                                            size: 14
+                                            weight: Font.DemiBold
+                                        }
+                                        Line {
+                                            unit: root.px
+                                            text: Words.count(Library.gameCount)
+                                            color: !root.inConsoles && Browse.section === (nav.keys.length > 1 ? nav.keys[1] : "") ? Tokens.overAccent : Tokens.muted
+                                            size: 13
+                                        }
+                                    }
+                                    FocusRing { anchors.fill: parent; radius: height / 2; visible: ribbonAllChip.activeFocus }
+                                }
+                                Repeater {
+                                    id: ribbonSystems
+                                    model: Library.consoles
+                                    Walkable {
+                                        id: sysChip
+                                        required property int index
+                                        required property string key
+                                        required property string name
+                                        required property int count
+                                        readonly property bool active: !root.inConsoles && Browse.section === sysChip.key
+                                        objectName: "gamesRibbonConsole." + sysChip.index
+                                        controller: frame.controller
+                                        height: 38 * root.px
+                                        width: sysChipRow.implicitWidth + 24 * root.px
+                                        Accessible.name: sysChip.name
+                                        onActivated: {
+                                            if (root.inConsoles)
+                                                root.viewMode = 1
+                                            Actions.openConsole(sysChip.key)
+                                        }
+                                        KeyNavigation.left: sysChip.index > 0 ? ribbonSystems.itemAt(sysChip.index - 1) : ribbonAllChip
+                                        KeyNavigation.right: sysChip.index + 1 < ribbonSystems.count ? ribbonSystems.itemAt(sysChip.index + 1) : ribbonNext
+                                        KeyNavigation.down: filterCyclePill
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: height / 2
+                                            color: sysChip.active ? Tokens.accent : ink.glass
+                                            border.width: sysChip.active ? 0 : 1 * root.px
+                                            border.color: ink.plateEdge
+                                        }
+                                        Row {
+                                            id: sysChipRow
+                                            anchors.centerIn: parent
+                                            spacing: 7 * root.px
+                                            PlanetSphere {
+                                                unit: root.px
+                                                planet: sysChip.index
+                                                side: 15
+                                                pixelScale: canvas.unit
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            Line {
+                                                unit: root.px
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: sysChip.name
+                                                color: sysChip.active ? Tokens.overAccent : Tokens.text
+                                                size: 14
+                                                weight: sysChip.active ? Font.DemiBold : Font.Medium
+                                            }
+                                            Line {
+                                                unit: root.px
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: Words.count(sysChip.count)
+                                                color: sysChip.active ? Tokens.overAccent : Tokens.muted
+                                                size: 12
+                                            }
+                                        }
+                                        FocusRing { anchors.fill: parent; radius: height / 2; visible: sysChip.activeFocus }
+                                    }
+                                }
+                            }
                         }
+                        Walkable {
+                            id: ribbonNext
+                            objectName: "gamesRibbonNext"
+                            controller: frame.controller
+                            x: parent.width - width
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 44 * root.px
+                            height: 36 * root.px
+                            Accessible.name: Words.chooseAConsole
+                            onActivated: Actions.stepSection(1)
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 10 * root.px
+                                color: ink.glass
+                                border.width: 1 * root.px
+                                border.color: ink.plateEdge
+                            }
+                            Glyph {
+                                unit: root.px
+                                anchors.centerIn: parent
+                                button: PadGlyph.Last
+                                wordSize: 13
+                                ink: Tokens.muted
+                            }
+                            FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: ribbonNext.activeFocus }
+                        }
+                    }
+                    // Utility Bar: Filter, Genre, Sort, List Options on left; 5-mode segmented toggle + Console Options on right.
+                    Item {
+                        id: utilityBar
+                        objectName: "gamesUtilityBar"
+                        visible: !root.noLibrary
+                        x: root.margin
+                        y: 170 * root.px
+                        width: root.width - 2 * root.margin
+                        height: 44 * root.px
+                        // Track filters from Browse.filters so cycling works cleanly across all 7 quick filters.
+                        Repeater {
+                            id: filterItems
+                            model: Browse.filters
+                            Item {
+                                id: fItem
+                                required property int index
+                                required property string key
+                                required property string name
+                                required property string chip
+                                Binding {
+                                    when: fItem.key === Browse.filter
+                                    target: root
+                                    property: "filterAt"
+                                    value: fItem.index
+                                }
+                            }
                         }
                         Row {
-                            id: chips
-                            objectName: "gamesChips"
-                            visible: root.factsHere && (Browse.genre.length > 0 || Browse.players.length > 0)
+                            id: filterGroup
+                            anchors.verticalCenter: parent.verticalCenter
                             spacing: 10 * root.px
-                            Chip {
-                                objectName: "genreChip"
-                                unit: root.px
-                                line: ink.chipLine
-                                visible: root.factsHere && Browse.genre.length > 0
-                                Line {
-                                    objectName: "genreChipWords"
-                                    unit: root.px
-                                    x: 16 * root.px
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.factsHere ? Browse.genre : ""
-                                    color: Tokens.text
-                                    size: 18
+                            Walkable {
+                                id: filterCyclePill
+                                objectName: "gamesFilterCycle"
+                                controller: frame.controller
+                                height: 38 * root.px
+                                width: Math.min(220 * root.px, filterCycleTxt.implicitWidth + 28 * root.px)
+                                Accessible.name: filterCycleTxt.text
+                                onActivated: {
+                                    if (filterItems.count > 0) {
+                                        const nextIdx = (root.filterAt + 1) % filterItems.count
+                                        const item = filterItems.itemAt(nextIdx)
+                                        if (item)
+                                            Actions.setFilter(item.key)
+                                    }
                                 }
-                            }
-                            Chip {
-                                objectName: "playersChip"
-                                unit: root.px
-                                line: ink.chipLine
-                                visible: root.factsHere && Browse.players.length > 0
-                                Line {
-                                    objectName: "playersChipWords"
-                                    unit: root.px
-                                    x: 16 * root.px
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.factsHere ? Browse.players : ""
-                                    color: Tokens.text
-                                    size: 18
+                                KeyNavigation.right: genrePill.visible ? genrePill : sortPill
+                                KeyNavigation.up: ribbonConsolesChip
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 10 * root.px
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
                                 }
+                                Line {
+                                    id: filterCycleTxt
+                                    unit: root.px
+                                    x: 14 * root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 28 * root.px
+                                    elide: Text.ElideRight
+                                    text: filterItems.count > 0 && filterItems.itemAt(root.filterAt) ? filterItems.itemAt(root.filterAt).name : Words.consoleShows[0]
+                                    color: Tokens.text
+                                    size: 14
+                                    weight: Font.Medium
+                                }
+                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: filterCyclePill.activeFocus }
                             }
-                        }
-                        // The description's line box, its lines at the board's line height of 1.5 (EclipseLibrary:44): the rows follow it, as the board's column does.
-                        Item {
-                            id: aboutLine
-                            objectName: "descriptionLine"
-                            visible: root.factsHere && Browse.description.length > 0
-                            width: parent.width
-                            height: about.lineCount * about.lineHeight * root.px
-                        Line {
-                            id: about
-                            objectName: "description"
-                            unit: root.px
-                            width: parent.width
-                            text: root.factsHere ? Browse.description : ""
-                            wrapMode: Text.Wrap
-                            // As many whole lines as stand between the column's other rows and the foot (EmuSen_Qt.md §3.4.10).
-                            maximumLineCount: Math.max(1, Math.floor(root.aboutRoom / (20 * 1.5 * root.px)))
-                            elide: Text.ElideRight
-                            color: own.words
-                            size: 20
-                            weight: Font.Light
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 20 * 1.5
-                        }
-                        }
-                        Column {
-                            id: plays
-                            objectName: "gamesFacts"
-                            visible: (root.focusedCell !== null && root.focusedCell.played) || (root.factsHere && (Browse.timePlayed.length > 0 || Browse.states > 0))
-                            width: parent.width
-                            spacing: 12 * root.px
-                            Repeater {
-                                model: [
-                                    root.focusedCell !== null && root.focusedCell.played ? root.focusedCell.lastPlayedWords : "",
-                                    root.factsHere ? Browse.timePlayed : "",
-                                    root.factsHere && Browse.states > 0 ? String(Browse.states) : ""
-                                ]
-                                Item {
-                                    required property int index
-                                    required property string modelData
-                                    objectName: "gamesFact." + index
-                                    visible: modelData.length > 0
-                                    width: plays.width
-                                    height: factLabel.height
-                                    Line {
-                                        id: factLabel
-                                        objectName: "gamesFactLabel." + parent.index
+                            Walkable {
+                                id: genrePill
+                                objectName: "gamesGenre"
+                                visible: Browse.genres.count > 1
+                                controller: frame.controller
+                                height: 38 * root.px
+                                width: Math.min(200 * root.px, genreWords.implicitWidth + 28 * root.px)
+                                Accessible.name: genreWords.text
+                                onActivated: Actions.stepGenre(1)
+                                KeyNavigation.left: filterCyclePill
+                                KeyNavigation.right: sortPill
+                                KeyNavigation.up: ribbonConsolesChip
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 10 * root.px
+                                    color: Browse.genreFilter.length > 0 ? Tokens.accent : ink.glass
+                                    border.width: Browse.genreFilter.length > 0 ? 0 : 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                Line {
+                                    id: genreWords
+                                    objectName: "gamesGenreWords"
+                                    unit: root.px
+                                    x: 14 * root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 28 * root.px
+                                    elide: Text.ElideRight
+                                    text: Words.line([Words.desktopFactGenre, Browse.genreFilter.length > 0 ? Browse.genreFilter : Words.consoleShows[0]])
+                                    color: Browse.genreFilter.length > 0 ? Tokens.overAccent : Tokens.text
+                                    size: 14
+                                    weight: Font.Medium
+                                }
+                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: genrePill.activeFocus }
+                            }
+                            Walkable {
+                                id: sortPill
+                                objectName: "gamesSort"
+                                visible: !root.noLibrary
+                                controller: frame.controller
+                                height: 38 * root.px
+                                width: Math.min(280 * root.px, sortWords.implicitWidth + 28 * root.px)
+                                Accessible.name: sortWords.text
+                                onActivated: Actions.stepSort(1)
+                                KeyNavigation.left: genrePill.visible ? genrePill : filterCyclePill
+                                KeyNavigation.right: listOptionsPill
+                                KeyNavigation.up: ribbonConsolesChip
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 10 * root.px
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                Line {
+                                    id: sortWords
+                                    objectName: "gamesSortWords"
+                                    unit: root.px
+                                    x: 14 * root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 28 * root.px
+                                    elide: Text.ElideRight
+                                    text: Browse.sortLine.length > 0 ? Browse.sortLine : Words.desktopSortLabel
+                                    color: Tokens.text
+                                    size: 14
+                                    weight: Font.Medium
+                                }
+                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: sortPill.activeFocus }
+                            }
+                            Walkable {
+                                id: listOptionsPill
+                                objectName: "gamesListOptions"
+                                controller: frame.controller
+                                height: 38 * root.px
+                                width: listOptRow.implicitWidth + 26 * root.px
+                                Accessible.name: Words.places
+                                onActivated: frame.controller.offer(PadGlyph.Options)
+                                KeyNavigation.left: sortPill
+                                KeyNavigation.right: modeToggle0
+                                KeyNavigation.up: ribbonConsolesChip
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 10 * root.px
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                Row {
+                                    id: listOptRow
+                                    anchors.centerIn: parent
+                                    spacing: 8 * root.px
+                                    Glyph {
                                         unit: root.px
-                                        text: Words.gameFactLabels[parent.index]
-                                        color: Tokens.muted
-                                        size: 20
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        button: PadGlyph.Options
+                                        side: 22
+                                        wordSize: 11
+                                        padding: 6
+                                        ink: Tokens.muted
                                     }
                                     Line {
-                                        objectName: "gamesFactValue." + parent.index
                                         unit: root.px
-                                        x: parent.width - width
-                                        text: parent.modelData
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Words.desktopConsoleOptionsLabel
                                         color: Tokens.text
-                                        size: 20
+                                        size: 13
+                                        weight: Font.Medium
+                                    }
+                                }
+                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: listOptionsPill.activeFocus }
+                            }
+                        }
+                        // Right side: 5-mode segmented toggle (Consoles | 2D Box | 3D Box | Miximage | List) + Console Options button.
+                        Row {
+                            id: viewControls
+                            x: parent.width - width
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 10 * root.px
+                            Rectangle {
+                                id: segBox
+                                objectName: "gamesViewToggle"
+                                height: 38 * root.px
+                                width: segRow.implicitWidth + 8 * root.px
+                                radius: 10 * root.px
+                                color: ink.glass
+                                border.width: 1 * root.px
+                                border.color: ink.plateEdge
+                                component ModeTab: Walkable {
+                                    id: mtab
+                                    required property int modeIndex
+                                    required property string labelText
+                                    readonly property bool active: root.viewMode === mtab.modeIndex
+                                    controller: frame.controller
+                                    height: 30 * root.px
+                                    width: mtabTxt.implicitWidth + 20 * root.px
+                                    Accessible.name: mtab.labelText
+                                    onActivated: root.viewMode = mtab.modeIndex
+                                    KeyNavigation.up: ribbonConsolesChip
+                                    KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 7 * root.px
+                                        color: mtab.active ? Tokens.accent : "transparent"
+                                    }
+                                    Line {
+                                        id: mtabTxt
+                                        unit: root.px
+                                        anchors.centerIn: parent
+                                        text: mtab.labelText
+                                        color: mtab.active ? Tokens.overAccent : Tokens.muted
+                                        size: 13
+                                        weight: mtab.active ? Font.DemiBold : Font.Medium
+                                    }
+                                    FocusRing { anchors.fill: parent; radius: 7 * root.px; visible: mtab.activeFocus }
+                                }
+                                Row {
+                                    id: segRow
+                                    anchors.centerIn: parent
+                                    spacing: 4 * root.px
+                                    ModeTab { id: modeToggle0; objectName: "gamesModeConsoles"; modeIndex: 0; labelText: Words.desktopConsolesHeading; KeyNavigation.left: listOptionsPill; KeyNavigation.right: modeToggle1 }
+                                    ModeTab { id: modeToggle1; objectName: "gamesMode2d"; modeIndex: 1; labelText: Words.bigPictureArtModes[0]; KeyNavigation.left: modeToggle0; KeyNavigation.right: modeToggle2 }
+                                    ModeTab { id: modeToggle2; objectName: "gamesMode3d"; modeIndex: 2; labelText: Words.bigPictureArtModes[1]; KeyNavigation.left: modeToggle1; KeyNavigation.right: modeToggle3 }
+                                    ModeTab { id: modeToggle3; objectName: "gamesModeMix"; modeIndex: 3; labelText: Words.bigPictureArtModes[2]; KeyNavigation.left: modeToggle2; KeyNavigation.right: modeToggle4 }
+                                    ModeTab { id: modeToggle4; objectName: "gamesModeList"; modeIndex: 4; labelText: Words.desktopViewModes[1]; KeyNavigation.left: modeToggle3; KeyNavigation.right: consoleOptBtn }
+                                }
+                            }
+                            Walkable {
+                                id: consoleOptBtn
+                                objectName: "gamesConsoleOptions"
+                                controller: frame.controller
+                                height: 38 * root.px
+                                width: conOptRow.implicitWidth + 24 * root.px
+                                Accessible.name: Words.desktopConsoleOptionsLabel
+                                onActivated: Actions.consoleOptions(root.inConsoles && root.selectedConsole ? root.selectedConsole.key : (root.focusedCell ? root.focusedCell.consoleName : Browse.section))
+                                KeyNavigation.left: modeToggle4
+                                KeyNavigation.up: ribbonNext
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 10 * root.px
+                                    color: ink.glass
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                Row {
+                                    id: conOptRow
+                                    anchors.centerIn: parent
+                                    spacing: 8 * root.px
+                                    PlanetSphere {
+                                        unit: root.px
+                                        planet: root.inConsoles ? root.consoleIndex : 0
+                                        side: 16
+                                        pixelScale: canvas.unit
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Words.desktopConsoleOptionsLabel
+                                        color: Tokens.text
+                                        size: 13
+                                        weight: Font.DemiBold
+                                    }
+                                }
+                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: consoleOptBtn.activeFocus }
+                            }
+                        }
+                    }
+                    // VIEW 1: Consoles Mode (3-column cards + right 3-cover fan & 2x2 spec aside matching v2-library-consoles.png).
+                    Item {
+                        id: consolesModeWrap
+                        objectName: "gamesConsolesMode"
+                        visible: root.inConsoles
+                        x: root.margin
+                        y: root.workTop
+                        width: root.width - 2 * root.margin
+                        height: root.workHeight
+                        Flickable {
+                            id: consoleGrid
+                            objectName: "gamesConsolesGrid"
+                            x: 0
+                            y: 0
+                            width: parent.width - root.previewWidth - 24 * root.px
+                            height: parent.height
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            readonly property int cols: 3
+                            readonly property real cardGap: 14 * root.px
+                            readonly property real cardW: Math.floor((width - (cols - 1) * cardGap) / cols)
+                            readonly property real cardH: 112 * root.px
+                            contentHeight: Math.ceil(consoleCards.count / cols) * (cardH + cardGap)
+                            Repeater {
+                                id: consoleCards
+                                model: Library.consoles
+                                Walkable {
+                                    id: cCard
+                                    required property int index
+                                    required property string key
+                                    required property string name
+                                    required property string displayName
+                                    required property string maker
+                                    required property int year
+                                    required property int count
+                                    required property int played
+                                    required property string glow
+                                    required property string engineName
+                                    required property bool libretro
+                                    required property string screen
+                                    required property bool startsEmpty
+                                    objectName: "libConsoleCard." + cCard.index
+                                    controller: frame.controller
+                                    x: (cCard.index % consoleGrid.cols) * (consoleGrid.cardW + consoleGrid.cardGap)
+                                    y: Math.floor(cCard.index / consoleGrid.cols) * (consoleGrid.cardH + consoleGrid.cardGap)
+                                    width: consoleGrid.cardW
+                                    height: consoleGrid.cardH
+                                    Accessible.name: cCard.displayName
+                                    onActiveFocusChanged: if (cCard.activeFocus) root.consoleIndex = cCard.index
+                                    onActivated: {
+                                        root.viewMode = 1
+                                        Actions.openConsole(cCard.key)
+                                    }
+                                    KeyNavigation.left: cCard.index % consoleGrid.cols > 0 ? consoleCards.itemAt(cCard.index - 1) : null
+                                    KeyNavigation.right: cCard.index % consoleGrid.cols + 1 < consoleGrid.cols && cCard.index + 1 < consoleCards.count ? consoleCards.itemAt(cCard.index + 1) : consoleBrowseBtn
+                                    KeyNavigation.up: cCard.index >= consoleGrid.cols ? consoleCards.itemAt(cCard.index - consoleGrid.cols) : filterCyclePill
+                                    KeyNavigation.down: cCard.index + consoleGrid.cols < consoleCards.count ? consoleCards.itemAt(cCard.index + consoleGrid.cols) : null
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 14 * root.px
+                                        color: Tokens.inputSurface
+                                        border.width: cCard.activeFocus ? 0 : 1 * root.px
+                                        border.color: ink.plateEdge
+                                    }
+                                    PlanetSphere {
+                                        id: cCardSphere
+                                        unit: root.px
+                                        planet: cCard.index
+                                        side: 26
+                                        pixelScale: canvas.unit
+                                        x: 16 * root.px
+                                        y: 16 * root.px
+                                    }
+                                    Column {
+                                        x: cCardSphere.x + cCardSphere.width + 10 * root.px
+                                        y: 14 * root.px
+                                        width: parent.width - x - cCardCorePill.width - 22 * root.px
+                                        spacing: 2 * root.px
+                                        Line {
+                                            unit: root.px
+                                            width: parent.width
+                                            elide: Text.ElideRight
+                                            text: cCard.name
+                                            color: Tokens.textStrong
+                                            size: 16
+                                            weight: Font.Bold
+                                        }
+                                        Line {
+                                            unit: root.px
+                                            width: parent.width
+                                            elide: Text.ElideRight
+                                            text: Words.line([cCard.maker, cCard.year > 0 ? String(cCard.year) : ""])
+                                            color: Tokens.muted
+                                            size: 12
+                                        }
+                                    }
+                                    Rectangle {
+                                        id: cCardCorePill
+                                        visible: cCard.engineName.length > 0
+                                        x: parent.width - width - 14 * root.px
+                                        y: 16 * root.px
+                                        width: cCardCoreTxt.implicitWidth + 16 * root.px
+                                        height: 24 * root.px
+                                        radius: height / 2
+                                        color: cCard.libretro ? ink.glass : root.successBg
+                                        border.width: 1 * root.px
+                                        border.color: cCard.libretro ? ink.plateEdge : root.successInk
+                                        Line {
+                                            id: cCardCoreTxt
+                                            unit: root.px
+                                            anchors.centerIn: parent
+                                            text: cCard.engineName
+                                            color: cCard.libretro ? Tokens.text : root.successInk
+                                            size: 11
+                                            weight: Font.DemiBold
+                                        }
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        x: 16 * root.px
+                                        y: parent.height - height - 14 * root.px
+                                        text: Words.games(cCard.count)
+                                        color: Tokens.muted
+                                        size: 13
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        x: parent.width - width - 16 * root.px
+                                        y: parent.height - height - 14 * root.px
+                                        text: cCard.screen
+                                        color: Tokens.muted
+                                        size: 12
+                                    }
+                                    FocusRing {
+                                        anchors.fill: parent
+                                        radius: 14 * root.px
+                                        gap: 3 * root.px
+                                        thickness: 2.5 * root.px
+                                        glowColor: ink.ringGlow
+                                        glowBlur: 32 * root.px
+                                        glowSpread: 8 * root.px
+                                        bandRadius: 20 * root.px
+                                        pixelScale: canvas.unit
+                                        visible: cCard.activeFocus
                                     }
                                 }
                             }
                         }
-                        Row {
-                            id: actions
-                            objectName: "gamesActions"
-                            // The board's six pixels over the buttons (EclipseLibrary:50).
-                            topPadding: 6 * root.px
+                        // Right Console Aside: 3-cover fan + 2x2 specs + Browse/Settings CTAs.
+                        Rectangle {
+                            id: consoleAside
+                            objectName: "gamesConsoleAside"
+                            x: parent.width - root.previewWidth
+                            y: 0
+                            width: root.previewWidth
+                            height: parent.height
+                            radius: 20 * root.px
+                            color: ink.glass
+                            border.width: 1 * root.px
+                            border.color: ink.plateEdge
+                            visible: root.selectedConsole !== null
+                            Row {
+                                id: cAsideHead
+                                x: 24 * root.px
+                                y: 24 * root.px
+                                spacing: 14 * root.px
+                                PlanetSphere {
+                                    unit: root.px
+                                    planet: root.consoleIndex
+                                    side: 42
+                                    pixelScale: canvas.unit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Column {
+                                    width: consoleAside.width - 104 * root.px
+                                    spacing: 2 * root.px
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: root.selectedConsole ? Words.line([root.selectedConsole.maker, root.selectedConsole.year > 0 ? String(root.selectedConsole.year) : ""]) : ""
+                                        capitalization: Font.AllUppercase
+                                        color: Tokens.muted
+                                        size: 12
+                                        weight: Font.Bold
+                                        spacing: 0.08 * 12
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: root.selectedConsole ? root.selectedConsole.displayName : ""
+                                        color: Tokens.textStrong
+                                        size: 24
+                                        weight: Font.Bold
+                                    }
+                                }
+                            }
+                            // 3-cover fan of the focused console's titles.
+                            Item {
+                                id: fanStage
+                                objectName: "gamesConsoleFan"
+                                x: 24 * root.px
+                                y: cAsideHead.y + cAsideHead.height + 24 * root.px
+                                width: parent.width - 48 * root.px
+                                height: 174 * root.px
+                                Repeater {
+                                    model: root.selectedConsole ? Library.firstOf(root.selectedConsole.key, 3) : null
+                                    RoundPicture {
+                                        id: fanPic
+                                        required property int index
+                                        required property string cover
+                                        required property string hero
+                                        objectName: "gamesConsoleFanArt." + fanPic.index
+                                        readonly property bool isCenter: fanPic.index === 0
+                                        z: isCenter ? 3 : (fanPic.index === 1 ? 1 : 2)
+                                        width: (isCenter ? 116 : 98) * root.px
+                                        height: (isCenter ? 156 : 132) * root.px
+                                        x: (fanStage.width - width) / 2 + (isCenter ? 0 : (fanPic.index === 1 ? -76 * root.px : 76 * root.px))
+                                        y: (fanStage.height - height) / 2 + (isCenter ? 0 : 10 * root.px)
+                                        rotation: isCenter ? 0 : (fanPic.index === 1 ? -10 : 10)
+                                        radius: 10 * root.px
+                                        crop: true
+                                        pixelScale: canvas.unit
+                                        source: fanPic.cover.length > 0 ? fanPic.cover : fanPic.hero
+                                    }
+                                }
+                            }
+                            // 2x2 Console Spec Grid (Core, Count, Screen/Save Medium, Played).
+                            Rectangle {
+                                id: cSpecsCard
+                                x: 24 * root.px
+                                y: fanStage.y + fanStage.height + 20 * root.px
+                                width: parent.width - 48 * root.px
+                                height: 126 * root.px
+                                radius: 14 * root.px
+                                color: Tokens.inputSurface
+                                border.width: 1 * root.px
+                                border.color: ink.plateEdge
+                                Grid {
+                                    anchors.fill: parent
+                                    anchors.margins: 16 * root.px
+                                    columns: 2
+                                    rowSpacing: 14 * root.px
+                                    columnSpacing: 16 * root.px
+                                    Repeater {
+                                        model: Words.factLabels
+                                        Column {
+                                            id: cSpecItem
+                                            required property int index
+                                            required property string modelData
+                                            width: (cSpecsCard.width - 48 * root.px) / 2
+                                            spacing: 3 * root.px
+                                            Line {
+                                                unit: root.px
+                                                text: cSpecItem.modelData
+                                                capitalization: Font.AllUppercase
+                                                color: Tokens.muted
+                                                size: 11
+                                                weight: Font.Bold
+                                            }
+                                            Line {
+                                                unit: root.px
+                                                width: parent.width
+                                                elide: Text.ElideRight
+                                                text: root.selectedConsole ? (cSpecItem.index === 0 ? Words.games(root.selectedConsole.count) : cSpecItem.index === 1 ? Words.count(root.selectedConsole.played) : cSpecItem.index === 2 ? root.selectedConsole.engineName : root.selectedConsole.screen) : ""
+                                                color: cSpecItem.index === 2 ? root.successInk : Tokens.textStrong
+                                                size: 15
+                                                weight: Font.DemiBold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Column {
+                                x: 24 * root.px
+                                y: parent.height - height - 24 * root.px
+                                width: parent.width - 48 * root.px
+                                spacing: 10 * root.px
+                                Pill {
+                                    id: consoleBrowseBtn
+                                    objectName: "gamesConsoleBrowse"
+                                    width: parent.width
+                                    controller: frame.controller
+                                    unit: root.px
+                                    button: PadGlyph.Accept
+                                    label: root.selectedConsole ? Words.line([root.selectedConsole.name, Words.games(root.selectedConsole.count)]) : Words.desktopAllGamesLabel
+                                    filled: true
+                                    glows: false
+                                    tall: 52
+                                    glyphSide: 32
+                                    labelSize: 16
+                                    pixelScale: canvas.unit
+                                    onActivated: {
+                                        root.viewMode = 1
+                                        if (root.selectedConsole)
+                                            Actions.openConsole(root.selectedConsole.key)
+                                    }
+                                    KeyNavigation.left: consoleGrid
+                                    KeyNavigation.down: consoleSettingsBtn
+                                }
+                                Pill {
+                                    id: consoleSettingsBtn
+                                    objectName: "gamesConsoleSettingsBtn"
+                                    width: parent.width
+                                    controller: frame.controller
+                                    unit: root.px
+                                    button: PadGlyph.Screensaver
+                                    label: Words.desktopConsoleOptionsLabel
+                                    outline: ink.pillLine
+                                    tall: 46
+                                    glyphSide: 28
+                                    labelSize: 15
+                                    pixelScale: canvas.unit
+                                    onActivated: if (root.selectedConsole) Actions.consoleOptions(root.selectedConsole.key)
+                                    KeyNavigation.left: consoleGrid
+                                    KeyNavigation.up: consoleBrowseBtn
+                                }
+                            }
+                        }
+                    }
+                    // VIEW 2: Empty Library Onboarding CTAs.
+                    Item {
+                        id: emptyOnboarding
+                        objectName: "gamesEmptyOnboarding"
+                        visible: root.noLibrary
+                        x: root.margin
+                        y: root.workTop
+                        width: root.width - 2 * root.margin
+                        height: root.workHeight
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 740 * root.px
+                            height: emptyCol.implicitHeight + 80 * root.px
+                            radius: 24 * root.px
+                            color: ink.glass
+                            border.width: 1 * root.px
+                            border.color: ink.plateEdge
+                            Column {
+                                id: emptyCol
+                                anchors.centerIn: parent
+                                width: parent.width - 96 * root.px
+                                spacing: 18 * root.px
+                                Brand {
+                                    unit: root.px
+                                    named: false
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                }
+                                Line {
+                                    objectName: "emptyHeading"
+                                    unit: root.px
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: Words.noGames
+                                    wrapMode: Text.Wrap
+                                    color: Tokens.textStrong
+                                    size: 38
+                                    weight: Font.Bold
+                                }
+                                Line {
+                                    objectName: "emptyLine"
+                                    unit: root.px
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: Words.addFolder
+                                    wrapMode: Text.Wrap
+                                    color: own.words
+                                    size: 18
+                                }
+                                Row {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    spacing: 14 * root.px
+                                    Pill {
+                                        id: onboardFolderBtn
+                                        objectName: "emptyConfigureFolder"
+                                        controller: frame.controller
+                                        unit: root.px
+                                        button: PadGlyph.Accept
+                                        label: Words.desktopSettingsHeading
+                                        filled: true
+                                        glows: false
+                                        tall: 52
+                                        glyphSide: 32
+                                        labelSize: 16
+                                        pixelScale: canvas.unit
+                                        onActivated: Actions.openSection(nav.keys.length > 3 ? nav.keys[3] : "")
+                                        KeyNavigation.right: onboardScanBtn
+                                    }
+                                    Pill {
+                                        id: onboardScanBtn
+                                        objectName: "emptyScanLibrary"
+                                        controller: frame.controller
+                                        unit: root.px
+                                        button: PadGlyph.Screensaver
+                                        label: Words.desktopLibraryManagerLabel
+                                        outline: ink.pillLine
+                                        tall: 52
+                                        glyphSide: 32
+                                        labelSize: 16
+                                        pixelScale: canvas.unit
+                                        onActivated: Actions.openSection(nav.keys.length > 3 ? nav.keys[3] : "")
+                                        KeyNavigation.left: onboardFolderBtn
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // VIEW 3: Unified Game Grid / List + Left Interactive A-Z Rail + Right Preview Pane.
+                    Item {
+                        id: libSplit
+                        objectName: "gamesSplit"
+                        visible: !root.inConsoles && !root.noLibrary
+                        x: root.margin
+                        y: root.workTop
+                        width: root.width - 2 * root.margin
+                        height: root.workHeight
+                        // Left interactive A-Z rail matching Pilot screens_main.js:548-552.
+                        Column {
+                            id: azRail
+                            objectName: "gamesRail"
+                            x: 0
+                            y: 0
+                            width: root.railWidth
+                            height: parent.height
+                            spacing: 2 * root.px
+                            visible: cells.count > 0
+                            Repeater {
+                                id: letters
+                                model: Browse.letters
+                                Walkable {
+                                    id: letterBtn
+                                    required property int index
+                                    required property string letter
+                                    readonly property bool active: letterBtn.letter === Browse.letter
+                                    objectName: "gamesRailLetter." + letterBtn.index
+                                    controller: frame.controller
+                                    width: root.railWidth
+                                    height: Math.max(20 * root.px, Math.min(30 * root.px, Math.floor(azRail.height / Math.max(1, letters.count)) - 2 * root.px))
+                                    Accessible.name: letterBtn.letter
+                                    onActivated: {
+                                        let at = -1
+                                        for (let i = 0; i < letters.count; ++i)
+                                            if (letters.itemAt(i).letter === Browse.letter)
+                                                at = i
+                                        if (at >= 0 && letterBtn.index !== at)
+                                            Actions.stepLetter(letterBtn.index - at)
+                                    }
+                                    KeyNavigation.right: root.inList ? listCells : cells
+                                    KeyNavigation.up: letterBtn.index > 0 ? letters.itemAt(letterBtn.index - 1) : filterCyclePill
+                                    KeyNavigation.down: letterBtn.index + 1 < letters.count ? letters.itemAt(letterBtn.index + 1) : null
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 8 * root.px
+                                        color: letterBtn.active ? Tokens.accent : "transparent"
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        anchors.centerIn: parent
+                                        text: letterBtn.letter
+                                        color: letterBtn.active ? Tokens.overAccent : Tokens.muted
+                                        size: 13
+                                        weight: letterBtn.active ? Font.Bold : Font.Medium
+                                    }
+                                    FocusRing { anchors.fill: parent; radius: 8 * root.px; visible: letterBtn.activeFocus }
+                                }
+                            }
+                        }
+                        // Center Pane: 2D / 3D / Miximage GridView.
+                        GridView {
+                            id: cells
+                            objectName: "gamesGrid"
+                            visible: !root.inList && cells.count > 0
+                            x: root.railWidth + 14 * root.px - root.reach
+                            y: -root.reach
+                            width: root.gridWidth + 2 * root.reach
+                            height: parent.height + 2 * root.reach
+                            leftMargin: root.reach
+                            rightMargin: root.reach
+                            topMargin: root.reach
+                            bottomMargin: root.reach
+                            clip: true
+                            focus: !root.inConsoles && !root.inList && !root.noLibrary
+                            cellWidth: root.tileWidth + root.tileGap
+                            cellHeight: root.tileHeight + root.tileGap
+                            highlightFollowsCurrentItem: false
+                            keyNavigationEnabled: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: Browse.games
+                            Keys.onLeftPressed: (event) => {
+                                if (cells.currentIndex % root.columns === 0 && letters.count > 0)
+                                    letters.itemAt(0).forceActiveFocus()
+                                else
+                                    event.accepted = false
+                            }
+                            Keys.onRightPressed: (event) => {
+                                if (cells.currentIndex % root.columns === root.columns - 1 || cells.currentIndex + 1 >= cells.count)
+                                    startPill.forceActiveFocus()
+                                else
+                                    event.accepted = false
+                            }
+                            Keys.onUpPressed: (event) => {
+                                if (cells.currentIndex < root.columns) {
+                                    filterCyclePill.forceActiveFocus()
+                                    event.accepted = true
+                                } else {
+                                    event.accepted = false
+                                }
+                            }
+                            delegate: Cell {
+                                id: cell
+                                readonly property bool lit: cell.GridView.isCurrentItem && cells.activeFocus
+                                controller: frame.controller
+                                objectName: "gamesTile." + cell.index
+                                Accessible.name: cell.title
+                                width: root.tileWidth
+                                height: root.tileHeight
+                                z: cell.lit ? 1 : 0
+                                onActivated: Actions.play(cell.key)
+                                onActiveFocusChanged: if (cell.activeFocus) Actions.focus(cell.key)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 14 * root.px
+                                    color: Tokens.surface
+                                    border.width: cell.lit ? 0 : 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                RoundPicture {
+                                    id: picture
+                                    objectName: "gamesTileCover." + cell.index
+                                    readonly property string chosenArt: root.viewMode === 2 && cell.box3d.length > 0 ? cell.box3d : (root.viewMode === 3 && cell.miximage.length > 0 ? cell.miximage : cell.cover)
+                                    x: 0
+                                    y: 0
+                                    width: parent.width
+                                    height: parent.height - 56 * root.px
+                                    visible: picture.chosenArt.length > 0
+                                    source: picture.chosenArt
+                                    crop: root.viewMode !== 2
+                                    radius: 14 * root.px
+                                    pixelScale: canvas.unit
+                                }
+                                Rectangle {
+                                    objectName: "gamesTileBadge." + cell.index
+                                    visible: cell.statesCount > 0 || cell.discCount > 1 || cell.patched
+                                    x: 8 * root.px
+                                    y: 8 * root.px
+                                    width: tileBadgeWords.implicitWidth + 14 * root.px
+                                    height: 22 * root.px
+                                    radius: height / 2
+                                    color: ink.glass
+                                    Line {
+                                        id: tileBadgeWords
+                                        unit: root.px
+                                        anchors.centerIn: parent
+                                        text: Words.line([cell.statesCount > 0 ? Words.count(cell.statesCount) : "", cell.patched ? Words.bigPicturePatchedLabel : (cell.discCount > 1 ? Words.count(cell.discCount) : "")])
+                                        color: Tokens.textStrong
+                                        size: 11
+                                        weight: Font.DemiBold
+                                    }
+                                }
+                                Line {
+                                    objectName: "tileTitle." + cell.index
+                                    unit: root.px
+                                    x: 12 * root.px
+                                    y: parent.height - 48 * root.px
+                                    width: parent.width - 24 * root.px
+                                    text: cell.title
+                                    elide: Text.ElideRight
+                                    color: Tokens.textStrong
+                                    size: 15
+                                    weight: Font.DemiBold
+                                }
+                                Line {
+                                    unit: root.px
+                                    x: 12 * root.px
+                                    y: parent.height - 24 * root.px
+                                    width: parent.width - 24 * root.px
+                                    text: Words.line([cell.year > 0 ? String(cell.year) : "", cell.genre, cell.lastPlayedWords])
+                                    elide: Text.ElideRight
+                                    color: Tokens.muted
+                                    size: 12
+                                }
+                                FocusRing {
+                                    objectName: "gamesRing." + cell.index
+                                    visible: cell.lit
+                                    anchors.fill: parent
+                                    radius: 14 * root.px
+                                    gap: 4 * root.px
+                                    thickness: 3 * root.px
+                                    glowColor: ink.ringGlow
+                                    glowBlur: 36 * root.px
+                                    glowSpread: 8 * root.px
+                                    bandRadius: 21 * root.px
+                                    pixelScale: canvas.unit
+                                }
+                            }
+                        }
+                        // Center Pane: List / Table View (viewMode === 4).
+                        ListView {
+                            id: listCells
+                            objectName: "gamesListView"
+                            visible: root.inList && listCells.count > 0
+                            x: root.railWidth + 14 * root.px
+                            y: 0
+                            width: root.gridWidth
+                            height: parent.height
+                            clip: true
+                            spacing: 8 * root.px
+                            focus: root.inList && !root.noLibrary
+                            keyNavigationEnabled: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: Browse.games
+                            Keys.onLeftPressed: if (letters.count > 0) letters.itemAt(0).forceActiveFocus()
+                            Keys.onRightPressed: startPill.forceActiveFocus()
+                            Keys.onUpPressed: (event) => {
+                                if (listCells.currentIndex <= 0) {
+                                    filterCyclePill.forceActiveFocus()
+                                    event.accepted = true
+                                } else {
+                                    event.accepted = false
+                                }
+                            }
+                            delegate: Cell {
+                                id: rowCell
+                                readonly property bool lit: rowCell.ListView.isCurrentItem && listCells.activeFocus
+                                controller: frame.controller
+                                objectName: "gamesListRow." + rowCell.index
+                                Accessible.name: rowCell.title
+                                width: listCells.width
+                                height: 70 * root.px
+                                onActivated: Actions.play(rowCell.key)
+                                onActiveFocusChanged: if (rowCell.activeFocus) Actions.focus(rowCell.key)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 12 * root.px
+                                    color: rowCell.lit ? Tokens.surfaceRaised : Tokens.inputSurface
+                                    border.width: rowCell.lit ? 0 : 1 * root.px
+                                    border.color: ink.plateEdge
+                                }
+                                RoundPicture {
+                                    id: rowThumb
+                                    x: 12 * root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 40 * root.px
+                                    height: 52 * root.px
+                                    radius: 6 * root.px
+                                    crop: true
+                                    pixelScale: canvas.unit
+                                    source: rowCell.cover.length > 0 ? rowCell.cover : rowCell.hero
+                                }
+                                Column {
+                                    x: rowThumb.x + rowThumb.width + 14 * root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - x - rowBadges.width - 28 * root.px
+                                    spacing: 3 * root.px
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: rowCell.title
+                                        color: Tokens.textStrong
+                                        size: 16
+                                        weight: Font.DemiBold
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: Words.line([rowCell.consoleName, rowCell.year > 0 ? String(rowCell.year) : "", rowCell.genre])
+                                        color: Tokens.muted
+                                        size: 13
+                                    }
+                                }
+                                Row {
+                                    id: rowBadges
+                                    x: parent.width - width - 16 * root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 8 * root.px
+                                    Rectangle {
+                                        visible: rowCell.patched
+                                        height: 24 * root.px
+                                        width: pLbl.implicitWidth + 14 * root.px
+                                        radius: height / 2
+                                        color: root.roseBg
+                                        Line { id: pLbl; unit: root.px; anchors.centerIn: parent; text: Words.bigPicturePatchedLabel; color: ink.rose; size: 11; weight: Font.DemiBold }
+                                    }
+                                    Rectangle {
+                                        visible: rowCell.discCount > 1
+                                        height: 24 * root.px
+                                        width: dLbl.implicitWidth + 14 * root.px
+                                        radius: height / 2
+                                        color: ink.glass
+                                        Line { id: dLbl; unit: root.px; anchors.centerIn: parent; text: Words.line([Words.count(rowCell.discCount), Words.bigPictureDiscLabel]); color: Tokens.accent; size: 11; weight: Font.DemiBold }
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: rowCell.lastPlayedWords
+                                        color: Tokens.muted
+                                        size: 13
+                                    }
+                                }
+                                FocusRing {
+                                    anchors.fill: parent
+                                    radius: 12 * root.px
+                                    pixelScale: canvas.unit
+                                    visible: rowCell.lit
+                                }
+                            }
+                        }
+                        // Empty filter match message inside grid pane.
+                        Column {
+                            visible: cells.count === 0
+                            x: root.railWidth + 48 * root.px
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: root.gridWidth - 64 * root.px
                             spacing: 14 * root.px
+                            Line {
+                                objectName: "emptyFilterHeading"
+                                unit: root.px
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: Browse.emptyWords
+                                color: Tokens.textStrong
+                                size: 28
+                                weight: Font.DemiBold
+                            }
                             Pill {
-                                id: startPill
-                                objectName: "gamesStart"
+                                anchors.horizontalCenter: parent.horizontalCenter
                                 controller: frame.controller
                                 unit: root.px
                                 button: PadGlyph.Accept
-                                label: root.startWords
+                                label: Words.desktopClearFiltersLabel
                                 filled: true
                                 glows: false
-                                tall: 64
-                                glyphSide: 42
-                                leadLetterSize: 19
-                                labelSize: 23
-                                lead: 12
-                                trail: 28
-                                gap: 12
-                                place: 0
+                                tall: 46
+                                glyphSide: 28
+                                labelSize: 15
                                 pixelScale: canvas.unit
-                                onActivated: Actions.play(root.focusedCell?.key ?? "")
-                                KeyNavigation.right: pagePill
-                                // Up from the column reaches the header above it.
-                                KeyNavigation.up: root.topLevel ? status.search : crumb
-                                KeyNavigation.down: freshPill.visible ? freshPill : null
-                            }
-                            Pill {
-                                id: pagePill
-                                objectName: "gamesPage"
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Screensaver
-                                label: root.pageWords
-                                outline: ink.pillLine
-                                tall: 64
-                                glyphSide: 40
-                                letterSize: 18
-                                labelSize: 23
-                                lead: 12
-                                trail: 26
-                                gap: 12
-                                place: 1
-                                pixelScale: canvas.unit
-                                onActivated: Actions.openPage(root.focusedCell?.key ?? "")
-                                KeyNavigation.left: startPill
-                                Keys.onRightPressed: cells.forceActiveFocus()
-                                KeyNavigation.up: root.topLevel ? status.search : crumb
-                                KeyNavigation.down: freshPill.visible ? freshPill : null
+                                onActivated: Actions.setFilter(filterItems.count > 0 ? filterItems.itemAt(0).key : "")
                             }
                         }
-                        Pill {
-                            id: freshPill
-                            objectName: "gamesPlayFresh"
-                            visible: root.focusedCell !== null && root.focusedCell.statesCount > 0
-                            controller: frame.controller
-                            unit: root.px
-                            button: PadGlyph.Random
-                            label: Words.bigPicturePlayFresh
-                            outline: ink.pillLine
-                            tall: 56
-                            glyphSide: 36
-                            letterSize: 16
-                            labelSize: 20
-                            lead: 12
-                            trail: 24
-                            gap: 10
-                            place: 2
-                            pixelScale: canvas.unit
-                            onActivated: Actions.playFresh(root.focusedCell?.key ?? "")
-                            KeyNavigation.up: startPill
-                            Keys.onRightPressed: cells.forceActiveFocus()
-                        }
-                    }
-
-                    // The chips: every game, the favourites and those not played, each with its count, the one in force filled (EclipseLibrary:55-57).
-                    Row {
-                        id: filtersRow
-                        objectName: "gamesFilters"
-                        visible: !root.noLibrary
-                        x: root.gridX
-                        y: 150 * root.px
-                        spacing: 14 * root.px
-                        Repeater {
-                            id: filterChips
-                            model: Browse.filters
-                            delegate: Walkable {
-                                id: chip
-                                required property int index
-                                required property string key
-                                required property string chip
-                                readonly property bool chosen: chip.key === Browse.filter
-                                // A button's box holds its line (CSS's border-box): the chip in force has none.
-                                readonly property real line: chip.chosen ? 0 : 2 * root.px
-                                // A collection is the List card's alone: the board's chips are the three.
-                                visible: chip.chip.length > 0
-                                controller: frame.controller
-                                objectName: "gamesFilter." + chip.index
-                                Accessible.name: chipWords.text
-                                Binding {
-                                    when: chip.chosen
-                                    target: root
-                                    property: "filterAt"
-                                    value: chip.index
-                                }
-                                width: chipWords.width + 2 * (22 * root.px + chip.line)
-                                height: 48 * root.px
-                                onActivated: Actions.setFilter(chip.key)
-                                Keys.onLeftPressed: (event) => {
-                                    if (chip.index > 0)
-                                        filterChips.itemAt(chip.index - 1).forceActiveFocus()
-                                    event.accepted = true
-                                }
-                                Keys.onRightPressed: (event) => {
-                                    const next = filterChips.itemAt(chip.index + 1)
-                                    if (next && next.visible)
-                                        next.forceActiveFocus()
-                                    else if (genrePill.visible)
-                                        genrePill.forceActiveFocus()
-                                    else if (viewModePill.visible)
-                                        viewModePill.forceActiveFocus()
-                                    else
-                                        sortPill.forceActiveFocus()
-                                    event.accepted = true
-                                }
-                                KeyNavigation.up: root.topLevel ? status.search : crumb
-                                Keys.onDownPressed: (event) => {
-                                    (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
-                                    event.accepted = true
-                                }
-                                Rectangle {
-                                    objectName: "gamesFilterFill." + chip.index
-                                    anchors.fill: parent
-                                    radius: height / 2
-                                    color: chip.chosen ? Tokens.accent : own.chipGround
-                                    border.width: chip.line
-                                    border.color: ink.chipLine
-                                }
-                                Line {
-                                    id: chipWords
-                                    objectName: "gamesFilterWords." + chip.index
-                                    unit: root.px
-                                    x: 22 * root.px + chip.line
-                                    y: (parent.height - height) / 2
-                                    text: chip.chip
-                                    color: chip.chosen ? Tokens.overAccent : ink.chipWords
-                                    size: 21
-                                    weight: chip.chosen ? Font.DemiBold : Font.Normal
-                                }
-                                FocusRing {
-                                    visible: chip.activeFocus
-                                    anchors.fill: parent
-                                    radius: height / 2
-                                }
-                            }
-                        }
-                    }
-                    Walkable {
-                        id: genrePill
-                        objectName: "gamesGenre"
-                        readonly property real rightEdge: (viewModePill.visible ? viewModePill.x : (sortPill.visible ? sortPill.x : root.width - root.margin + 14 * root.px)) - 14 * root.px
-                        readonly property real availWidth: Math.max(0, rightEdge - x)
-                        visible: !root.noLibrary && Browse.genres.count > 1 && availWidth >= 96 * root.px
-                        controller: frame.controller
-                        Accessible.name: genreWords.text
-                        x: filtersRow.x + filtersRow.width + 14 * root.px
-                        y: 150 * root.px
-                        width: Math.min(genreWords.implicitWidth + 2 * 22 * root.px, availWidth)
-                        height: 48 * root.px
-                        onActivated: Actions.stepGenre(1)
-                        Keys.onLeftPressed: (event) => {
-                            let target = null
-                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
-                                if (filterChips.itemAt(i).visible)
-                                    target = filterChips.itemAt(i)
-                            }
-                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
-                            event.accepted = target !== null
-                            target?.forceActiveFocus()
-                        }
-                        Keys.onRightPressed: (event) => {
-                            (viewModePill.visible ? viewModePill : sortPill).forceActiveFocus()
-                            event.accepted = true
-                        }
-                        KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
+                        // Right Preview Pane: video/still stage, marquee title, fav badge, fact chips, description, 2x2 specs, and CTA row.
                         Rectangle {
-                            anchors.fill: parent
-                            radius: height / 2
-                            color: Browse.genreFilter.length > 0 ? Tokens.accent : own.chipGround
-                            border.width: Browse.genreFilter.length > 0 ? 0 : 2 * root.px
-                            border.color: ink.chipLine
-                        }
-                        Line {
-                            id: genreWords
-                            objectName: "gamesGenreWords"
-                            unit: root.px
-                            x: 22 * root.px
-                            y: (parent.height - height) / 2
-                            width: Math.max(0, genrePill.width - 2 * 22 * root.px)
-                            elide: Text.ElideRight
-                            text: Words.line([Words.desktopFactGenre, Browse.genreFilter.length > 0 ? Browse.genreFilter : Words.consoleShows[0]])
-                            color: Browse.genreFilter.length > 0 ? Tokens.overAccent : ink.chipWords
-                            size: 20
-                            weight: Browse.genreFilter.length > 0 ? Font.DemiBold : Font.Normal
-                        }
-                        FocusRing {
-                            visible: genrePill.activeFocus
-                            anchors.fill: parent
-                            radius: height / 2
-                        }
-                    }
-                    Walkable {
-                        id: viewModePill
-                        objectName: "gamesViewMode"
-                        visible: !root.noLibrary && Words.bigPictureArtModes.length > 0
-                        controller: frame.controller
-                        Accessible.name: viewModeWords.text
-                        x: (sortPill.visible ? sortPill.x - 14 * root.px : root.width - root.margin) - width
-                        y: 150 * root.px
-                        width: viewModeWords.implicitWidth + 2 * 18 * root.px
-                        height: 48 * root.px
-                        onActivated: root.viewMode = (root.viewMode + 1) % Words.bigPictureArtModes.length
-                        Keys.onLeftPressed: (event) => {
-                            let target = genrePill.visible ? genrePill : null
-                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
-                                if (filterChips.itemAt(i).visible)
-                                    target = filterChips.itemAt(i)
-                            }
-                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
-                            event.accepted = target !== null
-                            target?.forceActiveFocus()
-                        }
-                        KeyNavigation.right: sortPill.visible ? sortPill : null
-                        KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: height / 2
-                            color: own.chipGround
-                            border.width: 2 * root.px
-                            border.color: ink.chipLine
-                        }
-                        Line {
-                            id: viewModeWords
-                            objectName: "gamesViewModeWords"
-                            unit: root.px
-                            x: 18 * root.px
-                            y: (parent.height - height) / 2
-                            text: Words.bigPictureArtModes.length > 0 ? Words.bigPictureArtModes[root.viewMode % Words.bigPictureArtModes.length] : ""
-                            color: ink.chipWords
-                            size: 20
-                        }
-                        FocusRing {
-                            visible: viewModePill.activeFocus
-                            anchors.fill: parent
-                            radius: height / 2
-                        }
-                    }
-                    // The order in force on its glass, View its button: pressed, it opens the List card as View does (EclipseLibrary:59-62).
-                    Walkable {
-                        id: sortPill
-                        objectName: "gamesSort"
-                        visible: !root.noLibrary && Browse.sortLine.length > 0
-                        controller: frame.controller
-                        Accessible.name: sortWords.text
-                        x: root.width - root.margin - width
-                        y: 150 * root.px
-                        width: sortWords.x + sortWords.width + 18 * root.px
-                        height: 48 * root.px
-                        onActivated: frame.controller.offer(PadGlyph.Options)
-                        KeyNavigation.left: viewModePill.visible ? viewModePill : (genrePill.visible ? genrePill : null)
-                        Keys.onLeftPressed: (event) => {
-                            let target = viewModePill.visible ? viewModePill : (genrePill.visible ? genrePill : null)
-                            for (let i = filterChips.count - 1; i >= 0 && !target; --i) {
-                                if (filterChips.itemAt(i).visible)
-                                    target = filterChips.itemAt(i)
-                            }
-                            target = target ?? (root.topLevel ? status.search : (crumb.visible ? crumb : (cells.count > 0 ? cells : root.activeConsoleStart)))
-                            event.accepted = target !== null
-                            target?.forceActiveFocus()
-                        }
-                        KeyNavigation.up: root.topLevel ? status.search : crumb
-                        Keys.onDownPressed: (cells.count > 0 ? cells : root.activeConsoleStart)?.forceActiveFocus()
-                        Rectangle {
-                            objectName: "gamesSortFill"
-                            anchors.fill: parent
-                            radius: height / 2
+                            id: previewPanel
+                            objectName: "gamesAside"
+                            visible: root.focusedCell !== null
+                            x: parent.width - root.previewWidth
+                            y: 0
+                            width: root.previewWidth
+                            height: parent.height
+                            radius: 20 * root.px
                             color: ink.glass
-                        }
-                        Glyph {
-                            id: sortGlyph
-                            objectName: "gamesSortGlyph"
-                            unit: root.px
-                            x: 18 * root.px
-                            y: (parent.height - height) / 2
-                            button: PadGlyph.Options
-                            side: 30
-                            wordSize: 14
-                            padding: 10
-                            ink: ink.help
-                        }
-                        Line {
-                            id: sortWords
-                            objectName: "gamesSortWords"
-                            unit: root.px
-                            x: sortGlyph.x + sortGlyph.width + 12 * root.px
-                            y: (parent.height - height) / 2
-                            width: Math.min(sortWords.implicitWidth, 240 * root.px)
-                            elide: Text.ElideRight
-                            text: Browse.sortLine
-                            color: ink.help
-                            size: 21
-                        }
-                        FocusRing {
-                            visible: sortPill.activeFocus
-                            anchors.fill: parent
-                            radius: height / 2
-                        }
-                    }
-
-                    // The section's games as tiles, five columns at the board's width (EclipseLibrary:64-71).
-                    GridView {
-                        id: cells
-                        objectName: "gamesGrid"
-                        visible: !root.noLibrary
-                        x: root.gridX - root.reach
-                        y: root.gridY - root.reach
-                        width: root.columns * cells.cellWidth - root.tileGap + 2 * root.reach
-                        height: root.rowsHeight + 2 * root.reach
-                        leftMargin: root.reach
-                        topMargin: root.reach
-                        cellWidth: root.tileWidth + root.tileGap
-                        cellHeight: root.tileHeight + root.tileGap
-                        clip: true
-                        focus: true
-                        keyNavigationWraps: false
-                        highlightFollowsCurrentItem: false
-                        // The wheel scrolls the rows, one a notch, and a drag moves them and settles on a whole row; the arrows walk the tiles.
-                        keyNavigationEnabled: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        // The last row that can stand first, so the last rows fill the view.
-                        readonly property int lastFirst: Math.max(0, Math.ceil(cells.count / root.columns) - root.rowsShown)
-                        WheelHandler {
-                            onWheel: (event) => {
-                                // A notch is 120 eighths of a degree (QWheelEvent::angleDelta), at least one row.
-                                const notches = Math.max(1, Math.round(Math.abs(event.angleDelta.y) / 120))
-                                cells.firstRow = Math.max(0, Math.min(cells.lastFirst, cells.firstRow + (event.angleDelta.y < 0 ? notches : -notches)))
-                            }
-                        }
-                        onMovementEnded: {
-                            cells.firstRow = Math.max(0, Math.min(cells.lastFirst, Math.round((cells.contentY - cells.originY + cells.topMargin) / cells.cellHeight)))
-                            cells.placeRows()
-                        }
-                        // Left from the first column reaches the buttons.
-                        Keys.onLeftPressed: (event) => {
-                            if (cells.currentIndex % root.columns === 0)
-                                startPill.forceActiveFocus();
-                            else
-                                event.accepted = false;
-                        }
-                        // Up from the first row reaches the chip in force or view mode control.
-                        Keys.onUpPressed: (event) => {
-                            if (cells.currentIndex >= root.columns) {
-                                event.accepted = false
-                                return
-                            }
-                            const chip = filterChips.itemAt(Math.max(0, root.filterAt))
-                            const target = (chip && chip.visible) ? chip : (genrePill.visible ? genrePill : (viewModePill.visible ? viewModePill : (sortPill.visible ? sortPill : crumb)))
-                            if (target && target.visible) {
-                                target.forceActiveFocus()
-                                event.accepted = true
-                            } else {
-                                event.accepted = false
-                            }
-                        }
-                        // The rows shown move only when the focus leaves them, a whole row at a time.
-                        property int firstRow: 0
-                        readonly property int focusRow: Math.floor(Math.max(0, cells.currentIndex) / root.columns)
-                        onFocusRowChanged: cells.firstRow = Math.max(0, Math.min(cells.firstRow, cells.focusRow), cells.focusRow - root.rowsShown + 1)
-                        // Set when the rows change, not bound: the view's origin moves as it scrolls, which a binding on it would loop on.
-                        signal placeRows()
-                        onPlaceRows: cells.contentY = cells.originY - cells.topMargin + cells.cellHeight * cells.firstRow
-                        onFirstRowChanged: cells.placeRows()
-                        onHeightChanged: cells.placeRows()
-                        onWidthChanged: cells.placeRows()
-                        onCountChanged: cells.placeRows()
-                        model: Browse.games
-                        delegate: Cell {
-                            id: cell
-                            readonly property bool lit: cell.GridView.isCurrentItem && cells.activeFocus
-                            readonly property int row: Math.floor(cell.index / root.columns)
-                            // Only the rows shown are drawn, but while a drag moves them: the list's margin for the ring would show a part of the next.
-                            visible: cells.moving || (cell.row >= cells.firstRow && cell.row < cells.firstRow + root.rowsShown)
-                            controller: frame.controller
-                            objectName: "gamesTile." + cell.index
-                            Accessible.name: cell.title
-                            width: root.tileWidth
-                            height: root.tileHeight
-                            z: cell.lit ? 1 : 0
-                            onActivated: Actions.play(cell.key)
-                            onActiveFocusChanged: if (cell.activeFocus) Actions.focus(cell.key)
-                            // A resting tile's shadow, 0 8 px 24 px rgba(0, 0, 0, 0.4) (EclipseLibrary:66); the focused one has its ring instead.
-                            Glow {
-                                objectName: "gamesTileShadow." + cell.index
-                                anchors.fill: parent
-                                visible: !cell.lit
-                                radius: 16 * root.px
-                                color: own.tileShadow
-                                blur: 24 * root.px
-                                offsetY: 8 * root.px
-                                pixelScale: canvas.unit
-                            }
-                            Rectangle {
-                                objectName: "gamesTileGround." + cell.index
-                                anchors.fill: parent
-                                visible: !picture.drawn
-                                radius: 16 * root.px
-                                color: Tokens.surfaceRaised
-                            }
-                            RoundPicture {
-                                id: picture
-                                objectName: "gamesTileCover." + cell.index
-                                readonly property bool drawn: picture.status === Image.Ready
-                                readonly property string chosenArt: root.viewMode % 3 === 1 && cell.box3d.length > 0 ? cell.box3d : (root.viewMode % 3 === 2 && cell.miximage.length > 0 ? cell.miximage : cell.cover)
-                                anchors.fill: parent
-                                visible: picture.chosenArt.length > 0
-                                source: picture.chosenArt
-                                crop: root.viewMode % 3 !== 1
-                                radius: 16 * root.px
-                                pixelScale: canvas.unit
-                            }
-                            Rectangle {
-                                objectName: "gamesTileBadge." + cell.index
-                                visible: cell.statesCount > 0 || cell.discCount > 1
-                                x: 10 * root.px
-                                y: 10 * root.px
-                                width: tileBadgeWords.implicitWidth + 16 * root.px
-                                height: 24 * root.px
-                                radius: height / 2
-                                color: ink.glass
+                            border.width: 1 * root.px
+                            border.color: ink.plateEdge
+                            Column {
+                                id: previewTopCol
+                                x: 20 * root.px
+                                y: 20 * root.px
+                                width: parent.width - 40 * root.px
+                                spacing: 12 * root.px
+                                // Top 16:9 media preview frame.
+                                Rectangle {
+                                    id: previewVideoWrap
+                                    objectName: "gamesPreviewStage"
+                                    width: parent.width
+                                    height: 224 * root.px
+                                    radius: 14 * root.px
+                                    color: Tokens.surface
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                    RoundPicture {
+                                        anchors.fill: parent
+                                        radius: 14 * root.px
+                                        crop: true
+                                        pixelScale: canvas.unit
+                                        source: root.focusedArt
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 14 * root.px
+                                        gradient: Gradient {
+                                            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.25) }
+                                            GradientStop { position: 0.6; color: "transparent" }
+                                            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.72) }
+                                        }
+                                    }
+                                    Rectangle {
+                                        x: 10 * root.px
+                                        y: 10 * root.px
+                                        width: pvBadgeRow.implicitWidth + 18 * root.px
+                                        height: 24 * root.px
+                                        radius: height / 2
+                                        color: ink.glass
+                                        Row {
+                                            id: pvBadgeRow
+                                            anchors.centerIn: parent
+                                            spacing: 6 * root.px
+                                            Rectangle { width: 6 * root.px; height: 6 * root.px; radius: 3 * root.px; anchors.verticalCenter: parent.verticalCenter; color: root.successInk }
+                                            Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: Words.desktopStripShot; capitalization: Font.AllUppercase; color: Tokens.textStrong; size: 11; weight: Font.DemiBold }
+                                        }
+                                    }
+                                    Rectangle {
+                                        x: parent.width - width - 10 * root.px
+                                        y: 10 * root.px
+                                        width: pvMuteTxt.implicitWidth + 18 * root.px
+                                        height: 24 * root.px
+                                        radius: height / 2
+                                        color: ink.glass
+                                        TapHandler { onTapped: root.previewMuted = !root.previewMuted }
+                                        Line { id: pvMuteTxt; unit: root.px; anchors.centerIn: parent; text: root.previewMuted ? Words.desktopIdleStatus : Words.desktopRunningStatus; color: Tokens.muted; size: 11 }
+                                    }
+                                }
+                                // Title + Favorite badge row.
+                                Item {
+                                    width: parent.width
+                                    height: Math.max(titleWords.height, favBadgeBtn.height)
+                                    Line {
+                                        id: titleWords
+                                        objectName: "gamesTitle"
+                                        unit: root.px
+                                        width: parent.width - favBadgeBtn.width - 10 * root.px
+                                        text: root.focusedCell ? root.focusedCell.title : ""
+                                        wrapMode: Text.WordWrap
+                                        maximumLineCount: 2
+                                        elide: Text.ElideRight
+                                        color: Tokens.textStrong
+                                        size: 24
+                                        weight: Font.Bold
+                                    }
+                                    Walkable {
+                                        id: favBadgeBtn
+                                        objectName: "gamesFavBtn"
+                                        controller: frame.controller
+                                        x: parent.width - width
+                                        y: 0
+                                        height: 30 * root.px
+                                        width: favBadgeTxt.implicitWidth + 20 * root.px
+                                        Accessible.name: Words.desktopFavouriteLabel
+                                        onActivated: Actions.favourite(root.focusedCell?.key ?? "")
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: height / 2
+                                            color: root.focusedCell && root.focusedCell.favourite ? root.roseBg : Tokens.inputSurface
+                                            border.width: 1 * root.px
+                                            border.color: root.focusedCell && root.focusedCell.favourite ? ink.rose : ink.plateEdge
+                                        }
+                                        Line {
+                                            id: favBadgeTxt
+                                            unit: root.px
+                                            anchors.centerIn: parent
+                                            text: root.focusedCell && root.focusedCell.favourite ? Words.desktopUnfavouriteLabel : Words.desktopFavouriteLabel
+                                            color: root.focusedCell && root.focusedCell.favourite ? ink.rose : Tokens.muted
+                                            size: 12
+                                            weight: Font.DemiBold
+                                        }
+                                        FocusRing { anchors.fill: parent; radius: height / 2; visible: favBadgeBtn.activeFocus }
+                                    }
+                                }
+                                // Fact chips row.
+                                Flow {
+                                    id: chips
+                                    objectName: "gamesChips"
+                                    width: parent.width
+                                    spacing: 6 * root.px
+                                    component FactTag: Rectangle {
+                                        id: ftag
+                                        required property string tagText
+                                        property color bg: Tokens.inputSurface
+                                        property color fg: Tokens.text
+                                        visible: ftag.tagText.length > 0
+                                        height: 26 * root.px
+                                        width: visible ? ftagTxt.implicitWidth + 16 * root.px : 0
+                                        radius: height / 2
+                                        color: ftag.bg
+                                        border.width: 1 * root.px
+                                        border.color: ink.plateEdge
+                                        Line { id: ftagTxt; unit: root.px; anchors.centerIn: parent; text: ftag.tagText; color: ftag.fg; size: 12; weight: Font.Medium }
+                                    }
+                                    FactTag { objectName: "gamesConsole"; tagText: root.focusedCell ? root.focusedCell.consoleName : "" }
+                                    FactTag { tagText: root.focusedYear }
+                                    FactTag { objectName: "genreChip"; tagText: root.factsHere ? Browse.genre : "" }
+                                    FactTag { objectName: "playersChip"; tagText: root.factsHere ? Browse.players : "" }
+                                    FactTag { tagText: root.focusedCell && root.focusedCell.patched ? Words.bigPicturePatchedLabel : ""; bg: root.roseBg; fg: ink.rose }
+                                    FactTag { tagText: root.focusedCell && root.focusedCell.discCount > 1 ? Words.line([Words.count(root.focusedCell.discCount), Words.bigPictureDiscLabel]) : "" }
+                                }
                                 Line {
-                                    id: tileBadgeWords
+                                    id: about
+                                    objectName: "description"
+                                    visible: root.factsHere && Browse.description.length > 0
                                     unit: root.px
-                                    x: 8 * root.px
-                                    y: (parent.height - height) / 2
-                                    text: Words.line([cell.statesCount > 0 ? Words.count(cell.statesCount) : "", cell.discCount > 1 ? Words.count(cell.discCount) : ""])
-                                    color: Tokens.textStrong
-                                    size: 13
-                                    weight: Font.DemiBold
+                                    width: parent.width
+                                    text: root.factsHere ? Browse.description : ""
+                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: 4
+                                    elide: Text.ElideRight
+                                    color: own.words
+                                    size: 14
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: 20
                                 }
                             }
-                            // The tile's foot (EclipseLibrary:67-68): the 84 px shade, the title 12 px over the foot, inset 14, wrapped whole.
-                            TileWords {
-                                unit: root.px
-                                place: cell.index
-                                title: cell.title
-                                facts: ""
-                                titleLines: 0
-                                titleLineHeight: 18 * 1.2
-                                radius: 16
-                                titleSize: 18
-                                inset: 14
-                                titleFoot: 12
-                                fade: 84
-                                titleInk: ink.tileTitle
-                                shadeInk: Tokens.overArtScrim
-                                shadeClear: ink.shadeClear
-                            }
-                            // The board's ring (EclipseLibrary:93): 4 px of the ground's dark, 3 px of the accent, 40 px of glow 10 px out.
-                            FocusRing {
-                                objectName: "gamesRing." + cell.index
-                                visible: cell.lit
-                                anchors.fill: parent
-                                radius: 16 * root.px
-                                gap: 4 * root.px
-                                thickness: 3 * root.px
-                                glowColor: ink.ringGlow
-                                glowBlur: 40 * root.px
-                                glowSpread: 10 * root.px
-                                bandRadius: (16 + 7) * root.px
-                                pixelScale: canvas.unit
+                            // Bottom 2x2 spec box + CTA buttons.
+                            Column {
+                                x: 20 * root.px
+                                y: parent.height - height - 20 * root.px
+                                width: parent.width - 40 * root.px
+                                spacing: 12 * root.px
+                                Rectangle {
+                                    id: previewSpecs
+                                    objectName: "gamesFacts"
+                                    width: parent.width
+                                    height: 112 * root.px
+                                    radius: 14 * root.px
+                                    color: Tokens.inputSurface
+                                    border.width: 1 * root.px
+                                    border.color: ink.plateEdge
+                                    Grid {
+                                        anchors.fill: parent
+                                        anchors.margins: 14 * root.px
+                                        columns: 2
+                                        rowSpacing: 10 * root.px
+                                        columnSpacing: 14 * root.px
+                                        component SpecCell: Column {
+                                            id: sc
+                                            required property string lbl
+                                            required property string val
+                                            property color valColor: Tokens.textStrong
+                                            width: (previewSpecs.width - 44 * root.px) / 2
+                                            spacing: 2 * root.px
+                                            Line { unit: root.px; text: sc.lbl; capitalization: Font.AllUppercase; color: Tokens.muted; size: 11; weight: Font.Bold }
+                                            Line { unit: root.px; width: parent.width; elide: Text.ElideRight; text: sc.val.length > 0 ? sc.val : Words.desktopDash; color: sc.valColor; size: 14; weight: Font.DemiBold }
+                                        }
+                                        SpecCell { lbl: Words.desktopFactCore; val: root.focusedCell ? root.focusedCell.consoleName : "" }
+                                        SpecCell { lbl: Words.desktopFactLastPlayed; val: root.focusedCell ? root.focusedCell.lastPlayedWords : "" }
+                                        SpecCell { lbl: Words.desktopStripStates; val: root.factsHere && Browse.states > 0 ? Words.count(Browse.states) : (root.focusedCell && root.focusedCell.statesCount > 0 ? Words.count(root.focusedCell.statesCount) : Words.count(0)); valColor: root.successInk }
+                                        SpecCell { lbl: Words.desktopFactPlayed; val: root.factsHere ? Browse.timePlayed : "" }
+                                    }
+                                }
+                                Row {
+                                    id: actions
+                                    objectName: "gamesActions"
+                                    width: parent.width
+                                    spacing: 10 * root.px
+                                    Pill {
+                                        id: startPill
+                                        objectName: "gamesStart"
+                                        controller: frame.controller
+                                        unit: root.px
+                                        button: PadGlyph.Accept
+                                        label: root.focusedCell && root.focusedCell.statesCount > 0 ? Words.desktopResumeLabel : (root.startWords.length > 0 ? root.startWords : Words.desktopPlayLabel)
+                                        filled: true
+                                        glows: false
+                                        tall: 48
+                                        glyphSide: 30
+                                        leadLetterSize: 15
+                                        labelSize: 16
+                                        lead: 10
+                                        trail: 20
+                                        gap: 8
+                                        place: 0
+                                        pixelScale: canvas.unit
+                                        onActivated: Actions.play(root.focusedCell?.key ?? "")
+                                        KeyNavigation.left: root.inList ? listCells : cells
+                                        KeyNavigation.right: pagePill
+                                        KeyNavigation.up: favBadgeBtn
+                                    }
+                                    Pill {
+                                        id: pagePill
+                                        objectName: "gamesPage"
+                                        controller: frame.controller
+                                        unit: root.px
+                                        button: PadGlyph.Screensaver
+                                        label: root.pageWords.length > 0 ? root.pageWords : Words.desktopDetailsLabel
+                                        outline: ink.pillLine
+                                        tall: 48
+                                        glyphSide: 28
+                                        letterSize: 14
+                                        labelSize: 15
+                                        lead: 10
+                                        trail: 18
+                                        gap: 8
+                                        place: 1
+                                        pixelScale: canvas.unit
+                                        onActivated: Actions.openPage(root.focusedCell?.key ?? "")
+                                        KeyNavigation.left: startPill
+                                        KeyNavigation.right: menuPill
+                                        KeyNavigation.up: favBadgeBtn
+                                    }
+                                    Pill {
+                                        id: menuPill
+                                        objectName: "gamesMenuBtn"
+                                        controller: frame.controller
+                                        unit: root.px
+                                        button: PadGlyph.Options
+                                        label: Words.places
+                                        outline: ink.pillLine
+                                        tall: 48
+                                        glyphSide: 26
+                                        letterSize: 13
+                                        labelSize: 14
+                                        lead: 10
+                                        trail: 16
+                                        gap: 6
+                                        place: 2
+                                        pixelScale: canvas.unit
+                                        onActivated: Actions.openListCard()
+                                        KeyNavigation.left: pagePill
+                                        KeyNavigation.up: favBadgeBtn
+                                    }
+                                }
                             }
                         }
                     }
-                    // The focus as the program holds it: the theme reports each move (Actions.focus) and the List card moves it too.
                     Binding {
                         cells.currentIndex: Browse.focusRow
                     }
-
-                    // The letter rail: the focused game's letter, the track, the last letter; a press on the track steps to the letter there (EclipseLibrary:75-79).
-                    Column {
-                        objectName: "gamesRail"
-                        visible: !root.noLibrary && cells.count > 0
-                        x: root.width - (44 + 34) * root.px
-                        y: root.gridY
-                        width: 34 * root.px
-                        height: root.rowsHeight
-                        spacing: 10 * root.px
-                        Repeater {
-                            id: letters
-                            model: Browse.letters
-                            delegate: Item {
-                                id: entry
-                                required property int index
-                                required property string letter
-                                Binding {
-                                    when: entry.index === letters.count - 1
-                                    target: root
-                                    property: "lastLetter"
-                                    value: entry.letter
-                                }
-                            }
-                        }
-                        Rectangle {
-                            objectName: "gamesRailLetter"
-                            width: parent.width
-                            height: parent.width
-                            radius: width / 2
-                            color: Tokens.accent
-                            Line {
-                                objectName: "gamesRailLetterWords"
-                                unit: root.px
-                                anchors.centerIn: parent
-                                text: Browse.letter
-                                color: Tokens.overAccent
-                                size: 17
-                                weight: Font.Bold
-                            }
-                        }
-                        Rectangle {
-                            objectName: "gamesRailTrack"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 4 * root.px
-                            height: parent.height - parent.width - lastLetterWords.height - 2 * parent.spacing
-                            radius: width / 2
-                            color: own.railTrack
-                            MouseArea {
-                                // As wide as the rail, so a press near the thin track lands on it.
-                                anchors.centerIn: parent
-                                width: 34 * root.px
-                                height: parent.height
-                                onClicked: (mouse) => {
-                                    let at = -1
-                                    for (let i = 0; i < letters.count; ++i)
-                                        if (letters.itemAt(i).letter === Browse.letter)
-                                            at = i
-                                    const to = Math.round(mouse.y / height * Math.max(0, letters.count - 1))
-                                    if (at >= 0 && to !== at)
-                                        Actions.stepLetter(to - at)
-                                }
-                            }
-                        }
-                        Line {
-                            id: lastLetterWords
-                            objectName: "gamesRailLast"
-                            unit: root.px
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.lastLetter
-                            color: ink.help
-                            size: 16
-                        }
+                    Binding {
+                        listCells.currentIndex: Browse.focusRow
                     }
-
-                    // The foot: A Start, B Back and Y Favourite, and at the right the triggers' letters and the focused game's place (EclipseLibrary:82-91).
                     HelpLine {
                         objectName: "gamesHelp"
                         unit: root.px
@@ -1033,127 +1749,12 @@ ThemeScreen {
                         visible: !Browse.typing && !root.noLibrary
                         model: root.gamesHelp
                         ink: ink.help
-                        Item {
-                            objectName: "gamesLetters"
-                            width: letterWords.x + letterWords.width + 18 * root.px
-                            height: 46 * root.px
-                            Rectangle {
-                                objectName: "gamesLettersFill"
-                                anchors.fill: parent
-                                radius: height / 2
-                                color: ink.glass
-                            }
-                            Glyph {
-                                id: letterBack
-                                objectName: "gamesLetterBack"
-                                unit: root.px
-                                x: 18 * root.px
-                                y: (parent.height - height) / 2
-                                button: PadGlyph.First
-                                wordSize: 15
-                                ink: ink.help
-                                TapHandler {
-                                    onTapped: Actions.stepLetter(-1)
-                                }
-                            }
-                            Glyph {
-                                id: letterOn
-                                objectName: "gamesLetterOn"
-                                unit: root.px
-                                x: letterBack.x + letterBack.width + 10 * root.px
-                                y: (parent.height - height) / 2
-                                button: PadGlyph.Last
-                                wordSize: 15
-                                ink: ink.help
-                                TapHandler {
-                                    onTapped: Actions.stepLetter(1)
-                                }
-                            }
-                            Line {
-                                id: letterWords
-                                objectName: "gamesLetterWords"
-                                unit: root.px
-                                x: letterOn.x + letterOn.width + 10 * root.px
-                                y: (parent.height - height) / 2
-                                text: Words.line([root.letterWords, cells.count > 0 ? Words.place(Math.max(0, cells.currentIndex), cells.count) : ""])
-                                color: ink.help
-                                size: 21
-                            }
-                        }
-                    }
-
-                    // An empty list's words, and with no game at all the first-run words (EclipseEmpty.dc.html).
-                    Column {
-                        visible: cells.count === 0
-                        x: root.margin
-                        y: 250 * root.px
-                        width: 880 * root.px
-                        spacing: 14 * root.px
                         Line {
-                            objectName: "emptyHeading"
+                            objectName: "gamesFootSummary"
                             unit: root.px
-                            width: parent.width
-                            text: root.noLibrary ? Words.noGames : Browse.emptyWords
-                            wrapMode: Text.Wrap
-                            color: Tokens.text
-                            size: 84
-                            weight: Font.DemiBold
-                            spacing: -0.02 * 84
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 84 * 1.04
-                        }
-                        Line {
-                            objectName: "emptyLine"
-                            visible: root.noLibrary
-                            unit: root.px
-                            width: parent.width
-                            text: Words.addFolder
-                            wrapMode: Text.Wrap
-                            color: own.words
-                            size: 25
-                            weight: Font.Light
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 25 * 1.45
-                        }
-                        Repeater {
-                            model: Library.consoles
-                            delegate: Pill {
-                                id: consoleBoot
-                                required property string key
-                                required property string name
-                                required property string engineName
-                                required property int count
-                                required property bool startsEmpty
-                                objectName: "gamesStartConsole." + consoleBoot.key
-                                visible: !root.noLibrary && cells.count === 0 && consoleBoot.key === Browse.section && consoleBoot.startsEmpty && consoleBoot.engineName.length > 0 && consoleBoot.count === 0
-                                focus: visible && cells.count === 0
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Menu
-                                label: Words.line([Words.desktopPlayLabel, consoleBoot.name])
-                                outline: ink.pillLine
-                                tall: 64
-                                glyphSide: 40
-                                letterSize: 18
-                                labelSize: 23
-                                lead: 12
-                                trail: 26
-                                gap: 12
-                                place: 3
-                                pixelScale: canvas.unit
-                                onActivated: Actions.startConsole(consoleBoot.key)
-                                Binding {
-                                    when: consoleBoot.visible
-                                    target: root
-                                    property: "activeConsoleStart"
-                                    value: consoleBoot
-                                }
-                                Keys.onUpPressed: (event) => {
-                                    const target = root.topLevel ? status.search : (filterChips.count > 0 && filterChips.itemAt(0).visible ? filterChips.itemAt(0) : crumb)
-                                    event.accepted = target !== null
-                                    target?.forceActiveFocus()
-                                }
-                            }
+                            text: root.inConsoles ? Words.summary(Library.consoles.count, Library.gameCount) : Words.line([Browse.heading, Browse.countLine])
+                            color: ink.help
+                            size: 16
                         }
                     }
                 }

@@ -74,3 +74,27 @@ fn the_scraper_s_date_and_rating_have_one_reader() {
     assert_eq!((year_of("1991-11-21"), year_of("19x1"), year_of("")), (Some("1991".into()), None, None));
     assert_eq!((release_date(&Metadata::new()), rating(&Metadata::new())), (None, None));
 }
+
+#[test]
+fn eclipse_v2_exposes_all_20_sorts_and_orders_developer_publisher_genre_players_and_playtime() {
+    assert_eq!(Sort::ALL.len(), 20, "all 20 Pilot sorts");
+    let rows = vec![
+        emusen_qt_models::library::GameRow { path: "/a".into(), title: "Alpha".into(), developer: "Zeta".into(), publisher: "BetaPub".into(), genre: "RPG".into(), players: "1-4".into(), play_seconds: 120, plays: 2, year: "1995".into(), rating: Some(0.6), ..Default::default() },
+        emusen_qt_models::library::GameRow { path: "/b".into(), title: "Beta".into(), developer: "Acme".into(), publisher: "AlphaPub".into(), genre: "Action".into(), players: "2".into(), play_seconds: 600, plays: 5, year: "1991".into(), rating: Some(0.9), ..Default::default() },
+    ];
+    let titles = |sort: Sort| -> Vec<String> {
+        let idx = Sort::ALL.iter().position(|s| *s == sort).unwrap();
+        shown(&rows, "all", &Listing { sort: idx, ..Listing::default() }).into_iter().map(|g| g.title).collect()
+    };
+    assert_eq!(titles(Sort::NameDesc), ["Beta", "Alpha"]);
+    assert_eq!(titles(Sort::Developer), ["Beta", "Alpha"]);
+    assert_eq!(titles(Sort::DeveloperDesc), ["Alpha", "Beta"]);
+    assert_eq!(titles(Sort::Publisher), ["Beta", "Alpha"]);
+    assert_eq!(titles(Sort::Genre), ["Beta", "Alpha"]);
+    assert_eq!(titles(Sort::Players), ["Alpha", "Beta"]);
+    assert_eq!(titles(Sort::PlayersAsc), ["Beta", "Alpha"]);
+    assert_eq!(titles(Sort::PlayTime), ["Beta", "Alpha"]);
+    assert_eq!(titles(Sort::PlayTimeAsc), ["Alpha", "Beta"]);
+    assert_eq!(titles(Sort::YearDesc), ["Alpha", "Beta"]);
+    assert_eq!(titles(Sort::RatingAsc), ["Alpha", "Beta"]);
+}

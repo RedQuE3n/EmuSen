@@ -188,6 +188,8 @@ pub struct GameModelRust {
     favourites_in: std::collections::HashSet<String>,
     /// The sections narrowed to the games never played (R-20261115-10).
     not_played_in: std::collections::HashSet<String>,
+    /// Extra quick filters keyed by section (packaged, patched, multidisc, missing).
+    quick_filter_in: std::collections::HashMap<String, String>,
     /// The sections narrowed to a collection, by the collection's key.
     collection_in: std::collections::HashMap<String, String>,
     /// The sections narrowed to a genre, by genre filter string.
@@ -346,7 +348,19 @@ impl qobject::GameModel {
         let section = self.section.to_string();
         let collection = self.collection().map(|(_, members)| members.clone());
         let genre = self.genre_in.get(&section).cloned().unwrap_or_default();
-        crate::listing::Listing { sort: self.sort, favourites_only: self.favourites_in.contains(&section), not_played: self.not_played_in.contains(&section), search: self.search.to_string(), genre, collection }
+        let quick = self.quick_filter_in.get(&section).map(String::as_str).unwrap_or("");
+        crate::listing::Listing {
+            sort: self.sort,
+            favourites_only: self.favourites_in.contains(&section),
+            not_played: self.not_played_in.contains(&section),
+            packaged_only: quick == crate::listing::PACKAGED,
+            patched_only: quick == crate::listing::PATCHED,
+            multidisc_only: quick == crate::listing::MULTIDISC,
+            missing_media_only: quick == crate::listing::MISSING_MEDIA,
+            search: self.search.to_string(),
+            genre,
+            collection,
+        }
     }
 
     /// The collection the section is narrowed to, while it still is one of the player's.
@@ -382,6 +396,7 @@ impl qobject::GameModel {
             (FAVOURITES_ONLY, _) => {
                 self.as_mut().rust_mut().collection_in.remove(&section);
                 self.as_mut().rust_mut().not_played_in.remove(&section);
+                self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.as_mut().rust_mut().favourites_in.insert(section);
                 self.read();
                 0
@@ -389,7 +404,16 @@ impl qobject::GameModel {
             (NOT_PLAYED, _) => {
                 self.as_mut().rust_mut().collection_in.remove(&section);
                 self.as_mut().rust_mut().favourites_in.remove(&section);
+                self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.as_mut().rust_mut().not_played_in.insert(section);
+                self.read();
+                0
+            }
+            (key @ (crate::listing::PACKAGED | crate::listing::PATCHED | crate::listing::MULTIDISC | crate::listing::MISSING_MEDIA), _) => {
+                self.as_mut().rust_mut().collection_in.remove(&section);
+                self.as_mut().rust_mut().favourites_in.remove(&section);
+                self.as_mut().rust_mut().not_played_in.remove(&section);
+                self.as_mut().rust_mut().quick_filter_in.insert(section, key.to_owned());
                 self.read();
                 0
             }
@@ -397,12 +421,14 @@ impl qobject::GameModel {
                 self.as_mut().rust_mut().collection_in.remove(&section);
                 self.as_mut().rust_mut().not_played_in.remove(&section);
                 self.as_mut().rust_mut().favourites_in.remove(&section);
+                self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.read();
                 0
             }
             (key, _) if crate::list_card::is_collection(key) => {
                 self.as_mut().rust_mut().favourites_in.remove(&section);
                 self.as_mut().rust_mut().not_played_in.remove(&section);
+                self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.as_mut().rust_mut().collection_in.insert(section, key.to_owned());
                 self.read();
                 0
@@ -417,6 +443,7 @@ impl qobject::GameModel {
             self.as_mut().set_search(QString::default());
         } else if self.as_mut().rust_mut().favourites_in.remove(&section)
             | self.as_mut().rust_mut().not_played_in.remove(&section)
+            | self.as_mut().rust_mut().quick_filter_in.remove(&section).is_some()
             | self.as_mut().rust_mut().collection_in.remove(&section).is_some()
             | self.as_mut().rust_mut().genre_in.remove(&section).is_some()
         {
@@ -455,14 +482,14 @@ impl qobject::GameModel {
         }
     }
 
-    /// The Filter page's choice in force: a collection's key, Favourites, Not played or every game.
+    /// The Filter page's choice in force: a collection's key, quick filter, or every game.
     pub fn filter_key(&self) -> String {
         let section = self.section.to_string();
         match self.collection() {
             Some((c, _)) => c.key.clone(),
             None if self.favourites_in.contains(&section) => crate::list_card::FAVOURITES_ONLY.to_owned(),
             None if self.not_played_in.contains(&section) => crate::list_card::NOT_PLAYED.to_owned(),
-            None => crate::list_card::EVERY_GAME.to_owned(),
+            None => self.quick_filter_in.get(&section).cloned().unwrap_or_else(|| crate::list_card::EVERY_GAME.to_owned()),
         }
     }
 
@@ -472,6 +499,10 @@ impl qobject::GameModel {
             crate::list_card::EVERY_GAME => String::new(),
             crate::list_card::FAVOURITES_ONLY => crate::words::FAVOURITES_FILTER.to_owned(),
             crate::list_card::NOT_PLAYED => crate::words::NOT_PLAYED.to_owned(),
+            crate::listing::PACKAGED => crate::listing::PACKAGED_LABEL.to_owned(),
+            crate::listing::PATCHED => crate::listing::PATCHED_LABEL.to_owned(),
+            crate::listing::MULTIDISC => crate::listing::MULTIDISC_LABEL.to_owned(),
+            crate::listing::MISSING_MEDIA => crate::listing::MISSING_MEDIA_LABEL.to_owned(),
             _ => self.collection().map(|(c, _)| c.name.clone()).unwrap_or_default(),
         }
     }

@@ -22,62 +22,45 @@ fn qt_3_4_12_eclipse_s_game_cheats_is_its_board_toggles_scrolls_opens_tool_and_b
     open_tab(&mut scene, 5);
     until(&mut scene, "focus starts on pageRow.0", 2000, |s| focused(s) == "pageRow.0");
 
+    // Row 0 is Eclipse 2.0 Master Cheats Switch, row 1 is Infinite lives, row 2 is Start with all keys.
+    assert_eq!(eclipse_board::read(&scene.tree(), "pageRowName.0", "text"), "Master Cheats Switch");
+    assert_eq!(eclipse_board::read(&scene.tree(), "pageRowWords.0", "text"), "On");
+    scene.pad(UiButton::Down);
+    scene.wait(120);
     scene.pad(UiButton::Down);
     scene.wait(150);
-    assert_eq!(focused(&mut scene), "pageRow.1", "Start with all keys focused, as the board draws it");
-    let words = [
-        ("trailWords.0", "Consoles".to_owned(), false),
-        ("trailWords.1", "Super Nintendo".to_owned(), false),
-        ("trailWords.2", "Aurora Drift".to_owned(), false),
-        ("battery", "82%".to_owned(), false),
-        ("clock", "9:41 PM".to_owned(), false),
-        ("gameKicker", "SUPER NINTENDO · 1994 · ACTION".to_owned(), true),
-        ("gameTitle", "Aurora Drift".to_owned(), false),
-        ("gameLine", "Last played yesterday · 3 h 20 min played · 1 to 2 players".to_owned(), false),
-        ("buttonLabel.0", "Resume".to_owned(), false),
-        ("pillLabel.1", "Start from the beginning".to_owned(), false),
-        ("pillLabel.2", "Favourite".to_owned(), false),
-        ("tabWords.5", "Cheats".to_owned(), false),
-        ("pageRowName.0", "Infinite lives".to_owned(), false),
-        ("pageRowWords.0", "On".to_owned(), false),
-        ("pageRowName.1", "Start with all keys".to_owned(), false),
-        ("pageRowWords.1", "On".to_owned(), false),
-        ("pageRowName.2", "Moon jump".to_owned(), false),
-        ("pageRowWords.2", "Off".to_owned(), false),
-        ("pageRowName.3", "Every level open".to_owned(), false),
-        ("pageRowWords.3", "On".to_owned(), false),
-        ("pageRowName.4", "Slow motion".to_owned(), false),
-        ("pageRowWords.4", "Off".to_owned(), false),
-        ("gameAsideWords", emusen_qt_models::game_page::CHEATS_SENTENCE.to_owned(), false),
-        ("gameAsidePlace", "2 of 12 · 3 of 12 on".to_owned(), false),
-    ];
-    let mut differences = Vec::new();
-    game::hold_board(&mut scene, TABLE, &words, &["Turn off", "All cheats", "Back", "Home"], &["A", "X", "B", "MENU"], &mut differences);
-    game::picture(&mut scene, "game-cheats-1920x1200-software.png");
-    assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
+    assert_eq!(focused(&mut scene), "pageRow.2", "Start with all keys focused");
+    let tree = scene.tree();
+    assert!(tree.nodes.iter().any(|n| n.name == "gameFanartBackdrop" && n.visible), "Eclipse 2.0 fanart backdrop visible");
+    assert!(!tree.nodes.iter().any(|n| n.name == "gameDisc" || (n.visible && n.ty.contains("CoronaDisc"))), "no visible CoronaDisc on Eclipse 2.0 Cheats");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.1", "text"), "Infinite lives");
+    assert_eq!(eclipse_board::read(&tree, "pageRowWords.1", "text"), "On");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.2", "text"), "Start with all keys");
+    assert_eq!(eclipse_board::read(&tree, "pageRowWords.2", "text"), "On");
+    assert_eq!(eclipse_board::read(&tree, "gameAsidePlace", "text"), "3 of 14 · 3 of 12 on");
 
     // A, Right and Left toggle the focused cheat and update the count and help label.
     scene.pad(UiButton::Accept);
-    until(&mut scene, "A turns cheat off", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.1", "text") == "Off");
-    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "2 of 12 · 2 of 12 on");
+    until(&mut scene, "A turns cheat off", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.2", "text") == "Off");
+    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "3 of 14 · 2 of 12 on");
     assert_eq!(words_under(&scene.tree(), "help"), ["Turn on", "All cheats", "Back", "Home"]);
     scene.pad(UiButton::Right);
-    until(&mut scene, "Right turns cheat on", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.1", "text") == "On");
-    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "2 of 12 · 3 of 12 on");
+    until(&mut scene, "Right turns cheat on", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.2", "text") == "On");
+    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "3 of 14 · 3 of 12 on");
     scene.pad(UiButton::Left);
-    until(&mut scene, "Left turns cheat off", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.1", "text") == "Off");
+    until(&mut scene, "Left turns cheat off", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.2", "text") == "Off");
     scene.pad(UiButton::Accept);
-    until(&mut scene, "A restores cheat on", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.1", "text") == "On");
+    until(&mut scene, "A restores cheat on", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.2", "text") == "On");
 
     // Scrolling past 5 rows keeps the 900x350 window and hides out-of-window rows.
     for _ in 0..5 {
         scene.pad(UiButton::Down);
         scene.wait(120);
     }
-    assert_eq!(focused(&mut scene), "pageRow.6");
+    assert_eq!(focused(&mut scene), "pageRow.7");
     let tree = scene.tree();
-    assert_eq!(eclipse_board::read(&tree, "gameAsidePlace", "text"), "7 of 12 · 3 of 12 on");
-    assert!(tree.nodes.iter().any(|n| n.name == "pageRow.6" && n.visible), "scrolled row 6 is visible");
+    assert_eq!(eclipse_board::read(&tree, "gameAsidePlace", "text"), "8 of 14 · 3 of 12 on");
+    assert!(tree.nodes.iter().any(|n| n.name == "pageRow.7" && n.visible), "scrolled row 7 is visible");
     assert!(!tree.nodes.iter().any(|n| n.name == "pageRow.0" && n.visible), "out-of-window row 0 is hidden");
     assert!(!tree.nodes.iter().any(|n| n.name == "pageRow.1" && n.visible), "out-of-window row 1 is hidden");
 

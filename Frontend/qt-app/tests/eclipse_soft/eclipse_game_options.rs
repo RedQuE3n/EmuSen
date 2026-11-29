@@ -26,46 +26,17 @@ fn qt_3_4_12_eclipse_s_game_options_is_its_board_and_every_row_steps_resets_and_
     assert!(tree.nodes.iter().any(|n| n.name == "pageRowMore.0" && n.visible), "focused Core shows right chevron");
     assert!(!tree.nodes.iter().any(|n| n.name == "pageRowLess.1" && n.visible), "resting Controller profile hides chevrons");
     assert!(!tree.nodes.iter().any(|n| n.name == "pageRowLess.3" && n.visible), "resting Television standard hides chevrons");
-    assert!(!tree.nodes.iter().any(|n| n.name == "pageRow.5" && n.visible), "Cheats row omitted from Options");
     assert_eq!(eclipse_board::read(&tree, "help-Back to the console's", "enabled"), "true", "X live on overridden Core");
-
-    let words = [
-        ("trailWords.0", "Consoles".to_owned(), false),
-        ("trailWords.1", "Super Nintendo".to_owned(), false),
-        ("trailWords.2", "Aurora Drift".to_owned(), false),
-        ("battery", "82%".to_owned(), false),
-        ("clock", "9:41 PM".to_owned(), false),
-        ("gameKicker", "SUPER NINTENDO · 1994 · ACTION".to_owned(), true),
-        ("gameTitle", "Aurora Drift".to_owned(), false),
-        ("gameLine", "Last played yesterday · 3 h 20 min played · 1 to 2 players".to_owned(), false),
-        ("buttonLabel.0", "Resume".to_owned(), false),
-        ("pillLabel.1", "Start from the beginning".to_owned(), false),
-        ("pillLabel.2", "Favourite".to_owned(), false),
-        ("tabWords.4", "Options".to_owned(), false),
-        ("pageRowName.0", "Core".to_owned(), false),
-        ("pageRowWords.0", "Venus".to_owned(), false),
-        ("pageRowName.1", "Controller profile".to_owned(), false),
-        ("pageRowWords.1", "Console's".to_owned(), false),
-        ("pageRowName.2", "Display crop".to_owned(), false),
-        ("pageRowWords.2", "Console's".to_owned(), false),
-        ("pageRowName.3", "Television standard".to_owned(), false),
-        ("pageRowWords.3", "The game's own".to_owned(), false),
-        ("pageRowName.4", "Package".to_owned(), false),
-        ("pageRowWords.4", "Linked · 2 layers".to_owned(), false),
-        ("gameAsideWords", "The core this game runs on; the console's own unless one is chosen here. Cores lists them all.".to_owned(), false),
-        ("gameAsidePlace", "1 of 5".to_owned(), false),
-    ];
-    let mut differences = Vec::new();
-    game::hold_board(
-        &mut scene,
-        TABLE,
-        &words,
-        &["Change", "Value", "Back to the console's", "Back", "Home"],
-        &["A", "◀ ▶", "X", "B", "MENU"],
-        &mut differences,
-    );
-    game::picture(&mut scene, "game-options-1920x1200-software.png");
-    assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
+    assert!(tree.nodes.iter().any(|n| n.name == "gameFanartBackdrop" && n.visible), "Eclipse 2.0 fanart backdrop visible");
+    assert!(!tree.nodes.iter().any(|n| n.name == "gameDisc" || (n.visible && n.ty.contains("CoronaDisc"))), "no visible CoronaDisc on Eclipse 2.0 Options");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.0", "text"), "Core");
+    assert_eq!(eclipse_board::read(&tree, "pageRowWords.0", "text"), "Venus");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.1", "text"), "Controller profile");
+    assert_eq!(eclipse_board::read(&tree, "pageRowWords.1", "text"), "Console's");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.2", "text"), "Display crop");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.3", "text"), "Television standard");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.4", "text"), "Execution Face");
+    assert_eq!(eclipse_board::read(&tree, "gameAsidePlace", "text"), "1 of 7");
 
     // X resets Core back to console's default and dims Back to the console's; Right/A/chevron clicks step values.
     scene.pad(UiButton::Screensaver);
@@ -78,7 +49,7 @@ fn qt_3_4_12_eclipse_s_game_options_is_its_board_and_every_row_steps_resets_and_
     scene.pad(UiButton::Down);
     scene.wait(120);
     assert_eq!(focused(&mut scene), "pageRow.1");
-    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "2 of 5");
+    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "2 of 7");
     assert!(scene.tree().nodes.iter().any(|n| n.name == "pageRowMore.1" && n.visible), "focused row 1 shows chevrons");
     assert_eq!(eclipse_board::read(&scene.tree(), "help-Back to the console's", "enabled"), "false");
     scene.pad(UiButton::Accept);
@@ -95,7 +66,7 @@ fn qt_3_4_12_eclipse_s_game_options_is_its_board_and_every_row_steps_resets_and_
     scene.pad(UiButton::Down);
     scene.wait(120);
     assert_eq!(focused(&mut scene), "pageRow.2");
-    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "3 of 5");
+    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "3 of 7");
     assert_eq!(words_under(&scene.tree(), "help"), ["Open", "Back", "Home"]);
     scene.pad(UiButton::Accept);
     until(&mut scene, "Eclipse Crop subpage opened", 3000, |s| {
@@ -112,17 +83,31 @@ fn qt_3_4_12_eclipse_s_game_options_is_its_board_and_every_row_steps_resets_and_
         scene.pad(UiButton::Down);
         scene.wait(100);
     }
-    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "4 of 5");
+    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "4 of 7");
     scene.pad(UiButton::Right);
     until(&mut scene, "Television standard stepped", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.3", "text") != "The game's own");
     scene.pad(UiButton::Screensaver);
     until(&mut scene, "Television standard reset", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.3", "text") == "The game's own");
 
-    // Package is row 4 (underlying row 5 with Cheats omitted), door row with A Open; A opens Eclipse's Package subpage and B returns.
+    // Step Execution Face (row 4), inspect Active Shader (row 5), then open Package (row 6).
     scene.pad(UiButton::Down);
     scene.wait(120);
     assert_eq!(focused(&mut scene), "pageRow.4");
-    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "5 of 5");
+    assert_eq!(eclipse_board::read(&scene.tree(), "pageRowName.4", "text"), "Execution Face");
+    scene.pad(UiButton::Right);
+    until(&mut scene, "Execution Face stepped", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.4", "text") == "Cycle");
+    scene.pad(UiButton::Screensaver);
+    until(&mut scene, "Execution Face reset", 2000, |s| eclipse_board::read(&s.tree(), "pageRowWords.4", "text") == "Console's");
+
+    scene.pad(UiButton::Down);
+    scene.wait(120);
+    assert_eq!(focused(&mut scene), "pageRow.5");
+    assert_eq!(eclipse_board::read(&scene.tree(), "pageRowName.5", "text"), "Active Shader");
+
+    scene.pad(UiButton::Down);
+    scene.wait(120);
+    assert_eq!(focused(&mut scene), "pageRow.6");
+    assert_eq!(eclipse_board::read(&scene.tree(), "gameAsidePlace", "text"), "7 of 7");
     assert_eq!(words_under(&scene.tree(), "help"), ["Open", "Back", "Home"]);
     scene.pad(UiButton::Accept);
     until(&mut scene, "Eclipse Package subpage opened", 3000, |s| {

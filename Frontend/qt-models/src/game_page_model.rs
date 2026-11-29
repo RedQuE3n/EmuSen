@@ -996,6 +996,7 @@ impl qobject::GamePageModel {
                     let folder = std::path::Path::new(&model.file.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
                     model.open_folder(QString::from(folder.as_str()));
                 }
+                Outcome::OpenTool(tool) => model.passed(QString::from(tool)),
             }
         });
     }

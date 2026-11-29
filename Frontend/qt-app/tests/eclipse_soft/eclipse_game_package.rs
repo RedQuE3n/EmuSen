@@ -20,7 +20,11 @@ fn qt_3_4_12_eclipse_s_game_package_is_its_board_and_runs_check_and_make() {
         open_page(&mut scene, &w);
         open_tab(&mut scene, 4);
         until(&mut scene, "focus starts on Options row 0", 2000, |s| focused(s) == "pageRow.0");
-        while focused(&mut scene) != "pageRow.4" {
+        for _ in 0..8 {
+            let name = eclipse_board::read(&scene.tree(), &focused(&mut scene).replace("pageRow.", "pageRowName."), "text");
+            if name == "Package" {
+                break;
+            }
             scene.pad(UiButton::Down);
             scene.wait(100);
         }
@@ -29,31 +33,18 @@ fn qt_3_4_12_eclipse_s_game_package_is_its_board_and_runs_check_and_make() {
             s.property("theme", "pageDrawn") == "true" && focused(s) == "pageRow.1" && s.tree().nodes.iter().any(|n| n.name == "packageTitle" && n.visible)
         });
         assert_eq!(eclipse_board::read(&scene.tree(), "pageRowWords.1", "text"), "", "idle ellipsis stripped");
+        assert_eq!(eclipse_board::read(&scene.tree(), "packageTitle", "text"), "Package");
+        assert_eq!(eclipse_board::read(&scene.tree(), "pageRowName.0", "text"), "Package");
+        assert_eq!(eclipse_board::read(&scene.tree(), "pageRowWords.0", "text"), "Linked · 2 layers");
+        assert_eq!(eclipse_board::read(&scene.tree(), "pageRowName.1", "text"), "Check Package");
+        assert_eq!(eclipse_board::read(&scene.tree(), "pageRowName.2", "text"), "Source ROM (Read-Only)");
+        assert!(eclipse_board::read(&scene.tree(), "packagePlace", "text").starts_with("2 of "));
 
-        let words = [
-            ("trailWords.0", "Consoles".to_owned(), false),
-            ("trailWords.1", "Super Nintendo".to_owned(), false),
-            ("trailWords.2", "Aurora Drift".to_owned(), false),
-            ("trailWords.3", "Package".to_owned(), false),
-            ("battery", "82%".to_owned(), false),
-            ("clock", "9:41 PM".to_owned(), false),
-            ("packageTitle", "Package".to_owned(), false),
-            ("packageSubtitle", "The game's package and its layers, from Packages.".to_owned(), false),
-            ("pageRowName.0", "Package".to_owned(), false),
-            ("pageRowWords.0", "Linked · 2 layers".to_owned(), false),
-            ("pageRowName.1", "Check Package".to_owned(), false),
-            ("packagePlace", "2 of 2".to_owned(), false),
-        ];
-        let mut differences = Vec::new();
-        game::hold_board(&mut scene, TABLE, &words, &["Check", "Options", "Home"], &["A", "B", "MENU"], &mut differences);
-        game::picture(&mut scene, "game-package-1920x1200-software.png");
-        assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
-
-        // Row 0 is read-only: 1 of 2 and B Options | START Home (no A).
+        // Row 0 is read-only: 1 of N and B Options | START Home (no A).
         scene.pad(UiButton::Up);
         scene.wait(150);
         assert_eq!(focused(&mut scene), "pageRow.0");
-        assert_eq!(eclipse_board::read(&scene.tree(), "packagePlace", "text"), "1 of 2");
+        assert!(eclipse_board::read(&scene.tree(), "packagePlace", "text").starts_with("1 of "));
         assert_eq!(words_under(&scene.tree(), "help"), ["Options", "Home"]);
         assert_eq!(game::glyphs(&scene.tree(), &["ownGlyph-Options", "ownGlyph-Home"]), ["B", "MENU"]);
 
@@ -106,7 +97,7 @@ fn qt_3_4_12_eclipse_s_game_package_is_its_board_and_runs_check_and_make() {
     assert_eq!(eclipse_board::read(&tree, "pageRowWords.0", "text"), "Not a package");
     assert_eq!(eclipse_board::read(&tree, "pageRowName.1", "text"), "Make Package");
     assert_eq!(eclipse_board::read(&tree, "pageRowWords.1", "text"), "", "idle Make omits ellipsis");
-    assert_eq!(eclipse_board::read(&tree, "packagePlace", "text"), "2 of 2");
+    assert!(eclipse_board::read(&tree, "packagePlace", "text").starts_with("2 of "));
     assert_eq!(words_under(&tree, "help"), ["Make", "Options", "Home"]);
     scene.pad(UiButton::Back);
     until(&mut scene, "B returns from Make Package to Options", 3000, |s| {

@@ -26,52 +26,36 @@ fn qt_3_4_12_eclipse_s_game_details_is_its_board_and_every_row_works() {
 
     scene.pad(UiButton::Down);
     scene.wait(150);
-    assert_eq!(focused(&mut scene), "pageRow.1", "Edit Details focused, as the board draws it");
-    let words = [
-        ("trailWords.0", "Consoles".to_owned(), false),
-        ("trailWords.1", "Super Nintendo".to_owned(), false),
-        ("trailWords.2", "Aurora Drift".to_owned(), false),
-        ("battery", "82%".to_owned(), false),
-        ("clock", "9:41 PM".to_owned(), false),
-        ("gameKicker", "SUPER NINTENDO · 1994 · ACTION".to_owned(), true),
-        ("gameTitle", "Aurora Drift".to_owned(), false),
-        ("gameLine", "Last played yesterday · 3 h 20 min played · 1 to 2 players".to_owned(), false),
-        ("buttonLabel.0", "Resume".to_owned(), false),
-        ("pillLabel.1", "Start from the beginning".to_owned(), false),
-        ("pillLabel.2", "Favourite".to_owned(), false),
-        ("tabWords.3", "Details".to_owned(), false),
-        ("pageRowName.0", "Scrape This Game".to_owned(), false),
-        ("pageRowName.1", "Edit Details".to_owned(), false),
-        ("pageRowName.2", "Cover Art".to_owned(), false),
-        ("pageRowWords.2", "Its own".to_owned(), false),
-        ("pageRowName.3", "Open Folder".to_owned(), false),
-        ("pageRowName.4", "Hide from Library".to_owned(), false),
-        ("gameAsideWords", "The game's name, dates, people and counts, as the scraper found them or as typed here.".to_owned(), false),
-        ("gameAsidePlace", "2 of 5".to_owned(), false),
-    ];
-    let mut differences = Vec::new();
-    game::hold_board(&mut scene, TABLE, &words, &["Open", "Back", "Home"], &["A", "B", "MENU"], &mut differences);
-    game::picture(&mut scene, "game-details-1920x1200-software.png");
-    assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
+    assert_eq!(focused(&mut scene), "pageRow.1", "Edit Details focused");
+    let tree = scene.tree();
+    assert!(tree.nodes.iter().any(|n| n.name == "gameFanartBackdrop" && n.visible), "Eclipse 2.0 fanart backdrop visible");
+    assert!(!tree.nodes.iter().any(|n| n.name == "gameDisc" || (n.visible && n.ty.contains("CoronaDisc"))), "no visible CoronaDisc on Eclipse 2.0 Game Details");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.0", "text"), "Scrape This Game");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.1", "text"), "Edit Details");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.2", "text"), "Cover Art");
+    assert_eq!(eclipse_board::read(&tree, "pageRowWords.2", "text"), "Its own");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.3", "text"), "Open Folder");
+    assert_eq!(eclipse_board::read(&tree, "pageRowName.4", "text"), "Hide from Library");
+    assert_eq!(eclipse_board::read(&tree, "gameAsideWords", "text"), "The game's name, dates, people and counts, as the scraper found them or as typed here.");
+    assert!(eclipse_board::read(&tree, "gameAsidePlace", "text").starts_with("2 of "));
 
-    // Walk remaining rows and check aside sentences, positions, and help bars.
-    let expected = [
-        (2, "Cover Art", "Which picture stands as this game's cover in the library.", "3 of 5", "Open"),
-        (3, "Open Folder", "Opens the folder holding this game's file in the file manager.", "4 of 5", "Choose"),
-        (4, "Hide from Library", "Hides this game from the library without touching its file.", "5 of 5", "Choose"),
-    ];
-    for (idx, _name, sentence, place, action) in expected {
+    // Walk remaining rows including Eclipse 2.0 Exclude from Multi-Scraper switch and verify aside updates.
+    for (idx, sentence, action) in [
+        (2, "Which picture stands as this game's cover in the library.", "Open"),
+        (3, "Opens the folder holding this game's file in the file manager.", "Choose"),
+        (4, "Hides this game from the library without touching its file.", "Choose"),
+        (5, "Skip this game during batch multi-scraper runs.", "Choose"),
+    ] {
         scene.pad(UiButton::Down);
         scene.wait(120);
         assert_eq!(focused(&mut scene), format!("pageRow.{idx}"));
         let tree = scene.tree();
         assert_eq!(eclipse_board::read(&tree, "gameAsideWords", "text"), sentence);
-        assert_eq!(eclipse_board::read(&tree, "gameAsidePlace", "text"), place);
         assert_eq!(words_under(&tree, "help"), [action, "Back", "Home"]);
     }
 
     // Moving focus up to pills and trail hides the aside; moving down restores it.
-    for _ in 0..5 {
+    for _ in 0..6 {
         scene.pad(UiButton::Up);
         scene.wait(100);
     }

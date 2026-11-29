@@ -2,8 +2,6 @@
 # board_height: 1200
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 backdropGround	17	the ground #07080F	Tokens.surface	Rectangle	0	0	right:0	1200	-	Tokens.surface	-	built	-
-backdropField.0	18	teal glow #1FC9A8	Kit.BackdropField	-	1240	-420	900	720	-	opacity:0.5	blur:110	built	field 0 -1 0 0
-backdropField.1	19	purple glow #6A4CF0	Kit.BackdropField	-	1500	-200	700	600	-	opacity:0.55	blur:120	built	field 0 -1 0 0
 toolMark	22	crescent mark	Marks.menuCrescent	Item	96	mid:80	34	34	-	-	-	built	-
 trailWords.0	24	"Tools"	trail[0]	CardLine	after:toolMark:28	mid:80	-	-	-	Tokens.muted	24	built	400 0 none
 trailSlash.0	25	"/"	trail[0].slash	CardLine	after:trailWords.0:14	mid:80	-	-	-	#C7B9BED0	24	built	400 0 none

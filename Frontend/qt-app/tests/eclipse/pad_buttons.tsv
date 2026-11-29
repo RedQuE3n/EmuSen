@@ -3,7 +3,6 @@
 # Measured in Chrome after document.fonts.ready with Sora (Eclipse-Handoff/tmp/pad-boards/controllers.json); deferred Test (#76) omitted per R-20261114-19.
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 backdropGround	17	the ground, #07080F	ControllersEclipse's Kit.Backdrop ground	Rectangle	0	0	right:0	1200	-	Tokens.surface	-	built	-
-backdropField.0	19	the top glow: 800 by 640 ellipse of #5B3FD6, blur 170 at 0.28	ControllersEclipse's Kit.BackdropField	-	-	180	800	640	-	opacity:0.28	blur:170	built	field 0 -1 #5B3FD6 0
 mark	23	the crescent mark, 34 px	ControllersEclipse's crescent Shape	Shape	96	mid:66	34	34	-	#FFF6E7D8	-	built	-
 crumbSettings	25	"Settings", 28 px after mark	ControllersEclipse's breadcrumb link	CardLine	after:mark:28	mid:66	-	-	-	#FFB9BED0	24	built	400 0 none
 crumbSlash	26	"/", 14 px after Settings	ControllersEclipse's breadcrumb slash	CardLine	after:crumbSettings:14	mid:66	-	-	-	#C7B9BED0	24	built	400 0 none

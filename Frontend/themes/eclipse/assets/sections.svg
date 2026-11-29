@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Eclipse's Settings sections' icons (gen_settings.py:7-14), each a 24-unit path stroked 1.7 with round ends (G:104): a column a section in the sections' order, the first row in the words' colour at rest, the second on the filled link. -->
+<!-- Eclipse's Settings sections' icons (gen_settings.py:7-14), each a 24-unit path stroked 1.7 with round ends (G:104): a column a section in the sections' order, rows 0-1 for Dark (rest, filled link) and rows 2-3 for Light (rest, filled link). -->
 <svg xmlns="http://www.w3.org/2000/svg" width="168" height="96" viewBox="0 0 168 96">
 <path id="icon-0-0" transform="translate(0 0)" d="M6.5 8h11a4.5 4.5 0 0 1 0 9c-1.6 0-2.4-1.5-3.5-1.5h-4c-1.1 0-1.9 1.5-3.5 1.5a4.5 4.5 0 0 1 0-9zM8 11v3M6.5 12.5h3M16 12.5h.01" fill="none" stroke="#D8DBE6" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 <path id="icon-1-0" transform="translate(24 0)" d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="#D8DBE6" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>

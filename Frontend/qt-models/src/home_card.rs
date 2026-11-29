@@ -219,7 +219,7 @@ fn first_page(f: &Facts) -> Page {
     if tools_at > 0 {
         end_section_before(&mut rows, tools_at);
     }
-    rows.push(Row::new(SETTINGS, "Settings").opens());
+    rows.push(Row::new(SETTINGS, "Settings & Tools").opens());
     let power_at = rows.len();
     rows.push(Row::new(POWER, "Power").opens());
     end_section_before(&mut rows, power_at);
@@ -241,7 +241,7 @@ fn eclipse_first_page(f: &Facts) -> Page {
     rows.push(Row::new(SEARCH, "Search").value(&search_hint).icon("menu.search"));
     rows.push(Row::new(LIBRARY, crate::words::LIBRARY_SECTION).icon("menu.library"));
     rows.push(Row::new(TOOLS, crate::words::TOOLS_SECTION).value("Cores, Scraper, Packages").icon("menu.tools"));
-    rows.push(Row::new(SETTINGS, "Settings").icon("menu.settings"));
+    rows.push(Row::new(SETTINGS, "Settings & Tools").icon("menu.settings"));
     rows.push(Row::new(POWER, "Power").value("Sleep, restart, shut down").icon("menu.power"));
     let (quit_key, quit_hint) = if f.suspended.is_empty() { (QUIT_EMUSEN, "") } else { (QUIT, "The game closes first") };
     rows.push(Row::new(quit_key, "Quit EmuSen").value(quit_hint).icon("menu.quit"));

@@ -6,7 +6,6 @@ use common::{first_game_page, sandbox, saved_state, wait_for};
 use cxx_qt::casting::Upcast;
 use emusen_client_fixture::library;
 use emusen_kit_core::input::UiButton;
-use emusen_kit_core::settings::RowKind;
 use emusen_platform_client::galaxia::consts::SAVE_STATE;
 use emusen_platform_client::Platform;
 use emusen_qt::MAIN_URL;
@@ -179,14 +178,12 @@ fn qt_3_2_a_theme_draws_settings_and_the_game_page_through_read_only_views() {
     let samples = model::<SettingsModel>(&mut scene, "settingsModel").samples().iter().count();
     assert!(samples > 1, "Text size's pane shows a sample at each size: {}", scene.property("setPane", "text"));
 
-    // Display keeps CRT profile while shaders and levers moved out of Display.
+    // Display omits CRT, shaders, and levers (all shaders live in Tools -> Shaders and Pause -> Display).
+    assert!(row_where(&mut scene, |_, r| r.id == "crt").is_none());
     assert!(row_where(&mut scene, |_, r| r.id == "shaders").is_none());
     assert!(row_where(&mut scene, |_, r| r.id == "levers").is_none());
-    let crt = row_where(&mut scene, |_, r| r.id == "crt").expect("Display's CRT");
-    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsStep {crt} 1")), "true");
-    scene.wait(200);
 
-    // Consoles: a console's tile, then its page, Shader levers slider, where the shoulders step the console, and B leaves Settings at the last.
+    // Consoles: a console's tile, then its page (omitting shader rows), where shoulders step consoles and B leaves Settings.
     let consoles = sections.iter().position(|s| s == "Consoles").unwrap();
     assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsSection {consoles}")), "true");
     wait_for(&mut scene, "setPage", "text", "consoles", 1000);
@@ -198,32 +195,10 @@ fn qt_3_2_a_theme_draws_settings_and_the_game_page_through_read_only_views() {
     wait_for(&mut scene, "setPage", "text", &format!("console:{}", parts[14]), 1000);
     settings_read_whole(&mut scene, "the NES's page");
     assert_eq!(drawn(&mut scene, "setHelpEntry0"), "Change", "a console page's help");
-    let levers = row_where(&mut scene, |_, r| r.id == "consolelevers").expect("NES's Shader levers");
-    assert!(!model::<SettingsModel>(&mut scene, "settingsModel").shown_rows()[levers].held, "CRT chosen, NES Shader levers is active");
-    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsChoose {levers}")), "true");
-    scene.wait(300);
-    let page = scene.property("setPage", "text");
-    assert!(page.starts_with("levers:"), "a console's levers: {page}");
-    settings_read_whole(&mut scene, "a console's levers");
-    if let Some(slider) = row_where(&mut scene, |_, r| r.kind == RowKind::Slider) {
-        let row = drawn(&mut scene, &format!("setRow{slider}"));
-        let parts: Vec<f64> = row.split('|').skip(10).take(4).map(|t| t.parse().unwrap()).collect();
-        let (minimum, maximum, amount) = (parts[0], parts[1], parts[3]);
-        let to = if amount < maximum { maximum } else { minimum };
-        assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsSlide {slider} {to}")), "true");
-        scene.wait(200);
-        let moved: f64 = drawn(&mut scene, &format!("setRow{slider}")).split('|').nth(13).unwrap().parse().unwrap();
-        assert!((moved - to).abs() < 1e-6, "the slider moved to {to}: {moved}");
-        assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsSlide {slider} {amount}")), "true");
-        scene.wait(200);
-        let restored: f64 = drawn(&mut scene, &format!("setRow{slider}")).split('|').nth(13).unwrap().parse().unwrap();
-        assert!((restored - amount).abs() < 1e-6, "the slider restored to {amount}: {restored}");
-    } else {
-        panic!("no slider on {page}: {}", drawn_rows(&mut scene, 30).iter().map(|r| r.join("|")).collect::<Vec<_>>().join("\n"));
-    }
-    assert_eq!(ask(&mut scene, "pagesSettings", "settingsBack"), "true");
-    wait_for(&mut scene, "setPage", "text", &format!("console:{}", parts[14]), 1000);
-    assert_eq!(scene.property("setFocused", "text").split(' ').next(), Some(levers.to_string().as_str()), "B returns to Shader levers row");
+    assert!(row_where(&mut scene, |_, r| r.id == "consolelevers" || r.id == "crtprofile" || r.id == "shader" || r.id == "shaderlevers").is_none());
+    let crop = row_where(&mut scene, |_, r| r.id == "consolecrop").expect("NES's Crop overscan");
+    assert_eq!(ask(&mut scene, "pagesSettings", &format!("settingsStep {crop} 1")), "true");
+    scene.wait(200);
     assert_eq!(drawn(&mut scene, "setHelpEntry2"), "Console", "a console's page steps the console on the shoulders");
     assert_eq!(ask(&mut scene, "pagesSettings", "settingsShoulder 1"), "true");
     scene.wait(200);

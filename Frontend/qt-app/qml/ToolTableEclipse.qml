@@ -16,10 +16,12 @@ FocusScope {
     property bool tableShown: true
     property int screenCode: 0
     property Component asideMediaSlot: null
+    property Component asideBottomSlot: null
     property Component markBarSlot: null
     property Component bodySlot: null
     property Component topSlot: null
     property real topSlotHeight: 0
+    property bool inputHeld: false
     signal backed()
     readonly property real boardHeight: 1200
     readonly property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
@@ -167,11 +169,17 @@ FocusScope {
         ]
     }
 
+    EclipseLimbBackdrop {
+        anchors.fill: parent
+        unit: root.unit
+        pixelScale: root.pixelScale
+    }
+
     Kit.Frame {
         id: frame
         objectName: "toolEclipseFrame"
         anchors.fill: parent
-        focus: true
+        focus: !root.inputHeld
         form: Kit.Forms.BigScreen
         surfaceDrawn: false
         helpShown: false
@@ -653,6 +661,7 @@ FocusScope {
         }
 
         Rectangle {
+            id: asideCard
             visible: !root.isStructuredAside
             objectName: !root.isStructuredAside ? (root.view?.asideObjectName ?? "") : ""
             x: 1300 * root.unit
@@ -725,6 +734,17 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        Loader {
+            id: asideBottomLoader
+            active: root.asideBottomSlot !== null && !root.isStructuredAside && !(root.view?.monitor?.shown === true)
+            visible: active
+            x: 1300 * root.unit
+            y: asideCard.y + asideCard.height + 14 * root.unit
+            width: 524 * root.unit
+            height: Math.max(0, 1018 * root.unit - y)
+            sourceComponent: root.asideBottomSlot
         }
 
         Column {

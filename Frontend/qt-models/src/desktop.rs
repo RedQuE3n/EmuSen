@@ -1604,10 +1604,12 @@ fn build_settings_json(settings: Option<&SettingsModel>, filter: &str, tool_inde
         .to_string();
     };
     let view = model.view();
+    let section_keys = view.section_keys();
     let sections: Vec<Value> = view
         .sections()
         .into_iter()
         .enumerate()
+        .filter(|(i, _)| section_keys.get(*i).map(String::as_str) != Some("tools"))
         .map(|(i, name)| json!({ "index": i, "name": name }))
         .collect();
     let shown = model.shown_rows();
@@ -2231,7 +2233,7 @@ impl qobject::DesktopModel {
                 self.refresh();
                 true
             }
-            "shaders" => {
+            "shaders" | "levers" => {
                 let Some(settings) = (unsafe { self.settings.as_mut() }) else {
                     return false;
                 };
@@ -2250,30 +2252,6 @@ impl qobject::DesktopModel {
                     let mut s = unsafe { Pin::new_unchecked(settings) };
                     if let Some(row) = s.as_mut().focus_section_row(0, key) {
                         s.as_mut().choose(row as i32);
-                    }
-                }
-                self.refresh();
-                true
-            }
-            "levers" => {
-                self.as_mut().set_settings_tool(-1);
-                if let Some(settings) = unsafe { self.settings.as_mut() } {
-                    let mut s = unsafe { Pin::new_unchecked(settings) };
-                    let console = s
-                        .view()
-                        .facts["system"]
-                        .as_str()
-                        .filter(|c| !c.is_empty())
-                        .map(str::to_owned)
-                        .or_else(|| s.view().consoles("televisions").into_iter().next());
-                    if let Some(console) = console {
-                        let consoles_sec = s.view().section_of("consoles") as i32;
-                        if let Some(row) = s.as_mut().focus_section_row(consoles_sec, &format!("console:{console}")) {
-                            s.as_mut().choose(row as i32);
-                            if let Some(levers_row) = s.shown_rows().iter().position(|r| r.id == "consolelevers") {
-                                s.as_mut().choose(levers_row as i32);
-                            }
-                        }
                     }
                 }
                 self.refresh();

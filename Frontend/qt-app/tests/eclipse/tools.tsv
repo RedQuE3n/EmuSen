@@ -4,8 +4,6 @@ name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 mark	25	crescent mark	Item	Item	96	mid:80	34	34	-	-	-	built	-
 wordmark	26	"EmuSen"	CardLine	CardLine	after:mark:14	mid:80	-	-	-	#FFF4F1EC	24	built	600 0.02 none
 nav	28	section tabs	Row	Row	after:wordmark:64	mid:80	-	-	-	-	-	built	-
-navUnderline.tools	33	active Tools underline	Rectangle	Rectangle	in:nav.tools:0	foot:nav.tools	fit:nav.tools:0	3	-	Tokens.accent	-	built	-
-navWords.tools	33	"Tools" active tab	CardLine	CardLine	in:nav.tools:0	top:nav.tools:0	-	-	-	Tokens.textStrong	24	built	600 0 none
 clock	36	"9:41 PM"	CardLine	CardLine	-	mid:80	right:96	-	-	Tokens.text	22	built	600 0 none
 battery	36	"82%"	CardLine	CardLine	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
 toolsHeading	40	"Tools"	CardLine	CardLine	96	170	-	-	-	Tokens.text	56	built	600 -0.01 none

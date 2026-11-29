@@ -106,7 +106,7 @@ pub struct Section {
 /// The Consoles section's key, which the game page's trail opens.
 pub const CONSOLES_KEY: &str = "consoles";
 
-pub const SECTIONS: [Section; 5] = [
+pub const SECTIONS: [Section; 4] = [
     Section { key: HOME, name: crate::words::HOME_SECTION, screen: Shown::Home, at: None, page: None },
     Section { key: "library", name: crate::words::LIBRARY_SECTION, screen: Shown::Grid, at: Some(crate::library::ALL), page: None },
     Section { key: CONSOLES_KEY, name: crate::words::CONSOLES_SECTION, screen: Shown::Consoles, at: None, page: None },
@@ -117,7 +117,6 @@ pub const SECTIONS: [Section; 5] = [
         at: Some(crate::library::ALL),
         page: Some(crate::list_card::FILTER),
     },
-    Section { key: "tools", name: crate::words::TOOLS_SECTION, screen: Shown::HomeCard, at: Some(crate::home_card::TOOLS), page: None },
 ];
 
 /// Home's Settings and Power places, by their index in `words::HOME_PLACES`.
@@ -172,6 +171,9 @@ pub const CHEATS: &str = crate::game_page::CHEATS;
 /// What a door of Settings opens beside the Themes tab: a tool it names, or the last game's cheats; none for a door with
 /// no screen yet.
 fn settings_door(key: &str) -> Option<(Shown, Option<String>)> {
+    if let Some(tool) = key.strip_prefix("tool:") {
+        return open_tool(tool);
+    }
     if key == CHEATS {
         return Some((Shown::Page, Some(CHEATS.to_owned())));
     }
@@ -262,7 +264,7 @@ fn card_act(themed: bool, key: &str) -> Option<(Shown, Option<String>)> {
 /// stands.
 pub fn tool_back(themed: bool, opened_over: Option<Shown>, shown: Shown, ask: &Ask) -> Option<Shown> {
     match (opened_over, shown, ask) {
-        (Some(Shown::Settings), Shown::Cores | Shown::Tool, Ask::Back) => Some(Shown::Settings),
+        (Some(Shown::Settings), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => Some(Shown::Settings),
         (Some(Shown::Tools), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => Some(Shown::Tools),
         (Some(Shown::Page), Shown::Tool, Ask::Back) => Some(Shown::Page),
         (Some(Shown::Pause), Shown::Tool | Shown::Debug, Ask::Back) => Some(Shown::Pause),
@@ -397,12 +399,11 @@ fn eclipse_section_at(shown: Shown, key: &str) -> Option<&'static str> {
         Shown::Grid if key == crate::library::ALL => Some("library"),
         Shown::Consoles => Some(CONSOLES_KEY),
         Shown::Collections => Some("collections"),
-        Shown::Tools => Some("tools"),
         _ => None,
     }
 }
 
-/// Eclipse-aware screen step, routing Collections and Tools hubs when `eclipse` is active.
+/// Eclipse-aware screen step, routing Collections hub when `eclipse` is active.
 pub fn step_in_look(eclipse: bool, themed: bool, shown: Shown, ask: &Ask) -> Option<(Shown, Option<String>)> {
     step_in_look_at(eclipse, themed, shown, "", ask)
 }
@@ -426,7 +427,6 @@ pub fn step_in_look_at(eclipse: bool, themed: bool, shown: Shown, at: &str, ask:
                 "library" => Some((Shown::Grid, Some(crate::library::ALL.to_owned()))),
                 CONSOLES_KEY => Some((Shown::Consoles, None)),
                 "collections" => Some((Shown::Collections, None)),
-                "tools" => Some((Shown::Tools, None)),
                 _ => None,
             }
         }
@@ -1238,9 +1238,14 @@ mod tests {
         assert_eq!(eclipse_section_at(Shown::Grid, "snes"), None);
         assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(PREVIOUS.into())), Some((Shown::Home, None)));
         assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(NEXT.into())), Some((Shown::Consoles, None)));
-        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Section("tools".into())), Some((Shown::Tools, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Section("tools".into())), None);
         assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Section("library".into())), None);
         assert_eq!(step_in_look_at(true, false, Shown::Grid, "snes", &Ask::Act(PREVIOUS.into())), None);
+        assert_eq!(step(Shown::Settings, &Ask::Act("tool:cheats".into())), Some((Shown::Tool, Some("cheats".into()))));
+        assert_eq!(tool_back(false, Some(Shown::Settings), Shown::Tool, &Ask::Back), Some(Shown::Settings));
+        assert_eq!(tool_back(false, Some(Shown::Settings), Shown::Cores, &Ask::Back), Some(Shown::Settings));
+        assert_eq!(tool_back(false, Some(Shown::Settings), Shown::Themes, &Ask::Back), Some(Shown::Settings));
+        assert_eq!(tool_back(false, Some(Shown::Settings), Shown::Debug, &Ask::Back), Some(Shown::Settings));
     }
 
     #[test]

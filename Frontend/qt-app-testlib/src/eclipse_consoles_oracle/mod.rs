@@ -45,7 +45,7 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
         let tokens = crate::eclipse_board::tokens(screen);
         crate::eclipse_board::held(&tree, &rows, k, unit, f64::from(width) / unit, &tokens, &at, &|_, _, _| false, &mut differences);
         // The nav's words, the board's (EclipseConsoles:29-33).
-        for (key, want) in [("home", "Home"), ("library", "Library"), ("consoles", "Consoles"), ("collections", "Collections"), ("tools", "Tools")] {
+        for (key, want) in [("home", "Home"), ("library", "Library"), ("consoles", "Consoles"), ("collections", "Collections")] {
             let have = crate::eclipse_board::read(&tree, &format!("navWords.{key}"), "text");
             if have != want {
                 differences.push(format!("{at}: navWords.{key} says {have:?} where the board says {want:?}"));

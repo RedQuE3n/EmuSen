@@ -356,7 +356,7 @@ fn qt_7_7_e_memory_cards_are_the_mode_the_slots_the_drawer_and_a_new_card() {
     let mut view = view(&world);
     open(&mut view, "PlayStation");
     let ids: Vec<String> = view.rows().into_iter().map(|r| r.id).collect();
-    assert_eq!(ids, ["engine", "firmware", "cards", "crtprofile", "consolelevers", "consolecrop", "consoleshape", "reset"], "the cards' and the firmware's keys on their own pages");
+    assert_eq!(ids, ["engine", "firmware", "cards", "consolecrop", "consoleshape", "reset"], "Settings omits pause-only shader rows");
     assert_eq!(view.choose(index(&view, "cards")), Outcome::Opened);
     let rows = view.rows();
     let shown: Vec<(&str, &str, &str, RowKind, bool)> = rows.iter().map(|r| (r.id.as_str(), r.label.as_str(), r.value.as_str(), r.kind, r.held)).collect();

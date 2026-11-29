@@ -483,7 +483,7 @@ pub fn pause(backend: &str) {
     assert_eq!(
         card_words(&mut scene),
         vec![
-            ("CRT profile".into(), "Balanced".into()),
+            ("Shader".into(), "CRT".into()),
             ("Shader levers".into(), "".into()),
             ("Crop overscan".into(), "TV overscan".into()),
             ("Picture shape".into(), "TV shape".into()),
@@ -498,8 +498,8 @@ pub fn pause(backend: &str) {
         &[
             ("cardBreadcrumb", "TOWER SET · GAME OPTIONS", true),
             ("cardTitle", "Display", false),
-            ("cardSubtitle", "The PlayStation's CRT, drawn on the paused frame behind the card: Balanced.", false),
-            ("cardBadgeWords", "Tower Set · Balanced", false),
+            ("cardSubtitle", "The PlayStation's active shader, drawn on the paused frame behind the card: CRT.", false),
+            ("cardBadgeWords", "Tower Set · CRT", false),
             ("cardBattery", "82%", false),
             ("cardClock", "9:41 PM", false),
             ("cardPosition", "1 of 4", false),
@@ -513,7 +513,7 @@ pub fn pause(backend: &str) {
     scene.pad(UiButton::Down);
     scene.wait(60);
     assert_eq!(words_under(&scene.tree(), "cardHelp"), ["Choose", "Back", "Screenshot", "Resume"]);
-    assert_eq!(read(&scene.tree(), "cardBadgeWords", "text"), "Tower Set · Balanced");
+    assert_eq!(read(&scene.tree(), "cardBadgeWords", "text"), "Tower Set · CRT");
     scene.pad(UiButton::Accept);
     until(&mut scene, 5, "Shader levers opened", |s| s.property("pause", "title") == "Shader levers");
     assert_eq!(read(&scene.tree(), "cardBreadcrumb", "text").to_uppercase(), "TOWER SET · DISPLAY");
@@ -522,15 +522,15 @@ pub fn pause(backend: &str) {
     scene.pad(UiButton::Back);
     until(&mut scene, 5, "back on Display", |s| s.property("pause", "title") == "Display");
     scene.pad(UiButton::Up);
-    scene.pad(UiButton::Left);
-    until(&mut scene, 5, "CRT Performance", |s| read(&s.tree(), "cardBadgeWords", "text") == "Tower Set · Performance");
-    assert_eq!(read(&scene.tree(), "cardSubtitle", "text"), "The PlayStation's CRT, drawn on the paused frame behind the card: Performance.");
-    scene.pad(UiButton::Left);
-    until(&mut scene, 5, "CRT Off", |s| read(&s.tree(), "cardBadgeWords", "text") == "Tower Set · Off");
-    assert_eq!(read(&scene.tree(), "cardSubtitle", "text"), "The PlayStation's CRT, drawn on the paused frame behind the card: Off.");
     scene.pad(UiButton::Right);
+    until(&mut scene, 5, "Shader CRT (Lottes)", |s| read(&s.tree(), "cardBadgeWords", "text") == "Tower Set · CRT (Lottes)");
+    assert_eq!(read(&scene.tree(), "cardSubtitle", "text"), "The PlayStation's active shader, drawn on the paused frame behind the card: CRT (Lottes).");
     scene.pad(UiButton::Right);
-    until(&mut scene, 5, "CRT Balanced restored", |s| read(&s.tree(), "cardBadgeWords", "text") == "Tower Set · Balanced");
+    until(&mut scene, 5, "Shader None", |s| read(&s.tree(), "cardBadgeWords", "text") == "Tower Set · None");
+    assert_eq!(read(&scene.tree(), "cardSubtitle", "text"), "The PlayStation's active shader, drawn on the paused frame behind the card: None.");
+    scene.pad(UiButton::Left);
+    scene.pad(UiButton::Left);
+    until(&mut scene, 5, "Shader CRT restored", |s| read(&s.tree(), "cardBadgeWords", "text") == "Tower Set · CRT");
     scene.pad(UiButton::Back);
     scene.wait(100);
 

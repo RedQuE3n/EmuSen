@@ -175,7 +175,7 @@ pub fn cards(backend: &str) {
             ("Search".into(), "1,284 games".into()),
             ("Library".into(), "".into()),
             ("Tools".into(), "Cores, Scraper, Packages".into()),
-            ("Settings".into(), "".into()),
+            ("Settings & Tools".into(), "".into()),
             ("Power".into(), "Sleep, restart, shut down".into()),
             ("Quit EmuSen".into(), "The game closes first".into()),
         ]

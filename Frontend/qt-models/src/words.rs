@@ -44,7 +44,7 @@ pub const GAMES_PATH: &str = "GAMES ▸";
 pub const CONTINUE_PLAYING: &str = "CONTINUE PLAYING";
 pub const RECENT: &str = "RECENT";
 /// Home's seven places, in order, as the accepted render words them (EmuSen_Qt.md §7.1).
-pub const HOME_PLACES: [&str; 7] = ["Games", "Scraper", "Packages", "Library", "Cores", "Settings", "Power"];
+pub const HOME_PLACES: [&str; 7] = ["Games", "Scraper", "Packages", "Library", "Cores", "Settings & Tools", "Power"];
 /// The tools' keys among Home's places, in order, as a tool's summary names them.
 pub const HOME_TOOLS: [&str; 4] = ["scraper", "packages", "library", "cores"];
 /// What each tool does, said under its place until it has said its state.

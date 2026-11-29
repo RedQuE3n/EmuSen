@@ -51,6 +51,18 @@ pub(crate) fn format_param_value(lever: &Lever, value: f64) -> String {
     }
 }
 
+/// Formats a shader parameter's value generically: choices, On/Off for 0..1 step 1, or decimal (with CRT percentage formatting only for Serenity CRT).
+pub(crate) fn format_lever_value(is_crt: bool, lever: &Lever, value: f64) -> String {
+    if !lever.choices.is_empty() {
+        let at = (value.round().max(0.0) as usize).min(lever.choices.len() - 1);
+        return lever.choices[at].clone();
+    }
+    if is_crt {
+        return format_crt_value(lever, value);
+    }
+    format_param_value(lever, value)
+}
+
 /// The `ScreenFilter` values of every console that draws with a pack preset, each once.
 pub fn chosen_presets(graphics: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -146,7 +158,7 @@ impl SettingsView {
     /// The console's CRT levers ordered with board #59's seven levers first, then the rest in Serenity's order.
     fn ordered_levers(&self, console: &str) -> Result<Vec<Lever>, String> {
         let list = self.levers(console)?;
-        if !self.themed_settings || pack_preset(&self.shader_of(console)).is_some() {
+        if !self.themed_settings || self.shader_of(console) != "CRT" {
             return Ok(list);
         }
         Ok(order_crt_levers(list))
@@ -483,7 +495,7 @@ impl SettingsView {
                 return Some(match console {
                     Some(c) => {
                         let stored = self.shader_of(&c);
-                        if self.themed_settings && pack_preset(&stored).is_some() {
+                        if !self.in_card_scope && self.themed_settings && pack_preset(&stored).is_some() {
                             self.open_shader_settings_page(&c, &stored, index)
                         } else {
                             self.open(Page::Levers(c), self.fill(&label, ""), index)
@@ -579,10 +591,11 @@ impl SettingsView {
             return Some(out);
         }
         let val = self.lever_value(&console, &lever);
+        let is_crt = self.shader_of(&console) == "CRT";
         match self.page() {
             Some(Page::Levers(_)) => {
                 out.about = format!("{}, for the {cname}.", lever.label);
-                out.value = format_crt_value(&lever, val);
+                out.value = format_lever_value(is_crt, &lever, val);
                 out.form = Form::Choice;
                 Some(out)
             }
@@ -808,9 +821,9 @@ impl ShadersBoard {
             .get(console_index)
             .map(|(c, _)| view.shader_of(c))
             .unwrap_or_default();
-        let has_pack = !view.read.pack.is_empty();
-        let source = if pack_preset(&active).is_some() || (active == "None" && has_pack) { 1 } else { 0 };
-        let category = default_category(view, source, &active);
+        let active_is_tv = consoles.get(console_index).is_some_and(|(c, _)| tv_consoles.contains(c));
+        let source = usize::from(pack_preset(&active).is_some());
+        let category = default_category(view, source, &active, active_is_tv);
         let mut board = ShadersBoard {
             return_row,
             return_params: false,
@@ -935,6 +948,16 @@ impl ShadersBoard {
         self.console_index = next;
         self.scope = 1;
         let active = self.consoles.get(next).map(|(c, _)| view.shader_of(c)).unwrap_or_default();
+        if self.source == 0 && self.visible_items(view).is_empty() {
+            let is_tv = self.consoles.get(next).is_some_and(|(c, _)| self.tv_consoles.contains(c));
+            self.category = default_category(view, self.source, &active, is_tv);
+            if self.visible_items(view).is_empty() {
+                let counts = self.category_counts(view);
+                if let Some(cat) = (1..SHADER_CATEGORIES.len()).find(|&c| counts[c] > 0) {
+                    self.category = cat;
+                }
+            }
+        }
         let items = self.visible_items(view);
         if let Some(pos) = items.iter().position(|i| i.stored == active) {
             self.focused_preset = pos;
@@ -1844,22 +1867,14 @@ impl ShadersBoard {
         } else {
             "No shader pack installed in Shaders/pack/.".to_owned()
         };
+        let is_crt = stored == "CRT";
         let slider_base = |i: usize, lever: &Lever, val: f64| {
             let is_switch = is_bool_param(lever);
             let is_choice = !lever.choices.is_empty();
             let kind = if is_switch { "switch" } else if is_choice { "choice" } else { "slider" };
             let (low, high) = (lever.range.minimum.min(lever.range.maximum), lever.range.minimum.max(lever.range.maximum));
             let ratio = if high > low { ((val - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
-            let shown = if is_switch {
-                if val >= 0.5 { "On".to_owned() } else { "Off".to_owned() }
-            } else if is_choice {
-                let idx = val.round().max(0.0) as usize;
-                lever.choices.get(idx).cloned().unwrap_or_else(|| format_crt_value(lever, val))
-            } else if is_pack {
-                format_param_value(lever, val)
-            } else {
-                format_crt_value(lever, val)
-            };
+            let shown = format_lever_value(is_crt && !is_pack, lever, val);
             let modified = (val - lever.own).abs() > 1e-6;
             json!({
                 "slot": i,
@@ -2181,7 +2196,7 @@ impl ShadersBoard {
     }
 }
 
-fn default_category(view: &SettingsView, source: usize, active: &str) -> usize {
+fn default_category(view: &SettingsView, source: usize, active: &str, is_tv: bool) -> usize {
     if source == 1 {
         return pack_preset(active).map_or(1, categorize_pack);
     }
@@ -2192,7 +2207,7 @@ fn default_category(view: &SettingsView, source: usize, active: &str) -> usize {
             return cat;
         }
     }
-    1
+    if is_tv { 1 } else { 2 }
 }
 
 fn categorize_builtin(key: &str, console_limited: bool) -> usize {

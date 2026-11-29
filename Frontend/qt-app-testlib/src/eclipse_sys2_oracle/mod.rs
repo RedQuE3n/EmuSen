@@ -16,7 +16,6 @@ use serde_json::json;
 
 const TABLE_SEARCH: &str = include_str!("../../../qt-app/tests/eclipse/search.tsv");
 const TABLE_COLLECTIONS: &str = include_str!("../../../qt-app/tests/eclipse/collections.tsv");
-const TABLE_TOOLS: &str = include_str!("../../../qt-app/tests/eclipse/tools.tsv");
 
 fn midnight() -> i64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -314,91 +313,6 @@ pub fn sys2(backend: &str) {
     wait_for(&mut scene, "gridGames", "count", "2", 3000);
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);
-
-    // Board #9: Tools hub via RB from Collections.
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    scene.wait(300);
-
-    check_board(
-        &mut scene,
-        "toolsCanvas",
-        "toolsCanvas",
-        TABLE_TOOLS,
-        &[
-            ("wordmark", "EMUSEN", true),
-            ("navWords.tools", "Tools", false),
-            ("battery", "82%", false),
-            ("clock", "9:41 PM", false),
-            ("toolsHeading", "Tools", false),
-            ("toolsSubtitle", "Each one says what it would do before it does it.", false),
-            ("toolCardTitle.0", "Cores", false),
-            ("toolBadge.0", "2 updates", false),
-            ("toolCardTitle.1", "Scraper", false),
-            ("toolCardLine.1", "4 of 4 games have art and facts.", false),
-            ("toolCardTitle.2", "Packages", false),
-            ("toolCardTitle.3", "Library Manager", false),
-            ("toolBadge.3", "4 to check", false),
-            ("toolCardTitle.4", "Themes", false),
-            ("toolCardTitle.5", "Memory cards", false),
-            ("toolCardTitle.6", "Compressed Discs", false),
-            ("toolCardTitle.7", "Cheats", false),
-            ("toolCardTitle.8", "Shaders", false),
-        ],
-        "toolsHelp",
-        &["Open", "Back", "Sections"],
-        &["A", "B", "LB"],
-        &mut differences,
-    );
-    if backend == "card" {
-        picture(&mut scene, "tools.png");
-    }
-
-    // All 9 Tools routes open their target screens and B comes back to Tools with focus settled.
-    click_named(&mut scene, "toolCard.0");
-    wait_for(&mut scene, "screens", "shown", "Cores", 3000);
-    scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Cores");
-
-    for (idx, expected_tool) in [(1, "scraper"), (2, "packages"), (3, "library"), (6, "compressed"), (7, "cheats")] {
-        click_named(&mut scene, &format!("toolCard.{idx}"));
-        wait_for(&mut scene, "screens", "shown", "Tool", 3000);
-        assert_eq!(scene.property("screens", "tool"), expected_tool);
-        scene.pad(UiButton::Back);
-        wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-        assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from {expected_tool}");
-    }
-
-    click_named(&mut scene, "toolCard.4");
-    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
-    wait_for(&mut scene, "settingsHeading", "text", "Themes", 3000);
-    scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Themes");
-
-    click_named(&mut scene, "toolCard.5");
-    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
-    scene.wait(200);
-    scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Memory cards");
-
-    click_named(&mut scene, "toolCard.8");
-    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
-    wait_for(&mut scene, "settingsModel", "shadersShown", "true", 3000);
-    scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from Shaders");
-
-    scene.pad(UiButton::Down);
-    wait_for(&mut scene, "toolsHubModel", "focused", "9", 1000);
-    scene.pad(UiButton::Accept);
-    wait_for(&mut scene, "screens", "shown", "Debug", 3000);
-    wait_for(&mut scene, "debugEclipseCanvas", "visible", "true", 3000);
-    scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    assert_eq!(scene.property("toolsFrame", "activeFocus"), "true", "Tools keeps active focus after returning from System & Debug");
 
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
 }

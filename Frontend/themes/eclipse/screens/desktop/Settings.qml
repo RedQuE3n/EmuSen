@@ -20,6 +20,7 @@ ThemeScreen {
         readonly property real px: Math.max(0.84, root.height / 1000)
         readonly property bool showingThemes: Settings.toolIndex === 5
         readonly property string filterNeedle: Settings.filter.trim().toLowerCase()
+        readonly property string toolsSectionKey: Words.desktopToolsHeading.toLowerCase()
 
         DesktopInk {
             id: ink
@@ -108,7 +109,7 @@ ThemeScreen {
                                 font.letterSpacing: 1.1
                             }
                             Text {
-                                text: String(Settings.sections.length)
+                                text: String(Settings.sectionKeys.indexOf(root.toolsSectionKey) >= 0 ? Settings.sections.length - 1 : Settings.sections.length)
                                 color: ink.dim
                                 font.family: Tokens.faceCode
                                 font.pixelSize: Math.max(10, Math.round(11 * root.px))
@@ -125,13 +126,15 @@ ThemeScreen {
                                     id: secBtn
                                     required property int index
                                     required property string modelData
+                                    readonly property bool isToolsSection: (Settings.sectionKeys[secBtn.index] ?? "") === root.toolsSectionKey
                                     readonly property bool current: !root.showingThemes && Settings.section === secBtn.index
                                     readonly property string badgeWord: Settings.sectionBadges[secBtn.index] ?? ""
-                                    activeFocusOnTab: true
+                                    visible: !secBtn.isToolsSection
+                                    activeFocusOnTab: !secBtn.isToolsSection
                                     Accessible.role: Accessible.Button
                                     Accessible.name: secBtn.modelData
                                     Layout.fillWidth: true
-                                    height: Math.round(34 * root.px)
+                                    height: secBtn.isToolsSection ? 0 : Math.round(34 * root.px)
                                     radius: Math.round(8 * root.px)
                                     color: secBtn.current ? ink.textStrong : secHover.hovered ? ink.surfaceRaised : "transparent"
                                     border.width: secBtn.activeFocus ? 2 : (secBtn.current ? 1 : 0)
@@ -147,8 +150,8 @@ ThemeScreen {
                                             Layout.preferredWidth: Math.round(16 * root.px)
                                             Layout.preferredHeight: Layout.preferredWidth
                                             source: "../../assets/sections.svg"
-                                            sourceSize: Qt.size(6 * 96, 2 * 96)
-                                            sourceClipRect: Qt.rect((secBtn.index % 6) * 96, (secBtn.current ? 1 : 0) * 96, 96, 96)
+                                            sourceSize: Qt.size(7 * 96, 2 * 96)
+                                            sourceClipRect: Qt.rect((secBtn.index % 7) * 96, (secBtn.current ? 1 : 0) * 96, 96, 96)
                                             smooth: true
                                         }
 

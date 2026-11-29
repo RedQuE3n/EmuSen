@@ -97,42 +97,48 @@ fn qt_3_4_eclipse_rhi_smoke_renders_all_screens_and_overlays_on_vulkan() {
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);
     check_rhi(&mut scene, "Collections", Some("collectionsCanvas"), &["collectionsBackdrop"], &[(960.0, 500.0)]);
 
-    // Tools hub and sub-tools (Cores, Scraper, Packages, Library Manager, Themes).
-    scene.pad(UiButton::PageDown);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    check_rhi(&mut scene, "Tools", Some("toolsCanvas"), &["toolsBackdrop"], &[(960.0, 500.0)]);
+    // Settings -> Tools and sub-tools (Cores, Scraper, Packages, Library Manager, Themes).
+    scene.pad(UiButton::Menu);
+    wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
+    scene.wait(300);
+    for _ in 0..10 {
+        let tree = scene.tree();
+        let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
+        if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some("Settings & Tools")) {
+            break;
+        }
+        scene.pad(UiButton::Down);
+        scene.wait(60);
+    }
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    check_rhi(&mut scene, "Settings", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);
+    for _ in 0..6 {
+        scene.pad(UiButton::PageDown);
+        scene.wait(80);
+    }
+    check_rhi(&mut scene, "Settings-s6", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);
 
-    click_named(&mut scene, "toolCard.0");
+    click_named(&mut scene, "row.0");
     wait_for(&mut scene, "screens", "shown", "Cores", 3000);
     check_rhi(&mut scene, "Cores", None, &[], &[(960.0, 500.0)]);
     scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
 
     for (idx, tool) in [(1, "scraper"), (2, "packages"), (3, "library")] {
-        click_named(&mut scene, &format!("toolCard.{idx}"));
+        click_named(&mut scene, &format!("row.{idx}"));
         wait_for(&mut scene, "screens", "shown", "Tool", 3000);
         assert_eq!(scene.property("screens", "tool"), tool);
         check_rhi(&mut scene, tool, None, &[], &[(960.0, 500.0)]);
         scene.pad(UiButton::Back);
-        wait_for(&mut scene, "screens", "shown", "Tools", 3000);
+        wait_for(&mut scene, "screens", "shown", "Settings", 3000);
     }
 
-    click_named(&mut scene, "toolCard.4");
-    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    click_named(&mut scene, "row.5");
     wait_for(&mut scene, "settingsHeading", "text", "Themes", 3000);
     check_rhi(&mut scene, "Themes", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);
     scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-
-    // Settings and section sweep.
-    click_named(&mut scene, "toolCard.5");
-    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
-    check_rhi(&mut scene, "Settings", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);
-    for _ in 0..5 {
-        scene.pad(UiButton::PageDown);
-        scene.wait(80);
-    }
-    check_rhi(&mut scene, "Settings-s5", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);
+    wait_for(&mut scene, "settingsHeading", "text", "Tools", 3000);
 
     scene.assert_quiet();
     drop(kwin);

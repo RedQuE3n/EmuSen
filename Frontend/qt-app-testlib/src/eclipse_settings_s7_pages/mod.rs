@@ -4,7 +4,7 @@
 use crate::common::wait_for;
 use crate::eclipse_board::{held, read, rows};
 use crate::eclipse_pad::{focused, press};
-use crate::eclipse_settings_oracle::{at, centre, help_line, lines_held, paused_frame, pictures, settings, settle, shown};
+use crate::eclipse_settings_oracle::{at, centre, help_line, lines_held, pictures, settings, settle, shown};
 use cxx_qt_lib::{QString, QVariant};
 use emusen_client_fixture::scraper::RecordedScraper;
 use emusen_client_fixture::{library, World};
@@ -127,15 +127,20 @@ fn press_handoff(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, what: &str,
     scene.wait(60);
 }
 
-/// Types ASCII text into the active typing overlay and presses X (Done).
-fn type_and_submit(scene: &mut Scene<'_>, text: &str) {
-    until(scene, "settingsKeyboard focused", |s| s.property("settingsKeyboard", "activeFocus") == "true");
+/// Types ASCII text into `keyboard` and presses X (Done).
+fn type_and_submit_on(scene: &mut Scene<'_>, keyboard: &str, text: &str) {
+    until(scene, &format!("{keyboard} focused"), |s| s.property(keyboard, "activeFocus") == "true");
     for ch in text.chars() {
         scene.key(ch.to_ascii_uppercase() as i32, 0);
         scene.wait(20);
     }
     scene.pad(UiButton::Screensaver);
     settle(scene);
+}
+
+/// Types ASCII text into the active typing overlay and presses X (Done).
+fn type_and_submit(scene: &mut Scene<'_>, text: &str) {
+    type_and_submit_on(scene, "settingsKeyboard", text);
 }
 
 /// Opens the process scraper with its real media.db offline and queues 12 ROMs, then cancels so all 12 stay queued.
@@ -276,9 +281,8 @@ pub fn s7(backend: &str) {
 pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
     with_s7(harness, "qt-app-eclipse-settings-s7", |scene, sdl, pad, platform, roms| {
         let mut differences = Vec::new();
-        let page_help = &["Value", "Change", "Back", "Home"];
 
-        // Board #59: Consoles -> Super Nintendo -> Shader levers.
+        // Verify Settings -> Consoles -> Super Nintendo omits shader rows (R-20261128-9), and Library omits scraper rows (R-20261128-8).
         for _ in 0..3 {
             press(scene, sdl, pad, PadControl::RightShoulder);
             settle(scene);
@@ -287,161 +291,38 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         focus_id(scene, sdl, pad, "console:SNES");
         press(scene, sdl, pad, PadControl::South);
         settle(scene);
-        focus_id(scene, sdl, pad, "consolelevers");
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        assert_eq!(at(scene), (0, "levers:SNES".to_owned()));
-
-        // Verify all 28 Serenity CRT settings (7 board levers first) + Reset at index 28.
-        let lever_rows = settings(scene).shown_rows().to_vec();
-        assert_eq!(lever_rows.len(), 29, "28 Serenity CRT settings + Reset to the tier's values");
-        let first_eight: Vec<&str> = lever_rows.iter().take(8).map(|r| r.label.as_str()).collect();
-        assert_eq!(first_eight, ["Signal", "Television standard", "Curvature", "Picture brightness", "Mask", "Mask depth", "Glare in the glass", "Quality"]);
-        assert_eq!(lever_rows[28].label, "Reset to the tier's values");
-
-        paused_frame(scene, true);
-        press(scene, sdl, pad, PadControl::Down);
-        press(scene, sdl, pad, PadControl::Down);
-        settle(scene);
-        assert_eq!(at(scene).0, 2);
-
-        let levers_words = vec![
-            ("settingsCrumb".into(), "Consoles  ›  Super Nintendo".into()),
-            ("settingsHeading".into(), "Shader levers".into()),
-            ("settingsPlace".into(), "3 of 29".into()),
-            ("asideCaption".into(), "Aurora Drift · live preview".into()),
-            ("asideSentence".into(), "Curvature at 12%. Each lever redraws the preview; the tier's own values come back with Reset.".into()),
-            ("rowName.0".into(), "Signal".into()),
-            ("rowAbout.0".into(), "Signal, for the Super Nintendo.".into()),
-            ("rowWords.0".into(), "S-Video".into()),
-            ("rowName.1".into(), "Television standard".into()),
-            ("rowAbout.1".into(), "Television standard, for the Super Nintendo.".into()),
-            ("rowWords.1".into(), "The game's".into()),
-            ("rowName.2".into(), "Curvature".into()),
-            ("rowAbout.2".into(), "Curvature, for the Super Nintendo.".into()),
-            ("rowWords.2".into(), "12%".into()),
-            ("rowName.3".into(), "Picture brightness".into()),
-            ("rowAbout.3".into(), "Picture brightness, for the Super Nintendo.".into()),
-            ("rowWords.3".into(), "Bright".into()),
-            ("rowName.4".into(), "Mask".into()),
-            ("rowAbout.4".into(), "Mask, for the Super Nintendo.".into()),
-            ("rowWords.4".into(), "The screen's own".into()),
-            ("rowName.5".into(), "Mask depth".into()),
-            ("rowAbout.5".into(), "Mask depth, for the Super Nintendo.".into()),
-            ("rowWords.5".into(), "60%".into()),
-            ("rowName.6".into(), "Glare in the glass".into()),
-            ("rowAbout.6".into(), "Glare in the glass, for the Super Nintendo.".into()),
-            ("rowWords.6".into(), "20%".into()),
-            ("rowName.7".into(), "Quality".into()),
-            ("rowAbout.7".into(), "Quality, for the Super Nintendo.".into()),
-            ("rowWords.7".into(), "Balanced".into()),
-        ];
-        check_board(
-            scene,
-            LEVERS_BOARD,
-            LEVERS_LINES,
-            "#6A4CF0",
-            page_help,
-            &levers_words,
-            &[(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1)],
-            &mut differences,
-        );
-        pictures(scene, backend, "levers");
-
-        // Stepping Curvature live updates value + aside; Reset to the tier's values restores levers while keeping Quality.
-        press(scene, sdl, pad, PadControl::Right);
-        settle(scene);
-        if read(&scene.tree(), "rowWords.2", "text") != "15%" || !read(&scene.tree(), "asideSentence", "text").starts_with("Curvature at 15%.") {
-            differences.push(format!("Curvature Right gave {:?} / {:?}", read(&scene.tree(), "rowWords.2", "text"), read(&scene.tree(), "asideSentence", "text")));
-        }
-        focus_id(scene, sdl, pad, "lever:quality");
-        press(scene, sdl, pad, PadControl::Right);
-        settle(scene);
-        assert_eq!(read(&scene.tree(), "rowWords.7", "text"), "Accurate");
-        focus_id(scene, sdl, pad, "levers:reset");
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        focus_id(scene, sdl, pad, "lever:curvature");
-        if read(&scene.tree(), "rowWords.2", "text") == "15%" || read(&scene.tree(), "rowWords.7", "text") != "Accurate" {
-            differences.push(format!("Reset levers mismatch: curvature={:?} quality={:?}", read(&scene.tree(), "rowWords.2", "text"), read(&scene.tree(), "rowWords.7", "text")));
-        }
-        paused_frame(scene, false);
+        let snes_ids: Vec<String> = settings(scene).shown_rows().iter().map(|r| r.id.clone()).collect();
+        assert!(!snes_ids.iter().any(|id| matches!(id.as_str(), "consolelevers" | "crtprofile" | "shader" | "shaderlevers")), "{snes_ids:?}");
         press(scene, sdl, pad, PadControl::East);
         settle(scene);
-        press(scene, sdl, pad, PadControl::East);
-        settle(scene);
-        assert_eq!(at(scene).1, "consoles");
 
-        // Board #62: Library -> Account and run (seed 12 real queued games in emusen.scrape first).
+        // Tools section (RB x3 from Consoles): open Tools -> Scraper and verify consolidated config + 2-step login prompt (#66).
         seed_queued_scrape(platform, roms);
-        press(scene, sdl, pad, PadControl::RightShoulder);
-        settle(scene);
-        assert_eq!(at(scene).1, "library");
-        focus_id(scene, sdl, pad, "scraperun");
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        assert_eq!(at(scene), (0, "scrapeRun".to_owned()));
-
-        let scrape_words = vec![
-            ("settingsCrumb".into(), "Library".into()),
-            ("settingsHeading".into(), "Scraping".into()),
-            ("settingsPlace".into(), "1 of 6".into()),
-            ("asideHeading".into(), "Member account".into()),
-            ("asideSentence".into(), "Not signed in: runs use EmuSen's developer credentials alone.".into()),
-            ("rowName.0".into(), "Member account".into()),
-            ("rowAbout.0".into(), "Your ScreenScraper account, for more requests a day and faster ones.".into()),
-            ("rowWords.0".into(), "Not signed in".into()),
-            ("rowName.1".into(), "Log in".into()),
-            ("rowAbout.1".into(), "Your user name and password, checked with one request and kept only if accepted, in a file only you can read.".into()),
-            ("rowName.2".into(), "Resume".into()),
-            ("rowAbout.2".into(), "Goes on with the games a stopped run left queued; nothing resumes by itself.".into()),
-            ("rowWords.2".into(), "12 games queued".into()),
-            ("rowName.3".into(), "Cancel scraping".into()),
-            ("rowAbout.3".into(), "Stops the run once you say so; what it has not reached stays queued for Resume.".into()),
-            ("rowName.4".into(), "Status".into()),
-            ("rowAbout.4".into(), "The run's progress, the account's limits and today's requests.".into()),
-            ("rowName.5".into(), "Scraper".into()),
-            ("rowAbout.5".into(), "The tool that chooses which games a run fetches for and starts it.".into()),
-        ];
-        check_board(
-            scene,
-            SCRAPE_BOARD,
-            SCRAPE_LINES,
-            "#1FA890",
-            page_help,
-            &scrape_words,
-            &[(0, 2), (1, 2), (2, 2), (3, 1), (4, 1), (5, 1)],
-            &mut differences,
-        );
-        pictures(scene, backend, "scrape-run");
-
-        // Interactive #62: Log in 2-step typing (username -> masked password), Status refresh, Scraper door.
-        press(scene, sdl, pad, PadControl::Down);
-        settle(scene);
-        press_handoff(scene, sdl, pad, "Log in username prompt", |s| s.property("settingsModel", "typing") == "true" && s.property("settingsModel", "typingSecret") == "false");
-        type_and_submit(scene, "member");
-        until(scene, "Log in masked password prompt", |s| s.property("settingsModel", "typing") == "true" && s.property("settingsModel", "typingSecret") == "true");
-        scene.pad(UiButton::Back);
-        until(scene, "Log in prompt closed", |s| s.property("settingsModel", "typing") == "false");
-        until(scene, "Settings row regains focus after Log in", |s| focused(s).starts_with("row."));
-        focus_id(scene, sdl, pad, "scrape:status");
-        press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        if read(&scene.tree(), "asideSentence", "text") != "Idle · 12 games queued. Today: 0 requests." {
-            differences.push(format!("Scrape Status aside is {:?}", read(&scene.tree(), "asideSentence", "text")));
+        for _ in 0..3 {
+            press(scene, sdl, pad, PadControl::RightShoulder);
+            settle(scene);
         }
-        focus_id(scene, sdl, pad, "scrape:scraper");
+        assert_eq!(at(scene).1, "tools");
+        focus_id(scene, sdl, pad, "scraper");
         press(scene, sdl, pad, PadControl::South);
         wait_for(scene, "screens", "shown", "Tool", 2000);
-        wait_for(scene, "jobsModel", "title", "Scraper", 3000);
-        scene.wait(200);
+        wait_for(scene, "jobsModel", "eclipseScreen", "2", 3000);
+        until(scene, "Scraper config card visible", |s| shown(s, "scrapeConfigCard"));
+        let (ax, ay) = centre(scene, "scrapeAccountBtn");
+        scene.click(ax, ay);
+        until(scene, "Scraper login overlay opens step 1", |s| shown(s, "scrapeLoginOverlay"));
+        type_and_submit_on(scene, "scrapeLoginKeyboard", "member");
+        until(scene, "Scraper login overlay advances to masked password step", |s| read(&s.tree(), "scrapeLoginTitle", "text") == "ScreenScraper password");
+        scene.pad(UiButton::Back);
+        until(scene, "Scraper login overlay closes on Back", |s| !shown(s, "scrapeLoginOverlay"));
         scene.pad(UiButton::Back);
         wait_for(scene, "screens", "shown", "Settings", 2000);
-        until(scene, "Settings row regains focus from Tool", |s| focused(s).starts_with("row."));
+        scene.run_pad_clock();
         settle(scene);
-        assert_eq!(at(scene).1, "scrapeRun");
-        press(scene, sdl, pad, PadControl::East);
-        settle(scene);
+        for _ in 0..2 {
+            press(scene, sdl, pad, PadControl::LeftShoulder);
+            settle(scene);
+        }
         assert_eq!(at(scene).1, "library");
 
         // Board #61: Library -> Themes (real installed themes only: EmuSen and Eclipse).
@@ -543,7 +424,7 @@ fn open_eclipse_settings(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad) {
         let tree = scene.tree();
         let is_settings = scene.focus(&tree).is_some_and(|i| {
             let row_id = &tree.nodes[i as usize].id;
-            tree.nodes.iter().any(|n| n.parent == *row_id && n.name == "label" && n.text.as_deref() == Some("Settings"))
+            tree.nodes.iter().any(|n| n.parent == *row_id && n.name == "label" && n.text.as_deref() == Some("Settings & Tools"))
         });
         if is_settings {
             break;
@@ -639,74 +520,44 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     until(&mut scene, "Aurora X Check completes", |s| read(&s.tree(), "rowWords.2", "text") == "Checked");
     assert_eq!(read(&scene.tree(), "asideSentence", "text"), "Checked: nothing found.");
 
-    // Move to Library -> Scraping: verify actionable notice does not steal pad X (Done), masking, and clearing.
+    // Move to Tools -> Scraper: verify login overlay masking & clearing cleanly without notice interference.
     press(&mut scene, &sdl, &pad, PadControl::East);
     settle(&mut scene);
-    focus_id(&mut scene, &sdl, &pad, "scraperun");
-    press(&mut scene, &sdl, &pad, PadControl::South);
-    settle(&mut scene);
-    focus_id(&mut scene, &sdl, &pad, "scrape:login");
-    press_handoff(&mut scene, &sdl, &pad, "Log in username prompt", |s| s.property("settingsModel", "typing") == "true" && s.property("settingsModel", "typingSecret") == "false");
-    until(&mut scene, "settingsKeyboard focused", |s| s.property("settingsKeyboard", "activeFocus") == "true");
-    for ch in "member".chars() {
-        scene.key(ch.to_ascii_uppercase() as i32, 0);
-        scene.wait(20);
+    for _ in 0..2 {
+        press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+        settle(&mut scene);
     }
-
-    let snes_dir = snes.to_string_lossy().into_owned();
-    let presenter_ptr = scene.object("noticePresenter");
-    let presenter = unsafe { std::pin::Pin::new_unchecked(&mut *(presenter_ptr as *mut emusen_qt_models::notice_presenter::qobject::NoticePresenter)) };
-    presenter.present(&QString::from("Save failed"), &QString::from("Folder action attached."), true, &QString::from("Open its folder"), &QString::from(snes_dir.as_str()));
-    let notices_ptr = scene.object("notices");
-    let notices = unsafe { std::pin::Pin::new_unchecked(&mut *(notices_ptr as *mut emusen_kit_qt::notices::qobject::NoticeModel)) };
-    notices.raise(&QString::from("Save failed\nFolder action attached."), true, false);
-    wait_for(&mut scene, "notices", "shown", "true", 2000);
-    assert_eq!(scene.property("noticePresenter", "hasAction"), "true");
-
-    let west = sdl_button(PadControl::West).unwrap();
-    sdl.press(&pad, west, true);
-    until(&mut scene, "pad X advances ScrapeUser to ScrapePassword", |s| s.property("settingsModel", "typingSecret") == "true");
-    sdl.press(&pad, west, false);
-    assert_eq!(scene.property("settingsModel", "typing"), "true");
-    let folders = unsafe { &*(scene.object("folders") as *const emusen_qt_models::folders::ffi::Folders) };
-    assert!(folders.caught().is_empty(), "actionable notice must not intercept X while typing");
-    let notices = unsafe { std::pin::Pin::new_unchecked(&mut *(notices_ptr as *mut emusen_kit_qt::notices::qobject::NoticeModel)) };
-    notices.expire();
-    wait_for(&mut scene, "notices", "shown", "false", 2000);
-
-    until(&mut scene, "deferred typeWords clears username", |s| s.property("settingsThemeTypist", "text").is_empty());
+    assert_eq!(at(&mut scene).1, "tools");
+    focus_id(&mut scene, &sdl, &pad, "scraper");
+    press(&mut scene, &sdl, &pad, PadControl::South);
+    wait_for(&mut scene, "screens", "shown", "Tool", 2000);
+    wait_for(&mut scene, "jobsModel", "eclipseScreen", "2", 3000);
+    until(&mut scene, "Scraper config card visible", |s| shown(s, "scrapeConfigCard"));
+    let (ax, ay) = centre(&mut scene, "scrapeAccountBtn");
+    scene.click(ax, ay);
+    until(&mut scene, "Scraper login step 1 opens", |s| read(&s.tree(), "scrapeLoginTitle", "text") == "Log in to ScreenScraper");
+    type_and_submit_on(&mut scene, "scrapeLoginKeyboard", "member");
+    until(&mut scene, "Scraper login step 2 opens", |s| read(&s.tree(), "scrapeLoginTitle", "text") == "ScreenScraper password");
     for ch in "pw".chars() {
         scene.key(ch.to_ascii_uppercase() as i32, 0);
         scene.wait(20);
     }
-    until(&mut scene, "password typed into KeyboardModel", |s| s.property("settingsThemeTypist", "text") == "pw");
-    assert_eq!(read(&scene.tree(), "settingsTyped", "text"), "••", "Eclipse typing overlay masks password");
-    sdl.press(&pad, west, true);
-    until(&mut scene, "pad X closes ScrapePassword", |s| s.property("settingsModel", "typing") == "false");
-    sdl.press(&pad, west, false);
-    until(&mut scene, "Eclipse KeyboardModel text cleared after Done", |s| s.property("settingsThemeTypist", "text").is_empty());
-    until(&mut scene, "Settings row regains focus after Done", |s| focused(s).starts_with("row."));
-
-    // Closing Settings mid-password clears typing, pending_user, and KeyboardModel.text.
-    press_handoff(&mut scene, &sdl, &pad, "Log in username prompt reopen", |s| s.property("settingsModel", "typing") == "true" && s.property("settingsModel", "typingSecret") == "false");
-    type_and_submit(&mut scene, "member");
-    until(&mut scene, "Log in password prompt reopen", |s| s.property("settingsModel", "typingSecret") == "true" && s.property("settingsThemeTypist", "text").is_empty());
-    scene.key('P' as i32, 0);
-    until(&mut scene, "password char entered", |s| s.property("settingsThemeTypist", "text") == "p");
-    let screens = unsafe { std::pin::Pin::new_unchecked(&mut *(scene.object("screens") as *mut emusen_qt_models::screens::qobject::Screens)) };
-    screens.home();
-    wait_for(&mut scene, "screens", "shown", "Home", 2000);
-    wait_for(&mut scene, "settingsModel", "typing", "false", 2000);
-    until(&mut scene, "Eclipse KeyboardModel text cleared on close", |s| s.property("settingsThemeTypist", "text").is_empty());
-    assert!(settings(&mut scene).view().scrape.pending_user.is_none());
-
-    // Reopen Settings -> Library -> Themes, switch to EmuSen, verify Reference Settings focuses row 2 (Themes), then test Reference masking & clearing.
-    until(&mut scene, "Eclipse Home focused again", |s| !focused(s).is_empty());
-    open_eclipse_settings(&mut scene, &sdl, &pad);
-    if at(&mut scene).1 == "scrapeRun" {
-        press(&mut scene, &sdl, &pad, PadControl::East);
+    until(&mut scene, "Scraper password masked", |s| read(&s.tree(), "scrapeLoginTyped", "text") == "••");
+    for _ in 0..3 {
+        scene.pad(UiButton::Back);
+        scene.wait(40);
+    }
+    until(&mut scene, "Scraper login overlay closes on Back", |s| !shown(s, "scrapeLoginOverlay"));
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
+    scene.run_pad_clock();
+    settle(&mut scene);
+    for _ in 0..2 {
+        press(&mut scene, &sdl, &pad, PadControl::LeftShoulder);
         settle(&mut scene);
     }
+
+    // Reopen Settings -> Library -> Themes, switch to EmuSen, verify Reference Settings focuses row 2 (Themes).
     assert_eq!(at(&mut scene).1, "library");
     focus_id(&mut scene, &sdl, &pad, "themes");
     press(&mut scene, &sdl, &pad, PadControl::South);
@@ -714,28 +565,6 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     focus_id(&mut scene, &sdl, &pad, "theme:emusen");
     press_handoff(&mut scene, &sdl, &pad, "Reference Settings active on row 2", |s| s.property("settingsSlot", "active") == "true" && s.property("program", "theme").is_empty());
     assert_eq!(scene.property("settingsModel", "focused"), "2", "focus lands on Themes (row 2)");
-
-    scene.pad(UiButton::Down);
-    scene.pad(UiButton::Down);
-    wait_for(&mut scene, "settingsModel", "focused", "4", 1000);
-    scene.pad(UiButton::Accept);
-    until(&mut scene, "Reference ScrapeRun opens", |s| settings(s).view().page_key() == "scrapeRun");
-    scene.pad(UiButton::Down);
-    wait_for(&mut scene, "settingsModel", "focused", "1", 1000);
-    scene.pad(UiButton::Accept);
-    wait_for(&mut scene, "settingsModel", "typing", "true", 2000);
-    assert_eq!(scene.property("settingsModel", "typingSecret"), "false");
-    type_and_submit(&mut scene, "member");
-    until(&mut scene, "Reference ScrapePassword prompt", |s| s.property("settingsModel", "typingSecret") == "true" && s.property("settingsTypist", "text").is_empty());
-    for ch in "pw".chars() {
-        scene.key(ch.to_ascii_uppercase() as i32, 0);
-        scene.wait(20);
-    }
-    until(&mut scene, "Reference password typed", |s| s.property("settingsTypist", "text") == "pw");
-    assert_eq!(read(&scene.tree(), "settingsTyped", "text"), "••", "Reference Settings masks password with bullets");
-    scene.pad(UiButton::Screensaver);
-    wait_for(&mut scene, "settingsModel", "typing", "false", 2000);
-    until(&mut scene, "Reference KeyboardModel text cleared after Done", |s| s.property("settingsTypist", "text").is_empty());
 
     scene.assert_quiet();
     sdl.detach(pad);

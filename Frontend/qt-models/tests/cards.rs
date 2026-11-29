@@ -205,7 +205,7 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
             ("Search", "1,284 games", "menu.search"),
             ("Library", "", "menu.library"),
             ("Tools", "Cores, Scraper, Packages", "menu.tools"),
-            ("Settings", "", "menu.settings"),
+            ("Settings & Tools", "", "menu.settings"),
             ("Power", "Sleep, restart, shut down", "menu.power"),
             ("Quit EmuSen", "The game closes first", "menu.quit"),
         ]
@@ -219,7 +219,7 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
     // Undrawn state: no suspended game and no game in hand omits Continue and Game page and clears Quit hint.
     let idle = home.page_for(home_card::FIRST, &facts(Facts { total_games: 12, ..Facts::default() }), true);
     assert!(idle.continue_card.is_none());
-    assert_eq!(idle.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Search", "Library", "Tools", "Settings", "Power", "Quit EmuSen"]);
+    assert_eq!(idle.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Search", "Library", "Tools", "Settings & Tools", "Power", "Quit EmuSen"]);
     assert_eq!(idle.rows.last().unwrap().value, "");
     // Board #46 Start Console populates pane core, planet, and firmware status/ok.
     let sc = home.page_for(home_card::START_CONSOLE, &f, true);

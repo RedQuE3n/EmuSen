@@ -150,6 +150,12 @@ Kit.NormalizedCanvas {
                 ]
             }
 
+            EclipseLimbBackdrop {
+                anchors.fill: parent
+                unit: canvas.boardUnit
+                pixelScale: canvas.unit
+            }
+
             EclipseSectionHeader {
                 unit: canvas.boardUnit
                 navSections: canvas.view.navSections ?? []

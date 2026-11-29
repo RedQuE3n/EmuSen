@@ -54,7 +54,7 @@ Column {
                     // The sprite's column and row drawn, which the tests read.
                     readonly property int column: entry.index
                     readonly property int row: entry.current ? 1 : 0
-                    sourceSize: Qt.size(6 * 96, 2 * 96)
+                    sourceSize: Qt.size(7 * 96, 2 * 96)
                     sourceClipRect: Qt.rect(column * 96, row * 96, 96, 96)
                     smooth: true
                 }

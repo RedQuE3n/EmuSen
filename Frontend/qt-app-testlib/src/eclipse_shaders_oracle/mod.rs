@@ -146,20 +146,41 @@ fn with_shaders_world(tag: &str, with_host: bool, f: impl FnOnce(&mut Scene<'_>,
     assert!(scene.set_property("program", "theme", &themes::built_in_folder("eclipse")));
     wait_for(&mut scene, "host.theme", "ready", "true", 5000);
     until(&mut scene, "Eclipse draws Home", |s| s.property("theme", "home") == "true");
-    for _ in 0..4 {
-        scene.pad(emusen_kit_core::input::UiButton::PageDown);
-        scene.wait(120);
+    scene.pad(emusen_kit_core::input::UiButton::Menu);
+    wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
+    scene.wait(300);
+    for _ in 0..10 {
+        let tree = scene.tree();
+        let focus = scene.focus(&tree).map(|i| tree.nodes[i as usize].id.clone()).unwrap_or_default();
+        if tree.nodes.iter().any(|n| n.parent == focus && n.visible && n.text.as_deref() == Some("Settings & Tools")) {
+            break;
+        }
+        scene.pad(emusen_kit_core::input::UiButton::Down);
+        scene.wait(60);
     }
-    scene.run_pad_clock();
-    wait_for(&mut scene, "screens", "shown", "Tools", 3000);
-    until(&mut scene, "Tools frame active focus", |s| s.property("toolsFrame", "activeFocus") == "true");
-    let (sx, sy) = centre(&mut scene, "toolCard.8");
-    scene.click(sx, sy);
+    scene.pad(emusen_kit_core::input::UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    until(&mut scene, "Eclipse draws Settings", |s| s.property("theme", "settings") == "true");
+    scene.wait(150);
+    for _ in 0..6 {
+        scene.pad(emusen_kit_core::input::UiButton::PageDown);
+        scene.wait(80);
+    }
+    for _ in 0..12 {
+        let tree = scene.tree();
+        if tree.nodes.iter().any(|n| n.name == "asideHeading" && n.text.as_deref() == Some("Shaders")) {
+            break;
+        }
+        scene.pad(emusen_kit_core::input::UiButton::Down);
+        scene.wait(60);
+    }
+    scene.pad(emusen_kit_core::input::UiButton::Accept);
     until(&mut scene, "#20 shaders shown", |s| {
         s.property("settingsModel", "shadersShown") == "true"
             && s.property("settingsModel", "shadersLoading") == "false"
             && shown(s, "shadersEclipseCanvas")
     });
+    scene.run_pad_clock();
     f(&mut scene, &sdl, &pad, &platform);
     sdl.detach(pad);
     drop(scene);
@@ -361,8 +382,8 @@ pub fn oracle_software() {
             s.property("settingsModel", "shadersBoard").contains("downloaded crt")
         });
 
-        press_handoff(scene, sdl, pad, PadControl::East, "B returns to Tools", |s| {
-            s.property("settingsModel", "shadersShown") == "false" && s.property("screens", "shown") == "Tools"
+        press_handoff(scene, sdl, pad, PadControl::East, "B returns to Settings", |s| {
+            s.property("settingsModel", "shadersShown") == "false" && s.property("screens", "shown") == "Settings"
         });
     });
 }

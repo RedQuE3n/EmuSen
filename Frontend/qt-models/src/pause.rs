@@ -813,23 +813,25 @@ impl Card {
         }
     }
 
-    fn display_mode(&self) -> Option<(bool, &str)> {
+    fn display_mode(&self) -> Option<&str> {
         let rows = self.settings_rows();
-        if let Some(r) = rows.iter().find(|r| r.key == "crtprofile" && !r.value.is_empty()) {
-            return Some((true, r.value.as_str()));
+        for key in ["shader", "crtprofile", "screen"] {
+            if let Some(r) = rows.iter().find(|r| r.key == key && !r.value.is_empty()) {
+                return Some(r.value.as_str());
+            }
         }
-        rows.iter().find(|r| r.key == "screen" && !r.value.is_empty()).map(|r| (false, r.value.as_str()))
+        None
     }
 
-    /// Question or live CRT subtitle shown under the heading on Eclipse Pause Ask and Display pages.
+    /// Question or live shader subtitle shown under the heading on Eclipse Pause Ask and Display pages.
     pub fn subtitle_for(&self, console: &str) -> String {
         match self.page {
             Page::Ask(ask) if self.eclipse => ask.page().breadcrumb,
             Page::Settings(CardPage::Display) if self.eclipse && self.settings.title.is_empty() => {
                 let sys = if !console.is_empty() { console } else { &self.facts.cards.console };
-                let Some((is_crt, mode)) = self.display_mode() else { return String::new() };
-                if !sys.is_empty() && is_crt {
-                    format!("The {sys}'s CRT, drawn on the paused frame behind the card: {mode}.")
+                let Some(mode) = self.display_mode() else { return String::new() };
+                if !sys.is_empty() {
+                    format!("The {sys}'s active shader, drawn on the paused frame behind the card: {mode}.")
                 } else {
                     format!("Drawn on the paused frame behind the card: {mode}.")
                 }
@@ -838,7 +840,7 @@ impl Card {
         }
     }
 
-    /// Question or CRT subtitle using the facts' console name.
+    /// Question or shader subtitle using the facts' console name.
     pub fn subtitle(&self) -> String {
         self.subtitle_for("")
     }
@@ -848,7 +850,7 @@ impl Card {
         if !self.eclipse || self.page != Page::Settings(CardPage::Display) || !self.settings.title.is_empty() {
             return String::new();
         }
-        let Some((_, mode)) = self.display_mode() else { return String::new() };
+        let Some(mode) = self.display_mode() else { return String::new() };
         crate::words::line(&[&self.named(game), mode])
     }
 

@@ -94,7 +94,9 @@ impl SettingsView {
     fn in_card<T>(&mut self, f: impl FnOnce(&mut SettingsView) -> T) -> T {
         let section = std::mem::replace(&mut self.section, self.card.section);
         let pages = std::mem::replace(&mut self.pages, std::mem::take(&mut self.card.pages));
+        let prev_scope = std::mem::replace(&mut self.in_card_scope, true);
         let out = f(self);
+        self.in_card_scope = prev_scope;
         self.card.pages = std::mem::replace(&mut self.pages, pages);
         self.section = section;
         out

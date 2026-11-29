@@ -65,6 +65,14 @@ impl Scraper {
     }
 
     fn spawn_run(&mut self, scope: String, paths: Option<Vec<String>>, videos: Option<bool>, overwrite: Option<bool>) {
+        self.spawn_worker(scope, paths, videos, overwrite, false);
+    }
+
+    fn spawn_resume_run(&mut self) {
+        self.spawn_worker(ALL.to_owned(), None, None, None, true);
+    }
+
+    fn spawn_worker(&mut self, scope: String, paths: Option<Vec<String>>, videos: Option<bool>, overwrite: Option<bool>, resume: bool) {
         if self.running() {
             return;
         }
@@ -72,37 +80,51 @@ impl Scraper {
         let (source, test, filter_scope) = (self.source.clone(), self.test.clone(), scope.clone());
         let total = paths.as_ref().map(|p| p.len() as u64).unwrap_or(0);
         std::thread::spawn(move || {
-            let games = match source.games() {
-                Ok(all) => all
-                    .into_iter()
-                    .filter(|g| match &paths {
-                        Some(want) => want.iter().any(|p| p == &g.path),
-                        None => filter_scope == ALL || g.system.as_deref() == Some(filter_scope.as_str()),
-                    })
-                    .collect::<Vec<_>>(),
-                Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
-            };
-            let started = if videos.is_some() || overwrite.is_some() {
-                let mut settings = match source.settings() {
+            let started = if resume {
+                let settings = match source.settings() {
                     Ok(s) => s,
                     Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
                 };
-                if let Some(obj) = settings.as_object_mut() {
-                    if let Some(v) = videos {
-                        obj.insert("ScrapeVideos".to_owned(), json!(v));
-                    }
-                    if let Some(o) = overwrite {
-                        obj.insert("ScrapeRefresh".to_owned(), json!(o));
-                    }
-                }
                 let kinds = match source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.get(&json!({ "what": "kinds" })).map_err(|e| e.to_string())) {
                     Ok(k) => k,
                     Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
                 };
-                let req = scrape_run::request(&games, false, &settings, &kinds);
+                let mut req = scrape_run::request(&[], false, &settings, &kinds);
+                req["resume"] = json!(true);
                 source.scrape_start(&req, test.as_ref())
             } else {
-                scrape_run::start(&source, &games, false, test.as_ref())
+                let games = match source.games() {
+                    Ok(all) => all
+                        .into_iter()
+                        .filter(|g| match &paths {
+                            Some(want) => want.iter().any(|p| p == &g.path),
+                            None => filter_scope == ALL || g.system.as_deref() == Some(filter_scope.as_str()),
+                        })
+                        .collect::<Vec<_>>(),
+                    Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
+                };
+                if videos.is_some() || overwrite.is_some() {
+                    let mut settings = match source.settings() {
+                        Ok(s) => s,
+                        Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
+                    };
+                    if let Some(obj) = settings.as_object_mut() {
+                        if let Some(v) = videos {
+                            obj.insert("ScrapeVideos".to_owned(), json!(v));
+                        }
+                        if let Some(o) = overwrite {
+                            obj.insert("ScrapeRefresh".to_owned(), json!(o));
+                        }
+                    }
+                    let kinds = match source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.get(&json!({ "what": "kinds" })).map_err(|e| e.to_string())) {
+                        Ok(k) => k,
+                        Err(why) => return drop(tx.send(Told::Ended(Err(why)))),
+                    };
+                    let req = scrape_run::request(&games, false, &settings, &kinds);
+                    source.scrape_start(&req, test.as_ref())
+                } else {
+                    scrape_run::start(&source, &games, false, test.as_ref())
+                }
             };
             if let Err(why) = started {
                 return drop(tx.send(Told::Ended(Err(why))));
@@ -115,6 +137,65 @@ impl Scraper {
         self.told = Some(rx);
         self.problem = None;
         self.acted = Some(self.scope.clone().unwrap_or_default());
+    }
+
+    fn apply_config_action(&mut self, action: &str) {
+        match action {
+            "Scraping" | "toggle-scraping" => {
+                let next = !self.eclipse.scraping_enabled;
+                self.eclipse.scraping_enabled = next;
+                let _ = crate::clients::store_app_setting(&self.source.platform, "Scraping", json!(next));
+                self.eclipse.refresh(&self.source, self.run.as_ref());
+            }
+            "login" | "scrape-account" => {
+                if self.eclipse.account_signed_in {
+                    let res = self.source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| s.change(&json!({ "op": "sign_out" })).map_err(|e| e.to_string()));
+                    self.eclipse.account_note = match res {
+                        Ok(_) => "Signed out.".to_owned(),
+                        Err(why) => why,
+                    };
+                    self.eclipse.refresh(&self.source, self.run.as_ref());
+                } else {
+                    self.eclipse.login_step = 1;
+                    self.eclipse.pending_user.clear();
+                    self.eclipse.account_note.clear();
+                }
+            }
+            "cancel-login" => {
+                self.eclipse.login_step = 0;
+                self.eclipse.pending_user.clear();
+            }
+            "resume" | "scrape-resume" if !self.running() && self.eclipse.queued_count > 0 => {
+                self.eclipse.latest_progress = None;
+                self.eclipse.started_at_ms = crate::words::now();
+                self.eclipse.monitor_visible = true;
+                self.spawn_resume_run();
+            }
+            "videos" | "toggle-videos" | "ScrapeVideos" => {
+                let next = !self.eclipse.videos;
+                self.eclipse.videos = next;
+                self.eclipse.media_kinds.insert("ScrapeVideos".to_owned(), next);
+                let _ = crate::clients::store_app_setting(&self.source.platform, "ScrapeVideos", json!(next));
+                self.eclipse.refresh(&self.source, self.run.as_ref());
+            }
+            "overwrite" | "toggle-overwrite" | "ScrapeRefresh" => {
+                let next = !self.eclipse.overwrite;
+                self.eclipse.overwrite = next;
+                let _ = crate::clients::store_app_setting(&self.source.platform, "ScrapeRefresh", json!(next));
+                self.eclipse.refresh(&self.source, self.run.as_ref());
+            }
+            key if key.starts_with("Scrape") => {
+                let next = !self.eclipse.media_kinds.get(key).copied().unwrap_or(false);
+                self.eclipse.media_kinds.insert(key.to_owned(), next);
+                let _ = crate::clients::store_app_setting(&self.source.platform, key, json!(next));
+                self.eclipse.refresh(&self.source, self.run.as_ref());
+            }
+            other if other.starts_with("kind:") => {
+                let key = &other[5..];
+                self.apply_config_action(key);
+            }
+            _ => {}
+        }
     }
 
     /// The run paused or resumed.
@@ -265,11 +346,10 @@ impl Source for Scraper {
             return None;
         }
         match item {
-            "toggle-videos" => self.eclipse.videos = !self.eclipse.videos,
-            "toggle-overwrite" => self.eclipse.overwrite = !self.eclipse.overwrite,
+            "toggle-videos" | "toggle-overwrite" | "toggle-scraping" => self.apply_config_action(item),
+            other if other.starts_with("kind:") => self.apply_config_action(other),
             _ => return None,
         }
-        self.eclipse.refresh(&self.source, self.run.as_ref());
         Some(self.eclipse.list_page(self.running()))
     }
 
@@ -297,14 +377,10 @@ impl Source for Scraper {
             ("open-status", _) => {
                 self.eclipse.monitor_visible = true;
             }
-            ("toggle-videos", _) => {
-                self.eclipse.videos = !self.eclipse.videos;
-                self.eclipse.refresh(&self.source, self.run.as_ref());
+            (other @ ("toggle-videos" | "toggle-overwrite" | "toggle-scraping" | "scrape-account" | "scrape-resume"), _) => {
+                self.apply_config_action(other);
             }
-            ("toggle-overwrite", _) => {
-                self.eclipse.overwrite = !self.eclipse.overwrite;
-                self.eclipse.refresh(&self.source, self.run.as_ref());
-            }
+            (other, _) if other.starts_with("kind:") => self.apply_config_action(other),
             _ => {}
         }
         Effect::Done
@@ -425,7 +501,35 @@ impl Source for Scraper {
     }
 
     fn eclipse_focus_zone_code(&mut self, code: i32) {
-        self.eclipse.focus_zone = (code.clamp(0, 3)) as usize;
+        self.eclipse.focus_zone = (code.clamp(0, 4)) as usize;
+    }
+
+    fn eclipse_set_field(&mut self, field: i32, text: &str) {
+        if field != 1 {
+            return;
+        }
+        if self.eclipse.login_step == 1 {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                self.eclipse.login_step = 0;
+                self.eclipse.pending_user.clear();
+            } else {
+                self.eclipse.pending_user = trimmed.to_owned();
+                self.eclipse.login_step = 2;
+            }
+        } else if self.eclipse.login_step == 2 {
+            let user = std::mem::take(&mut self.eclipse.pending_user);
+            self.eclipse.login_step = 0;
+            let res = self.source.scraper().ok_or_else(|| crate::clients::NO_SCRAPER.to_owned()).and_then(|s| {
+                let _ = s.change(&json!({ "op": "settings", "developer_files": true }));
+                s.change(&json!({ "op": "sign_in", "user": user, "password": text })).map_err(|e| e.to_string())
+            });
+            self.eclipse.account_note = match res {
+                Ok(_) => format!("Signed in as {user}."),
+                Err(why) => why,
+            };
+            self.eclipse.refresh(&self.source, self.run.as_ref());
+        }
     }
 
     fn eclipse_act_code(&mut self, code: i32, key: Option<&str>) -> Effect {
@@ -448,11 +552,9 @@ impl Source for Scraper {
             }
             4 => {
                 match key {
-                    Some("videos") => self.eclipse.videos = !self.eclipse.videos,
-                    Some("overwrite") => self.eclipse.overwrite = !self.eclipse.overwrite,
-                    _ => return Effect::Done,
+                    Some(k @ ("videos" | "overwrite")) => self.apply_config_action(k),
+                    _ => {}
                 }
-                self.eclipse.refresh(&self.source, self.run.as_ref());
                 Effect::Done
             }
             5 => {
@@ -484,6 +586,16 @@ impl Source for Scraper {
             8 if self.running() => Effect::Ask(scrape_run::stop_question(), STOP.to_owned()),
             8 => {
                 self.eclipse.monitor_visible = false;
+                Effect::Done
+            }
+            9 => {
+                if let Some(action) = key {
+                    self.apply_config_action(action);
+                }
+                Effect::Done
+            }
+            10 => {
+                self.apply_config_action("cancel-login");
                 Effect::Done
             }
             _ => Effect::Done,
@@ -519,7 +631,21 @@ impl Source for Scraper {
             7 => "back",
             _ => return Effect::Done,
         };
+        if self.eclipse.login_step > 0 && code == 7 {
+            self.apply_config_action("cancel-login");
+            return Effect::Done;
+        }
         let running = self.running();
+        if code == 4 && self.eclipse.focus_zone == 4 {
+            let action = self.eclipse.config_action_at(running);
+            self.apply_config_action(action);
+            return Effect::Done;
+        }
+        if code == 4 && self.eclipse.focus_zone == 2 {
+            let action = if self.eclipse.focused_toggle_idx == 0 { "videos" } else { "overwrite" };
+            self.apply_config_action(action);
+            return Effect::Done;
+        }
         let pause_hit = self.eclipse.focus_zone == 3 && self.eclipse.monitor_btn == 0 && code == 4 && running;
         let effect = self.eclipse.navigate(&self.source, running, dir);
         if pause_hit {

@@ -1,13 +1,12 @@
-//! The program's top sections (EmuSen_Qt.md §3.4.8, R-20261115-7), without a window: the boards' five in their order, each
-//! name one of the program's own words, the shown screen's section, and the working screen a chosen one opens.
+//! The program's four top sections (EmuSen_Qt.md §3.4.8, R-20261115-7, R-20261128-7), without a window: order, words, and opened screens.
 
 use emusen_qt_models::screens::{step, step_in, Ask, Shown, SECTIONS};
-use emusen_qt_models::{help, home_card, library, list_card, sections, words};
+use emusen_qt_models::{help, library, list_card, sections, words};
 
 #[test]
 fn qt_3_4_8_the_sections_are_the_boards_five_in_order() {
-    assert_eq!(sections::all().iter().map(|s| s.key).collect::<Vec<_>>(), ["home", "library", "consoles", "collections", "tools"]);
-    assert_eq!(sections::all().iter().map(|s| s.name).collect::<Vec<_>>(), ["Home", "Library", "Consoles", "Collections", "Tools"]);
+    assert_eq!(sections::all().iter().map(|s| s.key).collect::<Vec<_>>(), ["home", "library", "consoles", "collections"]);
+    assert_eq!(sections::all().iter().map(|s| s.name).collect::<Vec<_>>(), ["Home", "Library", "Consoles", "Collections"]);
     for section in sections::all() {
         assert!(words::is_fixed(section.name), "{} is one of the program's fixed words", section.name);
     }
@@ -27,7 +26,7 @@ fn qt_3_4_8_each_section_opens_a_screen_the_program_has() {
     for from in [Shown::Home, Shown::Consoles] {
         assert_eq!(step(from, &Ask::Section("library".into())), Some((Shown::Grid, Some(library::ALL.to_owned()))), "Library: every game");
         assert_eq!(step(from, &Ask::Section("collections".into())), Some((Shown::List, Some(library::ALL.to_owned()))), "Collections: the List card");
-        assert_eq!(step(from, &Ask::Section("tools".into())), Some((Shown::HomeCard, Some(home_card::TOOLS.to_owned()))), "Tools: the Home card's page");
+        assert_eq!(step(from, &Ask::Section("tools".into())), None, "Tools moved into Settings");
     }
     assert_eq!(sections::by_key("collections").and_then(|s| s.page), Some(list_card::FILTER), "at its Filter page, which lists the collections");
     assert_eq!(step(Shown::Home, &Ask::Section("consoles".into())), Some((Shown::Consoles, None)));

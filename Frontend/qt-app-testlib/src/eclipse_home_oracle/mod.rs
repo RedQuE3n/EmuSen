@@ -245,7 +245,6 @@ pub fn oracle(backend: &str) {
             ("navWords.library", "Library", false),
             ("navWords.consoles", "Consoles", false),
             ("navWords.collections", "Collections", false),
-            ("navWords.tools", "Tools", false),
             ("helpSectionsWords", "Sections", false),
         ];
         for (i, (title, _)) in GAMES.iter().enumerate().skip(1) {

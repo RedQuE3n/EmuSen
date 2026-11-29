@@ -55,42 +55,28 @@ rowValue.2	48	its value, 24 px in from the right	the row's value form	Row	-	mid:
 rowLess.2	50	◀, 22 px, accented	Chevron	Chevron	in:rowValue.2:0	mid:row.2	22	22	-	Tokens.accent	-	built	-
 rowWords.2	52	"One per game", text	boardValue	Text	after:rowLess.2:14	-	-	-	-	Tokens.text	22	built	400 0 none
 rowMore.2	54	▶, 22 px, accented	Chevron	Chevron	after:rowWords.2:14	mid:row.2	22	22	-	Tokens.accent	-	built	-
-row.3	43	row 3, CRT profile	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.2:10	820	84	20	-	-	built	-
+row.3	43	row 3, Crop overscan	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.2:10	820	84	20	-	-	built	-
 rowFill.3	43	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.3:0	top:row.3:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.3	45	"CRT profile"	boardLabel	Text	in:row.3:24	-	-	-	-	Tokens.text	24	built	600 0 none
+rowName.3	45	"Crop overscan"	boardLabel	Text	in:row.3:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.3	46	its short line	boardAbout	Text	in:row.3:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.3	48	its value, 24 px in from the right	the row's value form	Row	-	mid:row.3	inright:row.3:24	-	-	-	-	built	-
 rowLess.3	50	◀, 22 px, accented	Chevron	Chevron	in:rowValue.3:0	mid:row.3	22	22	-	Tokens.accent	-	built	-
-rowWords.3	52	"Balanced", text	boardValue	Text	after:rowLess.3:14	-	-	-	-	Tokens.text	22	built	400 0 none
+rowWords.3	52	"TV overscan", text	boardValue	Text	after:rowLess.3:14	-	-	-	-	Tokens.text	22	built	400 0 none
 rowMore.3	54	▶, 22 px, accented	Chevron	Chevron	after:rowWords.3:14	mid:row.3	22	22	-	Tokens.accent	-	built	-
-row.4	43	row 4, Shader levers	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.3:10	820	84	20	-	-	built	-
+row.4	43	row 4, Picture shape	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.3:10	820	84	20	-	-	built	-
 rowFill.4	43	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.4:0	top:row.4:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.4	45	"Shader levers"	boardLabel	Text	in:row.4:24	-	-	-	-	Tokens.text	24	built	600 0 none
+rowName.4	45	"Picture shape"	boardLabel	Text	in:row.4:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.4	46	its short line	boardAbout	Text	in:row.4:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.4	48	its value, 24 px in from the right	the row's value form	Row	-	mid:row.4	inright:row.4:24	-	-	-	-	built	-
-rowDoor.4	60	›, 22 px, muted	Chevron	Chevron	-	mid:row.4	inright:rowValue.4:0	22	-	Tokens.muted	-	built	-
-row.5	43	row 5, Crop overscan	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.4:10	820	84	20	-	-	built	-
+rowLess.4	50	◀, 22 px, accented	Chevron	Chevron	in:rowValue.4:0	mid:row.4	22	22	-	Tokens.accent	-	built	-
+rowWords.4	52	"TV shape", text	boardValue	Text	after:rowLess.4:14	-	-	-	-	Tokens.text	22	built	400 0 none
+rowMore.4	54	▶, 22 px, accented	Chevron	Chevron	after:rowWords.4:14	mid:row.4	22	22	-	Tokens.accent	-	built	-
+row.5	43	row 5, Reset this console	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.4:10	820	84	20	-	-	built	-
 rowFill.5	43	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.5:0	top:row.5:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.5	45	"Crop overscan"	boardLabel	Text	in:row.5:24	-	-	-	-	Tokens.text	24	built	600 0 none
+rowName.5	45	"Reset this console"	boardLabel	Text	in:row.5:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.5	46	its short line	boardAbout	Text	in:row.5:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.5	48	its value, 24 px in from the right	the row's value form	Row	-	mid:row.5	inright:row.5:24	-	-	-	-	built	-
-rowLess.5	50	◀, 22 px, accented	Chevron	Chevron	in:rowValue.5:0	mid:row.5	22	22	-	Tokens.accent	-	built	-
-rowWords.5	52	"TV overscan", text	boardValue	Text	after:rowLess.5:14	-	-	-	-	Tokens.text	22	built	400 0 none
-rowMore.5	54	▶, 22 px, accented	Chevron	Chevron	after:rowWords.5:14	mid:row.5	22	22	-	Tokens.accent	-	built	-
-row.6	43	row 6, Picture shape	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.5:10	820	84	20	-	-	built	-
-rowFill.6	43	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.6:0	top:row.6:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.6	45	"Picture shape"	boardLabel	Text	in:row.6:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.6	46	its short line	boardAbout	Text	in:row.6:24	-	-	-	-	Tokens.muted	17	built	400 0 none
-rowValue.6	48	its value, 24 px in from the right	the row's value form	Row	-	mid:row.6	inright:row.6:24	-	-	-	-	built	-
-rowLess.6	50	◀, 22 px, accented	Chevron	Chevron	in:rowValue.6:0	mid:row.6	22	22	-	Tokens.accent	-	built	-
-rowWords.6	52	"TV shape", text	boardValue	Text	after:rowLess.6:14	-	-	-	-	Tokens.text	22	built	400 0 none
-rowMore.6	54	▶, 22 px, accented	Chevron	Chevron	after:rowWords.6:14	mid:row.6	22	22	-	Tokens.accent	-	built	-
-row.7	43	row 7, Reset this console	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.6:10	820	84	20	-	-	built	-
-rowFill.7	43	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.7:0	top:row.7:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.7	45	"Reset this console"	boardLabel	Text	in:row.7:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.7	46	its short line	boardAbout	Text	in:row.7:24	-	-	-	-	Tokens.muted	17	built	400 0 none
-rowValue.7	48	its value, 24 px in from the right	the row's value form	Row	-	mid:row.7	inright:row.7:24	-	-	-	-	built	-
-rowDoor.7	60	›, 22 px, muted	Chevron	Chevron	-	mid:row.7	inright:rowValue.7:0	22	-	Tokens.muted	-	built	-
+rowDoor.5	60	›, 22 px, muted	Chevron	Chevron	-	mid:row.5	inright:rowValue.5:0	22	-	Tokens.muted	-	built	-
 rowRing	43	the focused row's ring: 3 px of #07080F, 3 px of the accent, 40 px glow 8 px out	the kit's FocusRing	FocusRing	-	-	-	-	-	-	-	built	ring 3 3 40 8 26 #66F0B4C4 #FF07080F #FFF6E7D8
 settingsAside	66	the About panel, 424 wide, 96 px from the right	SettingsAside	SettingsAside	-	236	right:96	-	-	-	-	built	-
 asideConsoleCard	67	the Core planet card, 424 by 148, corner 22, #11131C, 1 px inset #262A3A	SettingsConsoleCard	SettingsConsoleCard	in:settingsAside:0	top:settingsAside:0	424	148	22	#FF11131C	-	built	line 1 #FF262A3A
@@ -99,7 +85,7 @@ asideCoreName	69	"Diamond", 30 px, weight 600	Settings.cardTitle	Text	after:asid
 asideCoreSub	70	"EmuSen's own core, in use", 18 px, muted	Settings.cardSubtitle	Text	after:asideCorePlanet:22	-	-	-	-	Tokens.muted	18	built	400 0 none
 asideHeading	72	"Core", 22 under the planet card	Settings.boardAboutHeading	Text	in:settingsAside:0	below:asideConsoleCard:22	-	-	-	Tokens.text	26	built	600 0 none
 asideSentence	73	the paragraph, three lines at 30	Settings.boardSentence	Text	in:settingsAside:0	below:asideHeading:22	-	90	-	#FFC9CDDB	20	built	300 0 none
-asideMuted.0	74	the facts line, two lines at 27	Settings.boardMuted	Text	in:settingsAside:0	below:asideSentence:22	424	54	-	Tokens.muted	18	built	400 0 none
+asideMuted.0	74	the facts line, two lines at 27	Settings.boardMuted	Text	in:settingsAside:0	below:asideSentence:22	424	-	-	Tokens.muted	18	built	400 0 none
 asideMuted.1	74	the program's other cores line (R-20261123-21)	Settings.boardMuted	Text	in:settingsAside:0	below:asideMuted.0:22	424	-	-	Tokens.muted	18	built	400 0 none
 help	76	the help line's entries, 34 px apart, middle at 1141	Help.entries(Settings.help, {settings: true, defaultable})	HelpBar	96	mid:1141	-	-	-	#FFD8DBE6	21	built	400 0 none
 ownGlyph-Change	78	"◀ ▶" in a 2 px box, 30 px inside	Eclipse's Glyph	-	in:help:0	mid:help	-	34	-	-	-	built	word 15 400 8 10

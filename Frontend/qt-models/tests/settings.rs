@@ -71,13 +71,22 @@ fn index(view: &SettingsView, id: &str) -> usize {
 fn qt_7_7_every_row_is_galaxias_or_a_door_and_the_sections_are_the_six() {
     let source = fake(json!({}), json!({}));
     let mut view = view(&source);
-    assert_eq!(view.sections(), ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen"]);
+    assert_eq!(view.sections(), ["Controllers", "Display", "Sound", "Consoles", "Library", "EmuSen", "Tools"]);
     for s in 0..view.sections().len() {
         view.choose_section(s);
         for row in view.rows() {
             assert!(!row.label.is_empty(), "{}: row {} names no row of Galaxia's and no words of its own", view.sections()[s], row.id);
         }
     }
+    section(&mut view, "Display");
+    assert!(!view.rows().iter().any(|r| r.id == "crt" || r.id == "shaders"), "Display omits CRT/shader rows");
+    section(&mut view, "Library");
+    assert!(!view.rows().iter().any(|r| r.id == "scraping" || r.id == "scraperun"), "Library omits scraper rows");
+    section(&mut view, "Tools");
+    assert_eq!(
+        view.rows().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["cores", "scraper", "packages", "librarymanager", "discs", "themes", "cards", "toolcheats", "shaders", "debug"]
+    );
 }
 
 #[test]

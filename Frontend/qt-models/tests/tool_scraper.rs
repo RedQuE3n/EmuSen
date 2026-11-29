@@ -175,3 +175,33 @@ fn inline_monitor_reports_remaining_workers_without_leaving_scraper_screen() {
     assert_eq!((r.active_workers, r.max_threads, r.workers_live), (1, 4, true));
     assert_eq!((r.current_system.as_deref(), r.current_kind.as_deref(), r.current_step.as_deref()), (Some("snes"), Some("cover"), Some("downloading")));
 }
+
+#[test]
+fn eclipse_scraper_persists_toggles_media_kinds_and_login_flow() {
+    let _world = sandbox("qt-scraper-config", 1);
+    let server = RecordedScraper::start();
+    let source = Arc::new(emusen_qt_models::clients::source_for(library().to_str().unwrap(), "").unwrap());
+    let mut tool = tool(&source, &server);
+    tool.source.set_eclipse(true);
+    tool.refresh();
+    let proj = tool.source.eclipse_view().expect("eclipse projection");
+    let kinds = proj["config"]["kinds"].as_array().expect("11 media kinds");
+    assert_eq!(kinds.len(), 11);
+    assert_eq!(proj["config"]["enabled"], true);
+
+    tool.source.eclipse_act_code(9, Some("Scraping"));
+    assert_eq!(source.settings().unwrap()["Scraping"], json!(false));
+    tool.source.eclipse_act_code(9, Some("ScrapeCovers"));
+    assert_eq!(source.settings().unwrap()["ScrapeCovers"], json!(false));
+    tool.source.eclipse_act_code(4, Some("videos"));
+    assert_eq!(source.settings().unwrap()["ScrapeVideos"], json!(true));
+    tool.source.eclipse_act_code(4, Some("overwrite"));
+    assert_eq!(source.settings().unwrap()["ScrapeRefresh"], json!(true));
+
+    tool.source.eclipse_act_code(9, Some("login"));
+    assert_eq!(tool.source.eclipse_view().unwrap()["config"]["loginStep"], 1);
+    tool.source.eclipse_set_field(1, "member_user");
+    assert_eq!(tool.source.eclipse_view().unwrap()["config"]["loginStep"], 2);
+    tool.source.eclipse_act_code(10, Some("cancel-login"));
+    assert_eq!(tool.source.eclipse_view().unwrap()["config"]["loginOpen"], false);
+}

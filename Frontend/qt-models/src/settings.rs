@@ -307,6 +307,8 @@ pub struct SettingsView {
     pub(crate) from_card: bool,
     /// The Pause Card's Display or Sound, Settings' rows read under a section and pages of its own (settings_card.rs).
     pub(crate) card: crate::settings_card::CardPlace,
+    /// True while resolving Pause Card rows (`settings_card.rs`) so `pause_only` entries stay hidden from Settings.
+    pub(crate) in_card_scope: bool,
     /// Whether Consoles' list is narrowed to consoles holding at least one game (board #27, R-20261116-22).
     pub(crate) consoles_with_games: bool,
     /// Whether an EmuSen theme (Eclipse) currently draws Settings, enabling board-projected Settings pages.
@@ -450,6 +452,7 @@ impl SettingsView {
             listening: None,
             from_card: false,
             card: Default::default(),
+            in_card_scope: false,
             consoles_with_games: false,
             themed_settings: false,
             param_search: String::new(),
@@ -744,6 +747,9 @@ impl SettingsView {
                 let own = self.own_keys(console);
                 let mut out = Vec::new();
                 for e in self.description["consoles"]["page"].as_array().into_iter().flatten() {
+                    if !self.in_card_scope && e["pause_only"] == true {
+                        continue;
+                    }
                     match e["screen"].as_str() {
                         Some("Television") if !television => continue,
                         Some("other") if television => continue,
@@ -1165,7 +1171,7 @@ impl SettingsView {
         let off = self.filter_name(&entry["off"]);
         let chosen = at(&self.read.graphics, &format!("Consoles.{}.ScreenFilter", console.console)).map(text_of).filter(|t| !t.is_empty()).unwrap_or(off);
         let index = names.iter().position(|n| *n == chosen);
-        (chosen, index)
+        (Self::shader_name(&chosen), index)
     }
 
     /// The pane of a row shown, by its index.
@@ -1512,6 +1518,20 @@ impl SettingsView {
             self.theme_kind = crate::themes::Kind::EmuSen;
             return self.open(Page::Themes, text_of(&entry["label"]), index);
         }
+        if entry["door"] == "cards" {
+            let chosen_sys = self
+                .read
+                .consoles
+                .consoles
+                .iter()
+                .find(|c| c.runs() && c.media.iter().any(|m| !m.cards.is_empty()))
+                .or_else(|| self.read.consoles.consoles.iter().find(|c| c.runs() && !c.media.is_empty()))
+                .map(|c| c.console.clone());
+            if let Some(console) = chosen_sys {
+                return self.open(Page::Cards(console), text_of(&entry["label"]), index);
+            }
+            return self.open(Page::Group("Saves and states".to_owned()), text_of(&entry["label"]), index);
+        }
         entry["door"].as_str().map_or(Outcome::Nothing, |d| Outcome::Door(d.to_owned()))
     }
 
@@ -1659,12 +1679,6 @@ impl SettingsView {
         let engine = self.read.consoles.engine_name(&c.engine());
         let mut lines = vec![said(&self.console_word("facts"), &[("console", name), ("games", &games), ("engine", &engine)]), firmware::line(&c.needs(), c.starts_empty)];
         let mut facts = Vec::new();
-        if self.television(&c.console) {
-            if let Some(crt) = self.description["consoles"]["page"].as_array().and_then(|p| p.iter().find(|e| e.get("filter").is_some())) {
-                let word = self.filter_choices(crt).get(self.filter_tier(crt, &c.console)).cloned().unwrap_or_default();
-                facts.push(said(&self.console_word("crt"), &[("crt", &word)]));
-            }
-        }
         let own = self.own_keys(c);
         if let Some(r) = c.schema.iter().find(|r| r.kind == "choice" && !own.contains(&r.key) && schema::applies(r, &|k| c.value(k))) {
             facts.push(format!("{} {}", r.label, schema::shown(r, &c.value(&r.key))));
@@ -1849,6 +1863,7 @@ impl SettingsView {
         let label = text_of(&entry["label"]);
         match entry["page"].as_str() {
             Some("firmware") => return Some(self.open(Page::Firmware(console.console.clone()), label, index)),
+            Some("shaders") => return Some(self.open(Page::Shaders(console.console.clone()), label, index)),
             Some("cards") if !console.media.is_empty() => return Some(self.open(Page::Cards(console.console.clone()), label, index)),
             Some("cards") => return Some(Outcome::Nothing),
             _ => {}

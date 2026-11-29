@@ -11,13 +11,28 @@ use crate::question::{confirm, Question};
 use crate::scrape_run::{self, Run};
 use crate::words::{grouped, now};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
 pub(crate) const APPLY_ECLIPSE: &str = "eclipse-apply";
 pub(crate) const SCRAPE_ONE: &str = "eclipse-scrape-one";
 const TILE_KINDS: [(&str, &str); 3] = [("cover", "Cover"), ("screenshot", "Screenshot"), ("video", "Video")];
+
+/// All 11 media-kind toggles persisted under `AppSettings` for Scraper configuration.
+pub(crate) const MEDIA_KINDS: [(&str, &str); 11] = [
+    ("ScrapeCovers", "Covers"),
+    ("ScrapeScreenshots", "Screenshots"),
+    ("ScrapeMarquees", "Marquees"),
+    ("ScrapeMiximages", "Mix images"),
+    ("ScrapeTitleScreens", "Title screens"),
+    ("ScrapeBackCovers", "Back covers"),
+    ("ScrapePhysicalMedia", "Physical media"),
+    ("ScrapeFanArt", "Fan art"),
+    ("Scrape3DBoxes", "3D boxes"),
+    ("ScrapeManuals", "Manuals"),
+    ("ScrapeVideos", "Videos"),
+];
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MediaTile {
@@ -52,7 +67,10 @@ pub(crate) struct EclipseScraper {
     pub focused_filter_idx: usize,
     pub focused_row_key: Option<String>,
     pub focused_toggle_idx: usize,
+    pub focused_config_idx: usize,
     pub marked: BTreeSet<String>,
+    pub scraping_enabled: bool,
+    pub media_kinds: BTreeMap<String, bool>,
     pub videos: bool,
     pub overwrite: bool,
     pub search: String,
@@ -60,6 +78,11 @@ pub(crate) struct EclipseScraper {
     pub games: Vec<GameRow>,
     pub account_signed_in: bool,
     pub account_name: String,
+    pub account_verified: String,
+    pub account_note: String,
+    pub queued_count: usize,
+    pub login_step: u8,
+    pub pending_user: String,
     pub quota_requests: u64,
     pub quota_max_per_day: Option<u64>,
     pub quota_threads: u64,
@@ -126,9 +149,12 @@ fn game_stem(path: &str) -> String {
     Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn effective_wanted(source: &ClientSource, videos: bool, overwrite: bool) -> Vec<String> {
+fn effective_wanted(source: &ClientSource, media_kinds: &BTreeMap<String, bool>, videos: bool, overwrite: bool) -> Vec<String> {
     let mut settings = source.settings().unwrap_or(Value::Null);
     if let Some(obj) = settings.as_object_mut() {
+        for (k, v) in media_kinds {
+            obj.insert(k.clone(), json!(*v));
+        }
         obj.insert("ScrapeVideos".to_owned(), json!(videos));
         obj.insert("ScrapeRefresh".to_owned(), json!(overwrite));
     }
@@ -147,7 +173,13 @@ impl EclipseScraper {
     pub fn refresh(&mut self, source: &ClientSource, run: Option<&Run>) {
         if !self.initialized {
             let settings = source.settings().unwrap_or(Value::Null);
+            self.scraping_enabled = settings.get("Scraping").and_then(Value::as_bool).unwrap_or(true);
+            for (k, _) in MEDIA_KINDS {
+                let default_on = k != "ScrapeManuals" && k != "ScrapeVideos";
+                self.media_kinds.insert(k.to_owned(), settings.get(k).and_then(Value::as_bool).unwrap_or(default_on));
+            }
             self.videos = settings.get("ScrapeVideos").and_then(Value::as_bool).unwrap_or(false);
+            self.media_kinds.insert("ScrapeVideos".to_owned(), self.videos);
             self.overwrite = settings.get("ScrapeRefresh").and_then(Value::as_bool).unwrap_or(false);
             if self.active_filter.is_empty() {
                 self.active_filter = super::scraper::ALL.to_owned();
@@ -155,7 +187,7 @@ impl EclipseScraper {
             self.focus_zone = 1;
             self.initialized = true;
         }
-        let wanted = effective_wanted(source, self.videos, self.overwrite);
+        let wanted = effective_wanted(source, &self.media_kinds, self.videos, self.overwrite);
         let sys_names = eclipse_console_lookup(source);
         let games = source.games().unwrap_or_default();
         let scraper = source.scraper();
@@ -163,12 +195,16 @@ impl EclipseScraper {
         let found = scraper.and_then(|s| s.get(&json!({ "what": "found" })).ok()).unwrap_or(Value::Null);
         let account = scraper.and_then(|s| s.get(&json!({ "what": "account" })).ok()).unwrap_or(Value::Null);
         let quota = scraper.and_then(|s| s.get(&json!({ "what": "quota" })).ok()).unwrap_or(Value::Null);
+        let queue = scraper.and_then(|s| s.get(&json!({ "what": "queue" })).ok()).unwrap_or(Value::Null);
+        let progress = scraper.and_then(|s| s.get(&json!({ "what": "progress" })).ok()).unwrap_or(Value::Null);
 
         self.account_signed_in = account.get("signed_in").and_then(Value::as_bool).unwrap_or(false);
         self.account_name = account.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+        self.account_verified = account.get("verified").and_then(Value::as_str).unwrap_or_default().to_owned();
         self.quota_requests = quota.get("requests").and_then(Value::as_u64).unwrap_or(0);
         self.quota_max_per_day = quota.get("max_per_day").and_then(Value::as_u64);
         self.quota_threads = quota.get("threads").and_then(Value::as_u64).unwrap_or(1).max(1);
+        self.queued_count = queue.as_array().map_or(0, Vec::len).max(progress.get("interrupted").and_then(Value::as_u64).unwrap_or(0) as usize);
 
         let mut run_outcomes: HashMap<String, String> = HashMap::new();
         if let Some(p) = &self.latest_progress {
@@ -306,14 +342,32 @@ impl EclipseScraper {
         }
     }
 
+    pub fn config_action_at(&self, running: bool) -> &'static str {
+        let can_resume = self.queued_count > 0 && !running;
+        let kinds_start = 2 + usize::from(can_resume);
+        match self.focused_config_idx {
+            0 => "Scraping",
+            1 => "login",
+            2 if can_resume => "resume",
+            idx => MEDIA_KINDS.get(idx.saturating_sub(kinds_start)).map(|k| k.0).unwrap_or(""),
+        }
+    }
+
     pub fn navigate(&mut self, source: &ClientSource, running: bool, dir: &str) -> Effect {
         let monitor_shown = self.monitor_visible || running;
         let filters_len = self.filter_keys().len();
         let vis_keys: Vec<String> = self.visible_games().into_iter().map(|g| g.path.clone()).collect();
+        let config_total = 2 + usize::from(self.queued_count > 0 && !running) + MEDIA_KINDS.len();
         match dir {
             "up" => {
                 if self.focus_zone == 2 {
                     self.focus_zone = if vis_keys.is_empty() { 0 } else { 1 };
+                } else if self.focus_zone == 4 {
+                    if self.focused_config_idx > 0 {
+                        self.focused_config_idx -= 1;
+                    } else {
+                        self.focus_zone = 0;
+                    }
                 } else if self.focus_zone == 1 {
                     if eclipse_step_row_up(&vis_keys, &mut self.focused_row_key, &mut self.focus_zone) {
                         self.sync_focused_media(source);
@@ -328,6 +382,12 @@ impl EclipseScraper {
                     self.focus_zone = 0;
                 } else if self.focus_zone == 0 {
                     self.focus_zone = if vis_keys.is_empty() { 2 } else { 1 };
+                } else if self.focus_zone == 4 {
+                    if self.focused_config_idx + 1 < config_total {
+                        self.focused_config_idx += 1;
+                    } else {
+                        self.focus_zone = 2;
+                    }
                 } else if self.focus_zone == 1 {
                     let idx = self.focused_row_key.as_ref().and_then(|k| vis_keys.iter().position(|x| x == k)).unwrap_or(0);
                     if idx + 1 >= vis_keys.len() {
@@ -345,6 +405,12 @@ impl EclipseScraper {
                     self.focused_filter_idx = eclipse_step_filter(filters_len, self.focused_filter_idx, -1);
                 } else if self.focus_zone == 2 {
                     self.focused_toggle_idx = eclipse_step_filter(2, self.focused_toggle_idx, -1);
+                } else if self.focus_zone == 4 {
+                    if self.focused_config_idx == 0 {
+                        self.focus_zone = if vis_keys.is_empty() { 0 } else { 1 };
+                    } else {
+                        self.focused_config_idx -= 1;
+                    }
                 }
             }
             "right" => {
@@ -352,8 +418,13 @@ impl EclipseScraper {
                     self.monitor_btn = 1 - self.monitor_btn.min(1);
                 } else if self.focus_zone == 0 {
                     self.focused_filter_idx = eclipse_step_filter(filters_len, self.focused_filter_idx, 1);
+                } else if self.focus_zone == 1 && !monitor_shown {
+                    self.focus_zone = 4;
+                    self.focused_config_idx = self.focused_config_idx.min(config_total.saturating_sub(1));
                 } else if self.focus_zone == 2 {
                     self.focused_toggle_idx = eclipse_step_filter(2, self.focused_toggle_idx, 1);
+                } else if self.focus_zone == 4 && self.focused_config_idx + 1 < config_total {
+                    self.focused_config_idx += 1;
                 }
             }
             "accept" => match self.focus_zone {
@@ -378,6 +449,7 @@ impl EclipseScraper {
                         self.toggle_mark(&k);
                     }
                 }
+                4 => {}
                 _ => {
                     if self.focused_toggle_idx == 0 {
                         self.videos = !self.videos;
@@ -431,6 +503,16 @@ impl EclipseScraper {
         ];
         if !self.search.is_empty() {
             rows.insert(1, CardRow::new("clear-search", "Clear search").value(&self.search));
+        }
+        rows.push(CardRow::new("toggle-scraping", "ScreenScraper").value(if self.scraping_enabled { "On" } else { "Off" }).steps());
+        let account_val = if self.account_signed_in { format!("{} · Sign out", self.account_name) } else { "Log in".to_owned() };
+        rows.push(CardRow::new("scrape-account", "Member account").value(&account_val));
+        if self.queued_count > 0 && !running {
+            rows.push(CardRow::new("scrape-resume", "Resume queued").value(&crate::words::games(self.queued_count)));
+        }
+        for (key, label) in MEDIA_KINDS {
+            let on = self.media_kinds.get(key).copied().unwrap_or(false);
+            rows.push(CardRow::new(&format!("kind:{key}"), label).value(if on { "On" } else { "Off" }).steps());
         }
         if running || self.latest_progress.is_some() {
             rows.push(CardRow::new("open-status", "View scrape status"));
@@ -581,6 +663,57 @@ impl EclipseScraper {
             json!({ "key": "videos", "label": format!("Videos · {}", if self.videos { "On" } else { "Off" }), "on": self.videos, "focused": self.focus_zone == 2 && self.focused_toggle_idx == 0, "objectName": "markToggle.0", "labelObjectName": "markToggleWords.0" }),
             json!({ "key": "overwrite", "label": format!("Overwrite · {}", if self.overwrite { "On" } else { "Off" }), "on": self.overwrite, "focused": self.focus_zone == 2 && self.focused_toggle_idx == 1, "objectName": "markToggle.1", "labelObjectName": "markToggleWords.1" }),
         ];
+        let can_resume = self.queued_count > 0 && !running;
+        let resume_slot = usize::from(can_resume);
+        let kinds_start = 2 + resume_slot;
+        let kind_chips: Vec<Value> = MEDIA_KINDS
+            .iter()
+            .enumerate()
+            .map(|(i, (key, label))| {
+                let on = self.media_kinds.get(*key).copied().unwrap_or(false);
+                json!({
+                    "key": key,
+                    "label": label,
+                    "on": on,
+                    "focused": self.focus_zone == 4 && self.focused_config_idx == kinds_start + i,
+                    "objectName": format!("scrapeKind.{i}"),
+                    "labelObjectName": format!("scrapeKindWords.{i}"),
+                })
+            })
+            .collect();
+        let on_kinds = MEDIA_KINDS.iter().filter(|(k, _)| self.media_kinds.get(*k).copied().unwrap_or(false)).count();
+        let account_summary = if self.account_signed_in {
+            if self.account_verified.is_empty() { format!("Member: {}", self.account_name) } else { format!("Member: {} ({})", self.account_name, self.account_verified) }
+        } else {
+            "Not signed in (developer quota)".to_owned()
+        };
+        let quota_line = match self.quota_max_per_day {
+            Some(max) => format!("{} / {} req today · {} {}", grouped(self.quota_requests as usize), grouped(max as usize), self.quota_threads, if self.quota_threads == 1 { "thread" } else { "threads" }),
+            None => format!("{} req today · {} {}", grouped(self.quota_requests as usize), self.quota_threads, if self.quota_threads == 1 { "thread" } else { "threads" }),
+        };
+        let config = json!({
+            "enabled": self.scraping_enabled,
+            "enabledLabel": if self.scraping_enabled { "ScreenScraper · On" } else { "ScreenScraper · Off" },
+            "enabledFocused": self.focus_zone == 4 && self.focused_config_idx == 0,
+            "signedIn": self.account_signed_in,
+            "accountName": self.account_name,
+            "accountSummary": account_summary,
+            "accountActionLabel": if self.account_signed_in { "Sign out" } else { "Log in" },
+            "accountFocused": self.focus_zone == 4 && self.focused_config_idx == 1,
+            "queued": self.queued_count,
+            "canResume": can_resume,
+            "resumeLabel": format!("Resume ({})", grouped(self.queued_count)),
+            "resumeFocused": can_resume && self.focus_zone == 4 && self.focused_config_idx == 2,
+            "quotaLine": quota_line,
+            "note": self.account_note,
+            "kindsSummary": format!("Media kinds · {on_kinds} of {}", MEDIA_KINDS.len()),
+            "kinds": kind_chips,
+            "loginOpen": self.login_step > 0,
+            "loginStep": self.login_step,
+            "loginTitle": if self.login_step == 2 { "ScreenScraper password" } else { "Log in to ScreenScraper" },
+            "loginPrompt": if self.login_step == 2 { format!("Password for {}", self.pending_user) } else { "Your ScreenScraper member user name.".to_owned() },
+            "loginSecret": self.login_step == 2,
+        });
 
         let help = eclipse_table_help("Mark", "Console");
         let counter = if vis.is_empty() { "0 of 0".to_owned() } else { format!("{} of {}", grouped(focused_idx + 1), grouped(vis.len())) };
@@ -605,6 +738,7 @@ impl EclipseScraper {
             "aside": aside,
             "markBarText": mark_bar_text,
             "toggles": toggles,
+            "config": config,
             "footerHelp": help,
             "actionLines": "more Screensaver\nlist Options\napply Menu\nprevFilter PageUp\nnextFilter PageDown\n",
             "counter": counter,

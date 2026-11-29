@@ -69,4 +69,7 @@ QtObject {
     readonly property color checkerDark: Qt.rgba(Kit.Tokens.surfaceRaised.r * 0.75 + Kit.Tokens.border.r * 0.25, Kit.Tokens.surfaceRaised.g * 0.75 + Kit.Tokens.border.g * 0.25, Kit.Tokens.surfaceRaised.b * 0.75 + Kit.Tokens.border.b * 0.25, 1)
     readonly property color backdropGlow: Qt.alpha(Kit.Tokens.coronaGlowColor, 1.0)
     readonly property color backdropHalo: Qt.alpha(Kit.Tokens.coronaHaloColor, 1.0)
+    readonly property color limbFill: Qt.rgba((Kit.Tokens.surface.r + Kit.Tokens.inputSurface.r) * 0.5, (Kit.Tokens.surface.g + Kit.Tokens.inputSurface.g) * 0.5, (Kit.Tokens.surface.b + Kit.Tokens.inputSurface.b) * 0.5, 1)
+    readonly property color limbRim: Qt.alpha(Kit.Tokens.coronaColor, 0.75)
+    readonly property color limbGlow: Kit.Tokens.coronaGlowColor
 }

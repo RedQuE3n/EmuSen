@@ -30,8 +30,6 @@ navWords.consoles	31	"Consoles", white and semi-bold	the row's name, words::CONS
 navUnderline.consoles	31	the 3 px underline in the corona's colour	none: the accent token	Rectangle	in:nav.consoles:0	foot:nav.consoles	fit:nav.consoles:0	3	-	Tokens.accent	-	built	-
 nav.collections	32	"Collections", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the List card's Filter page, which lists the collections, over every game (Shown::List)	-	after:nav.consoles:44	mid:80	-	-	-	-	-	built	-
 navWords.collections	32	"Collections", muted	the row's name, words::COLLECTIONS_SECTION	Text	in:nav.collections:0	top:nav.collections:0	-	-	-	Tokens.muted	24	built	400 0 none
-nav.tools	33	"Tools", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the Home card's Tools page (Shown::HomeCard at home_card::TOOLS)	-	after:nav.collections:44	mid:80	-	-	-	-	-	built	-
-navWords.tools	33	"Tools", muted	the row's name, words::TOOLS_SECTION	Text	in:nav.tools:0	top:nav.tools:0	-	-	-	Tokens.muted	24	built	400 0 none
 battery	37	"82%"	Device.battery as Words.percent gives it, fed from the platform library (EmuSen_RustPlatform.md §58); the level alone, no picture	Text	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
 clock	38	"9:41 PM"	Device.shortTime, Home's Status part	Text	-	mid:80	right:96	-	-	Tokens.text	22	built	600 0 none
 chip.0	44	the chip pressed, "All · 124"	Words.consoleShows[0], Library.consolesBy(0, 0, []).count	Walkable	96	150	fit:chipWords.0:22	48	-	-	-	built	-

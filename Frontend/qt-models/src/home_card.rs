@@ -64,7 +64,7 @@ pub struct Startable {
 const TITLE: &str = "Home";
 
 /// What the card's words are made from, as the host knows them when it opens.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Facts {
     /// The suspended game's name; empty with none.
     pub suspended: String,
@@ -92,6 +92,30 @@ pub struct Facts {
     pub tools: Value,
     /// Words under the first page's rows where the consoles or the tools' summaries could not be read.
     pub unread: String,
+    /// Whether the card opened over Home; elsewhere Eclipse's first page offers Home.
+    pub on_home: bool,
+}
+
+impl Default for Facts {
+    fn default() -> Self {
+        Facts {
+            suspended: String::new(),
+            suspended_console: String::new(),
+            suspended_picture: String::new(),
+            paused: String::new(),
+            total_games: 0,
+            in_hand: String::new(),
+            in_hand_console: String::new(),
+            in_hand_cover: String::new(),
+            in_hand_favourite: false,
+            search: false,
+            startable: Vec::new(),
+            game_mode: false,
+            tools: Value::Null,
+            unread: String::new(),
+            on_home: true,
+        }
+    }
 }
 
 /// The consoles that start empty and the tools' summaries from the library's words for them, and the words said where
@@ -118,6 +142,7 @@ impl Facts {
             "paused": self.paused, "totalGames": self.total_games, "inHand": self.in_hand, "inHandConsole": self.in_hand_console,
             "inHandCover": self.in_hand_cover, "inHandFavourite": self.in_hand_favourite, "search": self.search,
             "startable": self.startable, "gameMode": self.game_mode, "tools": self.tools, "unread": self.unread,
+            "onHome": self.on_home,
         })
         .to_string()
     }
@@ -140,6 +165,7 @@ impl Facts {
             game_mode: flag("gameMode"),
             tools: v.get("tools").cloned().unwrap_or(Value::Null),
             unread: words("unread"),
+            on_home: v.get("onHome").and_then(Value::as_bool).unwrap_or(true),
         }
     }
 }
@@ -239,6 +265,9 @@ fn eclipse_first_page(f: &Facts) -> Page {
     }
     let search_hint = if f.total_games > 0 { crate::words::games(f.total_games) } else { String::new() };
     rows.push(Row::new(SEARCH, "Search").value(&search_hint).icon("menu.search"));
+    if !f.on_home {
+        rows.push(Row::new(crate::help::HOME, crate::words::HOME_SECTION).icon("menu.home"));
+    }
     rows.push(Row::new(LIBRARY, crate::words::LIBRARY_SECTION).icon("menu.library"));
     if !f.startable.is_empty() {
         let count_hint = crate::words::counted(f.startable.len(), "System", "Systems");
@@ -359,6 +388,7 @@ impl Pages for HomeCard {
             (QUIT, _) => Choice::Back,
             (_, TOOLS | POWER | QUIT | START_CONSOLE) => Choice::Turn(row.to_owned()),
             (START_CONSOLE, console) => Choice::Act(console.to_owned()),
+            (FIRST, crate::help::HOME) => Choice::Act(row.to_owned()),
             (_, RESUME | GAME_PAGE | SEARCH | LIBRARY | SETTINGS | QUIT_EMUSEN | POWER_SLEEP | POWER_RESTART | POWER_SHUTDOWN | POWER_DESKTOP) => Choice::Act(row.to_owned()),
             (TOOLS, tool) => Choice::Act(tool.to_owned()),
             _ => Choice::Owed,

@@ -142,6 +142,18 @@ fn handover(scene: &mut Scene<'_>, length: f64, ease: f64, unit: f64, difference
     }
 }
 
+/// A pill shown with its glyph drawn as the Accept button's letter, A.
+fn shows_a(tree: &Tree, pill: &str, glyph: &str) -> bool {
+    node(tree, pill).is_some_and(|n| n.visible) && node(tree, glyph).is_some_and(|n| n.visible) && read(tree, glyph, "letter") == "A" && read(tree, glyph, "named") == "false"
+}
+
+/// An audit grab of the scene, by its file name.
+fn audit(scene: &mut Scene<'_>, file: &str) {
+    let shot = PathBuf::from(std::env::var("HOME").unwrap()).join(".cache/emusen/audit/2026-11-30").join(file);
+    std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
+    assert!(scene.grab(shot.to_str().unwrap()), "grabbed to {}", shot.display());
+}
+
 /// The last shown node of a name, else the last of it.
 fn node<'a>(tree: &'a Tree, name: &str) -> Option<&'a Node> {
     tree.nodes.iter().rev().find(|n| n.name == name && n.visible).or_else(|| tree.nodes.iter().rev().find(|n| n.name == name))
@@ -184,6 +196,9 @@ fn check_phases(scene: &mut Scene<'_>, length: f64, cores: usize, at: &str, diff
             differences.push(format!("{at} orbit: {req} not opaque"));
         }
     }
+    if !shows_a(&tree, "splashSkip", "splashSkipGlyph") {
+        differences.push(format!("{at} orbit: splashSkip does not draw A, its glyph's letter {:?}", read(&tree, "splashSkipGlyph", "letter")));
+    }
     // Crest (6.82 s): disc shifted left to x=492, flare and right-hand brand lockup visible, planets unstacked.
     let tree = hold_at(scene, 6820.0);
     if let Some(grp) = node(&tree, "splashGroup") {
@@ -204,6 +219,12 @@ fn check_phases(scene: &mut Scene<'_>, length: f64, cores: usize, at: &str, diff
     let expected_planets = cores.min(16);
     if planet_places.len() != expected_planets {
         differences.push(format!("{at} crest: {} planet places drawn where {expected_planets} cores expected", planet_places.len()));
+    }
+    if !shows_a(&tree, "splashEnterHome", "splashEnterGlyph") {
+        differences.push(format!("{at} crest: splashEnterHome does not draw A, its glyph's letter {:?}", read(&tree, "splashEnterGlyph", "letter")));
+    }
+    if at == "1920x1200" {
+        audit(scene, "v2-splash-glyph-crest-1920x1200.png");
     }
     colours(scene, expected_planets, differences);
     // Morph end (length - 1 ms): splashGround gone, splashCorona matches Home's upper-left moon (114, 110, 232x232).
@@ -380,6 +401,8 @@ fn qt_3_4_8_eclipse_s_splash_is_its_board_and_enters_home() {
         let shot = PathBuf::from(std::env::var("HOME").unwrap()).join(".cache/emusen/audit/2026-11-30/v2-splash-reduced-motion.png");
         std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
         assert!(scene.grab(shot.to_str().unwrap()), "the still splash grabbed to {}", shot.display());
+        assert!(shows_a(&tree, "splashEnterHome", "splashEnterGlyph"), "the still splash's enter pill draws A, its glyph's letter {:?}", read(&tree, "splashEnterGlyph", "letter"));
+        audit(&mut scene, "v2-splash-glyph-reduced-1920x1200.png");
         scene.hold_clock(Some(11_500));
         until(&mut scene, "Home after the held frame", 3000, |s| s.property("themeSplash", "done") == "true");
         assert_eq!(scene.property("themeSplash", "time").parse::<f64>().unwrap(), ended(&mut scene), "the time past the hand-over at once");

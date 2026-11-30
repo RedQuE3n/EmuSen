@@ -27,6 +27,7 @@ FocusScope {
     property bool paneDrawn: false
     property real paneHeight: 0
     property color scrimColor: Kit.Tokens.scrim
+    property bool open: true
     property bool menu: false
     property bool pauseDrawer: false
     property bool leftDrawer: false
@@ -63,7 +64,7 @@ FocusScope {
     onCurrentChanged: {
         if (root.isPauseRoot) {
             const it = pauseRootRep.itemAt(root.current)
-            if (it && root.visible && !quickStripControl.activeFocus) it.forceActiveFocus()
+            if (it && root.visible && root.open && !quickStripControl.activeFocus) it.forceActiveFocus()
         } else {
             if (list.currentIndex !== root.current) list.currentIndex = root.current
             if (slotGrid.currentIndex !== root.current) slotGrid.currentIndex = root.current
@@ -78,7 +79,7 @@ FocusScope {
         interval: 0
         repeat: false
         onTriggered: {
-            if (!root.visible) return
+            if (!root.visible || !root.open) return
             if (root.isSlotGridPage) {
                 if (slotGrid.currentIndex !== root.current) slotGrid.currentIndex = root.current
                 slotGrid.forceLayout()
@@ -96,9 +97,10 @@ FocusScope {
             }
         }
     }
-    onVisibleChanged: if (root.visible) focusTimer.restart()
-    onIsSlotGridPageChanged: if (root.visible) focusTimer.restart()
-    onIsPauseRootChanged: if (root.visible) focusTimer.restart()
+    onOpenChanged: if (root.visible && root.open) focusTimer.restart()
+    onVisibleChanged: if (root.visible && root.open) focusTimer.restart()
+    onIsSlotGridPageChanged: if (root.visible && root.open) focusTimer.restart()
+    onIsPauseRootChanged: if (root.visible && root.open) focusTimer.restart()
     onPauseDrawerChanged: if (!root.pauseDrawer && quickStripControl.activeFocus) {
         list.focus = true
         list.forceActiveFocus()
@@ -613,7 +615,7 @@ FocusScope {
                         Repeater {
                             id: pauseRootRep
                             model: root.isPauseRoot ? root.rows : null
-                            onCountChanged: if (root.isPauseRoot && root.visible) focusTimer.restart()
+                            onCountChanged: if (root.isPauseRoot && root.visible && root.open) focusTimer.restart()
                             delegate: MenuRowEclipse {
                                 id: pRow
                                 required property int index
@@ -685,7 +687,7 @@ FocusScope {
                         highlightResizeDuration: Kit.Tokens.instant
                         Accessible.role: Accessible.List
                         onCurrentIndexChanged: if (!root.isSlotGridPage && !root.isPauseRoot && list.activeFocus && list.currentIndex !== root.current) root.focused(list.currentIndex)
-                        onCountChanged: if (!root.isSlotGridPage && !root.isPauseRoot && root.visible) {
+                        onCountChanged: if (!root.isSlotGridPage && !root.isPauseRoot && root.visible && root.open) {
                             list.currentIndex = root.current
                             focusTimer.restart()
                         }

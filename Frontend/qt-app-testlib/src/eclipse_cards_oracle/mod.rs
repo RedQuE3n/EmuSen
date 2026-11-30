@@ -66,6 +66,40 @@ fn assert_left_drawer(scene: &mut Scene<'_>, label: &str) {
     assert!(drawer.h >= 720.0, "{label}: drawer should run full height, got h={:.1}", drawer.h);
 }
 
+/// An audit grab of the scene at 1920x1200, by its file name.
+fn audit(scene: &mut Scene<'_>, file: &str) {
+    let shot = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".cache/emusen/audit/2026-11-30").join(file);
+    std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
+    scene.resize(1920, 1200);
+    scene.wait(500);
+    assert!(scene.grab(shot.to_str().unwrap()), "{} is grabbed", shot.display());
+    scene.resize(1280, 800);
+    scene.wait(300);
+}
+
+/// The quick menu open over `shown`: `under` drawn behind the drawer and Home not, the drawer offering Home, and B back to `shown`.
+fn quick_menu_over(scene: &mut Scene<'_>, shown: &str, under: &str, grab: Option<&str>) {
+    wait_for(scene, "screens", "shown", "HomeCard", 3000);
+    scene.wait(400);
+    assert_left_drawer(scene, &format!("quick menu over {shown}"));
+    assert_eq!(scene.property("screens", "homeCardOrigin"), shown, "the quick menu knows the screen under it");
+    let tree = scene.tree();
+    let drawn = |name: &str| tree.nodes.iter().any(|n| n.visible && n.name == name);
+    assert!(drawn(under), "{shown}: {under} stays drawn under the quick menu");
+    assert!(!drawn("homeScreen"), "{shown}: Home is not drawn under the quick menu");
+    let rows = card_rows(scene);
+    assert!(rows.iter().any(|(label, _)| label == words::HOME_SECTION), "{shown}: the quick menu offers Home: {rows:?}");
+    if let Some(file) = grab {
+        audit(scene, file);
+    }
+    scene.pad(UiButton::Back);
+    wait_for(scene, "screens", "shown", shown, 3000);
+    scene.wait(300);
+    let tree = scene.tree();
+    assert!(tree.nodes.iter().any(|n| n.visible && n.name == under), "{shown}: B returns to {under}");
+    assert!(!tree.nodes.iter().any(|n| n.visible && n.name == "quickMenuDrawerBg"), "{shown}: the drawer closed");
+}
+
 fn startable_board() -> Value {
     json!([
         { "console": "PlayStation", "name": "PlayStation", "engine": "Diamond", "firmware": "✓ Firmware found.", "system": "psx", "libretro": false },
@@ -230,16 +264,36 @@ pub fn cards(backend: &str) {
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
     scene.wait(300);
 
+    // Start on Settings opens the quick menu over Settings, which B returns to.
+    let home_id = theme_object(&mut scene, "homeScreen");
+    assert!(emusen_theme_qt::host::actions(object(home_id)).expect("Actions").open_section(&QString::from("settings")));
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    scene.wait(300);
+    scene.pad(UiButton::Menu);
+    quick_menu_over(&mut scene, "Settings", "settingsScreen", None);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+    scene.wait(300);
+
     // Navigate Home -> Consoles -> PlayStation games view for Library Options (ListCard) and Filter.
     let home_id = theme_object(&mut scene, "homeScreen");
     assert!(emusen_theme_qt::host::actions(object(home_id)).expect("Actions").open_section(&QString::from("consoles")));
     wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
     scene.wait(300);
+    // The quick menu over Consoles, by Start and by the controller pill.
+    scene.pad(UiButton::Menu);
+    quick_menu_over(&mut scene, "Consoles", "consolesScreen", Some("v2-quickmenu-over-consoles-1920x1200.png"));
+    let cons_id = theme_object(&mut scene, "consolesScreen");
+    assert!(emusen_theme_qt::host::actions(object(cons_id)).expect("Actions").open_home_card(), "the controller pill opens the quick menu");
+    quick_menu_over(&mut scene, "Consoles", "consolesScreen", None);
     let cons_id = theme_object(&mut scene, "consolesScreen");
     assert!(emusen_theme_qt::host::actions(object(cons_id)).expect("Actions").open_console(&QString::from("psx")));
     wait_for(&mut scene, "screens", "shown", "Grid", 3000);
     wait_for(&mut scene, "gamesGrid", "count", "212", 5000);
     scene.wait(300);
+    scene.pad(UiButton::Menu);
+    quick_menu_over(&mut scene, "Grid", "gridScreen", Some("v2-quickmenu-over-games-1920x1200.png"));
+    assert_eq!(scene.property("screens", "key"), "psx", "the games shown stay PlayStation's");
 
     // Inject startable into listCardModel facts while keeping every live GameModel list field intact.
     let mut lf: Value = serde_json::from_str(&scene.property("gridGames", "listFacts")).expect("live listFacts");

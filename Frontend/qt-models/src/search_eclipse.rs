@@ -301,6 +301,7 @@ impl qobject::SearchEclipseModel {
                 }
             }
             crate::help::PREVIOUS | crate::help::NEXT if !self.on_keys => screens.keys_focused(true),
+            crate::help::HOME => screens.home(),
             _ => {}
         }
     }
@@ -524,7 +525,7 @@ impl qobject::SearchEclipseModel {
             "keyRingPrefix": "searchKeyRing.",
             "keyBgPrefix": "searchKeyBg.",
             "keyTextPrefix": "searchKeyText.",
-            "actionLines": "space Search\ntoGrid Last\nprevious PageUp\nnext PageDown\n",
+            "actionLines": "space Search\ntoGrid Last\nprevious PageUp\nnext PageDown\nhome Menu\n",
         });
 
         let view_str = QString::from(payload.to_string().as_str());

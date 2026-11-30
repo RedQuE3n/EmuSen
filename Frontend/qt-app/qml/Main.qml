@@ -996,7 +996,7 @@ Window {
             builtIns: BuiltInThemes.manifests
             themedSettings: program.bigScreen ? (program.themeHost?.settings ?? false) : (program.themeHost?.desktopSettings ?? false)
             eclipseShaders: screens.eclipse
-            open: (program.bigScreen && (screens.shown === Screens.Settings || (program.pauseShown && !settingsModel.ready))) || (!program.bigScreen && (desktopModel.view === 2 || program.gameShown || (program.pauseShown && !settingsModel.ready)))
+            open: (program.bigScreen && (screens.shown === Screens.Settings || (screens.shown === Screens.HomeCard && screens.homeCardOrigin === Screens.Settings) || (program.pauseShown && !settingsModel.ready))) || (!program.bigScreen && (desktopModel.view === 2 || program.gameShown || (program.pauseShown && !settingsModel.ready)))
             facts: library.loading ? "" : library.settingsFacts(player.session.running ? player.session.game : "")
             gamePads: pads.gamePads
             gameMode: program.gameMode
@@ -1400,6 +1400,7 @@ Window {
             inHand: program.inHand
             battery: machineBattery.level
             bigScreen: program.bigScreen
+            onVisibleChanged: if (!visible) program.settleFocus()
         }
         CheatSearchModel {
             id: cheatSearchModel

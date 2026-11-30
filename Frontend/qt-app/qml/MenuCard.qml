@@ -152,6 +152,7 @@ FocusScope {
             height: root.height
             sourceComponent: MenuCardEclipse {
                 focus: true
+                open: root.open
                 controller: frame.controller
                 rows: root.rows
                 title: root.title

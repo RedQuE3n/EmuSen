@@ -16,6 +16,7 @@ pub fn path(name: &str) -> &'static str {
         "power" => "M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0",
         "menu.gamePage" => "M5 4h14v16H5zM9 9h6M9 13h6M9 17h3",
         "menu.search" => "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.5 16.5L21 21",
+        "menu.home" => "M3 10.5L12 3l9 7.5M5 9v11h14V9M10 20v-6h4v6",
         "menu.library" => "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
         "menu.tools" => "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
         "menu.settings" => "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4M4 12h16",

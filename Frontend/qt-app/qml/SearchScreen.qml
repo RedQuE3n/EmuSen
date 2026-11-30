@@ -95,7 +95,7 @@ Kit.NormalizedCanvas {
                 width: searchCanvas.width
                 focus: true
                 labelFont: Qt.font({ family: Kit.Tokens.faceText, pixelSize: Kit.Tokens.fontBody })
-                onActiveFocusChanged: if (searchCanvas.host.searching && keyboard.activeFocus !== searchCanvas.host.typing) searchCanvas.screens.keysFocused(keyboard.activeFocus)
+                onActiveFocusChanged: if (searchCanvas.screens.shown !== Screens.HomeCard && searchCanvas.host.searching && keyboard.activeFocus !== searchCanvas.host.typing) searchCanvas.screens.keysFocused(keyboard.activeFocus)
             }
         }
     }

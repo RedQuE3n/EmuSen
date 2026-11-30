@@ -22,10 +22,12 @@ GamePage {
     signal playFrom(string path, string state)
     signal openFolder(string path)
     signal said(string words)
-    visible: pageScreen.screens.shown === Screens.Page && !pageScreen.themed
+    // Under the quick menu the page stays drawn with its game, and takes no input.
+    readonly property bool underHomeCard: pageScreen.screens.shown === Screens.HomeCard && pageScreen.screens.homeCardOrigin === Screens.Page
+    visible: (pageScreen.screens.shown === Screens.Page || pageScreen.underHomeCard) && !pageScreen.themed
     onVisibleChanged: if (visible) pageScreen.focusActive()
     page: pageModel
-    inputs: visible && !pageScreen.splashShown
+    inputs: visible && !pageScreen.underHomeCard && !pageScreen.splashShown
     onBacked: pageScreen.screens.back()
     onActed: (key) => pageScreen.screens.act(key)
     GamePageModel {
@@ -35,7 +37,7 @@ GamePage {
         platformLibrary: pageScreen.platformLibrary
         cores: pageScreen.library.cores
         // The game a door opened the page for (Settings' Cheats: the game last played), else the game in hand.
-        game: pageScreen.screens.shown === Screens.Page ? pageScreen.library.gameFile(pageScreen.screens.pageGame || pageScreen.inHand) : ""
+        game: pageScreen.screens.shown === Screens.Page || pageScreen.underHomeCard ? pageScreen.library.gameFile(pageScreen.screens.pageGame || pageScreen.inHand) : ""
         opensAt: pageScreen.screens.pageAt
         onPlayed: (path, state) => state.length > 0 ? pageScreen.playFrom(path, state) : pageScreen.play(path)
         onHidden: pageScreen.screens.back()

@@ -49,6 +49,8 @@ pub mod qobject {
         #[qproperty(bool, shown)]
         /// What the card's words are made from, as plain data its host's model gives.
         #[qproperty(QString, facts)]
+        /// Whether the card opened over Home, else the Home card's first page offers Home (`onHome` in its facts).
+        #[qproperty(bool, on_home, cxx_name = "onHome")]
         /// The page shown, by its key.
         #[qproperty(QString, page, READ, NOTIFY)]
         /// Whether the page shown is the one the card opened at.
@@ -172,6 +174,7 @@ pub struct CardModelRust {
     start: QString,
     shown: bool,
     facts: QString,
+    on_home: bool,
     page: QString,
     first: bool,
     title: QString,
@@ -209,6 +212,7 @@ impl Default for CardModelRust {
             start: QString::default(),
             shown: false,
             facts: QString::default(),
+            on_home: true,
             page: QString::default(),
             first: false,
             title: QString::default(),
@@ -256,6 +260,13 @@ impl cxx_qt::Initialize for qobject::CardModel {
                 if model.shown {
                     model.as_mut().read();
                     model.open();
+                }
+            })
+            .release();
+        self.as_mut()
+            .on_on_home_changed(|model| {
+                if model.shown {
+                    model.read();
                 }
             })
             .release();
@@ -420,7 +431,13 @@ impl qobject::CardModel {
             let first = pages.first();
             self.as_mut().rust_mut().deck.open(first);
         }
-        let facts: serde_json::Value = serde_json::from_str(&self.facts.to_string()).unwrap_or(serde_json::Value::Null);
+        let mut facts: serde_json::Value = serde_json::from_str(&self.facts.to_string()).unwrap_or(serde_json::Value::Null);
+        if !self.on_home {
+            if !facts.is_object() {
+                facts = serde_json::json!({});
+            }
+            facts["onHome"] = serde_json::Value::Bool(false);
+        }
         let key = self.deck.page().to_owned();
         let shown = pages.page_for(&key, &facts, self.eclipse);
         // Same page and shape updates row values in place so focus stays; page or layout turns reset.

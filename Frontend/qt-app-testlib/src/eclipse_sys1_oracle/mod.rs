@@ -486,7 +486,7 @@ pub fn sys1(backend: &str) {
         "eclipseNoticeCanvas",
         "gameScreen",
         TABLE_DIALOG,
-        &["notice", "dialogDisc", "dialogSection", "dialogHelp"],
+        &["dialogDisc", "dialogSection", "dialogHelp"],
         &[
             ("noticeHeading", "Tower Set could not start"),
             ("noticeBody", "Its second disc is missing: Tower Set (Disc 2).bin is named in the sheet and is not in the folder. Nothing was changed."),

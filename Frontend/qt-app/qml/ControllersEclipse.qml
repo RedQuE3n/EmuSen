@@ -5,9 +5,8 @@ import EmuSen.Models
 import EmuSen.App
 
 // Eclipse 2.0 3-column Controllers workspace: Players & Seats (1-8), Button & Key Mapping, Global Hotkeys, Input & Rumble Tester.
-Kit.NormalizedCanvas {
-    id: canvas
-    objectName: "controllersEclipse"
+FocusScope {
+    id: outer
     required property SettingsModel settings
     required property int padFamily
     property int battery: -1
@@ -17,6 +16,20 @@ Kit.NormalizedCanvas {
     property real leftStickY: 0
     property real rightStickX: 0
     property real rightStickY: 0
+    focus: true
+
+    Kit.NormalizedCanvas {
+        id: canvas
+        objectName: "controllersEclipse"
+        readonly property SettingsModel settings: outer.settings
+        readonly property int padFamily: outer.padFamily
+        readonly property int battery: outer.battery
+        readonly property string clockText: outer.clockText
+        readonly property bool inputs: outer.inputs
+        readonly property real leftStickX: outer.leftStickX
+        readonly property real leftStickY: outer.leftStickY
+        readonly property real rightStickX: outer.rightStickX
+        readonly property real rightStickY: outer.rightStickY
 
     readonly property var board: canvas.settings.padMeta ?? ({})
     readonly property var ui: canvas.board.ui ?? ({})
@@ -137,9 +150,15 @@ Kit.NormalizedCanvas {
         readonly property real colGap: 26 * root.px
         readonly property real mainW: Math.max(600 * root.px, root.width - root.outerMargin * 2 - root.sideW - root.colGap)
 
+        Component.onCompleted: root.forceActiveFocus()
         Keys.onPressed: (event) => {
             if (canvas.settings.listening) {
                 if (event.isAutoRepeat) {
+                    event.accepted = true
+                    return
+                }
+                if (canvas.settings.listeningPad && (event.key === Qt.Key_Escape || event.key === Qt.Key_Back)) {
+                    canvas.settings.back()
                     event.accepted = true
                     return
                 }
@@ -181,6 +200,12 @@ Kit.NormalizedCanvas {
             target: Kit.PadRouter
             enabled: canvas.inputs && canvas.settings.bindingsShown && canvas.settings.testing
             function onPressed(button, repeat, jump) { canvas.settings.padPressed(button) }
+        }
+        Timer {
+            interval: 16
+            repeat: true
+            running: canvas.inputs && canvas.settings.bindingsShown && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
+            onTriggered: Kit.PadRouter.pump()
         }
 
         Rectangle {
@@ -1156,7 +1181,7 @@ Kit.NormalizedCanvas {
                                     anchors.centerIn: parent
                                     width: parent.width - 36 * root.px
                                     height: parent.height - 36 * root.px
-                                    source: canvas.board.svg ?? ""
+                                    source: canvas.settings.padSvg
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
                                 }
@@ -1430,5 +1455,6 @@ Kit.NormalizedCanvas {
                 CardLine { anchors.verticalCenter: parent.verticalCenter; unit: root.px; boardLine: true; text: canvas.ui.helpClear ?? ""; size: 16; color: Kit.Tokens.muted }
             }
         }
+    }
     }
 }

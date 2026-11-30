@@ -1076,6 +1076,13 @@ impl cxx_qt::Initialize for qobject::SettingsModel {
                 model.shown(false);
             })
             .release();
+        self.as_mut()
+            .on_eclipse_shaders_changed(|mut model| {
+                let eclipse = model.eclipse_shaders;
+                model.as_mut().rust_mut().view.eclipse = eclipse;
+                model.shown(false);
+            })
+            .release();
         self.on_focused_changed(|mut model| {
             let focused = model.focused.max(0) as usize;
             model.as_mut().rust_mut().view.focused_row = focused;
@@ -2461,6 +2468,9 @@ impl qobject::SettingsModel {
 
     pub fn tester_button(mut self: Pin<&mut Self>, button: qobject::PadButton, down: bool, swap: bool) -> bool {
         let back = emusen_kit_qt::kinds::ui_button(button).map(|b| b.swapped(swap)) == Some(emusen_kit_core::input::UiButton::Back);
+        if back && self.view.themed_settings && self.view.eclipse {
+            return true;
+        }
         let held = back && down && self.view.testing();
         if back && self.tester_back != held {
             self.as_mut().rust_mut().tester_back = held;

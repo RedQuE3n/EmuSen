@@ -6,9 +6,12 @@ name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 settingsBackdrop	42	the dimmed landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	42	the page's glow tint	EclipseLandscape valley glow, SettingsInk.pageGlow	Rectangle	0	260	right:0	420	-	-	-	built	-
 mark	24	the crescent mark, 34	Marks.crescent, Eclipse's Brand part unnamed	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
-settingsTitle	25	"Settings", 20 px after the mark	Settings.title	Text	after:mark:20	mid:80	-	-	-	Tokens.text	34	built	600 0 none
-battery	27	"82%"	Device.battery as Words.percent gives it	Text	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
-clock	27	"9:41 PM"	Device.shortTime	Text	-	mid:80	right:96	-	-	Tokens.text	22	built	600 0 none
+wordmark	46	"EmuSen", 14 px after the mark	Words.name, Eclipse's Brand part	Text	after:mark:14	mid:80	-	-	-	Tokens.text	24	built	600 0.02 none
+nav	97	4-tab global nav, 46 px after Brand	Nav	Nav	after:settingsBrand:46	mid:80	-	-	-	-	-	built	-
+settingsStatus	105	right-hand glass status pill	Status	Status	-	mid:80	right:96	52	-	-	-	built	-
+battery	380	"82%" with battery icon	Device.battery, Eclipse's Status part	Item	-	mid:80	before:clock:14	-	-	-	-	built	-
+batteryLevel	421	"82%"	Words.percent(Device.battery)	Text	after:batteryIcon:7	mid:80	-	-	-	Tokens.text	15	built	400 0 none
+clock	357	"9:41 PM"	Device.shortTime, Eclipse's Status part	Text	-	mid:80	inright:settingsStatus:18	-	-	Tokens.text	18	built	600 0 none
 section.0	32	section link 0, 300 by 66 at a corner of 16	Settings.sections, SettingsNav	Rectangle	72	170	300	66	16	#00000000	-	built	-
 sectionWords.0	34	its words, 20 + 28 + 16 px in	Settings.sections	Text	in:section.0:64	mid:section.0	-	-	-	#FFD8DBE6	23	built	400 0 none
 sectionIcon.0	33	its icon, 28 px	SettingsNav	Item	in:section.0:20	mid:section.0	28	28	-	#FFD8DBE6	-	built	-
@@ -76,16 +79,17 @@ rowName.6	44	"Cheats"	the row's label	Text	in:row.6:24	-	-	-	-	Tokens.text	24	bu
 rowAbout.6	45	its short line (R-20261123-16)	the row's about	Text	in:row.6:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.6	47	its value, 24 px in from the right	the row's value form	Row	-	mid:row.6	inright:row.6:24	-	-	-	-	built	-
 rowDoor.6	59	›, 22 px, muted	Chevron	Chevron	-	mid:row.6	inright:rowValue.6:0	22	-	Tokens.muted	-	built	-
-row.7	42	row 7, Compressed discs	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.6:10	820	84	20	-	-	built	-
+row.7	42	row 7, ES-DE media folder	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.6:10	820	84	20	-	-	built	-
 rowFill.7	42	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.7:0	top:row.7:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.7	44	"Compressed discs"	the row's label	Text	in:row.7:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.7	45	its short line (R-20261116-20)	the row's about	Text	in:row.7:24	-	-	-	-	Tokens.muted	17	built	400 0 none
+rowName.7	44	"ES-DE media folder"	the row's label	Text	in:row.7:24	-	-	-	-	Tokens.text	24	built	600 0 none
+rowAbout.7	45	its short line, cut at the value as the board cuts it	the row's about	Text	in:row.7:24	-	before:rowValue.7:24	-	-	Tokens.muted	17	built	400 0 none
 rowValue.7	47	its value, 24 px in from the right	the row's value form	Row	-	mid:row.7	inright:row.7:24	-	-	-	-	built	-
-rowDoor.7	59	›, 22 px, muted	Chevron	Chevron	-	mid:row.7	inright:rowValue.7:0	22	-	Tokens.muted	-	built	-
-row.8	42	row 8, ES-DE media folder	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.7:10	820	84	20	-	-	built	-
+rowWords.7	51	"None", muted	the row's value	Text	in:rowValue.7:0	-	-	-	-	Tokens.muted	22	built	400 0 none
+rowDoor.7	59	›, 22 px, muted	Chevron	Chevron	after:rowWords.7:14	mid:row.7	inright:rowValue.7:0	22	-	Tokens.muted	-	built	-
+row.8	42	row 8, ES-DE theme folder	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.7:10	820	84	20	-	-	built	-
 rowFill.8	42	its fill and 1 px inset line #22263A	SettingsInk.row	Rectangle	in:row.8:0	top:row.8:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.8	44	"ES-DE media folder"	the row's label	Text	in:row.8:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.8	45	its short line, cut at the value as the board cuts it	the row's about	Text	in:row.8:24	-	before:rowValue.8:24	-	-	Tokens.muted	17	built	400 0 none
+rowName.8	44	"ES-DE theme folder"	the row's label	Text	in:row.8:24	-	-	-	-	Tokens.text	24	built	600 0 none
+rowAbout.8	45	its short line	the row's about	Text	in:row.8:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.8	47	its value, 24 px in from the right	the row's value form	Row	-	mid:row.8	inright:row.8:24	-	-	-	-	built	-
 rowWords.8	51	"None", muted	the row's value	Text	in:rowValue.8:0	-	-	-	-	Tokens.muted	22	built	400 0 none
 rowDoor.8	59	›, 22 px, muted	Chevron	Chevron	after:rowWords.8:14	mid:row.8	inright:rowValue.8:0	22	-	Tokens.muted	-	built	-

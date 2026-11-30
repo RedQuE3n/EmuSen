@@ -335,6 +335,8 @@ pub struct SettingsView {
     pub(crate) last_rumble_test: String,
     /// Whether an EmuSen theme (Eclipse) currently draws Settings, enabling board-projected Settings pages.
     pub themed_settings: bool,
+    /// Whether the built-in Eclipse theme is active (synced from `SettingsModel.eclipseShaders`).
+    pub eclipse: bool,
     /// Current case-insensitive parameter filter on Page::ShaderParams (board #60).
     pub param_search: String,
     /// Installed themes listing for Page::Themes (board #61).
@@ -487,6 +489,7 @@ impl SettingsView {
             hotkey_chords: crate::settings_controllers::default_hotkey_chords(),
             last_rumble_test: String::new(),
             themed_settings: false,
+            eclipse: true,
             param_search: String::new(),
             themes: None,
             theme_kind: crate::themes::Kind::EmuSen,
@@ -757,8 +760,25 @@ impl SettingsView {
             None if self.description["sections"][self.section]["from"] == "consoles" => {
                 self.listed_consoles().into_iter().map(|c| json!({ "id": format!("console:{}", c.console), "console": c.console })).collect()
             }
-            None => self.description["sections"][self.section]["rows"].as_array().into_iter().flatten().filter(|e| self.controller_shown(e)).cloned().collect(),
+            None => self.description["sections"][self.section]["rows"].as_array().into_iter().flatten().filter(|e| self.section_row_shown(e)).cloned().collect(),
         }
+    }
+
+    /// Whether a top-level section row is shown for the active theme surface.
+    fn section_row_shown(&self, entry: &Value) -> bool {
+        if !self.controller_shown(entry) {
+            return false;
+        }
+        let id = entry["id"].as_str().unwrap_or_default();
+        // Reference BigScreen omits Big picture (R-20261112-12); Eclipse and themed Desktop expose it.
+        if id == "bigscreen" && !self.eclipse && !self.themed_settings {
+            return false;
+        }
+        // Eclipse moves Compressed discs to Tools; Reference keeps it in Library.
+        if id == "discs" && self.eclipse && self.description["sections"][self.section]["id"] == "library" {
+            return false;
+        }
+        true
     }
 
     /// Index where a group page's aside chips begin (Scraping's 11 media kinds); none elsewhere (R-20261116-22).
@@ -1630,7 +1650,7 @@ impl SettingsView {
             return self.open(Page::Themes, text_of(&entry["label"]), index);
         }
         if entry["door"] == "cards" {
-            if self.themed_settings {
+            if self.themed_settings && self.eclipse {
                 return self.open_saves_workbench(None);
             }
             let chosen_sys = self

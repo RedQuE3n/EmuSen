@@ -4,7 +4,7 @@
 use crate::common::wait_for;
 use crate::eclipse_board::{boxes, held, read, rows, same, Row};
 use crate::eclipse_pad::{focused, press};
-use crate::eclipse_settings_oracle::{acted, at, centre, help_line, lines_held, pictures, settings, settle, shown, state, with_settings};
+use crate::eclipse_settings_oracle::{acted, at, centre, help_line, lines_held, pictures, press_crossing, settings, settle, shown, state, with_settings};
 use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::PadControl;
 use emusen_kit_core::settings::RowKind;
@@ -133,7 +133,9 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
         }
     }
     let (board_height, table) = rows(page.table);
-    let initial: Vec<Row> = table.iter().filter(|r| row_index(&r.name).is_none_or(|i| i < page.drawn)).cloned().collect();
+    let first = (page.focus + 1).saturating_sub(page.drawn);
+    let initial_range = first..(first + page.drawn);
+    let initial: Vec<Row> = table.iter().filter(|r| row_index(&r.name).is_none_or(|i| initial_range.contains(&i))).cloned().collect();
     let k = DESIGN_HEIGHT / board_height;
     for (width, height) in SIZES {
         scene.resize(width, height);
@@ -144,13 +146,14 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
         let screen: u64 = tree.nodes[tree.find_named("settingsScreen").expect("Eclipse's Settings") as usize].id.parse().unwrap();
         let tokens = crate::eclipse_board::tokens(screen);
         held(&tree, &initial, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
-        lines_held(&tree, &lines_of(page.lines, |i| i < page.drawn), k, &at_size, &mut differences);
+        lines_held(&tree, &lines_of(page.lines, |i| initial_range.contains(&i)), k, &at_size, &mut differences);
         if Colour::parse(&read(&tree, "valleyGlow", "paint")) != Colour::parse(page.glow) {
             differences.push(format!("{at_size}: the page's glow is {} where the board gives {}", read(&tree, "valleyGlow", "paint"), page.glow));
         }
         // Every board row's name, short line and About panel sentence held against the board's literal words, not the model's own.
         let mut words = vec![
-            ("settingsTitle".to_owned(), "Settings & Tools".to_owned()),
+            ("wordmark".to_owned(), "EmuSen".to_owned()),
+            ("navWords.settings".to_owned(), "Settings & Tools".to_owned()),
             ("settingsHeading".to_owned(), page.heading.to_owned()),
             ("settingsPlace".to_owned(), format!("{} of {count}", page.focus + 1)),
             ("asideHeading".to_owned(), page.about.to_owned()),
@@ -185,8 +188,8 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
             }
         }
         for i in 0..left_count {
-            if shown(scene, &format!("row.{i}")) != (i < page.drawn) {
-                differences.push(format!("{at_size}: row {i} drawn {}", i >= page.drawn));
+            if shown(scene, &format!("row.{i}")) != initial_range.contains(&i) {
+                differences.push(format!("{at_size}: row {i} drawn {}", !initial_range.contains(&i)));
             }
         }
         lines_cut(scene, page, left_count, k, &at_size, &mut differences);
@@ -227,7 +230,7 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
         differences.push("Down past the last row moved the focus".to_owned());
     }
     // Board rows scrolled into view past the initial window held by their table rows at every gate size.
-    if table.iter().any(|r| row_index(&r.name).is_some_and(|i| i >= page.drawn)) {
+    if table.iter().any(|r| row_index(&r.name).is_some_and(|i| !initial_range.contains(&i))) {
         for (width, height) in SIZES {
             scene.resize(width, height);
             scene.wait(300);
@@ -237,7 +240,7 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
             let screen: u64 = tree.nodes[tree.find_named("settingsScreen").expect("Eclipse's Settings") as usize].id.parse().unwrap();
             let tokens = crate::eclipse_board::tokens(screen);
             let in_window: Vec<bool> = (0..left_count).map(|i| shown(scene, &format!("row.{i}"))).collect();
-            let scrolled: Vec<Row> = table.iter().filter(|r| row_index(&r.name).is_some_and(|i| i >= page.drawn && in_window.get(i) == Some(&true))).cloned().collect();
+            let scrolled: Vec<Row> = table.iter().filter(|r| row_index(&r.name).is_some_and(|i| !initial_range.contains(&i) && in_window.get(i) == Some(&true))).cloned().collect();
             held(&tree, &scrolled, k, unit, f64::from(width) / unit, &tokens, &at_size, &|_, _, _| false, &mut differences);
         }
         scene.resize(1920, 1200);
@@ -264,7 +267,7 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
             if row.held {
                 opened.push(format!("{}: held", row.label));
             } else {
-                press(scene, sdl, pad, PadControl::South);
+                press_crossing(scene, sdl, pad, PadControl::South);
                 settle(scene);
                 if scene.property("folders", "waiting") == "true" {
                     opened.push(format!("{}: folder picker ({})", row.label, scene.property("folders", "asked")));
@@ -274,12 +277,22 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
                     settle(scene);
                 } else if scene.property("screens", "shown") != "Settings" {
                     opened.push(format!("{}: screen {}", row.label, scene.property("screens", "shown")));
-                    press(scene, sdl, pad, PadControl::East);
+                    press_crossing(scene, sdl, pad, PadControl::East);
                     wait_for(scene, "screens", "shown", "Settings", 2000);
+                    settle(scene);
+                } else if scene.property("settingsModel", "bindingsShown") == "true" {
+                    opened.push(format!("{}: bindings", row.label));
+                    press_crossing(scene, sdl, pad, PadControl::East);
+                    wait_for(scene, "settingsModel", "bindingsShown", "false", 2000);
+                    settle(scene);
+                } else if scene.property("settingsModel", "savesShown") == "true" {
+                    opened.push(format!("{}: saves", row.label));
+                    press_crossing(scene, sdl, pad, PadControl::East);
+                    wait_for(scene, "settingsModel", "savesShown", "false", 2000);
                     settle(scene);
                 } else {
                     opened.push(format!("{}: {}", row.label, at(scene).1));
-                    press(scene, sdl, pad, PadControl::East);
+                    press_crossing(scene, sdl, pad, PadControl::East);
                     settle(scene);
                 }
             }
@@ -298,7 +311,7 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
             }
             continue;
         }
-        acted(scene, page.key, i, "the pad", &mut differences, |scene, by| press(scene, sdl, pad, if by > 0 { PadControl::Right } else if by < 0 { PadControl::Left } else { PadControl::South }), &mut |scene| press(scene, sdl, pad, PadControl::East));
+        acted(scene, page.key, i, "the pad", &mut differences, |scene, by| press_crossing(scene, sdl, pad, if by > 0 { PadControl::Right } else if by < 0 { PadControl::Left } else { PadControl::South }), &mut |scene| press_crossing(scene, sdl, pad, PadControl::East));
         let defaultable = settings(scene).view().defaultable(i);
         press(scene, sdl, pad, PadControl::West);
         settle(scene);
@@ -357,7 +370,7 @@ fn run(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page, backend:
                 let (x, y) = centre(scene, &name);
                 scene.click(x, y);
             },
-            &mut |scene| press(scene, sdl, pad, PadControl::East),
+            &mut |scene| press_crossing(scene, sdl, pad, PadControl::East),
         );
     }
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
@@ -514,7 +527,7 @@ pub fn sound(backend: &str) {
     });
 }
 
-/// gen_settings.py:180-195: the board's nine rows among the program's fifteen, Controller type focused, the four faces in the About panel.
+/// gen_settings.py:180-195: the board's rows among the program's sixteen, Controller type focused, the four faces in the About panel.
 pub const CONTROLLERS: Page = Page {
     name: "controllers",
     table: include_str!("../../../qt-app/tests/eclipse/settings_controllers.tsv"),
@@ -524,17 +537,17 @@ pub const CONTROLLERS: Page = Page {
     key: "controllers",
     heading: "Controllers",
     crumb: "",
-    focus: 8,
+    focus: 9,
     drawn: 9,
     board: &[
         (3, "Rumble", "The motors in your controller, where the console's games drive them.", Some(false)),
         (4, "Swap A and B in menus", "A and B trade what they do in the library, the menus and every sheet, and so do X and Y.", Some(true)),
         (5, "Guide chords", "Guide held with Up saves, with Down loads, with R1 takes a screenshot.", Some(false)),
-        (8, "Controller type", "Which buttons the help bar draws.", Some(false)),
-        (9, "Only the first controller", "Only the first controller connected steers the menus.", Some(false)),
-        (10, "Controller notices", "A notice at the top of the screen when a controller is connected or disconnected.", Some(true)),
-        (11, "Left stick as the D-pad", "In games whose console has no stick, the left stick also presses the D-pad.", Some(true)),
-        (12, "Stick deadzone", "How far a stick must travel before it counts as a direction.", Some(false)),
+        (9, "Controller type", "Which buttons the help bar draws.", Some(false)),
+        (10, "Only the first controller", "Only the first controller connected steers the menus.", Some(false)),
+        (11, "Controller notices", "A notice at the top of the screen when a controller is connected or disconnected.", Some(true)),
+        (12, "Left stick as the D-pad", "In games whose console has no stick, the left stick also presses the D-pad.", Some(true)),
+        (13, "Stick deadzone", "How far a stick must travel before it counts as a direction.", Some(false)),
     ],
     program_only: &[
         (0, "Players"),
@@ -542,8 +555,9 @@ pub const CONTROLLERS: Page = Page {
         (2, "Profiles"),
         (6, "Keyboard keys"),
         (7, "Hotkeys"),
-        (13, "Mirror player 1 to player 2"),
-        (14, "Reset every binding"),
+        (8, "Input & Rumble Tester"),
+        (14, "Mirror player 1 to player 2"),
+        (15, "Reset every binding"),
     ],
     // R-20261112-13: the On-screen keyboard row waits for the Steam keyboard call.
     hidden: &["On-screen keyboard"],
@@ -572,7 +586,7 @@ pub fn controllers(backend: &str) {
             press(scene, sdl, pad, PadControl::Down);
         }
         settle(scene);
-        ring(scene, 12, "", differences);
+        ring(scene, 13, "", differences);
         for _ in 0..4 {
             press(scene, sdl, pad, PadControl::Up);
         }
@@ -665,12 +679,11 @@ pub const LIBRARY: Page = Page {
         (3, "Collections", "The automatic collections shown, your own, and how lists are sorted.", Some(false)),
         (4, "Hidden games", "Games hidden from the library. Their files are never touched.", Some(false)),
         (6, "Cheats", "The cheats of the game last played, turned on or off.", Some(false)),
-        (7, "Compressed discs", "The library's discs converted to CHD beside them, checked and listed.", Some(false)),
-        (8, "ES-DE media folder", "An ES-DE downloaded_media folder whose art the theme shows; only ever read.", Some(true)),
+        (7, "ES-DE media folder", "An ES-DE downloaded_media folder whose art the theme shows; only ever read.", Some(true)),
     ],
     program_only: &[
         (5, "Media viewer"),
-        (9, "ES-DE theme folder"),
+        (8, "ES-DE theme folder"),
     ],
     hidden: &[],
     glow: "#1FA890",
@@ -786,7 +799,7 @@ pub fn scraping(_backend: &str) {
         scene.click(cx, cy);
         scene.wait(150);
         let after = read(&scene.tree(), "scrapeKindsSummary", "text");
-        if after != "Media kinds · 10 of 11" {
+        if after != "All 11 Media Kinds (10/11 Enabled)" {
             differences.push(format!("after toggling Videos on, summary reads {after:?}"));
         }
         scene.click(cx, cy);
@@ -803,7 +816,7 @@ pub fn scraping(_backend: &str) {
     });
 }
 
-/// Board #32 (EclipseSettingsEmuSen.dc.html): EmuSen section, 3 rows (Big picture, Logging, Shell hidden per rulings), About focused with the eclipse mark.
+/// Board #32 (EclipseSettingsEmuSen.dc.html): EmuSen section, 4 rows (Logging, Shell hidden per rulings), About focused with the eclipse mark.
 pub const EMUSEN: Page = Page {
     name: "emusen",
     table: include_str!("../../../qt-app/tests/eclipse/settings_emusen.tsv"),
@@ -813,18 +826,19 @@ pub const EMUSEN: Page = Page {
     key: "emusen",
     heading: "EmuSen",
     crumb: "",
-    focus: 2,
-    drawn: 3,
+    focus: 3,
+    drawn: 4,
     board: &[
-        (0, "Saves and states", "Where states go, what happens when a game starts again, and how play time is counted.", Some(true)),
-        (1, "Pause in the background", "A game paused because another window came to the front starts again when this one comes back.", Some(true)),
-        (2, "About", "EmuSen's version.", Some(false)),
+        (0, "Big picture", "Start in Big Picture couch mode, or Desktop workspace mode.", Some(false)),
+        (1, "Saves and states", "Where states go, what happens when a game starts again, and how play time is counted.", Some(true)),
+        (2, "Pause in the background", "A game paused because another window came to the front starts again when this one comes back.", Some(true)),
+        (3, "About", "Release build, Core ABI, Platform ABI, Crystal API, and open-source notices.", Some(false)),
     ],
     program_only: &[],
-    hidden: &["Big picture", "Logging", "Shell"],
+    hidden: &["Logging", "Shell"],
     glow: "#B0487A",
     about: "About",
-    sentence: "EmuSen's version.",
+    sentence: "EmuSen's version, native boundaries, and open-source notices.",
     muted: &[],
     help: &["Change", "Choose or open", "Back to the default", "Back", "Section", "Home"],
 };
@@ -837,15 +851,15 @@ pub fn emusen(backend: &str) {
         if !shown(scene, "asideMark") {
             differences.push("About: the eclipse mark card is not drawn".to_owned());
         }
-        if read(&tree, "rowWords.2", "text") != version || read(&tree, "asideLine.0", "text") != version {
-            differences.push(format!("About version reads {:?} / {:?} where {version:?}", read(&tree, "rowWords.2", "text"), read(&tree, "asideLine.0", "text")));
+        if read(&tree, "rowWords.3", "text") != version || read(&tree, "asideLine.0", "text") != version {
+            differences.push(format!("About version reads {:?} / {:?} where {version:?}", read(&tree, "rowWords.3", "text"), read(&tree, "asideLine.0", "text")));
         }
         // Monospace version in the aside; Sora on the row's value (owner ruling 3c).
         if !read(&tree, "asideLine.0", "font").contains("JetBrains Mono") {
             differences.push(format!("About: asideLine.0 font is {:?}, not JetBrains Mono", read(&tree, "asideLine.0", "font")));
         }
-        if !read(&tree, "rowWords.2", "font").contains("Sora") {
-            differences.push(format!("About: rowWords.2 font is {:?}, not Sora", read(&tree, "rowWords.2", "font")));
+        if !read(&tree, "rowWords.3", "font").contains("Sora") {
+            differences.push(format!("About: rowWords.3 font is {:?}, not Sora", read(&tree, "rowWords.3", "font")));
         }
         // Saves and states row carries R-20261123-19's About sentence and hides the eclipse mark.
         press(scene, sdl, pad, PadControl::Up);

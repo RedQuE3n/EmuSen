@@ -187,7 +187,7 @@ fn the_list_cards_collections_narrow_the_grid_to_a_collection(harness: &mut emus
     }
     scene.pad(UiButton::Accept);
     until(&mut scene, 2, "the Filter page", |s| reads(s, "Every game") && reads(s, "Couch"));
-    for _ in 0..4 {
+    for _ in 0..16 {
         if focused_words(&mut scene).starts_with("Couch") {
             break;
         }

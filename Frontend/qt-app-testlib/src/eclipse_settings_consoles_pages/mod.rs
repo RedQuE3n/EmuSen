@@ -4,7 +4,7 @@
 use crate::common::wait_for;
 use crate::eclipse_board::{boxes, held, read, rows};
 use crate::eclipse_pad::{focused, press};
-use crate::eclipse_settings_oracle::{at, centre, help_line, lines_held, pictures, settle, shown};
+use crate::eclipse_settings_oracle::{at, centre, help_line, lines_held, pictures, press_crossing, settle, shown};
 use emusen_client_fixture::{library, World};
 use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::PadControl;
@@ -163,7 +163,7 @@ pub fn consoles(backend: &str) {
                 ("consoleName.9", "PlayStation 2"),
                 ("consoleChipWords.9", "Needs firmware"),
                 ("consoleName.10", "32X"),
-                ("consoleSub.10", "0 games · no core yet"),
+                ("consoleSub.10", "0 games"),
                 ("consoleChipWords.10", "Not supported yet"),
                 ("consoleName.11", "Saturn"),
                 ("consoleChipWords.11", "Not supported yet"),
@@ -172,6 +172,9 @@ pub fn consoles(backend: &str) {
                 if got != want {
                     differences.push(format!("{at_size}: {name} is {got:?} where board wants {want:?}"));
                 }
+            }
+            if !shown(scene, "consolesFilterPills") || !shown(scene, "consoleConfigureBtn") {
+                differences.push(format!("{at_size}: missing consolesFilterPills or consoleConfigureBtn"));
             }
             let (help, _) = help_line(scene);
             let want_help = ["Open the console", "Jump a letter", "Only consoles with games", "Back", "Section", "Home"];
@@ -349,12 +352,14 @@ pub fn console(backend: &str) {
         if read(&scene.tree(), "rowWords.2", "text") != "Shared" {
             differences.push(format!("Memory cards X default gave {:?}", read(&scene.tree(), "rowWords.2", "text")));
         }
-        press(scene, sdl, pad, PadControl::South);
+        press_crossing(scene, sdl, pad, PadControl::South);
+        wait_for(scene, "settingsModel", "savesShown", "true", 2000);
         settle(scene);
-        if at(scene).1 != "cards:PlayStation" {
-            differences.push(format!("A on Memory cards went to {:?}", at(scene)));
+        if !shown(scene, "memoryCardsBoard") {
+            differences.push("A on Memory cards did not open MemoryCardsEclipse".to_owned());
         }
-        press(scene, sdl, pad, PadControl::East);
+        press_crossing(scene, sdl, pad, PadControl::East);
+        wait_for(scene, "settingsModel", "savesShown", "false", 2000);
         settle(scene);
         assert_eq!(at(scene).1, "console:PlayStation");
 

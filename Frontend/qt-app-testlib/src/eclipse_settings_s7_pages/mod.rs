@@ -308,6 +308,9 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         wait_for(scene, "screens", "shown", "Tool", 2000);
         wait_for(scene, "jobsModel", "eclipseScreen", "2", 3000);
         until(scene, "Scraper config card visible", |s| shown(s, "scrapeConfigCard"));
+        let (tx, ty) = centre(scene, "scrapeTabAccount");
+        scene.click(tx, ty);
+        until(scene, "Scraper account button visible", |s| shown(s, "scrapeAccountBtn"));
         let (ax, ay) = centre(scene, "scrapeAccountBtn");
         scene.click(ax, ay);
         until(scene, "Scraper login overlay opens step 1", |s| shown(s, "scrapeLoginOverlay"));
@@ -533,6 +536,9 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     wait_for(&mut scene, "screens", "shown", "Tool", 2000);
     wait_for(&mut scene, "jobsModel", "eclipseScreen", "2", 3000);
     until(&mut scene, "Scraper config card visible", |s| shown(s, "scrapeConfigCard"));
+    let (tx, ty) = centre(&mut scene, "scrapeTabAccount");
+    scene.click(tx, ty);
+    until(&mut scene, "Scraper account button visible", |s| shown(s, "scrapeAccountBtn"));
     let (ax, ay) = centre(&mut scene, "scrapeAccountBtn");
     scene.click(ax, ay);
     until(&mut scene, "Scraper login step 1 opens", |s| read(&s.tree(), "scrapeLoginTitle", "text") == "Log in to ScreenScraper");

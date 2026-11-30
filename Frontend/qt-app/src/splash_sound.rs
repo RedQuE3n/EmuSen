@@ -58,7 +58,7 @@ pub mod qobject {
         /// The samples taken from the file once it has been read, checked against the folder, and the player made with them.
         #[qinvokable]
         fn keep(self: Pin<&mut SplashSound>);
-        /// Plays the sound from its start, where it is kept and on.
+        /// Plays the sound from its start, once, where it is kept and on and was not given up.
         #[qinvokable]
         fn start(self: Pin<&mut SplashSound>);
         /// The sound let go over `fade` ms from where it plays, falling to silence, so it ends with no click.
@@ -207,7 +207,7 @@ impl qobject::SplashSound {
     }
 
     pub fn start(mut self: Pin<&mut Self>) {
-        if !self.on {
+        if !self.on || self.starts > 0 || self.given_up {
             return;
         }
         let Some(played) = self.player.as_ref().map(|p| p.play(SOUND)) else { return };

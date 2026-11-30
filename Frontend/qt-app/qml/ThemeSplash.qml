@@ -21,8 +21,12 @@ Item {
     property real length: 0
     property bool still: false
     property url source
-    // Everything the splash waits for is in: the clock runs from here, and the sound with it.
-    readonly property bool set: lead.shown && lead.length > 0 && !lead.reading && (sound.settled || lead.source.toString() === "")
+    // Everything the splash waits for is in, as it stands now.
+    readonly property bool ready: lead.shown && lead.length > 0 && !lead.reading && (sound.settled || lead.source.toString() === "")
+    // Ready once and kept, so a later read (a library refresh) neither runs the clock again from 0 nor plays the sound again.
+    property bool started: false
+    // The clock runs from here, and the sound with it.
+    readonly property bool set: lead.started
     property real clock: 0
     property bool skipped: false
     readonly property bool ended: lead.length > 0 && lead.clock >= lead.length
@@ -45,12 +49,13 @@ Item {
             sound.end(Kit.Tokens.fade)
         }
     }
+    onReadyChanged: if (lead.ready) lead.started = true
     onSetChanged: {
         if (!lead.set)
             return
         if (lead.skipped)
             lead.clock = lead.length + lead.ease
-        else
+        else if (!lead.done)
             sound.start()
     }
     onFinishedChanged: if (lead.finished) lead.done = true
@@ -89,7 +94,7 @@ Item {
     // The sound waited for from the first frame for the splash's own length at most, then given up: the splash plays silent (EmuSen_Qt.md §3.5.3).
     PauseAnimation {
         duration: lead.length
-        running: lead.shown && lead.length > 0 && lead.source.toString() !== "" && !sound.settled
+        running: !lead.started && !lead.done && lead.shown && lead.length > 0 && lead.source.toString() !== "" && !sound.settled
         onFinished: sound.giveUp()
     }
     SoundFile {

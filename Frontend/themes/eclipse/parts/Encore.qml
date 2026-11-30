@@ -5,7 +5,7 @@ import EmuSen.Theme
 QtObject {
     id: encore
     readonly property bool splashing: Splash.shown
-    readonly property real t: encore.splashing ? Math.min(1, Math.max(0, Splash.time / 11000)) : 1
+    readonly property real t: encore.splashing ? (Tokens.reducedMotion ? 0 : Math.min(1, Math.max(0, Splash.time / 11000))) : 1
     // Home elements fade and settle across the 0.72..1.00 morph span.
     readonly property Ease h1: Ease { x2: 0.58; y2: 1; progress: (encore.t - 0.72) / 0.20 }
     readonly property Ease h2: Ease { x2: 0.58; y2: 1; progress: (encore.t - 0.75) / 0.22 }

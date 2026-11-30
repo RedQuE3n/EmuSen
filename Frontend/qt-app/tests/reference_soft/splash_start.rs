@@ -11,9 +11,13 @@ use crate::eclipse_home_oracle;
 #[allow(unused_imports)]
 use crate::start_held;
 
+use crate::common::wait_for;
+use core::pin::Pin;
 use emusen_client_fixture::World;
 use emusen_kit_core::input::Key;
 use emusen_kit_qt::qt_keys::qt_key;
+use emusen_qt::splash_sound::qobject::SplashSound;
+use emusen_qt_models::library_model::qobject::LibraryModel;
 use emusen_qt_test::Scene;
 use start_held::{held, started, until, Start, PLAIN};
 
@@ -81,6 +85,21 @@ fn qt_3_5_3_a_splash_that_enters_home_starts_as_its_settings_and_its_theme_say()
         scene.hold_clock(Some(end + 1000));
         until(&mut scene, "the splash ends on its own", 3000, |s| s.property("themeSplash", "done") == "true");
         assert_eq!(scene.property("splashSound", "ends"), "0", "an unskipped splash's sound rings on into Home");
+        // A later read of the library leaves the ended splash ended: its clock not run again from 0, its sound not played again.
+        let clock = number(&mut scene, "themeSplash", "clock");
+        let library = scene.object("library");
+        assert!(!library.is_null(), "the window's library");
+        // Safety: the window's library, alive with the scene and called on the GUI thread.
+        unsafe { Pin::new_unchecked(&mut *(library as *mut LibraryModel)) }.refresh();
+        assert_eq!(scene.property("library", "loading"), "true", "the library read again");
+        wait_for(&mut scene, "library", "loading", "false", 5000);
+        let sound = scene.object("splashSound");
+        assert!(!sound.is_null(), "the splash's sound");
+        // Safety: the splash's sound, alive with the scene and called on the GUI thread.
+        unsafe { Pin::new_unchecked(&mut *(sound as *mut SplashSound)) }.start();
+        assert_eq!(scene.property("splashSound", "starts"), "1", "the sound plays once, whatever reads follow");
+        assert_eq!(scene.property("themeSplash", "done"), "true", "the splash stays ended");
+        assert_eq!(number(&mut scene, "themeSplash", "clock"), clock, "the clock not run again from 0");
         scene.hold_clock(None);
     }
 

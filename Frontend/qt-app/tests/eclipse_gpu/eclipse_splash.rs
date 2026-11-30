@@ -372,6 +372,14 @@ fn qt_3_4_8_eclipse_s_splash_is_its_board_and_enters_home() {
         assert_eq!(scene.property("splashSound", "starts"), "1", "the sound still played");
         scene.hold_clock(Some(4000));
         assert_eq!(scene.property("themeSplash", "done"), "false", "held for the splash's length");
+        let tree = scene.tree();
+        for part in ["splashGround", "splashCorona", "splashWordmark"] {
+            assert!(node(&tree, part).is_some_and(|n| n.visible && (n.opacity - 1.0).abs() < OPACITY), "the still splash's {part} drawn whole");
+        }
+        assert!(node(&tree, "arrivalMain").is_some_and(|n| n.opacity < OPACITY), "Home's arrival kept behind the still splash");
+        let shot = PathBuf::from(std::env::var("HOME").unwrap()).join(".cache/emusen/audit/2026-11-30/v2-splash-reduced-motion.png");
+        std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
+        assert!(scene.grab(shot.to_str().unwrap()), "the still splash grabbed to {}", shot.display());
         scene.hold_clock(Some(11_500));
         until(&mut scene, "Home after the held frame", 3000, |s| s.property("themeSplash", "done") == "true");
         assert_eq!(scene.property("themeSplash", "time").parse::<f64>().unwrap(), ended(&mut scene), "the time past the hand-over at once");

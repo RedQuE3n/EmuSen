@@ -5,7 +5,7 @@ import EmuSen.Kit as Kit
 import EmuSen.Models
 import EmuSen.App
 
-// Shared Eclipse 2.0 drawer and centered modal card host: left Pause Drawer (all subpages) and centered Quick Menu / Library Options modals.
+// Shared Eclipse 2.0 drawer and centered modal card host: left Quick Menu and Pause Drawers (all subpages) and centered Library Options / Core modals.
 FocusScope {
     id: root
     required property var controller
@@ -29,6 +29,7 @@ FocusScope {
     property color scrimColor: Kit.Tokens.scrim
     property bool menu: false
     property bool pauseDrawer: false
+    property bool leftDrawer: false
     property var quickStrip: null
     property var drawerLabels: null
     property bool hasContinue: false
@@ -44,6 +45,7 @@ FocusScope {
     property real pixelScale: 1
     readonly property real boardHeight: 1200
     readonly property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
+    readonly property bool dockedLeft: root.pauseDrawer || root.leftDrawer
     readonly property bool isPauseRoot: root.pauseDrawer && (root.drawerLabels?.isPauseRoot ?? false)
     readonly property bool isDisplayPage: root.pauseDrawer && (root.drawerLabels?.isDisplayPage ?? false)
     readonly property bool isSlotGridPage: root.pauseDrawer && (root.drawerLabels?.isSlotGrid ?? false)
@@ -108,8 +110,8 @@ FocusScope {
     }
     Item {
         id: cardHost
-        x: root.pauseDrawer ? -(580 * root.unit) * root.slide : 0
-        opacity: root.pauseDrawer ? 1 : (1 - root.slide)
+        x: root.dockedLeft ? -(580 * root.unit) * root.slide : 0
+        opacity: root.dockedLeft ? 1 : (1 - root.slide)
         width: root.width
         height: root.height
         readonly property real modalWidth: (root.menu ? 700 : 660) * root.unit
@@ -130,16 +132,17 @@ FocusScope {
             radius: surfaceCard.radius
             color: ThemeInk.shadowHeavy
             blur: 56 * root.unit
-            offsetY: 18 * root.unit
+            offsetX: (root.leftDrawer ? 18 : 0) * root.unit
+            offsetY: (root.leftDrawer ? 0 : 18) * root.unit
             pixelScale: root.pixelScale
         }
         Rectangle {
             id: surfaceCard
             objectName: "cardSurface"
-            x: root.pauseDrawer ? 28 * root.unit : (root.width - width) / 2
-            y: root.pauseDrawer ? 24 * root.unit : (root.height - height) / 2
-            width: root.pauseDrawer ? 540 * root.unit : cardHost.modalWidth
-            height: root.pauseDrawer ? root.height - 48 * root.unit : cardHost.modalContentHeight
+            x: root.dockedLeft ? 28 * root.unit : (root.width - width) / 2
+            y: root.dockedLeft ? 24 * root.unit : (root.height - height) / 2
+            width: root.dockedLeft ? 540 * root.unit : cardHost.modalWidth
+            height: root.dockedLeft ? root.height - 48 * root.unit : cardHost.modalContentHeight
             radius: 24 * root.unit
             color: Qt.alpha(Kit.Tokens.surface, 0.96)
             border.width: 1 * root.unit
@@ -150,15 +153,20 @@ FocusScope {
                 visible: root.pauseDrawer
             }
             Item {
+                objectName: "quickMenuDrawerBg"
+                anchors.fill: parent
+                visible: root.leftDrawer && !root.pauseDrawer
+            }
+            Item {
                 objectName: "cardModal"
                 anchors.fill: parent
-                visible: !root.pauseDrawer
+                visible: !root.dockedLeft
             }
             Item {
                 id: section
                 objectName: "cardSection"
                 anchors.fill: parent
-                anchors.margins: (root.pauseDrawer ? 22 : 28) * root.unit
+                anchors.margins: (root.pauseDrawer ? 22 : (root.leftDrawer ? 24 : 28)) * root.unit
                 Item {
                     id: menuHeader
                     objectName: "menuHeader"
@@ -166,66 +174,26 @@ FocusScope {
                     x: 0
                     y: 0
                     width: section.width
-                    height: 62 * root.unit
-                    Column {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4 * root.unit
-                        Rectangle {
-                            height: 22 * root.unit
-                            width: qmBadge.width + 18 * root.unit
-                            radius: 11 * root.unit
-                            color: Qt.alpha(Kit.Tokens.accent, 0.16)
-                            border.width: 1 * root.unit
-                            border.color: Qt.alpha(Kit.Tokens.accent, 0.4)
-                            CardLine {
-                                id: qmBadge
-                                unit: root.unit
-                                boardLine: true
-                                anchors.centerIn: parent
-                                text: root.breadcrumb
-                                color: Kit.Tokens.accent
-                                size: 12
-                                weight: Font.Bold
-                                spacing: 1.4
-                            }
-                        }
-                        Row {
-                            spacing: 10 * root.unit
-                            Item {
-                                id: menuMark
-                                objectName: "menuMark"
-                                readonly property color ink: Kit.Tokens.accent
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 26 * root.unit
-                                height: 26 * root.unit
-                                Accessible.role: Accessible.Graphic
-                                Accessible.name: Words.name
-                                Shape {
-                                    width: 34
-                                    height: 34
-                                    scale: parent.width / 34
-                                    transformOrigin: Item.TopLeft
-                                    preferredRendererType: Shape.CurveRenderer
-                                    ShapePath {
-                                        fillColor: menuMark.ink
-                                        strokeColor: "transparent"
-                                        fillRule: ShapePath.OddEvenFill
-                                        PathSvg { path: Marks.menuCrescent }
-                                    }
-                                }
-                            }
-                            CardLine {
-                                objectName: "cardTitle"
-                                visible: root.menu && !root.pauseDrawer
-                                unit: root.unit
-                                boardLine: true
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.title
-                                color: Kit.Tokens.textStrong
-                                size: 26
-                                weight: Font.DemiBold
-                            }
+                    height: 64 * root.unit
+                    Rectangle {
+                        x: 0
+                        y: 0
+                        height: 24 * root.unit
+                        width: qmBadge.width + 18 * root.unit
+                        radius: 12 * root.unit
+                        color: Qt.alpha(Kit.Tokens.accent, 0.16)
+                        border.width: 1 * root.unit
+                        border.color: Qt.alpha(Kit.Tokens.accent, 0.4)
+                        CardLine {
+                            id: qmBadge
+                            unit: root.unit
+                            boardLine: true
+                            anchors.centerIn: parent
+                            text: root.breadcrumb
+                            color: Kit.Tokens.accent
+                            size: 12
+                            weight: Font.Bold
+                            spacing: 1.4
                         }
                     }
                     CardLine {
@@ -234,11 +202,52 @@ FocusScope {
                         unit: root.unit
                         boardLine: true
                         anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
+                        y: 2 * root.unit
                         text: Words.statusClock(root.battery, root.clockText)
                         color: ThemeInk.body
-                        size: 18
+                        size: 15
                         weight: Font.Normal
+                    }
+                    Row {
+                        x: 0
+                        y: 30 * root.unit
+                        spacing: 10 * root.unit
+                        Item {
+                            id: menuMark
+                            objectName: "menuMark"
+                            readonly property color ink: Kit.Tokens.accent
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 26 * root.unit
+                            height: 26 * root.unit
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: Words.name
+                            Shape {
+                                width: 34
+                                height: 34
+                                scale: parent.width / 34
+                                transformOrigin: Item.TopLeft
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    fillColor: menuMark.ink
+                                    strokeColor: "transparent"
+                                    fillRule: ShapePath.OddEvenFill
+                                    PathSvg { path: Marks.menuCrescent }
+                                }
+                            }
+                        }
+                        CardLine {
+                            objectName: "cardTitle"
+                            visible: root.menu && !root.pauseDrawer
+                            unit: root.unit
+                            boardLine: true
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: section.width - 36 * root.unit
+                            elide: Text.ElideRight
+                            text: root.title
+                            color: Kit.Tokens.textStrong
+                            size: 24
+                            weight: Font.DemiBold
+                        }
                     }
                 }
                 Column {
@@ -1054,7 +1063,7 @@ FocusScope {
                         iconColor: Kit.Tokens.muted
                         leadStyle: Kit.GlyphStyles.Filled
                         leadColor: Kit.Tokens.accent
-                        entrySpacing: 24 * root.unit
+                        entrySpacing: (root.dockedLeft ? 18 : 24) * root.unit
                         glyphGap: 8 * root.unit
                         glyphSize: 24 * root.unit
                         snapped: false

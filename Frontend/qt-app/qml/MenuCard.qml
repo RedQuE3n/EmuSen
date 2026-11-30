@@ -44,6 +44,7 @@ FocusScope {
     property bool open: false
     property bool eclipse: false
     property bool pauseDrawer: false
+    property bool leftDrawer: false
     property var quickStrip: null
     property var drawerLabels: null
     property bool instantClose: false
@@ -172,6 +173,7 @@ FocusScope {
                 scrimColor: root.scrimColor
                 menu: root.menu
                 pauseDrawer: root.pauseDrawer
+                leftDrawer: root.leftDrawer
                 quickStrip: root.quickStrip
                 drawerLabels: root.drawerLabels
                 hasContinue: root.hasContinue

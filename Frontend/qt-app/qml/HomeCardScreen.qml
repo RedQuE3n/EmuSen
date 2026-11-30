@@ -39,6 +39,7 @@ Kit.NormalizedCanvas {
         anchors.fill: parent
         open: homeCardCanvas.bigScreen && homeCardCanvas.screens.shown === Screens.HomeCard
         eclipse: homeCardCanvas.eclipse
+        leftDrawer: true
         focus: open
         padFamily: homeCardCanvas.padFamily
         pixelScale: homeCardCanvas.unit

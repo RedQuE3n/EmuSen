@@ -7,12 +7,7 @@ backdropGround	17	the ground	the kit's Backdrop, its ground: Ink.ground	Rectangl
 backdropField.0	19	a colour field: #1FC9A8, an ellipse, blurred 90 px at 0.85	the kit's BackdropField	-	980	-160	980	800	-	opacity:0.85	blur:90	built	field 0 -1 #1FC9A8 0
 backdropField.1	20	a colour field: #6A4CF0, an ellipse, blurred 110 px at 0.9	the kit's BackdropField	-	1340	260	760	700	-	opacity:0.9	blur:110	built	field 0 -1 #6A4CF0 1
 backdropField.2	21	a colour field: #B8FFE9, a bar turned -18 degrees, blurred 22 px at 0.55	the kit's BackdropField	-	1180	210	640	46	-	opacity:0.55	blur:22	built	field -18 40 #B8FFE9 0
-gameDisc	22	the eclipse's disc	the kit's CoronaDisc	CoronaDisc	-760	-1500	2900	2900	-	Tokens.surface	-	built	-
-coronaRim	22	its rim, 2 px	the corona	Rectangle	in:gameDisc:-2	top:gameDisc:-2	2904	2904	-	-	-	built	-
-coronaGlow.0	22	its glow, 44 px blur, 8 px spread, 0.55	the corona at the board's strength	-	in:gameDisc:0	top:gameDisc:0	2900	2900	-	-	-	built	corona 44 8 0.55
-coronaGlow.1	22	its halo, 170 px blur, 46 px spread, 0.25	the corona at the board's strength	-	in:gameDisc:0	top:gameDisc:0	2900	2900	-	-	-	built	corona 170 46 0.25
-gameGround	23	the lower ground from 620 down	Tokens.surface	Rectangle	0	620	right:0	580	-	Tokens.surface	-	built	-
-gameHorizon	24	the horizon, 2 px	GameInk.horizon	Rectangle	0	619	right:0	2	-	-	-	built	-
+gameFanartBackdrop	22	60%-height fanart backdrop	Page.hero / Page.picture	Item	0	0	right:0	720	-	-	-	built	-
 mark	28	the crescent mark	Marks.crescent	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
 trail	29	the trail, 28 px after the mark	Page.trail	Trail	after:mark:28	mid:80	-	-	-	-	-	built	-
 trailLink.0	30	"Consoles", a link	Actions.openSection(Page.trailSection)	Walkable	in:trail:0	mid:80	-	-	-	-	-	built	-
@@ -22,10 +17,10 @@ trailLink.1	32	"Super Nintendo", a link	Actions.openConsole(Page.console)	Walkab
 trailWords.1	32	the console's name, muted	Read.console	Text	in:trailLink.1:0	mid:80	-	-	-	Tokens.muted	24	built	400 0 none
 trailSlash.1	33	the slash	Words.crumb	Text	after:trailLink.1:14	mid:80	-	-	-	#FF8E94AB	24	built	400 0 none
 trailWords.2	34	the game's title, semi-bold	Page.title	Text	after:trailSlash.1:14	mid:80	-	-	-	Tokens.text	24	built	600 0 none
-status	37	the status glass	Ink.glass	Rectangle	-	mid:80	right:96	56	28	#C707080F	-	built	-
-battery	38	"82%"	Device.battery	Text	in:status:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
-clock	38	"9:41 PM"	Device.shortTime	Text	after:battery:22	mid:80	inright:status:22	-	-	Tokens.text	22	built	600 0 none
-gameKicker	43	"SUPER NINTENDO · 1994 · ACTION"	Page.kicker	Line	96	190	-	-	-	#FFF3C9D2	20	built	600 0.22 upper
+status	37	the status glass	Ink.glass	Rectangle	-	mid:80	right:96	52	26	#C707080F	-	built	-
+battery	38	"82%"	Device.battery	Text	-	mid:80	-	-	-	Tokens.text	16	built	400 0 none
+clock	38	"9:41 PM"	Device.shortTime	Text	after:battery:14	mid:80	inright:status:18	-	-	Tokens.text	18	built	600 0 none
+gameKicker	43	"SUPER NINTENDO · 1994 · ACTION"	Page.kicker	Line	124	190	-	-	-	#FFF3C9D2	20	built	600 0.22 upper
 gameTitleLine	44	the title's line box, 106.08 px	the title's line height	Item	96	below:gameKicker:22	900	106.08	-	-	-	built	-
 gameTitle	44	"Aurora Drift"	Page.title	Text	96	mid:gameTitleLine	-	-	-	Tokens.textStrong	104	built	600 -0.02 none
 gameLine	45	"Last played yesterday · 3 h 20 min played · 1 to 2 players"	Page.line	Line	96	below:gameTitleLine:22	-	-	-	Tokens.muted	24	built	300 0 none

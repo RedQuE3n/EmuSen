@@ -619,6 +619,15 @@ impl cxx_qt::Initialize for qobject::GamePageModel {
             .release();
         self.as_mut().on_theme_sections_changed(|model| model.helped()).release();
         self.as_mut().on_theme_subpages_changed(|model| model.helped()).release();
+        self.as_mut()
+            .on_eclipse_changed(|mut model| {
+                let eclipse = model.eclipse;
+                if model.page.eclipse != eclipse {
+                    model.as_mut().rust_mut().page.eclipse = eclipse;
+                    model.shown(true);
+                }
+            })
+            .release();
         self.on_section_changed(|mut model| {
             let section = model.section.max(0) as usize;
             if model.page.section != section {
@@ -738,7 +747,9 @@ impl qobject::GamePageModel {
             let chosen = std::mem::take(&mut model.as_mut().rust_mut().cover_chosen);
             let fresh = model.page.read.title.is_empty() || (model.page.read.cover != read.cover && !chosen) || !model.ready;
             let now = crate::words::now();
+            let eclipse = model.eclipse;
             model.as_mut().rust_mut().page.now = now;
+            model.as_mut().rust_mut().page.eclipse = eclipse;
             model.as_mut().rust_mut().page.reread(read);
             let r = model.page.read.clone();
             macro_rules! put {

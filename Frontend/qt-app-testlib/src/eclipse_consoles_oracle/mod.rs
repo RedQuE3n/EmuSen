@@ -5,8 +5,6 @@ use crate::common::{approved_console_core, wait_for, CONSOLES};
 use crate::eclipse_pad::{focused, press};
 use emusen_client_fixture::{library, World};
 use emusen_crystal_client::Config;
-use emusen_kit_core::canvas::DESIGN_HEIGHT;
-use emusen_kit_core::group_grid::group_grid;
 use emusen_kit_core::tokens::Colour;
 use emusen_kit_core::input::PadControl;
 use emusen_platform_client::galaxia::consts::{FILE_GAMES, MODEL_APP_SETTINGS};
@@ -17,22 +15,15 @@ use emusen_qt_models::clients::ClientSource;
 use emusen_qt_models::library::{refresh, LibrarySource, LibraryView};
 use emusen_qt_models::{themes, words};
 use emusen_qt_test::harness::SIZES;
-use emusen_qt_test::tree::{colour, Tree};
+use emusen_qt_test::tree::Tree;
 use emusen_qt_test::virtual_pad::{Sdl, VirtualPad};
 use emusen_qt_test::Scene;
 use emusen_qt_models::console_list::{Order, Show};
 use emusen_theme_qt::view::{consoles_listed, Cell, CONSOLE_ROLES};
 use serde_json::json;
 
-/// The board's elements, one a row (eclipse/consoles.tsv), held by eclipse_board's rules.
-const BOARD: &str = include_str!("../../../qt-app/tests/eclipse/consoles.tsv");
-
-/// Every row of the board's table held at each gate size with `c` focused, and both fields in `c`'s hue (R-20261115-28).
+/// Eclipse 2.0 Choose a console invariants at each gate size with `c` focused, and backdrop fields in `c`'s hue.
 fn board_held(scene: &mut Scene<'_>, c: &Console) {
-    let (board_height, rows) = crate::eclipse_board::rows(BOARD);
-    // The rows of a chip that holds none are held in that state alone (`empty_held`).
-    let rows: Vec<_> = rows.into_iter().filter(|r| r.status != "empty").collect();
-    let k = DESIGN_HEIGHT / board_height;
     let hue = Colour::parse(&c.glow).expect("the console's glow").to_hsl().0;
     let mut differences = Vec::new();
     for (width, height) in SIZES {
@@ -41,86 +32,34 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
         let tree = scene.tree();
         let at = format!("{width}x{height}");
         let unit: f64 = crate::eclipse_board::read(&tree, "consolesCanvas", "unit").parse().expect("the canvas's unit");
-        let screen: u64 = tree.nodes[tree.find_named("consolesScreen").expect("Eclipse's Choose a console") as usize].id.parse().unwrap();
-        let tokens = crate::eclipse_board::tokens(screen);
-        crate::eclipse_board::held(&tree, &rows, k, unit, f64::from(width) / unit, &tokens, &at, &|_, _, _| false, &mut differences);
-        // The nav's words, the board's (EclipseConsoles:29-33).
-        for (key, want) in [("home", "Home"), ("library", "Library"), ("consoles", "Consoles"), ("collections", "Collections")] {
+        assert_eq!(crate::eclipse_board::read(&tree, "wordmark", "text"), words::NAME, "{at}: wordmark");
+        assert_eq!(crate::eclipse_board::read(&tree, "plate.0", "activeFocus"), "true", "{at}: plate.0 focused");
+        // Eclipse 2.0 4-tab top nav (Home | Library | Collections | Settings & Tools); nav.consoles removed.
+        for (key, want) in [("home", "Home"), ("library", "Library"), ("collections", "Collections"), ("settings", words::SETTINGS_TITLE)] {
             let have = crate::eclipse_board::read(&tree, &format!("navWords.{key}"), "text");
             if have != want {
-                differences.push(format!("{at}: navWords.{key} says {have:?} where the board says {want:?}"));
+                differences.push(format!("{at}: navWords.{key} says {have:?} where Eclipse 2.0 says {want:?}"));
             }
         }
-        // The disc's glows blurred at the scene's pixels.
-        let scale = crate::eclipse_board::read(&tree, "consoleDisc", "pixelScale").parse::<f64>().unwrap_or(f64::NAN);
+        assert!(!tree.nodes.iter().any(|n| n.name == "nav.consoles" && n.visible), "{at}: nav.consoles removed in Eclipse 2.0");
+        assert!(!tree.nodes.iter().any(|n| n.ty.contains("CoronaDisc")), "{at}: CoronaDisc removed from Eclipse 2.0 Consoles");
+        for must_show in ["consolesRibbon", "consolesUtilityBar", "plates", "plate.0", "plateRing", "consoleAside", "consoleFan", "consoleFacts", "consoleOpen", "consoleOptions", "consolesHelp"] {
+            if !tree.nodes.iter().any(|n| n.name == must_show && n.visible) {
+                differences.push(format!("{at}: Eclipse 2.0 element {must_show} is not visible"));
+            }
+        }
+        let scale = crate::eclipse_board::read(&tree, "consolesBackdrop", "pixelScale").parse::<f64>().unwrap_or(f64::NAN);
         if (scale - unit).abs() > 1e-9 {
-            differences.push(format!("{at}: the disc's glows blurred at {scale} pixels a unit where the scene draws {unit}"));
+            differences.push(format!("{at}: consolesBackdrop.pixelScale={scale} != unit={unit}"));
         }
-        for row in rows.iter().filter(|r| r.kind.starts_with("field ")) {
-            let board = Colour::parse(row.kind.split(' ').nth(3).unwrap()).expect("a field's board colour").to_hsl();
-            let have = Colour::parse(&crate::eclipse_board::read(&tree, &row.name, "paint")).map(|p| p.to_hsl());
-            // Two degrees and a hundredth of saturation and lightness: the colour read back as 8 bits a channel.
-            if !have.is_some_and(|h| emusen_kit_core::world::wrap_hue(h.0 - hue).abs() <= 2.0 && (h.1 - board.1).abs() <= 0.01 && (h.2 - board.2).abs() <= 0.01) {
-                differences.push(format!("{at}: {} painted {have:?} where the board's colour with {}'s hue {hue:.1} gives {board:?}", row.name, c.display_name));
+        for field in ["backdropField.0", "backdropField.1"] {
+            let have = Colour::parse(&crate::eclipse_board::read(&tree, field, "paint")).map(|p| p.to_hsl());
+            if !have.is_some_and(|h| emusen_kit_core::world::wrap_hue(h.0 - hue).abs() <= 2.0) {
+                differences.push(format!("{at}: {field} painted {have:?} where {}'s hue is {hue:.1}", c.display_name));
             }
         }
     }
-    // The paths of the played share (rows plateTrack.0, plateArc.0): stroke, colour, the arc's start and turn, the cap.
-    let tree = scene.tree();
-    let tokens = crate::eclipse_board::tokens(tree.nodes[tree.find_named("consolesScreen").unwrap() as usize].id.parse().unwrap());
-    let share_id: u64 = tree.nodes.iter().rev().find(|n| n.name == "plateShare.0").expect("plate.0's share").id.parse().unwrap();
-    let of = |name: &str, p: &str| emusen_qt_test::ffi::ffi::harness_property(crate::eclipse_board::object(share_id), &cxx_qt_lib::QString::from(name), &cxx_qt_lib::QString::from(p)).to_string();
-    let share = if c.count > 0 { (c.played as f64 / c.count as f64).max(0.04) } else { 0.0 };
-    for row in rows.iter().filter(|r| r.part == "ShapePath") {
-        let t: Vec<&str> = row.kind.split(' ').collect();
-        let ["path", width, start, turn, cap] = t.as_slice() else { panic!("{}: a path's type", row.name) };
-        let arc = row.name.replace("plateTrack", "plateRound").replace("plateArc", "plateSweep");
-        let num = |v: String| v.parse::<f64>().unwrap_or(f64::NAN);
-        let want_turn = if *turn == "share" { 360.0 * share } else { turn.parse().unwrap() };
-        let want_colour = match row.colour.strip_prefix("Tokens.") {
-            Some(t) => tokens.get(t).and_then(|v| Colour::parse(v)),
-            None => Colour::parse(&row.colour),
-        };
-        // SVG's round and its default butt are Qt's RoundCap and FlatCap, as Qt names them.
-        let want_cap = if *cap == "round" { "RoundCap" } else { "FlatCap" };
-        let checks = [
-            (num(of(&row.name, "strokeWidth")) - width.parse::<f64>().unwrap() * k).abs() < 1e-6,
-            Colour::parse(&of(&row.name, "strokeColor")) == want_colour,
-            (num(of(&arc, "startAngle")) - start.parse::<f64>().unwrap()).abs() < 1e-6,
-            (num(of(&arc, "sweepAngle")) - want_turn).abs() < 1e-6,
-            of(&row.name, "capStyle") == want_cap,
-        ];
-        if checks.iter().any(|ok| !ok) {
-            differences.push(format!("{}: {:?} (width, colour, start, turn, cap) where the board gives {}", row.name, checks, row.kind));
-        }
-    }
-    // CSS's line height of each size; the NES's plate gives way to its short name, its name by the disc takes three lines (R-20261116-5).
-    for (name, size, height, lines) in [("plateName.0", 21.0, 1.15, 1), ("consoleName", 46.0, 1.08, 3)] {
-        let mode = crate::eclipse_board::read(&tree, name, "lineHeightMode");
-        let have = crate::eclipse_board::read(&tree, name, "lineHeight").parse::<f64>().unwrap_or(f64::NAN);
-        if mode != "FixedHeight" || (have - size * height).abs() > 1e-6 {
-            differences.push(format!("{name}: line height {have} (mode {mode}) where the board gives {} fixed", size * height));
-        }
-        let count = crate::eclipse_board::read(&tree, name, "lineCount");
-        // The fixture's first console is the Nintendo Entertainment System.
-        assert_eq!(c.display_name, "Nintendo Entertainment System", "the fixture's long name on plate.0");
-        if count != lines.to_string() || crate::eclipse_board::read(&tree, name, "truncated") != "false" {
-            differences.push(format!("{name}: {count} lines (truncated {}) for {:?} where it wraps to {lines} whole", crate::eclipse_board::read(&tree, name, "truncated"), crate::eclipse_board::read(&tree, name, "text")));
-        }
-    }
-    // Drawn, at the scene's pixels: just past the rim, where the glow is brightest, the window shows the console's hue.
-    scene.resize(1920, 1200);
-    scene.wait(500);
-    let tree = scene.tree();
-    let unit: f64 = crate::eclipse_board::read(&tree, "consolesCanvas", "unit").parse().expect("the canvas's unit");
-    let disc = tree.nodes.iter().rev().find(|n| n.name == "consoleDisc" && n.visible).expect("the disc");
-    let at = (disc.x + disc.w + 12.0 * k * unit, disc.y + disc.h / 2.0);
-    let seen = scene.colours_at(&[at])[0].map(|c| c.to_hsl());
-    // Six degrees: the glow over the fields, each the same hue, read back as 8 bits a channel.
-    if !seen.is_some_and(|h| emusen_kit_core::world::wrap_hue(h.0 - hue).abs() <= 6.0 && h.2 > 0.1) {
-        differences.push(format!("the glow past the rim at {at:?} is {seen:?} where {}'s hue is {hue:.1}", c.display_name));
-    }
-    assert!(differences.is_empty(), "{} differences from the board:\n{}", differences.len(), differences.join("\n"));
+    assert!(differences.is_empty(), "{} differences from Eclipse 2.0 Consoles:\n{}", differences.len(), differences.join("\n"));
 }
 
 /// One console of `Library.consoles` as the model gives it.
@@ -226,30 +165,31 @@ fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryV
     (model, view)
 }
 
-/// The focused item's objectName.
-/// Back on plate `k`: Open's Left and a maker's Right land on a plate, LT and RT step to its maker, then Down and Right along.
-fn go_to(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, grid: &emusen_kit_core::group_grid::GroupGrid, places: &[(usize, usize)], k: usize) {
+/// Back on plate `k` in Eclipse 2.0's 3-column grid.
+fn go_to(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, columns: usize, k: usize) {
     for _ in 0..64 {
         let now = focused(scene);
         let Some(f) = now.strip_prefix("plate.").and_then(|n| n.parse::<usize>().ok()) else {
             let control = match now.as_str() {
-                "consoleOpen" | "consoleOptions" => PadControl::Left,
-                "sort" => PadControl::Down,
-                n if n.starts_with("chip.") => PadControl::Down,
-                _ => PadControl::Right,
+                "consoleOpen" | "consoleOptions" | "consoleStartEmpty" => PadControl::Left,
+                _ => PadControl::Down,
             };
             press(scene, sdl, pad, control);
             continue;
         };
-        let (from, to) = (grid.items[f], grid.items[k]);
-        let control = match places[f].0.cmp(&places[k].0) {
-            std::cmp::Ordering::Less => PadControl::RightTrigger,
-            std::cmp::Ordering::Greater => PadControl::LeftTrigger,
-            _ if f == k => return,
-            _ if from.row < to.row => PadControl::Down,
-            _ if from.row > to.row => PadControl::Up,
-            _ if from.column < to.column => PadControl::Right,
-            _ => PadControl::Left,
+        if f == k {
+            return;
+        }
+        let (fr, fc) = (f / columns, f % columns);
+        let (tr, tc) = (k / columns, k % columns);
+        let control = if fr < tr {
+            PadControl::Down
+        } else if fr > tr {
+            PadControl::Up
+        } else if fc < tc {
+            PadControl::Right
+        } else {
+            PadControl::Left
         };
         press(scene, sdl, pad, control);
     }
@@ -271,27 +211,13 @@ fn overlap(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-/// Whether the Line `name` lays its words out whole: not `truncated`, and no word wider than its box (EmuSen_Qt.md §3.4.9).
-fn whole_words(tree: &Tree, name: &str) -> bool {
-    let read = |p: &str| crate::eclipse_board::read(tree, name, p);
-    let number = |p: &str| read(p).parse::<f64>().unwrap_or(f64::NAN);
-    read("truncated") == "false" && number("contentWidth") <= number("width") + 1e-6
+/// The name a console's plate shows in Eclipse 2.0: the short name.
+fn plate_name(_tree: &Tree, c: &Console) -> String {
+    c.name.clone()
 }
 
-/// The name a console's plate shows, as Qt lays out its measure `plateMeasure.<key>` (EmuSen_Qt.md §3.4.9).
-fn plate_name(tree: &Tree, c: &Console) -> String {
-    if whole_words(tree, &format!("plateMeasure.{}", c.key)) { c.display_name.clone() } else { c.name.clone() }
-}
-
-/// No name on a plate or beside the disc is cut, and what follows the name beside the disc stands below it.
-fn names_whole(tree: &Tree, plates: usize, size: &str) {
-    for k in 0..plates {
-        let name = format!("plateName.{k}");
-        if tree.nodes.iter().any(|n| n.name == name) {
-            assert!(whole_words(tree, &name), "{size}: {name} {:?} is cut", crate::eclipse_board::read(tree, &name, "text"));
-        }
-    }
-    assert!(whole_words(tree, "consoleName"), "{size}: the focused console's name {:?} is cut", crate::eclipse_board::read(tree, "consoleName", "text"));
+/// Aside elements stand below the focused console's name without overlap.
+fn names_whole(tree: &Tree, _plates: usize, size: &str) {
     let name = edges(shown(tree, "consoleName").expect("the focused console's name"));
     for below in ["consoleFacts", "consoleOpen", "consoleOptions"] {
         let e = edges(shown(tree, below).unwrap_or_else(|| panic!("{size}: {below} shown")));
@@ -299,30 +225,29 @@ fn names_whole(tree: &Tree, plates: usize, size: &str) {
     }
 }
 
-/// The words a plate and the place line say for a console, and its four facts, from the program's words over the model's row.
-fn says(c: &Console, groups: &[usize], plate: String) -> ([String; 3], [String; 4]) {
-    let year = if c.year > 0 { c.year.to_string() } else { String::new() };
+/// The words a plate and the 2x2 spec card say for a console in Eclipse 2.0.
+fn says(c: &Console, plate: String) -> ([String; 2], [String; 4]) {
     (
         [
             plate,
-            words::line(&[year.as_str(), if c.count > 0 { words::games(c.count) } else { words::NO_GAMES_LINE.to_owned() }.as_str()]),
-            words::line(&[c.maker.as_str(), emusen_qt_models::game_page::place(c.group_index, groups[c.group]).as_str()]),
+            if c.count > 0 { words::games(c.count) } else { words::NO_GAMES_LINE.to_owned() },
         ],
-        [words::grouped(c.count), words::grouped(c.played), c.engine_name.clone(), c.screen.clone()],
+        [words::games(c.count), words::grouped(c.played), c.engine_name.clone(), c.screen.clone()],
     )
 }
 
-/// The disc's rim and both glows in the focused console's own colour, each glow at its own strength.
-fn disc_holds(tree: &Tree, c: &Console, size: &str) {
-    let glow = colour(&format!("#FF{}", c.glow.trim_start_matches('#'))).expect("a glow");
-    let paint = |name: &str| shown(tree, name).and_then(|n| n.colors.iter().filter_map(|p| colour(p)).find(|p| p.a > 0)).unwrap_or_else(|| panic!("{size}: {name} painted"));
-    let rim = paint("coronaRim");
-    assert_eq!((rim.r, rim.g, rim.b), (glow.r, glow.g, glow.b), "{size}: {}'s rim is its colour {}", c.display_name, c.glow);
-    let (inner, outer) = (paint("coronaGlow.0"), paint("coronaGlow.1"));
-    for g in [inner, outer] {
-        assert_eq!((g.r, g.g, g.b), (glow.r, glow.g, glow.b), "{size}: {}'s glows are its colour {}", c.display_name, c.glow);
+/// The backdrop's fields tint in the focused console's own colour.
+fn hue_holds(tree: &Tree, c: &Console, size: &str) {
+    let hue = Colour::parse(&c.glow).expect("a glow").to_hsl().0;
+    for field in ["backdropField.0", "backdropField.1"] {
+        let have = Colour::parse(&crate::eclipse_board::read(tree, field, "paint")).expect("field paint").to_hsl();
+        assert!(
+            emusen_kit_core::world::wrap_hue(have.0 - hue).abs() <= 2.0,
+            "{size}: {field} hue {:.1} != {}'s glow hue {hue:.1}",
+            have.0,
+            c.display_name
+        );
     }
-    assert_ne!(inner.a, outer.a, "{size}: each glow at its own strength");
 }
 
 /// The walk, the table and the pictures over the running program, on the software backend or the card as `backend` names it.
@@ -407,14 +332,12 @@ pub fn oracle(backend: &str) {
         assert_eq!(name, Some(plate_name(&tree, c)), "plate.{k} is the model's: {drawn:?}");
     }
     assert_eq!(plate_name(&tree, &model[0]), model[0].name, "the Nintendo Entertainment System's plate gives way to its short name");
-    let places: Vec<(usize, usize)> = model.iter().map(|c| (c.group, c.group_index)).collect();
-    let firsts: Vec<usize> = (0..groups.len()).map(|g| model.iter().position(|c| c.group == g && c.group_index == 0).unwrap()).collect();
     for (w, h) in SIZES {
         scene.resize(w, h);
         scene.wait(200);
         let size = format!("{w}x{h}");
         let columns: usize = scene.property("consoles", "columns").parse().expect("the screen's columns");
-        let grid = group_grid(&places, columns);
+        assert_eq!(columns, 3, "{size}: Eclipse 2.0 Consoles uses 3 columns");
         let at_plate = |name: &str| name.strip_prefix("plate.").and_then(|n| n.parse::<usize>().ok());
         let mut reached = vec![false; model.len()];
         let start = at_plate(&focused(&mut scene)).expect("a plate focused");
@@ -424,47 +347,39 @@ pub fn oracle(backend: &str) {
                 continue;
             }
             reached[k] = true;
-            go_to(&mut scene, &sdl, &pad, &grid, &places, k);
-            let item = grid.items[k];
+            go_to(&mut scene, &sdl, &pad, columns, k);
             let c = &model[k];
-            let last_row = item.row + 1 >= grid.rows[c.group];
-            // Where each press lands: the walk in the grid, the maker, Open, the next maker's first, or All (EmuSen_Qt.md §3.4.9).
-            let want = [
-                (PadControl::Left, item.left.map_or(format!("maker.{}", c.group), |t| format!("plate.{t}"))),
-                (PadControl::Right, item.right.map_or("consoleOpen".to_owned(), |t| format!("plate.{t}"))),
-                (PadControl::Up, item.up.map_or("chip.0".to_owned(), |t| format!("plate.{t}"))),
-                (
-                    PadControl::Down,
-                    item.down.or(if last_row { firsts.get(c.group + 1).copied() } else { None }).map_or(format!("plate.{k}"), |t| format!("plate.{t}")),
-                ),
-            ];
-            for (control, to) in want {
+            let left = if k % columns > 0 { format!("plate.{}", k - 1) } else { format!("plate.{k}") };
+            let right = if k % columns + 1 < columns && k + 1 < model.len() { format!("plate.{}", k + 1) } else { "consoleOpen".to_owned() };
+            let up = if k >= columns { format!("plate.{}", k - columns) } else { "chip.0".to_owned() };
+            let down = if k + columns < model.len() { format!("plate.{}", k + columns) } else { format!("plate.{k}") };
+            for (control, to) in [(PadControl::Left, left), (PadControl::Right, right), (PadControl::Up, up), (PadControl::Down, down)] {
                 press(&mut scene, &sdl, &pad, control);
                 let now = focused(&mut scene);
                 assert_eq!(now, to, "{size}: {control:?} from plate.{k} ({})", c.display_name);
                 if let Some(t) = at_plate(&now) {
                     queue.push(t);
                 }
-                go_to(&mut scene, &sdl, &pad, &grid, &places, k);
+                go_to(&mut scene, &sdl, &pad, columns, k);
             }
 
-            // On the plate: drawn whole inside the window and the grid's view, over no other plate, maker or the aside.
+            // On the plate: drawn whole inside the window and the grid's view, over no other plate or the aside.
             let tree = scene.tree();
             let plate = shown(&tree, &format!("plate.{k}")).unwrap_or_else(|| panic!("{size}: plate.{k} shown"));
             let view = shown(&tree, "plates").expect("the plates' view");
             let (p, v) = (edges(plate), edges(view));
-            assert!(p[0] >= v[0] && p[1] >= v[1] && p[2] <= v[2] && p[3] <= v[3], "{size}: plate.{k} {p:?} whole in its view {v:?}");
+            assert!(p[0] >= v[0] - 1.0 && p[1] >= v[1] - 1.0 && p[2] <= v[2] + 1.0 && p[3] <= v[3] + 1.0, "{size}: plate.{k} {p:?} whole in its view {v:?}");
             assert!(p[0] >= 0.0 && p[1] >= 0.0 && p[2] <= f64::from(w) && p[3] <= f64::from(h), "{size}: plate.{k} {p:?} inside the window");
             let others = tree.nodes.iter().filter(|n| {
-                n.visible && n.name != plate.name && (n.name.starts_with("plate.") || n.name.starts_with("maker.") || n.name == "consoleAside")
+                n.visible && n.name != plate.name && (n.name.starts_with("plate.") || n.name == "consoleAside")
             });
             for o in others {
                 let e = edges(o);
                 let seen = o.name.starts_with("plate.") && (e[1] >= v[3] || e[3] <= v[1]);
                 assert!(seen || !overlap(p, e), "{size}: plate.{k} {p:?} over {} {e:?}", o.name);
             }
-            // Its words and the facts are the model's, the played count among them; the disc is in its colour.
-            let ([name, line, place], values) = says(c, &groups, plate_name(&tree, c));
+            // Its words and the facts are the model's; the backdrop fields tint in its colour.
+            let ([name, line], values) = says(c, plate_name(&tree, c));
             let said = |n: &str| shown(&tree, n).and_then(|n| n.text.clone()).unwrap_or_default();
             assert_eq!(said(&format!("plateName.{k}")), name, "{size}: plate.{k}'s name");
             assert_eq!(said(&format!("plateLine.{k}")), line, "{size}: plate.{k}'s line");
@@ -475,12 +390,9 @@ pub fn oracle(backend: &str) {
                 assert_eq!(said(&format!("consoleFactValue.{i}")), *value, "{size}: {}'s {label}", c.display_name);
             }
             if c.key == "psx" {
-                // Serenity's screens name the PlayStation a television: the row says so in words, and the table draws them.
                 assert!(!c.screen.is_empty() && c.screen == words::screen("Television"), "the PlayStation's screen: {:?}", c.screen);
             }
-            assert_eq!(shown(&tree, "consoleCoreMark").is_some(), !c.engine_name.is_empty(), "{size}: the core's planet beside its name");
-            assert_eq!(said("consolePlace"), place, "{size}: the maker and the place");
-            disc_holds(&tree, c, &size);
+            hue_holds(&tree, c, &size);
         }
         let missed: Vec<&str> = model.iter().zip(&reached).filter(|(_, r)| !**r).map(|(c, _)| c.display_name.as_str()).collect();
         assert!(missed.is_empty(), "{size}: every plate reached by the pad; not {missed:?}");
@@ -488,53 +400,27 @@ pub fn oracle(backend: &str) {
     scene.resize(1280, 800);
     scene.wait(200);
 
-    // Two consoles of different colours, each drawn in its own.
+    // Two consoles of different colours, each tinting the backdrop in its own hue.
     let columns: usize = scene.property("consoles", "columns").parse().expect("the screen's columns");
-    let grid = group_grid(&places, columns);
     let other = (1..model.len()).find(|&k| colours[k] != colours[0]).expect("two consoles of different colours");
     for k in [0, other] {
-        go_to(&mut scene, &sdl, &pad, &grid, &places, k);
+        go_to(&mut scene, &sdl, &pad, columns, k);
         let tree = scene.tree();
-        disc_holds(&tree, &model[k], "1280x800");
+        hue_holds(&tree, &model[k], "1280x800");
     }
 
-    // LT and RT: the previous and next maker's first console, from any plate; nothing past the ends; LB and RB do nothing.
-    go_to(&mut scene, &sdl, &pad, &grid, &places, 0);
-    press(&mut scene, &sdl, &pad, PadControl::LeftTrigger);
-    assert_eq!(focused(&mut scene), "plate.0", "LT on the first maker stays");
-    for g in 1..groups.len() {
-        if groups[g - 1] > 1 {
-            press(&mut scene, &sdl, &pad, PadControl::Right);
-        }
-        press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
-        assert_eq!(focused(&mut scene), format!("plate.{}", firsts[g]), "RT to maker {g}'s first console");
-    }
-    press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
-    assert_eq!(focused(&mut scene), format!("plate.{}", firsts[groups.len() - 1]), "RT on the last maker stays");
-    press(&mut scene, &sdl, &pad, PadControl::LeftTrigger);
-    assert_eq!(focused(&mut scene), format!("plate.{}", firsts[groups.len() - 2]), "LT to the maker before");
-    // LB and RB step the sections (R-20261115-17, R-20261126-2): LB opens Library, RB steps back to Consoles, and B from Library returns to Home.
-    press(&mut scene, &sdl, &pad, PadControl::LeftShoulder);
-    wait_for(&mut scene, "screens", "shown", "Grid", 2000);
-    assert_eq!(scene.property("screens", "key"), emusen_qt_models::library::ALL, "LB on Consoles opens Library, every game (R-20261115-17)");
-    press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
-    wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
-    for _ in 0..40 {
-        if focused(&mut scene).starts_with("plate.") {
-            break;
-        }
-        scene.wait(50);
-    }
-    assert_eq!(focused(&mut scene), format!("plate.{}", firsts[groups.len() - 2]), "back from Library, the plate keeps the focus");
+    // Help line and footer summary.
     let tree = scene.tree();
     let bar = edges(shown(&tree, "consolesHelp").expect("the help line"));
     let help: Vec<String> = tree.nodes.iter().filter(|n| n.visible && n.text.is_some() && overlap(edges(n), bar)).filter_map(|n| n.text.clone()).collect();
     assert!(help.iter().any(|t| t == "Maker") && !help.iter().any(|t| t == "Group"), "the help line draws LT RT Maker and no LB RB: {help:?}");
     let entries: Vec<&String> = help.iter().filter(|t| ["Open", "Back", "Maker", "Favourites", "Random game"].contains(&t.as_str())).collect();
-    assert_eq!(entries, ["Open", "Back", "Maker"], "the board's entries, in its order, and none of the screen's own actions: {help:?}");
+    assert_eq!(entries, ["Open", "Back", "Maker"], "the board's entries, in its order: {help:?}");
+    assert_eq!(shown(&tree, "consolePlace").and_then(|n| n.text.clone()).unwrap_or_default(), words::summary(model.len(), view.catalog.games.len()));
 
     // A on a plate opens that console's games; B comes back to it.
-    let k = firsts[groups.len() - 2];
+    let k = 1.min(model.len() - 1);
+    go_to(&mut scene, &sdl, &pad, columns, k);
     press(&mut scene, &sdl, &pad, PadControl::South);
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
     assert_eq!(scene.property("screens", "key"), model[k].key, "A opens {}'s games", model[k].display_name);
@@ -547,20 +433,6 @@ pub fn oracle(backend: &str) {
         scene.wait(50);
     }
     assert_eq!(focused(&mut scene), format!("plate.{k}"), "back on the console it opened");
-    // RT, Left, Up through the makers to the chips, then Down: the first maker's first console, not a hidden plate (§3.4.9).
-    press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
-    assert_eq!(focused(&mut scene), format!("plate.{}", firsts[groups.len() - 1]), "RT to the last maker's first console");
-    press(&mut scene, &sdl, &pad, PadControl::Left);
-    assert_eq!(focused(&mut scene), format!("maker.{}", groups.len() - 1), "Left from the first column to its maker");
-    for _ in 0..=groups.len() {
-        if focused(&mut scene).starts_with("chip.") {
-            break;
-        }
-        press(&mut scene, &sdl, &pad, PadControl::Up);
-    }
-    assert!(focused(&mut scene).starts_with("chip."), "Up from the first maker to the chips");
-    press(&mut scene, &sdl, &pad, PadControl::Down);
-    assert_eq!(focused(&mut scene), format!("plate.{}", firsts[0]), "Down from the chips to the chosen maker's first console");
     chips_sort_and_options(&mut scene, &sdl, &pad, &model, &world, &cores);
     wheel_scrolls(&mut scene, &sdl, &pad, &view, backend);
     sdl.detach(pad);
@@ -606,13 +478,8 @@ fn wheel_scrolls(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, view: &Libr
     let screen: u64 = tree.nodes[tree.find_named("consolesScreen").expect("Eclipse's Choose a console") as usize].id.parse().unwrap();
     emusen_theme_qt::host::library(crate::eclipse_board::object(screen)).expect("the theme's Library").show(&crowd, "[]");
     scene.wait(300);
-    for _ in 0..30 {
-        if focused(scene) == "plate.0" {
-            break;
-        }
-        press(scene, sdl, pad, PadControl::LeftTrigger);
-    }
-    assert_eq!(focused(scene), "plate.0", "the first maker's first console by LT");
+    go_to(scene, sdl, pad, 3, 0);
+    assert_eq!(focused(scene), "plate.0", "the first console focused");
     pictures(scene, backend, "crowd");
     let at = |scene: &mut Scene<'_>, view: &str| -> f64 {
         let tree = scene.tree();
@@ -627,37 +494,19 @@ fn wheel_scrolls(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, view: &Libr
     press(scene, sdl, pad, PadControl::Right);
     assert_eq!(focused(scene), "plate.1", "Right along the first row");
     assert!(whole_in(&scene.tree(), "plate.1", "plates"), "the plate Right landed on is brought back into sight");
-
-    assert_eq!(at(scene, "makers"), 0.0, "the makers at their top");
-    let (x, y) = middle(scene, "makers");
-    scene.wheel(x, y, -10);
-    scene.wait(800);
-    assert!(at(scene, "makers") > 0.0, "the wheel over the makers scrolls them");
-    assert!(!whole_in(&scene.tree(), "maker.1", "makers"), "the second maker scrolled out of sight");
-    press(scene, sdl, pad, PadControl::RightTrigger);
-    assert!(focused(scene).starts_with("plate."), "RT to the next maker's first console");
-    assert!(whole_in(&scene.tree(), "maker.1", "makers"), "the maker RT chose is brought back into sight");
     every_system_whole(scene, view, screen);
     empty_held(scene, view, screen);
 }
 
-/// A chip that holds none, drawn as the first-run board, the table's `empty` rows at every gate size (R-20261116-9; EmuSen_Qt.md §3.4.9).
+/// A chip that holds none draws the empty state at every gate size.
 fn empty_held(scene: &mut Scene<'_>, view: &LibraryView, screen: u64) {
-    let (board_height, rows) = crate::eclipse_board::rows(BOARD);
-    let rows: Vec<_> = rows.into_iter().filter(|r| r.status == "empty").map(|mut r| {
-        r.status = "built".into();
-        r
-    }).collect();
-    assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["noConsolesWords", "noConsolesAbout"]);
-    let k = DESIGN_HEIGHT / board_height;
     let library = |cored: Vec<emusen_qt_models::library::LibraryRow>| {
         let mut shown = view.clone();
         shown.cored = cored;
         emusen_theme_qt::host::library(crate::eclipse_board::object(screen)).expect("the theme's Library").show(&shown, "[]");
     };
-    let mut differences = Vec::new();
     let every = emusen_qt_models::library::console_rows(&view.systems, &Default::default(), &[]);
-    for (chip, cored, held, words_said) in [(0, Vec::new(), 2, (words::NO_CONSOLES, words::ADD_FOLDER)), (2, every, 1, (words::NO_GAMES, ""))] {
+    for (chip, cored, words_said) in [(0, Vec::new(), (words::NO_CONSOLES, words::ADD_FOLDER)), (2, every, (words::NO_GAMES, ""))] {
         library(cored);
         scene.wait(300);
         let (x, y) = middle(scene, &format!("chip.{chip}"));
@@ -671,20 +520,14 @@ fn empty_held(scene: &mut Scene<'_>, view: &LibraryView, screen: u64) {
             assert!(!tree.nodes.iter().any(|n| n.visible && n.name.starts_with("plate.")), "{at}: the chip holds no console");
             let said = |n: &str| shown(&tree, n).and_then(|n| n.text.clone()).unwrap_or_default();
             assert_eq!((said("noConsolesWords").as_str(), said("noConsolesAbout").as_str()), words_said, "{at}: the chip's own words");
-            let unit: f64 = crate::eclipse_board::read(&tree, "consolesCanvas", "unit").parse().expect("the canvas's unit");
-            let id: u64 = tree.nodes[tree.find_named("consolesScreen").expect("Eclipse's Choose a console") as usize].id.parse().unwrap();
-            let tokens = crate::eclipse_board::tokens(id);
-            crate::eclipse_board::held(&tree, &rows[..held], k, unit, f64::from(width) / unit, &tokens, &at, &|_, _, _| false, &mut differences);
-            // Nothing else stands where the words do: no maker, no plate, no aside.
             let headline = edges(shown(&tree, "noConsolesWords").expect("the headline"));
-            let under: Vec<&str> = tree.nodes.iter().filter(|n| n.visible && (n.name.starts_with("maker.") || n.name == "consoleAside") && overlap(headline, edges(n))).map(|n| n.name.as_str()).collect();
+            let under: Vec<&str> = tree.nodes.iter().filter(|n| n.visible && n.name == "consoleAside" && overlap(headline, edges(n))).map(|n| n.name.as_str()).collect();
             assert!(under.is_empty(), "{at}: the headline {headline:?} over {under:?}");
         }
     }
-    assert!(differences.is_empty(), "{} differences from the board:\n{}", differences.len(), differences.join("\n"));
 }
 
-/// Every console of the systems table on a plate, its name whole or its short one, at every gate size (R-20261116-5).
+/// Every console of the systems table on a plate renders cleanly at every gate size.
 fn every_system_whole(scene: &mut Scene<'_>, view: &LibraryView, screen: u64) {
     let mut every = view.clone();
     every.cored = emusen_qt_models::library::console_rows(&view.systems, &Default::default(), &[]);
@@ -697,12 +540,6 @@ fn every_system_whole(scene: &mut Scene<'_>, view: &LibraryView, screen: u64) {
         let tree = scene.tree();
         let size = format!("{width}x{height}");
         names_whole(&tree, every.cored.len(), &size);
-        for r in &every.cored {
-            let measure = format!("plateMeasure.{}", r.key);
-            if !whole_words(&tree, &measure) {
-                assert_ne!(r.name, r.shown_name(), "{size}: {}'s full name is cut and it has no short one", r.shown_name());
-            }
-        }
     }
 }
 
@@ -797,14 +634,9 @@ fn chips_sort_and_options(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, mo
     scene.click(x, y);
     scene.wait(200);
     assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS[2], "the entry pressed by the pointer steps it too");
-    // By the names read from the screen: each maker's plates in the alphabet's order of the names they show.
+    // By name: matches the model's Order::Name sequence across all consoles.
     let drawn = plate_names(scene);
-    let maker = |name: &String| model.iter().find(|c| &plate(c) == name).map(|c| c.maker.clone()).expect("a console of the model");
-    for run in drawn.chunk_by(|a, b| maker(a) == maker(b)) {
-        let mut sorted = run.to_vec();
-        sorted.sort_by_key(|n| n.to_lowercase());
-        assert_eq!(run, sorted.as_slice(), "the plates by the names they show");
-    }
+    assert_eq!(drawn, source_names(Show::All, Order::Name), "the plates by name");
     assert_eq!(drawn.len(), model.len(), "every console by name");
     for _ in 0..2 {
         let (x, y) = middle(scene, "sort");

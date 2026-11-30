@@ -170,7 +170,11 @@ fn startable(f: &Value) -> Vec<crate::home_card::Startable> {
 /// The Filter page: the grid's choices where the facts carry them; else every game, Favourites, and collections.
 fn filter_page_for(f: &Value, eclipse: bool) -> Page {
     let mut rows: Vec<Row> = if let Some(choices) = f.get("filters").cloned().and_then(|c| serde_json::from_value::<Vec<crate::listing::Choice>>(c).ok()) {
-        choices.iter().map(|c| Row::new(&c.key, &c.name)).collect()
+        choices
+            .iter()
+            .filter(|c| eclipse || matches!(c.key.as_str(), EVERY_GAME | FAVOURITES_ONLY | NOT_PLAYED) || is_collection(&c.key))
+            .map(|c| Row::new(&c.key, &c.name))
+            .collect()
     } else {
         let mut out = vec![Row::new(EVERY_GAME, crate::words::EVERY_GAME)];
         if !f.get("favouritesSection").and_then(Value::as_bool).unwrap_or(false) {

@@ -61,7 +61,6 @@ ThemeScreen {
             readonly property real innerR: 254 - 14 * shiftLeft.value
             readonly property real tilt: -9
             readonly property real sweepDeg: root.t * (screen.length / 1000) * 72
-            readonly property real handoverOut: Tokens.reducedMotion ? 0 : Math.min(1, Math.max(0, (root.t - 0.90) / 0.10))
             readonly property color moonCoronaNear: Qt.rgba(Tokens.border.r, Tokens.border.g, Tokens.border.b, 0.75)
             readonly property color moonCoronaMid: Qt.rgba(Tokens.muted.r, Tokens.muted.g, Tokens.muted.b, 0.42)
             readonly property color moonCoronaFar: Qt.rgba(Tokens.muted.r, Tokens.muted.g, Tokens.muted.b, 0.18)
@@ -210,8 +209,11 @@ ThemeScreen {
             component Planet: Item {
                 id: planet
                 required property int index
-                required property string key
                 property bool front
+                readonly property string key: {
+                    const row = Library.cores.data(Library.cores.index(planet.index, 0), 0)
+                    return row ? String(row) : ""
+                }
                 PlanetInk {
                     id: planetInk
                     place: planet.index
@@ -300,7 +302,7 @@ ThemeScreen {
                 }
             }
             Repeater {
-                model: Library.cores
+                model: Math.min(Library.cores.count, planetPlaces.places)
                 Planet {
                     front: false
                 }
@@ -344,7 +346,7 @@ ThemeScreen {
                     fill: "transparent"
                     rim: splashCorona.rim * root.u
                     pixelScale: canvas.unit
-                    opacity: (Tokens.reducedMotion ? 1 : (root.t < 0.08 ? 0 : root.t < 0.25 ? (root.t - 0.08) / 0.17 : 1)) * (1 - root.handoverOut)
+                    opacity: Tokens.reducedMotion ? 1 : (root.t < 0.08 ? 0 : root.t < 0.25 ? (root.t - 0.08) / 0.17 : 1)
                     visible: opacity > 0
                     glows: [
                         CoronaGlow {
@@ -370,7 +372,6 @@ ThemeScreen {
                     anchors.fill: parent
                     radius: width / 2
                     color: ink.splashGround
-                    opacity: 1 - root.handoverOut
                     transform: Translate {
                         x: Tokens.reducedMotion ? 0 : (root.t < 0.09 ? (-68 + 58 * (root.t / 0.09)) : root.t < 0.23 ? (-10 + 10 * ((root.t - 0.09) / 0.14)) : 0) * root.u
                         y: Tokens.reducedMotion ? 0 : (root.t < 0.09 ? (-18 + 15 * (root.t / 0.09)) : root.t < 0.23 ? (-3 + 3 * ((root.t - 0.09) / 0.14)) : 0) * root.u
@@ -385,7 +386,7 @@ ThemeScreen {
                 y: (root.ey - 135 - 80) * root.u
                 width: 180 * root.u
                 height: 160 * root.u
-                opacity: (root.moonrise || Tokens.reducedMotion) ? 0 : (root.t < 0.46 ? 0 : root.t < 0.58 ? (root.t - 0.46) / 0.12 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11)) * (1 - root.handoverOut)
+                opacity: (root.moonrise || Tokens.reducedMotion) ? 0 : (root.t < 0.46 ? 0 : root.t < 0.58 ? (root.t - 0.46) / 0.12 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
                 visible: opacity > 0
                 Item {
                     x: 75 * root.u
@@ -439,7 +440,7 @@ ThemeScreen {
                 }
             }
             Repeater {
-                model: Library.cores
+                model: Math.min(Library.cores.count, planetPlaces.places)
                 Planet {
                     front: true
                 }

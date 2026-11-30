@@ -37,17 +37,17 @@ ThemeScreen {
             focus: true
             readonly property real px: board.unit
             readonly property real margin: 72 * root.px
-            readonly property real previewWidth: 436 * root.px
+            readonly property real previewWidth: 456 * root.px
             readonly property real railWidth: 34 * root.px
             readonly property real workTop: 238 * root.px
-            readonly property real workFoot: 1094 * root.px
+            readonly property real workFoot: 1084 * root.px
             readonly property real workHeight: root.workFoot - root.workTop
             readonly property real gridX: root.margin + root.railWidth + 14 * root.px
             readonly property real gridRight: root.margin + root.previewWidth + 22 * root.px
             readonly property real gridWidth: Math.max(240 * root.px, root.width - root.gridX - root.gridRight)
             readonly property real tileGap: 16 * root.px
             readonly property int columns: Math.max(2, Math.floor((root.gridWidth + root.tileGap) / (236 * root.px + root.tileGap)))
-            readonly property real tileWidth: Math.floor((root.gridWidth - (root.columns - 1) * root.tileGap) / root.columns)
+            readonly property real tileWidth: Math.floor(root.gridWidth / root.columns) - root.tileGap
             readonly property real tileHeight: Math.round(root.tileWidth * 1.24)
             readonly property int rowsShown: Math.max(1, Math.floor((root.workHeight + root.tileGap) / (root.tileHeight + root.tileGap)))
             readonly property real reach: 28 * root.px
@@ -462,6 +462,7 @@ ThemeScreen {
                                 required property string key
                                 required property string name
                                 required property string chip
+                                objectName: "gamesFilterItem." + fItem.index
                                 Binding {
                                     when: fItem.key === Browse.filter
                                     target: root
@@ -501,6 +502,7 @@ ThemeScreen {
                                 }
                                 Line {
                                     id: filterCycleTxt
+                                    objectName: "gamesFilterCycleWords"
                                     unit: root.px
                                     x: 14 * root.px
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1143,6 +1145,7 @@ ThemeScreen {
                         Column {
                             id: azRail
                             objectName: "gamesRail"
+                            readonly property string activeLetter: Browse.letter
                             x: 0
                             y: 0
                             width: root.railWidth
@@ -1211,6 +1214,34 @@ ThemeScreen {
                             keyNavigationEnabled: true
                             boundsBehavior: Flickable.StopAtBounds
                             model: Browse.games
+                            onCurrentIndexChanged: {
+                                if (cells.currentIndex < 0)
+                                    return
+                                const row = Math.floor(cells.currentIndex / root.columns)
+                                const itemTop = cells.originY + row * cells.cellHeight
+                                const itemBottom = itemTop + root.tileHeight
+                                const viewTop = cells.contentY + cells.topMargin
+                                const viewBottom = viewTop + root.workHeight
+                                const rows = Math.ceil(cells.count / root.columns)
+                                const minY = cells.originY - cells.topMargin
+                                const maxY = minY + Math.max(0, rows * cells.cellHeight - root.tileGap - root.workHeight)
+                                if (itemTop < viewTop)
+                                    cells.contentY = Math.max(minY, Math.min(maxY, itemTop - cells.topMargin))
+                                else if (itemBottom > viewBottom)
+                                    cells.contentY = Math.max(minY, Math.min(maxY, itemBottom - root.workHeight - cells.topMargin))
+                            }
+                            WheelHandler {
+                                onWheel: (event) => {
+                                    const step = event.angleDelta.y / 120
+                                    if (step === 0)
+                                        return
+                                    const rows = Math.ceil(cells.count / root.columns)
+                                    const minY = cells.originY - cells.topMargin
+                                    const maxY = minY + Math.max(0, rows * cells.cellHeight - root.tileGap - root.workHeight)
+                                    cells.contentY = Math.max(minY, Math.min(maxY, cells.contentY - step * cells.cellHeight))
+                                    event.accepted = true
+                                }
+                            }
                             Keys.onLeftPressed: (event) => {
                                 if (cells.currentIndex % root.columns === 0 && letters.count > 0)
                                     letters.itemAt(0).forceActiveFocus()
@@ -1331,9 +1362,10 @@ ThemeScreen {
                             clip: true
                             spacing: 8 * root.px
                             focus: root.inList && !root.noLibrary
+                            highlightMoveDuration: 0
                             keyNavigationEnabled: true
                             boundsBehavior: Flickable.StopAtBounds
-                            model: Browse.games
+                            model: root.inList ? Browse.games : null
                             Keys.onLeftPressed: if (letters.count > 0) letters.itemAt(0).forceActiveFocus()
                             Keys.onRightPressed: startPill.forceActiveFocus()
                             Keys.onUpPressed: (event) => {
@@ -1647,25 +1679,27 @@ ThemeScreen {
                                         columnSpacing: 14 * root.px
                                         component SpecCell: Column {
                                             id: sc
+                                            required property int factIndex
                                             required property string lbl
                                             required property string val
                                             property color valColor: Tokens.textStrong
+                                            objectName: "gamesFact." + sc.factIndex
                                             width: (previewSpecs.width - 44 * root.px) / 2
                                             spacing: 2 * root.px
-                                            Line { unit: root.px; text: sc.lbl; capitalization: Font.AllUppercase; color: Tokens.muted; size: 11; weight: Font.Bold }
-                                            Line { unit: root.px; width: parent.width; elide: Text.ElideRight; text: sc.val.length > 0 ? sc.val : Words.desktopDash; color: sc.valColor; size: 14; weight: Font.DemiBold }
+                                            Line { objectName: "gamesFactLabel." + sc.factIndex; unit: root.px; text: sc.lbl; capitalization: Font.AllUppercase; color: Tokens.muted; size: 11; weight: Font.Bold }
+                                            Line { objectName: "gamesFactValue." + sc.factIndex; unit: root.px; width: parent.width; elide: Text.ElideRight; text: sc.val.length > 0 ? sc.val : Words.desktopDash; color: sc.valColor; size: 14; weight: Font.DemiBold }
                                         }
-                                        SpecCell { lbl: Words.desktopFactCore; val: root.focusedCell ? root.focusedCell.consoleName : "" }
-                                        SpecCell { lbl: Words.desktopFactLastPlayed; val: root.focusedCell ? root.focusedCell.lastPlayedWords : "" }
-                                        SpecCell { lbl: Words.desktopStripStates; val: root.factsHere && Browse.states > 0 ? Words.count(Browse.states) : (root.focusedCell && root.focusedCell.statesCount > 0 ? Words.count(root.focusedCell.statesCount) : Words.count(0)); valColor: root.successInk }
-                                        SpecCell { lbl: Words.desktopFactPlayed; val: root.factsHere ? Browse.timePlayed : "" }
+                                        SpecCell { factIndex: 0; lbl: Words.desktopFactCore; val: root.focusedCell ? root.focusedCell.consoleName : "" }
+                                        SpecCell { factIndex: 1; lbl: Words.desktopFactLastPlayed; val: root.focusedCell ? root.focusedCell.lastPlayedWords : "" }
+                                        SpecCell { factIndex: 2; lbl: Words.desktopStripStates; val: root.factsHere && Browse.states > 0 ? Words.count(Browse.states) : (root.focusedCell && root.focusedCell.statesCount > 0 ? Words.count(root.focusedCell.statesCount) : Words.count(0)); valColor: root.successInk }
+                                        SpecCell { factIndex: 3; lbl: Words.desktopFactPlayed; val: root.factsHere ? Browse.timePlayed : "" }
                                     }
                                 }
                                 Row {
                                     id: actions
                                     objectName: "gamesActions"
                                     width: parent.width
-                                    spacing: 10 * root.px
+                                    spacing: 6 * root.px
                                     Pill {
                                         id: startPill
                                         objectName: "gamesStart"
@@ -1675,13 +1709,13 @@ ThemeScreen {
                                         label: root.focusedCell && root.focusedCell.statesCount > 0 ? Words.desktopResumeLabel : (root.startWords.length > 0 ? root.startWords : Words.desktopPlayLabel)
                                         filled: true
                                         glows: false
-                                        tall: 48
-                                        glyphSide: 30
-                                        leadLetterSize: 15
-                                        labelSize: 16
-                                        lead: 10
-                                        trail: 20
-                                        gap: 8
+                                        tall: 44
+                                        glyphSide: 22
+                                        leadLetterSize: 12
+                                        labelSize: 13
+                                        lead: 6
+                                        trail: 10
+                                        gap: 5
                                         place: 0
                                         pixelScale: canvas.unit
                                         onActivated: Actions.play(root.focusedCell?.key ?? "")
@@ -1697,13 +1731,13 @@ ThemeScreen {
                                         button: PadGlyph.Screensaver
                                         label: root.pageWords.length > 0 ? root.pageWords : Words.desktopDetailsLabel
                                         outline: ink.pillLine
-                                        tall: 48
-                                        glyphSide: 28
-                                        letterSize: 14
-                                        labelSize: 15
-                                        lead: 10
-                                        trail: 18
-                                        gap: 8
+                                        tall: 44
+                                        glyphSide: 22
+                                        letterSize: 11
+                                        labelSize: 13
+                                        lead: 6
+                                        trail: 10
+                                        gap: 5
                                         place: 1
                                         pixelScale: canvas.unit
                                         onActivated: Actions.openPage(root.focusedCell?.key ?? "")
@@ -1719,13 +1753,13 @@ ThemeScreen {
                                         button: PadGlyph.Options
                                         label: Words.places
                                         outline: ink.pillLine
-                                        tall: 48
-                                        glyphSide: 26
-                                        letterSize: 13
-                                        labelSize: 14
-                                        lead: 10
-                                        trail: 16
-                                        gap: 6
+                                        tall: 44
+                                        glyphSide: 20
+                                        letterSize: 10
+                                        labelSize: 12
+                                        lead: 6
+                                        trail: 10
+                                        gap: 5
                                         place: 2
                                         pixelScale: canvas.unit
                                         onActivated: Actions.openListCard()
@@ -1740,6 +1774,7 @@ ThemeScreen {
                         cells.currentIndex: Browse.focusRow
                     }
                     Binding {
+                        when: root.inList
                         listCells.currentIndex: Browse.focusRow
                     }
                     HelpLine {

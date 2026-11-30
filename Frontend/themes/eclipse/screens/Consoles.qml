@@ -399,7 +399,6 @@ ThemeScreen {
                         boundsBehavior: Flickable.StopAtBounds
                         readonly property real pitch: root.plateHeight + root.plateGap
                         contentHeight: Math.ceil(plates.count / root.columns) * grid.pitch
-                        contentY: root.lastPlate ? Math.max(0, Math.min(root.lastPlate.y + root.plateHeight - height, contentHeight - height)) : 0
                         Repeater {
                             id: plates
                             model: root.listing
@@ -441,6 +440,10 @@ ThemeScreen {
                                         return
                                     root.shown = plate
                                     root.lastPlate = plate
+                                    if (plate.y < grid.contentY)
+                                        grid.contentY = plate.y
+                                    else if (plate.y + plate.height > grid.contentY + grid.height)
+                                        grid.contentY = plate.y + plate.height - grid.height
                                     Actions.focus(plate.key)
                                 }
                                 onActivated: Actions.openConsole(plate.key)

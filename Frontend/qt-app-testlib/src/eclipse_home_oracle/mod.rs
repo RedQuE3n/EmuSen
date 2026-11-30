@@ -213,7 +213,7 @@ pub fn oracle(backend: &str) {
         if tree.nodes.iter().any(|n| n.ty.contains("CoronaDisc")) {
             differences.push(format!("{at}: banned CoronaDisc present on Home"));
         }
-        for must_show in ["heroMedia", "heroBoxOverlay", "heroPreviewMute", "heroAutoSaveBadge", "homeJumpPanel", "homeFavPanel", "recentHeading"] {
+        for must_show in ["disc", "heroMedia", "heroBoxOverlay", "heroPreviewMute", "heroAutoSaveBadge", "homeJumpPanel", "homeFavPanel", "recentHeading"] {
             if !tree.nodes.iter().any(|n| n.name == must_show && n.visible) {
                 differences.push(format!("{at}: Eclipse 2.0 element {must_show} is not visible"));
             }
@@ -228,6 +228,7 @@ pub fn oracle(backend: &str) {
             ("buttonLabel.0", "Resume", false),
             ("buttonLabel.1", "Options", false),
             ("buttonLabel.2", "Favourite", false),
+            ("recentHeading", "continue playing", false),
             ("tileTitle.0", "Aurora Drift", false),
             ("tileFacts.0", "SUPER NINTENDO", true),
         ];
@@ -300,7 +301,7 @@ pub fn oracle(backend: &str) {
         scene.wait(50);
         walked.push(focused(&mut scene));
     }
-    if walked != ["tile.0", "button.0", "button.3", "search", "button.0", "tile.0"] {
+    if walked != ["tile.0", "button.0", "button.1", "search", "button.0", "tile.0"] {
         differences.push(format!("the pad walks {walked:?}"));
     }
     // A cover written again at its path, as a scrape replaces one, is read again once the library is fed: the shown game's

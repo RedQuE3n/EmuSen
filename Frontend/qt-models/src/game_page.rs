@@ -584,6 +584,8 @@ pub struct GamePage {
     pub scrape_query: String,
     /// The package's job: its key, whether it is running, and what it has said; none before one started.
     pub job: Option<(&'static str, bool, Run)>,
+    /// Whether Eclipse-only Details rows (Exclude from Multi-Scraper, File Identity) are included in `content()`.
+    pub eclipse: bool,
     /// This page's scrape: whether it is going, and what it last said; none before one started.
     pub run: Option<(bool, String)>,
 }
@@ -648,7 +650,7 @@ pub fn media_word(kind: MediaKind) -> &'static str {
         MediaKind::Marquee => "Marquee",
         MediaKind::Screenshot => "Scraped screenshot",
         MediaKind::TitleScreen => "Title screen",
-        MediaKind::Miximage => "Miximage",
+        MediaKind::Miximage => "Mix images",
         MediaKind::PhysicalMedia => "Physical media",
         MediaKind::Fanart => "Fan art",
         MediaKind::Clip => "Clip",
@@ -1085,6 +1087,10 @@ impl GamePage {
     }
 
     fn detail_rows(&self) -> Vec<Row> {
+        self.detail_rows_for(self.eclipse)
+    }
+
+    fn detail_rows_for(&self, eclipse: bool) -> Vec<Row> {
         let row = |key, label: &str, value: &str, opens| Row { key, label: label.into(), value: value.to_owned(), steps: false, opens, sentence: "" };
         let scrape = match &self.run {
             Some((_, words)) => words.as_str(),
@@ -1100,7 +1106,7 @@ impl GamePage {
             rows.push(row(COVER, COVER_ART, "", false));
         }
         rows.extend([row(FOLDER, "Open Folder", "", false), row(HIDE, "Hide from Library", "…", false)]);
-        if self.read.nomultiscrape || !self.read.rom_path.is_empty() || !self.read.rom_crc32.is_empty() || !self.read.collections.is_empty() {
+        if eclipse && (self.read.nomultiscrape || !self.read.rom_path.is_empty() || !self.read.rom_crc32.is_empty() || !self.read.collections.is_empty()) {
             let excluded = if self.read.nomultiscrape { "On" } else { "Off" };
             rows.push(Row {
                 key: EXCLUDE_SCRAPER,
@@ -1233,9 +1239,13 @@ impl GamePage {
             }
             return self.switch(index);
         }
-        let rows = match self.content() {
-            Content::Rows(rows) => rows,
-            _ => return Outcome::Nothing,
+        let rows = if self.shown() == Section::Details && !self.editing && !self.covering {
+            self.detail_rows_for(true)
+        } else {
+            match self.content() {
+                Content::Rows(rows) => rows,
+                _ => return Outcome::Nothing,
+            }
         };
         match rows.get(index) {
             Some(row) if row.key == HIDE && self.shown() == Section::Details => {
@@ -1378,7 +1388,14 @@ impl GamePage {
             }
             return self.switch(index);
         }
-        let Content::Rows(rows) = self.content() else { return Outcome::Nothing };
+        let rows = if self.shown() == Section::Details && !self.editing && !self.covering {
+            self.detail_rows_for(true)
+        } else {
+            match self.content() {
+                Content::Rows(rows) => rows,
+                _ => return Outcome::Nothing,
+            }
+        };
         let step = |choices: &[Choice], value: &Option<String>| {
             let at = choices.iter().position(|c| &c.value == value).unwrap_or(0) as i64;
             let n = choices.len() as i64;
@@ -2219,7 +2236,12 @@ impl GamePage {
             return rows;
         }
         let Some(tab) = self.tab_drawn() else { return Vec::new() };
-        let Content::Rows(rows) = self.content() else { return Vec::new() };
+        let rows = if tab == Tab::Details {
+            self.detail_rows_for(true)
+        } else {
+            let Content::Rows(rows) = self.content() else { return Vec::new() };
+            rows
+        };
         match tab {
             Tab::Details => rows
                 .into_iter()

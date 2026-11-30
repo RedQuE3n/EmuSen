@@ -30,10 +30,10 @@ navWords.home	34	"Home", white and semi-bold	the row's name, words::HOME_SECTION
 navUnderline.home	34	the 3 px underline in the corona's colour	none: the accent token	Rectangle	in:nav.home:0	foot:nav.home	fit:nav.home:0	3	-	Tokens.accent	-	built	-
 nav.library	35	"Library", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the games view at every game (Shown::Grid at library::ALL)	-	after:nav.home:44	mid:80	-	-	-	-	-	built	-
 navWords.library	35	"Library", muted	the row's name, words::LIBRARY_SECTION	Text	in:nav.library:0	top:nav.library:0	-	-	-	Tokens.muted	24	built	400 0 none
-nav.consoles	36	"Consoles", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: Choose a console (Shown::Consoles)	-	after:nav.library:44	mid:80	-	-	-	-	-	built	-
-navWords.consoles	36	"Consoles", muted	the row's name, words::CONSOLES_SECTION	Text	in:nav.consoles:0	top:nav.consoles:0	-	-	-	Tokens.muted	24	built	400 0 none
-nav.collections	37	"Collections", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the List card's Filter page, which lists the collections, over every game (Shown::List)	-	after:nav.consoles:44	mid:80	-	-	-	-	-	built	-
+nav.collections	37	"Collections", a section	Library.sections' row; LB, RB and a tap open it through Actions.openSection: the List card's Filter page, which lists the collections, over every game (Shown::List)	-	after:nav.library:44	mid:80	-	-	-	-	-	built	-
 navWords.collections	37	"Collections", muted	the row's name, words::COLLECTIONS_SECTION	Text	in:nav.collections:0	top:nav.collections:0	-	-	-	Tokens.muted	24	built	400 0 none
+nav.settings	38	"Settings & Tools", a section	Library.sections' row; LB, RB and a tap open Settings & Tools	-	after:nav.collections:44	mid:80	-	-	-	-	-	built	-
+navWords.settings	38	"Settings & Tools", muted	the row's name, words::SETTINGS_TITLE	Text	in:nav.settings:0	top:nav.settings:0	-	-	-	Tokens.muted	24	built	400 0 none
 status	40	the status glass	none: the board's own colour	Rectangle	-	mid:80	right:96	56	28	#C707080F	-	built	-
 search	41	the search button	Actions.search() (theme-qt/src/actions.rs), named by Words.search	Walkable	in:status:22	mid:80	44	44	-	-	-	built	-
 searchIcon	42	the magnifier	the theme's own drawing	Item	in:search:10	mid:80	24	24	-	Tokens.text	-	built	-
@@ -62,9 +62,7 @@ buttonLabel.1	65	"Options"	the row's label	Text	after:buttonGlyph.1:14	mid:butto
 button.2	67	"Favourite", outlined, its 2 px line inside its box	the third row (qt-models/src/help.rs:105)	Pill	after:button.1:18	foot:button.0	fit:buttonLabel.2:32	72	36	#FF5A6076	-	built	-
 buttonGlyph.2	68	the Y disc, 44 inside its 2 px ring	Eclipse's Glyph (themes/eclipse/parts/Glyph.qml): the kit's letter for Device.family in the face	Glyph	in:button.2:16	mid:button.2	48	48	-	-	-	built	glyph 20 400
 buttonLabel.2	68	"Favourite"	the row's label	Text	after:buttonGlyph.2:14	mid:button.2	-	-	-	Tokens.text	24	built	400 0 none
-artLabel	75	the art's glass, 8 by 16 px round the words at radius 18, rgba(7, 8, 15, 0.78)	the shown game's art, while Library.artHues reads hues of it	Rectangle	right:96	150	fit:artWords:16	up:artWords:-8	18	#C707080F	-	built	-
-artWords	75	"GAME ART · AURORA DRIFT", 0.14em apart	Words.gameArt(the shown game's title) (qt-models/src/words.rs game_art), in capitals	Text	in:artLabel:16	mid:artLabel	-	-	-	#FFD8DBE6	16	built	400 0.14 upper
-recentHeading	79	"Recent"	Words.recentEntry (qt-models/src/words.rs:73)	Text	96	790	-	-	-	Tokens.text	28	built	600 0 none
+recentHeading	79	"Continue Playing"	Words.continuePlaying title-cased	Text	96	556	-	-	-	Tokens.text	26	built	600 0 none
 tile.0	83	the focused game's tile	Library.recent, first row	Walkable	96	below:recentHeading:22	312	196	18	-	-	built	-
 tile.1	83	a game's tile	the second row	Walkable	after:tile.0:24	foot:tile.0	264	165	18	-	-	built	-
 tile.2	83	a game's tile	the third row	Walkable	after:tile.1:24	foot:tile.0	264	165	18	-	-	built	-

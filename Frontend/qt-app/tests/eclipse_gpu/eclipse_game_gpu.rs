@@ -109,10 +109,19 @@ fn qt_3_4_12_eclipse_s_game_page_is_its_board_at_every_size_on_the_card() {
         // Package (#83).
         open_tab(&mut scene, 4);
         until(&mut scene, "Options row 0 focused", 2000, |s| focused(s) == "pageRow.0");
-        while focused(&mut scene) != "pageRow.4" {
+        for _ in 0..8 {
+            let name = eclipse_board::read(&scene.tree(), &focused(&mut scene).replace("pageRow.", "pageRowName."), "text");
+            if name == "Package" {
+                break;
+            }
             scene.pad(UiButton::Down);
             scene.wait(100);
         }
+        assert_eq!(
+            eclipse_board::read(&scene.tree(), &focused(&mut scene).replace("pageRow.", "pageRowName."), "text"),
+            "Package",
+            "Options reached Package row"
+        );
         scene.pad(UiButton::Accept);
         until(&mut scene, "Package subpage opened", 3000, |s| focused(s) == "pageRow.1" && s.tree().nodes.iter().any(|n| n.name == "packageTitle" && n.visible));
         game::hold_board(&mut scene, TABLE_PACKAGE, &[], &["Check", "Options", "Home"], &["A", "B", "MENU"], &mut differences);

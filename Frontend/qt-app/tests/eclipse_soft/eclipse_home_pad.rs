@@ -116,7 +116,7 @@ fn home(scene: &mut Scene<'_>) {
     }
     wait_for(scene, "screens", "shown", "Home", 3000);
     let mut waited = 0;
-    let on_home = |s: &mut Scene<'_>| ["tile.", "button.", "search"].iter().any(|p| focused(s).starts_with(p));
+    let on_home = |s: &mut Scene<'_>| ["tile.", "button.", "heroFavButton", "search"].iter().any(|p| focused(s).starts_with(p));
     while !on_home(scene) && waited < 3000 {
         scene.wait(25);
         waited += 25;
@@ -181,7 +181,7 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
         hand(&mut scene, &sdl, &pad, button);
         walked.push(focused(&mut scene));
     }
-    assert_eq!(walked, ["tile.0", "button.0", "button.1", "button.2", "button.2", "search", "button.0", "tile.0"], "the pad's walk");
+    assert_eq!(walked, ["tile.0", "button.0", "button.1", "heroFavButton", "heroFavButton", "search", "button.0", "tile.0"], "the pad's walk");
 
     // X opens the shown game's page; so does A on the second button, for the tile shown.
     hand_until(&mut scene, &sdl, &pad, UiButton::Screensaver, |s| s.property("screens", "shown") == "Page");
@@ -205,7 +205,7 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     hand(&mut scene, &sdl, &pad, UiButton::Search);
     until(&mut scene, "Y turning the game a favourite", 5000, |_| favourite(&paths[0]));
     hand(&mut scene, &sdl, &pad, UiButton::Up);
-    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "button.2", 3);
+    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "heroFavButton", 3);
     hand(&mut scene, &sdl, &pad, UiButton::Accept);
     until(&mut scene, "the third button turning it back", 5000, |_| !favourite(&paths[0]));
 
@@ -240,7 +240,7 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
             hand(&mut scene, &sdl, &pad, button);
             walked.push(focused(&mut scene));
         }
-        assert_eq!(walked, ["button.0", "button.1", "button.2", "search", "button.0", "tile.0"], "{w}x{h}: the walk");
+        assert_eq!(walked, ["button.0", "button.1", "heroFavButton", "search", "button.0", "tile.0"], "{w}x{h}: the walk");
     }
     scene.resize(1280, 800);
     scene.wait(200);
@@ -273,7 +273,7 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
             });
             home(&mut scene);
         }
-        for name in ["help-Favourite", "button.2"] {
+        for name in ["help-Favourite", "heroFavButton"] {
             first_tile(&mut scene, &sdl, &pad);
             let hearted = favourite(&paths[0]);
             click(&mut scene, name);

@@ -63,7 +63,7 @@ ThemeScreen {
             }
             readonly property var hues: shownHues.hues
             readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : Tokens.coronaColor
-            // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with smooth 0.88..1.00 moon handover.
+            // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with smooth moon handover.
             EclipseLandscape {
                 id: backdrop
                 objectName: "backdrop"
@@ -72,8 +72,19 @@ ThemeScreen {
                 pixelScale: canvas.unit
                 tone: Tokens.tone
                 accentColor: root.heroAccent
-                moonVisible: !encore.splashing || encore.t >= 0.88
+                moonVisible: !encore.splashing
                 terrainOffsetY: encore.splashing ? 56 * (1 - encore.h3.value) : 0
+            }
+            // Moon disc bounds alias matching Splash.qml's morph target (cx=230, cy=226, r=116 -> 114, 110, 232x232).
+            Item {
+                id: disc
+                objectName: "disc"
+                readonly property real pixelScale: canvas.unit
+                visible: !encore.splashing
+                x: 114 * design.unit
+                y: 110 * design.unit
+                width: 232 * design.unit
+                height: 232 * design.unit
             }
             Item {
                 id: splashPlace
@@ -322,7 +333,7 @@ ThemeScreen {
                                     gap: 12
                                     onActivated: pill.index === 0 ? Actions.play(root.currentTile?.key ?? "") : frame.controller.offer(pill.button)
                                     KeyNavigation.left: pill.index > 0 ? buttons.itemAt(pill.index - 1) : null
-                                    KeyNavigation.right: pill.index === 0 ? (freshButton.visible ? freshButton : buttons.itemAt(1)) : favButton
+                                    KeyNavigation.right: pill.index === 0 ? buttons.itemAt(1) : (freshButton.visible ? freshButton : favButton)
                                     KeyNavigation.up: status.search
                                     KeyNavigation.down: root.currentTile
                                 }
@@ -596,9 +607,10 @@ ThemeScreen {
                             unit: design.unit
                             x: 96 * design.unit
                             y: 556 * design.unit
-                            text: Words.continuePlaying
+                            text: Words.continuePlaying.toLowerCase()
+                            capitalization: Font.Capitalize
                             color: ink.overScene
-                            size: 24
+                            size: 26
                             weight: Font.DemiBold
                         }
                         Walkable {
@@ -1084,7 +1096,8 @@ ThemeScreen {
                                         id: openColWords
                                         unit: design.unit
                                         anchors.centerIn: parent
-                                        text: nav.keys.length > 2 ? Words.count(Library.collections.count) : Words.places
+                                        text: nav.keys.length > 2 ? Words.line([Words.places.toLowerCase(), Words.count(Library.collections.count)]) : Words.places.toLowerCase()
+                                        capitalization: Font.Capitalize
                                         color: Tokens.muted
                                         size: 13
                                         weight: Font.Medium

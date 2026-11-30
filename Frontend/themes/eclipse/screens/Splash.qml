@@ -53,9 +53,9 @@ ThemeScreen {
             }
             readonly property real preX: (root.width / root.u) * 0.50 + (492 - (root.width / root.u) * 0.50) * shiftLeft.value
             readonly property real preY: design.height * 0.438
-            readonly property real ex: Tokens.reducedMotion ? 230 : preX + (230 - preX) * morph.value
-            readonly property real ey: Tokens.reducedMotion ? 226 : preY + (226 - preY) * morph.value
-            readonly property real discScale: Tokens.reducedMotion ? (116 / 210) : 1.0 + ((116 / 210) - 1.0) * morph.value
+            readonly property real ex: Tokens.reducedMotion ? (root.width / root.u) * 0.50 : preX + (230 - preX) * morph.value
+            readonly property real ey: Tokens.reducedMotion ? 300 : preY + (226 - preY) * morph.value
+            readonly property real discScale: Tokens.reducedMotion ? 0.80 : 1.0 + ((116 / 210) - 1.0) * morph.value
             readonly property real orbitA: (452 - 94 * shiftLeft.value) * (1.0 + 0.18 * morph.value)
             readonly property real orbitB: (208 - 12 * shiftLeft.value) * (1.0 + 0.18 * morph.value)
             readonly property real innerR: 254 - 14 * shiftLeft.value
@@ -450,7 +450,7 @@ ThemeScreen {
                 id: words
                 objectName: "splashLockup"
                 x: Tokens.reducedMotion ? (parent.width - width) / 2 : (840 + 40 * (1 - shiftLeft.value)) * root.u
-                y: Tokens.reducedMotion ? 640 * root.u : (root.ey - 176) * root.u
+                y: Tokens.reducedMotion ? 570 * root.u : (root.ey - 176) * root.u
                 width: 860 * root.u
                 height: 390 * root.u
                 opacity: Tokens.reducedMotion ? 1 : (root.t < 0.36 ? 0 : root.t < 0.54 ? (root.t - 0.36) / 0.18 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
@@ -600,8 +600,9 @@ ThemeScreen {
                         anchors.centerIn: parent
                         spacing: 10 * root.u
                         Glyph {
+                            objectName: "splashEnterGlyph"
                             unit: root.u
-                            button: 0
+                            button: PadGlyph.Accept
                             family: Device.family
                             lead: true
                             side: 24
@@ -639,8 +640,9 @@ ThemeScreen {
                     anchors.centerIn: parent
                     spacing: 8 * root.u
                     Glyph {
+                        objectName: "splashSkipGlyph"
                         unit: root.u
-                        button: 0
+                        button: PadGlyph.Accept
                         family: Device.family
                         lead: true
                         side: 24

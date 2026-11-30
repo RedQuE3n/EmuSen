@@ -250,7 +250,11 @@ impl qobject::ToolsHubModel {
     }
 
     pub fn handle_action(self: Pin<&mut Self>, key: &QString) {
-        step_section_action(self.screens, &key.to_string());
+        let key = key.to_string();
+        if key == crate::help::HOME && !self.screens.is_null() {
+            return unsafe { Pin::new_unchecked(&mut *self.screens) }.home();
+        }
+        step_section_action(self.screens, &key);
     }
 
     pub fn handle_key(mut self: Pin<&mut Self>, key: i32) -> bool {
@@ -365,7 +369,7 @@ impl qobject::ToolsHubModel {
             "focused": snap.focused,
             "cards": cards,
             "quickActions": quick_actions,
-            "actionLines": "previous PageUp\nnext PageDown\n",
+            "actionLines": "previous PageUp\nnext PageDown\nhome Menu\n",
         });
         let view_str = QString::from(payload.to_string().as_str());
         let help_str = QString::from(Value::Array(help).to_string().as_str());

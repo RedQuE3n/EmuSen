@@ -30,7 +30,9 @@ Kit.NormalizedCanvas {
     readonly property real paneGap: 28 * canvas.boardUnit
     readonly property real listWidth: Math.max(480 * canvas.boardUnit, canvas.width - 192 * canvas.boardUnit - canvas.asideWidth - canvas.paneGap)
 
-    visible: canvas.bigScreen && canvas.screens.shown === Screens.Tools
+    // Under the quick menu the hub stays drawn and takes no input.
+    readonly property bool underHomeCard: canvas.screens.shown === Screens.HomeCard && canvas.screens.homeCardOrigin === Screens.Tools
+    visible: canvas.bigScreen && (canvas.screens.shown === Screens.Tools || canvas.underHomeCard)
     onVisibleChanged: {
         if (canvas.visible && canvas.library) canvas.library.ensureMetadata()
         if (canvas.visible) toolsModel.refresh()
@@ -65,7 +67,7 @@ Kit.NormalizedCanvas {
         id: frame
         objectName: "toolsFrame"
         anchors.fill: parent
-        focus: !canvas.splashShown && canvas.visible
+        focus: !canvas.splashShown && canvas.visible && !canvas.underHomeCard
         form: Kit.Forms.BigScreen
         surfaceDrawn: false
         helpShown: false
@@ -85,6 +87,7 @@ Kit.NormalizedCanvas {
             y: -frame.safeY
             width: canvas.width
             height: canvas.height
+            enabled: !canvas.underHomeCard
             focus: true
             Keys.onPressed: (event) => event.accepted = toolsModel.handleKey(event.key)
 
@@ -112,6 +115,7 @@ Kit.NormalizedCanvas {
                 battery: canvas.battery
                 clockText: canvas.clock.shortTime
                 onSectionSelected: (key) => canvas.screens.openSection(key)
+                onQuickMenuRequested: canvas.screens.home()
             }
 
             // Center-left Tools pane: heading + scrollable live-badge tool rows.

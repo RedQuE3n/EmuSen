@@ -27,6 +27,7 @@ Kit.NormalizedCanvas {
         card: CardModel.Home
         eclipse: homeCardCanvas.eclipse
         start: homeCardCanvas.screens.page
+        onHome: homeCardCanvas.screens.homeCardOrigin === Screens.Home
         shown: homeCardCanvas.bigScreen && homeCardCanvas.screens.shown === Screens.HomeCard
         facts: homeCardCanvas.eclipse
             ? homeCardCanvas.library.eclipseHomeCardFacts(homeCardCanvas.session.running ? homeCardCanvas.session.game : "", homeCardCanvas.session.running ? homeCardCanvas.session.console : "", homeCardCanvas.clock.paused, homeCardCanvas.gameMode, homeCardCanvas.library.startable, homeCardCanvas.library.toolSummaries, homeCardCanvas.inHand)

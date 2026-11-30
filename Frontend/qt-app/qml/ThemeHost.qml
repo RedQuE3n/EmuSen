@@ -57,7 +57,10 @@ Item {
     // From 1.10: the hand-over's length in ms after Home whole, the theme's `Splash.ease`.
     property real splashEase: 0
     property alias splashMoonrise: feed.splashMoonrise
-    readonly property bool searching: themed.screens.shown === Screens.Search || themed.screens.shown === Screens.SearchGrid
+    // The quick menu over a screen, and the screen under it, drawn as its backdrop.
+    readonly property bool cardOver: themed.screens.shown === Screens.HomeCard
+    readonly property int cardUnder: themed.screens.homeCardOrigin
+    readonly property bool searching: themed.screens.shown === Screens.Search || themed.screens.shown === Screens.SearchGrid || (themed.cardOver && (themed.cardUnder === Screens.Search || themed.cardUnder === Screens.SearchGrid))
     readonly property bool typing: themed.screens.shown === Screens.Search
     readonly property bool listOpen: themed.screens.shown === Screens.List
     readonly property bool home: homeSlot.themed
@@ -397,8 +400,8 @@ Item {
         host: host
         wanted: themed.homeWanted
         inputs: themed.inputs && themed.screens.shown === Screens.Home
-        backdrop: themed.screens.shown === Screens.HomeCard
-        shown: themed.bigScreen && (themed.screens.shown === Screens.Home || themed.screens.shown === Screens.HomeCard)
+        backdrop: themed.cardOver && themed.cardUnder === Screens.Home
+        shown: themed.bigScreen && (themed.screens.shown === Screens.Home || (themed.cardOver && themed.cardUnder === Screens.Home))
     }
     Slot {
         id: consolesSlot
@@ -406,8 +409,9 @@ Item {
         role: Host.ThemeHost.Consoles
         host: host
         wanted: themed.consolesWanted
-        inputs: themed.inputs
-        shown: themed.bigScreen && themed.screens.shown === Screens.Consoles
+        inputs: themed.inputs && !themed.cardOver
+        backdrop: themed.cardOver && themed.cardUnder === Screens.Consoles
+        shown: themed.bigScreen && (themed.screens.shown === Screens.Consoles || (themed.cardOver && themed.cardUnder === Screens.Consoles))
     }
     Slot {
         id: gamesSlot
@@ -416,16 +420,16 @@ Item {
         host: host
         wanted: themed.gamesWanted
         // The search's keyboard and the List card hold the keys over it while they are open; under the card nothing on it is reached.
-        inputs: themed.inputs && !themed.typing && !themed.listOpen
-        backdrop: themed.listOpen
-        shown: themed.bigScreen && (themed.screens.shown === Screens.Grid || themed.listOpen || themed.searching)
+        inputs: themed.inputs && !themed.typing && !themed.listOpen && !themed.cardOver
+        backdrop: themed.listOpen || (themed.cardOver && (themed.cardUnder === Screens.Grid || themed.searching))
+        shown: themed.bigScreen && (themed.screens.shown === Screens.Grid || themed.listOpen || themed.searching || (themed.cardOver && themed.cardUnder === Screens.Grid))
     }
     // Trusted host stage for the games screen's gameplay preview: keeps QtMultimedia out of the theme sandbox.
     Loader {
         id: gamesClipStage
         objectName: "themeGamesClipStage"
         anchors.fill: parent
-        active: themed.bigScreen && gamesSlot.shown && !themed.listOpen && !themed.searching && !(themed.screens.shown === Screens.Page) && (themed.gamesScreen?.previewClipActive ?? false) && (themed.gamesScreen?.previewClipSource?.length ?? 0) > 0 && (themed.gamesScreen?.previewStageW ?? 0) > 0 && (themed.gamesScreen?.previewStageH ?? 0) > 0
+        active: themed.bigScreen && gamesSlot.shown && !themed.listOpen && !themed.searching && !themed.cardOver && !(themed.screens.shown === Screens.Page) && (themed.gamesScreen?.previewClipActive ?? false) && (themed.gamesScreen?.previewClipSource?.length ?? 0) > 0 && (themed.gamesScreen?.previewStageW ?? 0) > 0 && (themed.gamesScreen?.previewStageH ?? 0) > 0
         sourceComponent: Item {
             Item {
                 enabled: false
@@ -453,8 +457,9 @@ Item {
         role: Host.ThemeHost.Settings
         host: host
         wanted: themed.settingsModel !== null
-        inputs: themed.inputs && !(themed.settingsModel?.listening ?? false) && !(themed.settingsModel?.typing ?? false) && !(themed.settingsModel?.bindingsShown ?? false) && !(themed.settingsModel?.shadersShown ?? false)
-        shown: themed.bigScreen && themed.screens.shown === Screens.Settings && !(themed.settingsModel?.bindingsShown ?? false) && !(themed.settingsModel?.shadersShown ?? false)
+        inputs: themed.inputs && !themed.cardOver && !(themed.settingsModel?.listening ?? false) && !(themed.settingsModel?.typing ?? false) && !(themed.settingsModel?.bindingsShown ?? false) && !(themed.settingsModel?.shadersShown ?? false)
+        backdrop: themed.cardOver && themed.cardUnder === Screens.Settings
+        shown: themed.bigScreen && (themed.screens.shown === Screens.Settings || (themed.cardOver && themed.cardUnder === Screens.Settings)) && !(themed.settingsModel?.bindingsShown ?? false) && !(themed.settingsModel?.shadersShown ?? false)
     }
     // Trusted host stage for themed Media Viewer clips: keeps QtMultimedia out of the theme sandbox.
     Loader {
@@ -491,9 +496,9 @@ Item {
         role: Host.ThemeHost.Game
         host: host
         wanted: themed.pageModel !== null
-        inputs: themed.inputs && !(themed.pageModel?.asking ?? false)
-        backdrop: themed.pageModel?.asking ?? false
-        shown: themed.bigScreen && themed.screens.shown === Screens.Page && ((themed.pageModel?.themeDraws ?? true) || (themed.pageModel?.asking ?? false))
+        inputs: themed.inputs && !themed.cardOver && !(themed.pageModel?.asking ?? false)
+        backdrop: (themed.pageModel?.asking ?? false) || (themed.cardOver && themed.cardUnder === Screens.Page)
+        shown: themed.bigScreen && (themed.screens.shown === Screens.Page || (themed.cardOver && themed.cardUnder === Screens.Page)) && ((themed.pageModel?.themeDraws ?? true) || (themed.pageModel?.asking ?? false))
     }
     Binding {
         target: themed.pageModel

@@ -437,8 +437,7 @@ pub enum Carried {
     StartConsole(String),
 }
 
-/// The signal an action becomes, `suspended` being the game a session holds and `rows` the library's rows' keys; none
-/// for one the program has no answer to yet (the Home card opened by a theme), which is declined.
+/// Converts a theme `Action` into its host `Carried` signal (`None` for an unsupported genre step).
 pub fn carried(action: &Action, suspended: Option<&str>, rows: &[&str]) -> Option<Carried> {
     Some(match action {
         Action::Play(key) if suspended == Some(key.as_str()) => Carried::Resumed,
@@ -456,7 +455,7 @@ pub fn carried(action: &Action, suspended: Option<&str>, rows: &[&str]) -> Optio
         Action::Home => Carried::Acted(help::HOME.into()),
         Action::Back => Carried::Backed,
         Action::StepSection(by) => Carried::Acted(if *by < 0 { help::PREVIOUS } else { help::NEXT }.into()),
-        Action::OpenHomeCard => return None,
+        Action::OpenHomeCard => Carried::Acted(screens::QUICK_MENU.into()),
         Action::OpenListCard => Carried::Acted(screens::LIST.into()),
         Action::Search => Carried::Acted(screens::SEARCH.into()),
         Action::Act(key) if key == list_card::JUMP_BACK || key == list_card::JUMP_ON => Carried::Listed(key.clone()),

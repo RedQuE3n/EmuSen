@@ -630,7 +630,7 @@ impl qobject::CollectionsEclipseModel {
             "keyRingPrefix": "collectionKeyRing.",
             "keyBgPrefix": "collectionKeyBg.",
             "keyTextPrefix": "collectionKeyText.",
-            "actionLines": "previous PageUp\nnext PageDown\nsubtabPrev First\nsubtabNext Last\nnew Search\nmanage Screensaver\n",
+            "actionLines": "previous PageUp\nnext PageDown\nsubtabPrev First\nsubtabNext Last\nnew Search\nmanage Screensaver\nhome Menu\n",
             "typingActionLines": "space Search\ndone Screensaver\n",
         });
         let meta_str = payload.to_string();
@@ -1018,6 +1018,7 @@ impl qobject::CollectionsEclipseModel {
             return;
         }
         match k.as_str() {
+            crate::help::HOME if !self.screens.is_null() => unsafe { Pin::new_unchecked(&mut *self.screens) }.home(),
             "new" => self.as_mut().start_create(),
             "manage" => self.as_mut().manage(),
             "subtabPrev" | "subtabNext" => {

@@ -37,7 +37,9 @@ Kit.NormalizedCanvas {
         if (!canvas.sheetOpen && canvas.visible && !canvas.splashShown) canvas.focusActive()
     }
 
-    visible: canvas.bigScreen && canvas.screens.shown === Screens.Collections
+    // Under the quick menu the hub stays drawn and takes no input.
+    readonly property bool underHomeCard: canvas.screens.shown === Screens.HomeCard && canvas.screens.homeCardOrigin === Screens.Collections
+    visible: canvas.bigScreen && (canvas.screens.shown === Screens.Collections || canvas.underHomeCard)
     onVisibleChanged: {
         if (canvas.visible && canvas.library) canvas.library.ensureMetadata()
         if (canvas.visible) collectionsModel.refresh()
@@ -103,7 +105,7 @@ Kit.NormalizedCanvas {
         id: frame
         objectName: "collectionsFrame"
         anchors.fill: parent
-        focus: !canvas.splashShown && canvas.visible
+        focus: !canvas.splashShown && canvas.visible && !canvas.underHomeCard
         form: Kit.Forms.BigScreen
         surfaceDrawn: false
         helpShown: false
@@ -162,7 +164,7 @@ Kit.NormalizedCanvas {
             FocusScope {
                 id: mainFocus
                 anchors.fill: parent
-                enabled: !canvas.modalOpen
+                enabled: !canvas.modalOpen && !canvas.underHomeCard
                 focus: !canvas.modalOpen
                 Keys.onPressed: (event) => event.accepted = collectionsModel.handleKey(event.key)
 

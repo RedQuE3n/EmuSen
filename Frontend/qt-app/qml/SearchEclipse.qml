@@ -17,7 +17,7 @@ Item {
     readonly property real boardHeight: 1200
     property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
     property real pixelScale: 1
-    readonly property bool onKeys: root.screens.shown === Screens.Search
+    readonly property bool onKeys: root.screens.shown === Screens.Search || (root.screens.shown === Screens.HomeCard && root.screens.homeCardOrigin === Screens.Search)
     readonly property string layouts: searchModel.layouts
     readonly property var view: JSON.parse(searchModel.view)
 
@@ -46,10 +46,10 @@ Item {
 
     onVisibleChanged: {
         if (root.visible && root.library) root.library.ensureMetadata()
-        if (root.visible && !root.splashShown) (root.onKeys ? keyboard : resultsScope).forceActiveFocus()
+        if (root.focus && root.visible && !root.splashShown) (root.onKeys ? keyboard : resultsScope).forceActiveFocus()
     }
     onFocusChanged: if (root.focus && root.visible && !root.splashShown) (root.onKeys ? keyboard : resultsScope).forceActiveFocus()
-    onOnKeysChanged: if (root.visible && !root.splashShown) (root.onKeys ? keyboard : resultsScope).forceActiveFocus()
+    onOnKeysChanged: if (root.focus && root.visible && !root.splashShown) (root.onKeys ? keyboard : resultsScope).forceActiveFocus()
 
     Kit.Frame {
         id: frame

@@ -16,6 +16,8 @@ Item {
     property real moonR: 116
     property real terrainOffsetY: 0
     property bool dimmed: false
+    // A screen drawing its own veil over the sky turns the Home vignette off.
+    property bool vignette: true
     readonly property bool backdrop: true
     readonly property bool isLight: Tokens.variant === Tokens.Light
     readonly property bool hasDawnCode: root.tone.length === 4 && root.tone.charCodeAt(0) === 100 && root.tone.charCodeAt(1) === 97 && root.tone.charCodeAt(2) === 119 && root.tone.charCodeAt(3) === 110
@@ -330,7 +332,7 @@ Item {
     // Home readability vignette (active when not dimmed).
     Item {
         anchors.fill: parent
-        visible: !root.dimmed
+        visible: !root.dimmed && root.vignette
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {

@@ -137,8 +137,28 @@ ThemeScreen {
             property int filterAt: 0
             property int letterAt: 0
             property int consoleAt: -1
-            property string sectionEngine
-            property string gameEngine
+            property int gameAt: -1
+            readonly property var sectionPick: root.consoleAt >= 0 && root.consoleAt < consoleWatches.count ? consoleWatches.itemAt(root.consoleAt) : null
+            readonly property var gamePick: root.gameAt >= 0 && root.gameAt < consoleWatches.count ? consoleWatches.itemAt(root.gameAt) : null
+            readonly property var sectionWatch: root.sectionPick && root.sectionPick.here ? root.sectionPick : null
+            readonly property var gameWatch: root.gamePick && root.gamePick.holds ? root.gamePick : null
+            readonly property bool inConsole: root.sectionWatch !== null
+            readonly property string sectionEngine: root.sectionWatch ? root.sectionWatch.engineName : ""
+            readonly property bool sectionLibretro: root.sectionWatch ? root.sectionWatch.libretro : false
+            readonly property string sectionGlow: root.sectionWatch ? root.sectionWatch.glow : ""
+            readonly property string gameEngine: root.gameWatch ? root.gameWatch.engineName : ""
+            readonly property bool gameLibretro: root.gameWatch ? root.gameWatch.libretro : false
+            readonly property string gameGlow: root.gameWatch ? root.gameWatch.glow : ""
+            readonly property bool isLight: Tokens.variant === Tokens.Light
+            // A system's glow: its canonical core's planet, else the console's own glow, else the corona.
+            readonly property color sectionSystemGlow: sectionSphere.resolvedPlanet >= 0 ? sectionSphere.tint : (root.sectionGlow.length > 0 ? root.sectionGlow : Tokens.coronaColor)
+            readonly property color gameSystemGlow: coverSphere.resolvedPlanet >= 0 ? coverSphere.tint : (root.gameGlow.length > 0 ? root.gameGlow : Tokens.coronaColor)
+            // Inside a console its glow; in a place of every console, the focused game's console's.
+            readonly property color systemGlow: root.inConsole ? root.sectionSystemGlow : root.gameSystemGlow
+            // A core chip's words: the planet's light in the dark, else the glow lifted toward white.
+            readonly property color sectionCoreInk: root.isLight ? Tokens.text : (sectionSphere.resolvedPlanet >= 0 ? sectionSphere.tintLight : Qt.tint(root.sectionSystemGlow, "#99FFFFFF"))
+            readonly property color gameCoreInk: root.isLight ? Tokens.text : (coverSphere.resolvedPlanet >= 0 ? coverSphere.tintLight : Qt.tint(root.gameSystemGlow, "#99FFFFFF"))
+            readonly property color coronaInk: root.isLight ? Tokens.textStrong : Tokens.coronaColor
             property string settingsKey
             property string startWords
             property string pageWords
@@ -155,7 +175,12 @@ ThemeScreen {
             readonly property color successInk: Tokens.variant === Tokens.Light ? "#1E7A5F" : "#45C49E"
             readonly property color roseBg: Qt.rgba(243 / 255, 201 / 255, 210 / 255, 0.16)
             readonly property color pane: Tokens.variant === Tokens.Light ? Qt.rgba(255 / 255, 250 / 255, 246 / 255, 0.86) : Qt.rgba(7 / 255, 8 / 255, 15 / 255, 0.80)
-            readonly property color corona: Qt.rgba(field0.color.r, field0.color.g, field0.color.b, 0.78)
+            // The right monolith's glass, rgba(14, 17, 30, 0.76) to rgba(9, 11, 20, 0.86) in the dark (games-v2-kit .glass).
+            readonly property color glassTop: root.isLight ? root.pane : Qt.rgba(14 / 255, 17 / 255, 30 / 255, 0.76)
+            readonly property color glassFoot: root.isLight ? root.pane : Qt.rgba(9 / 255, 11 / 255, 20 / 255, 0.86)
+            readonly property color glassEdge: root.isLight ? ink.plateEdge : Qt.rgba(1, 1, 1, 0.13)
+            readonly property color tileFill: root.isLight ? Qt.rgba(Tokens.text.r, Tokens.text.g, Tokens.text.b, 0.04) : Qt.rgba(1, 1, 1, 0.045)
+            readonly property color tileEdge: root.isLight ? ink.plateEdge : Qt.rgba(1, 1, 1, 0.09)
             // The cover's own shape: the picture's, else the console's cover shape.
             readonly property real naturalRatio: coverProbe.status === Image.Ready && coverProbe.implicitHeight > 0 ? (coverProbe.implicitWidth / coverProbe.implicitHeight) : Math.max(0.55, Math.min(2.0, root.focusedCell && root.focusedCell.coverShape > 0 ? root.focusedCell.coverShape : 0.75))
             readonly property real coverHeadH: 30 * root.px
@@ -175,34 +200,28 @@ ThemeScreen {
             GamesInk {
                 id: own
             }
-            ArtHues {
-                id: hues
-                key: root.focusedCell ? root.focusedCell.key : ""
-                consoleHue: root.focusedCell ? root.focusedCell.consoleHue : NaN
-            }
-            FieldInk {
-                id: field0
-                board: Tokens.coronaColor
-                hue: hues.hues.length > 0 ? hues.hues[0] : NaN
-            }
             Image {
                 id: coverProbe
                 source: root.focusedCell ? root.focusedCell.cover : ""
                 visible: false
                 asynchronous: false
             }
-            // Which console the section is, its core, and the focused game's core.
+            // Which console the section was last and which the focused game's was; each place is read only while its console still is.
             Repeater {
+                id: consoleWatches
                 model: Library.consoles
                 Item {
                     id: consoleWatch
                     required property int index
                     required property string key
                     required property string engineName
+                    required property bool libretro
+                    required property string glow
+                    readonly property bool here: consoleWatch.key === Browse.section
+                    readonly property bool holds: root.focusedCell !== null && consoleWatch.key === root.focusedCell.consoleId
                     visible: false
-                    Binding { when: consoleWatch.key === Browse.section; target: root; property: "consoleAt"; value: consoleWatch.index }
-                    Binding { when: consoleWatch.key === Browse.section; target: root; property: "sectionEngine"; value: consoleWatch.engineName }
-                    Binding { when: root.focusedCell !== null && consoleWatch.key === root.focusedCell.consoleId; target: root; property: "gameEngine"; value: consoleWatch.engineName }
+                    Binding { when: consoleWatch.here; target: root; property: "consoleAt"; value: consoleWatch.index; restoreMode: Binding.RestoreNone }
+                    Binding { when: consoleWatch.holds; target: root; property: "gameAt"; value: consoleWatch.index; restoreMode: Binding.RestoreNone }
                 }
             }
             // The last top section, Settings, which the empty library's buttons open.
@@ -232,35 +251,173 @@ ThemeScreen {
                 }
             }
             EclipseLandscape {
+                id: stageSky
                 objectName: "gamesBackdrop"
+                // The card's top in board pixels, which frames the eclipse in the sky above it (games-v2-b:415-416).
+                readonly property real cardTop: coverCard.y / root.px
                 anchors.fill: parent
                 unit: root.px
                 pixelScale: canvas.unit
-                dimmed: true
-                accentColor: root.noLibrary ? Tokens.coronaColor : field0.color
+                dimmed: root.isLight
+                vignette: false
+                accentColor: root.noLibrary ? Tokens.coronaColor : root.systemGlow
                 moonX: (root.stageX + root.colW / 2) / root.px
-                moonY: Math.max(170, Math.min(360, (coverCard.y / root.px) * 0.5 + 18))
-                moonR: 96
+                moonY: Math.round(Math.max(118, Math.min(stageSky.cardTop / 2 + 10, stageSky.cardTop - 150)))
+                moonR: stageSky.cardTop > 560 ? 80 : (stageSky.cardTop > 450 ? 70 : 58)
             }
-            // The sidebar's frosted ground, ruled at its right edge.
+            // The stage's veil over the sky, darker at its foot and its left edge (games-v2-b:263-268).
+            Item {
+                objectName: "gamesStageVeil"
+                readonly property bool backdrop: true
+                visible: !root.isLight && !root.noLibrary
+                x: root.leftX + root.leftW
+                y: 0
+                width: parent.width - x
+                height: parent.height
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Qt.rgba(5 / 255, 7 / 255, 15 / 255, 0.40) }
+                        GradientStop { position: 0.26; color: Qt.rgba(5 / 255, 7 / 255, 15 / 255, 0.04) }
+                        GradientStop { position: 0.62; color: Qt.rgba(5 / 255, 7 / 255, 15 / 255, 0.20) }
+                        GradientStop { position: 1.0; color: Qt.rgba(4 / 255, 6 / 255, 12 / 255, 0.88) }
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.rgba(5 / 255, 7 / 255, 15 / 255, 0.50) }
+                        GradientStop { position: 0.12; color: Qt.rgba(5 / 255, 7 / 255, 15 / 255, 0) }
+                    }
+                }
+            }
+            // The system's own aura round the eclipse, a ring of its glow just past the moon's limb.
+            Shape {
+                id: moonAura
+                objectName: "gamesMoonAura"
+                readonly property bool backdrop: true
+                readonly property color paint: root.systemGlow
+                readonly property real reach: stageSky.moonR * 3.4 * root.px
+                visible: !root.noLibrary
+                x: stageSky.moonX * root.px - moonAura.reach
+                y: stageSky.moonY * root.px - moonAura.reach
+                width: 2 * moonAura.reach
+                height: width
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeWidth: -1
+                    fillGradient: RadialGradient {
+                        centerX: moonAura.reach
+                        centerY: moonAura.reach
+                        centerRadius: moonAura.reach
+                        focalX: moonAura.reach
+                        focalY: moonAura.reach
+                        focalRadius: 0
+                        GradientStop { position: 0.0; color: Qt.rgba(moonAura.paint.r, moonAura.paint.g, moonAura.paint.b, 0) }
+                        GradientStop { position: 0.28; color: Qt.rgba(moonAura.paint.r, moonAura.paint.g, moonAura.paint.b, 0) }
+                        GradientStop { position: 0.31; color: Qt.rgba(moonAura.paint.r, moonAura.paint.g, moonAura.paint.b, root.isLight ? 0.30 : 0.42) }
+                        GradientStop { position: 0.56; color: Qt.rgba(moonAura.paint.r, moonAura.paint.g, moonAura.paint.b, root.isLight ? 0.10 : 0.16) }
+                        GradientStop { position: 1.0; color: Qt.rgba(moonAura.paint.r, moonAura.paint.g, moonAura.paint.b, 0) }
+                    }
+                    PathAngleArc {
+                        centerX: moonAura.reach
+                        centerY: moonAura.reach
+                        radiusX: moonAura.reach
+                        radiusY: moonAura.reach
+                        startAngle: 0
+                        sweepAngle: 360
+                    }
+                }
+            }
+            // The cover's pool of the system's glow on the ground beneath it (games-v2-b .b-ground).
+            Shape {
+                id: coverPool
+                objectName: "gamesCoverPool"
+                readonly property bool backdrop: true
+                readonly property color paint: root.systemGlow
+                readonly property real across: coverCard.width + 120 * root.px
+                visible: coverCard.visible
+                x: coverCard.x - 60 * root.px
+                y: coverCard.y + coverCard.height - 60 * root.px
+                width: coverPool.across
+                height: coverPool.across
+                // A circle's glow pressed flat to the ground's ellipse, 150 board pixels deep.
+                transform: Scale { yScale: 150 * root.px / Math.max(1, coverPool.across) }
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeWidth: -1
+                    fillGradient: RadialGradient {
+                        centerX: coverPool.across / 2
+                        centerY: coverPool.across / 2
+                        centerRadius: coverPool.across / 2
+                        focalX: coverPool.across / 2
+                        focalY: coverPool.across / 2
+                        focalRadius: 0
+                        GradientStop { position: 0.0; color: Qt.rgba(coverPool.paint.r, coverPool.paint.g, coverPool.paint.b, root.isLight ? 0.22 : 0.32) }
+                        GradientStop { position: 0.6; color: Qt.rgba(coverPool.paint.r, coverPool.paint.g, coverPool.paint.b, root.isLight ? 0.08 : 0.12) }
+                        GradientStop { position: 1.0; color: Qt.rgba(coverPool.paint.r, coverPool.paint.g, coverPool.paint.b, 0) }
+                    }
+                    PathAngleArc {
+                        centerX: coverPool.across / 2
+                        centerY: coverPool.across / 2
+                        radiusX: coverPool.across / 2
+                        radiusY: coverPool.across / 2
+                        startAngle: 0
+                        sweepAngle: 360
+                    }
+                }
+            }
+            // The sidebar's obsidian ground, ruled at its right edge, its top lit in the system's glow (games-v2-b:19-30).
             Rectangle {
                 id: leftGround
                 readonly property bool backdrop: true
+                readonly property color paint: root.systemGlow
                 visible: !root.noLibrary
                 x: 0
                 y: 0
-                width: root.leftX + root.leftW + 24 * root.px
+                width: root.leftX + root.leftW
                 height: parent.height
+                clip: true
                 gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: Qt.rgba(ink.ground.r, ink.ground.g, ink.ground.b, 0.94) }
-                    GradientStop { position: 1.0; color: Qt.rgba(ink.ground.r, ink.ground.g, ink.ground.b, 0.82) }
+                    GradientStop { position: 0.0; color: root.isLight ? Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.94) : "#0A0C16" }
+                    GradientStop { position: 1.0; color: root.isLight ? Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.90) : "#080A12" }
+                }
+                Shape {
+                    id: leftBloom
+                    readonly property real reach: 0.48 * Math.hypot(0.70 * leftGround.width, 0.92 * leftGround.height)
+                    x: 0.30 * leftGround.width - leftBloom.reach
+                    y: 0.08 * leftGround.height - leftBloom.reach
+                    width: 2 * leftBloom.reach
+                    height: width
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeWidth: -1
+                        fillGradient: RadialGradient {
+                            centerX: leftBloom.reach
+                            centerY: leftBloom.reach
+                            centerRadius: leftBloom.reach
+                            focalX: leftBloom.reach
+                            focalY: leftBloom.reach
+                            focalRadius: 0
+                            GradientStop { position: 0.0; color: Qt.rgba(leftGround.paint.r, leftGround.paint.g, leftGround.paint.b, root.isLight ? 0.10 : 0.13) }
+                            GradientStop { position: 1.0; color: Qt.rgba(leftGround.paint.r, leftGround.paint.g, leftGround.paint.b, 0) }
+                        }
+                        PathAngleArc {
+                            centerX: leftBloom.reach
+                            centerY: leftBloom.reach
+                            radiusX: leftBloom.reach
+                            radiusY: leftBloom.reach
+                            startAngle: 0
+                            sweepAngle: 360
+                        }
+                    }
                 }
                 Rectangle {
                     x: parent.width - width
                     width: 1 * root.px
                     height: parent.height
-                    color: ink.plateEdge
+                    color: root.isLight ? ink.plateEdge : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.12)
                 }
             }
             Frame {
@@ -428,15 +585,17 @@ ThemeScreen {
                         PlanetSphere {
                             id: sectionSphere
                             unit: root.px
-                            visible: root.consoleAt >= 0
-                            planet: Math.max(0, root.consoleAt)
+                            visible: root.inConsole
+                            planet: -2
+                            engine: root.sectionEngine
+                            libretro: root.sectionLibretro
                             side: 44
                             pixelScale: canvas.unit
                             x: root.leftX + 8 * root.px
                             y: 104 * root.px
                         }
                         Brand {
-                            visible: root.consoleAt < 0
+                            visible: !root.inConsole
                             unit: root.px
                             named: false
                             side: 40
@@ -477,17 +636,17 @@ ThemeScreen {
                                 width: sectionEngineWords.implicitWidth + 18 * root.px
                                 height: 26 * root.px
                                 radius: height / 2
-                                color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.10)
+                                color: Qt.rgba(root.sectionSystemGlow.r, root.sectionSystemGlow.g, root.sectionSystemGlow.b, 0.18)
                                 border.width: 1 * root.px
-                                border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.45)
+                                border.color: Qt.rgba(root.sectionSystemGlow.r, root.sectionSystemGlow.g, root.sectionSystemGlow.b, 0.50)
                                 Line {
                                     id: sectionEngineWords
                                     unit: root.px
                                     anchors.centerIn: parent
                                     text: root.sectionEngine
-                                    color: Tokens.text
+                                    color: root.sectionCoreInk
                                     size: 12
-                                    weight: Font.DemiBold
+                                    weight: Font.Bold
                                 }
                             }
                             Walkable {
@@ -549,17 +708,25 @@ ThemeScreen {
                             width: root.railW
                             height: root.workFoot - root.workTop
                             radius: 14 * root.px
-                            color: Qt.rgba(ink.ground.r, ink.ground.g, ink.ground.b, 0.5)
+                            color: root.isLight ? Qt.rgba(ink.ground.r, ink.ground.g, ink.ground.b, 0.5) : Qt.rgba(1, 1, 1, 0.03)
                             border.width: 1 * root.px
-                            border.color: ink.plateEdge
+                            border.color: root.isLight ? ink.plateEdge : Qt.rgba(1, 1, 1, 0.07)
                             Glyph {
+                                id: railFirst
                                 unit: root.px
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 y: 12 * root.px
                                 button: PadGlyph.First
                                 boxSide: 26
                                 wordSize: 11
-                                ink: Tokens.muted
+                                ring: root.isLight ? Tokens.border : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.26)
+                                ink: root.coronaInk
+                                Rectangle {
+                                    z: -1
+                                    anchors.fill: parent
+                                    radius: railFirst.corner
+                                    color: Qt.rgba(246 / 255, 231 / 255, 216 / 255, root.isLight ? 0 : 0.12)
+                                }
                             }
                             Column {
                                 anchors.centerIn: parent
@@ -582,7 +749,17 @@ ThemeScreen {
                                         KeyNavigation.right: listCells
                                         KeyNavigation.up: letterBtn.index > 0 ? letters.itemAt(letterBtn.index - 1) : filterCyclePill
                                         KeyNavigation.down: letterBtn.index + 1 < letters.count ? letters.itemAt(letterBtn.index + 1) : null
+                                        Glow {
+                                            visible: letterBtn.active && !root.isLight
+                                            anchors.fill: letterDisc
+                                            radius: width / 2
+                                            color: Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.45)
+                                            blur: 12 * root.px
+                                            spread: 0
+                                            pixelScale: canvas.unit
+                                        }
                                         Rectangle {
+                                            id: letterDisc
                                             anchors.centerIn: parent
                                             width: Math.min(parent.width - 14 * root.px, parent.height)
                                             height: width
@@ -606,12 +783,20 @@ ThemeScreen {
                                 y: parent.height - height - 10 * root.px
                                 spacing: 4 * root.px
                                 Glyph {
+                                    id: railLast
                                     unit: root.px
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     button: PadGlyph.Last
                                     boxSide: 26
                                     wordSize: 11
-                                    ink: Tokens.muted
+                                    ring: root.isLight ? Tokens.border : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.26)
+                                    ink: root.coronaInk
+                                    Rectangle {
+                                        z: -1
+                                        anchors.fill: parent
+                                        radius: railLast.corner
+                                        color: Qt.rgba(246 / 255, 231 / 255, 216 / 255, root.isLight ? 0 : 0.12)
+                                    }
                                 }
                                 Line {
                                     unit: root.px
@@ -697,6 +882,15 @@ ThemeScreen {
                                 z: rowCell.lit ? 1 : 0
                                 onActivated: Actions.play(rowCell.key)
                                 onActiveFocusChanged: if (rowCell.activeFocus) Actions.focus(rowCell.key)
+                                Glow {
+                                    visible: rowCell.current
+                                    anchors.fill: parent
+                                    radius: 14 * root.px
+                                    color: Qt.rgba(240 / 255, 180 / 255, 196 / 255, root.isLight ? 0.30 : 0.36)
+                                    blur: 28 * root.px
+                                    offsetY: 8 * root.px
+                                    pixelScale: canvas.unit
+                                }
                                 Rectangle {
                                     objectName: "gamesRowFill." + rowCell.index
                                     anchors.fill: parent
@@ -721,7 +915,7 @@ ThemeScreen {
                                     width: parent.width - x - (rowBadge.visible ? rowBadge.width + 16 * root.px : 0) - 16 * root.px
                                     text: rowCell.title
                                     elide: Text.ElideRight
-                                    color: rowCell.current ? Tokens.overAccent : Tokens.text
+                                    color: rowCell.current ? Tokens.overAccent : (root.isLight ? Tokens.text : Tokens.muted)
                                     size: 21
                                     weight: rowCell.current ? Font.Bold : Font.Normal
                                 }
@@ -752,12 +946,12 @@ ThemeScreen {
                                     visible: rowCell.lit
                                     anchors.fill: parent
                                     radius: 14 * root.px
-                                    gap: 3 * root.px
-                                    thickness: 2.5 * root.px
-                                    glowColor: ink.ringGlow
-                                    glowBlur: 24 * root.px
-                                    glowSpread: 4 * root.px
-                                    bandRadius: 17 * root.px
+                                    gap: 0
+                                    thickness: 2 * root.px
+                                    glowColor: Qt.rgba(root.systemGlow.r, root.systemGlow.g, root.systemGlow.b, 0.50)
+                                    glowBlur: 26 * root.px
+                                    glowSpread: 3 * root.px
+                                    bandRadius: 14 * root.px
                                     pixelScale: canvas.unit
                                 }
                             }
@@ -856,47 +1050,66 @@ ThemeScreen {
                         x: root.stageX + (root.colW - width) / 2
                         y: rightMonolith.y + rightMonolith.height - height
                         Glow {
+                            visible: !root.isLight
                             anchors.fill: parent
-                            radius: 22 * root.px
-                            color: Qt.rgba(field0.color.r, field0.color.g, field0.color.b, 0.34)
-                            blur: 36 * root.px
-                            spread: 4 * root.px
+                            radius: 26 * root.px
+                            color: Qt.rgba(0, 0, 0, 0.72)
+                            blur: 64 * root.px
+                            offsetY: 28 * root.px
+                            pixelScale: canvas.unit
+                        }
+                        Glow {
+                            objectName: "gamesCoverGlow"
+                            readonly property color paint: root.systemGlow
+                            anchors.fill: parent
+                            radius: 26 * root.px
+                            color: Qt.rgba(root.systemGlow.r, root.systemGlow.g, root.systemGlow.b, root.isLight ? 0.34 : 0.46)
+                            blur: 48 * root.px
+                            spread: 5 * root.px
                             pixelScale: canvas.unit
                         }
                         Rectangle {
+                            visible: !root.isLight
                             anchors.fill: parent
-                            radius: 22 * root.px
-                            color: root.pane
-                            border.width: 2 * root.px
-                            border.color: root.corona
+                            anchors.margins: -6 * root.px
+                            radius: 32 * root.px
+                            color: Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.14)
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 26 * root.px
+                            color: root.isLight ? root.pane : Qt.rgba(9 / 255, 11 / 255, 20 / 255, 0.90)
+                            border.width: 2.5 * root.px
+                            border.color: Tokens.coronaColor
                         }
                         Item {
                             id: coverHead
                             objectName: "gamesConsole"
                             readonly property string tagText: root.focusedCell ? root.focusedCell.consoleName : ""
-                            x: 2 * root.px
-                            y: 2 * root.px
-                            width: parent.width - 4 * root.px
-                            height: root.coverHeadH - 2 * root.px
+                            x: 2.5 * root.px
+                            y: 2.5 * root.px
+                            width: parent.width - 5 * root.px
+                            height: root.coverHeadH - 2.5 * root.px
                             Line {
                                 objectName: "gamesConsoleWords"
                                 unit: root.px
-                                x: 16 * root.px
+                                x: 14 * root.px
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 32 * root.px
+                                width: parent.width - 28 * root.px
                                 elide: Text.ElideRight
                                 text: coverHead.tagText
                                 capitalization: Font.AllUppercase
-                                color: Tokens.textStrong
-                                size: 12
+                                color: root.coronaInk
+                                size: 11
                                 weight: Font.Bold
-                                spacing: 0.14 * 12
+                                spacing: 0.14 * 11
                             }
                             Rectangle {
+                                objectName: "gamesConsoleBand"
                                 y: parent.height - height
                                 width: parent.width
                                 height: 2 * root.px
-                                color: root.corona
+                                color: root.systemGlow
                             }
                         }
                         RoundPicture {
@@ -911,11 +1124,14 @@ ThemeScreen {
                             pixelScale: canvas.unit
                             source: root.focusedCell ? root.focusedCell.cover : ""
                         }
-                        // No cover: the console's planet in the cover's place.
+                        // No cover: the game's core's planet in the cover's place; its tint is the game's system glow.
                         PlanetSphere {
+                            id: coverSphere
                             visible: root.focusedCell !== null && root.focusedCell.cover.length === 0
                             unit: root.px
-                            planet: Math.max(0, root.consoleAt)
+                            planet: -2
+                            engine: root.gameEngine
+                            libretro: root.gameLibretro
                             side: 72
                             pixelScale: canvas.unit
                             x: coverArt.x + (coverArt.width - width) / 2
@@ -935,7 +1151,7 @@ ThemeScreen {
                                 radius: height / 2
                                 color: ink.glass
                                 border.width: 1 * root.px
-                                border.color: ink.plateEdge
+                                border.color: root.isLight ? ink.plateEdge : Qt.rgba(1, 1, 1, 0.16)
                                 Row {
                                     id: coverStateRow
                                     anchors.centerIn: parent
@@ -965,7 +1181,7 @@ ThemeScreen {
                                 radius: height / 2
                                 color: ink.glass
                                 border.width: 1 * root.px
-                                border.color: ink.plateEdge
+                                border.color: root.isLight ? ink.plateEdge : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.40)
                                 Row {
                                     id: coverFavRow
                                     anchors.centerIn: parent
@@ -980,7 +1196,7 @@ ThemeScreen {
                                         unit: root.px
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: Words.desktopUnfavouriteLabel
-                                        color: Tokens.textStrong
+                                        color: root.coronaInk
                                         size: 12
                                         weight: Font.DemiBold
                                     }
@@ -994,10 +1210,59 @@ ThemeScreen {
                             y: root.coverHeadH + root.artH
                             width: parent.width
                             height: root.coverFootH
+                            clip: true
+                            // Dark glass, its bottom corners the card's, lit from below in the system's glow (games-v2-b .b-foot, .b-foot-hue).
                             Rectangle {
-                                width: parent.width
+                                readonly property bool backdrop: true
+                                x: 2.5 * root.px
+                                y: -radius
+                                width: parent.width - 5 * root.px
+                                height: parent.height + radius - 2.5 * root.px
+                                radius: 23.5 * root.px
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.isLight ? root.pane : Qt.rgba(16 / 255, 19 / 255, 32 / 255, 0.96) }
+                                    GradientStop { position: 1.0; color: root.isLight ? root.pane : Qt.rgba(8 / 255, 10 / 255, 18 / 255, 0.98) }
+                                }
+                            }
+                            Shape {
+                                id: footHue
+                                objectName: "gamesCoverFootHue"
+                                readonly property bool backdrop: true
+                                readonly property color paint: root.systemGlow
+                                x: -0.2 * parent.width
+                                y: parent.height - 70 * root.px
+                                width: 1.4 * parent.width
+                                height: width
+                                transform: Scale { yScale: 160 * root.px / Math.max(1, footHue.width) }
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    strokeWidth: -1
+                                    fillGradient: RadialGradient {
+                                        centerX: footHue.width / 2
+                                        centerY: footHue.width / 2
+                                        centerRadius: footHue.width / 2
+                                        focalX: footHue.width / 2
+                                        focalY: footHue.width / 2
+                                        focalRadius: 0
+                                        GradientStop { position: 0.0; color: Qt.rgba(footHue.paint.r, footHue.paint.g, footHue.paint.b, root.isLight ? 0.18 : 0.30) }
+                                        GradientStop { position: 0.55; color: Qt.rgba(footHue.paint.r, footHue.paint.g, footHue.paint.b, root.isLight ? 0.06 : 0.12) }
+                                        GradientStop { position: 1.0; color: Qt.rgba(footHue.paint.r, footHue.paint.g, footHue.paint.b, 0) }
+                                    }
+                                    PathAngleArc {
+                                        centerX: footHue.width / 2
+                                        centerY: footHue.width / 2
+                                        radiusX: footHue.width / 2
+                                        radiusY: footHue.width / 2
+                                        startAngle: 0
+                                        sweepAngle: 360
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                x: 2.5 * root.px
+                                width: parent.width - 5 * root.px
                                 height: 1 * root.px
-                                color: ink.plateEdge
+                                color: root.isLight ? ink.plateEdge : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.18)
                             }
                             Line {
                                 id: coverEyebrow
@@ -1008,7 +1273,7 @@ ThemeScreen {
                                 elide: Text.ElideRight
                                 text: Words.line([root.focusedCell ? root.focusedCell.consoleName : "", root.focusedYear])
                                 capitalization: Font.AllUppercase
-                                color: Tokens.muted
+                                color: root.isLight ? Tokens.muted : ink.rose
                                 size: 11
                                 weight: Font.Bold
                                 spacing: 0.14 * 11
@@ -1035,17 +1300,17 @@ ThemeScreen {
                                 width: coverCoreWords.implicitWidth + 18 * root.px
                                 height: 24 * root.px
                                 radius: height / 2
-                                color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.10)
+                                color: Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.16)
                                 border.width: 1 * root.px
-                                border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.45)
+                                border.color: Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.50)
                                 Line {
                                     id: coverCoreWords
                                     unit: root.px
                                     anchors.centerIn: parent
                                     text: root.gameEngine
-                                    color: Tokens.text
-                                    size: 11
-                                    weight: Font.DemiBold
+                                    color: root.gameCoreInk
+                                    size: 12
+                                    weight: Font.Bold
                                 }
                             }
                             Row {
@@ -1093,7 +1358,7 @@ ThemeScreen {
                                     radius: height / 2
                                     color: root.focusedCell && root.focusedCell.favourite ? root.roseBg : "transparent"
                                     border.width: 1 * root.px
-                                    border.color: root.focusedCell && root.focusedCell.favourite ? ink.rose : ink.pillLine
+                                    border.color: root.focusedCell && root.focusedCell.favourite ? Qt.rgba(246 / 255, 231 / 255, 216 / 255, root.isLight ? 0 : 0.40) : (root.isLight ? ink.pillLine : "transparent")
                                 }
                                 Row {
                                     id: favRow
@@ -1106,14 +1371,14 @@ ThemeScreen {
                                         side: 20
                                         letterSize: 11
                                         padding: 5
-                                        ink: Tokens.text
+                                        ink: root.coronaInk
                                     }
                                     Line {
                                         id: favWords
                                         unit: root.px
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: root.focusedCell && root.focusedCell.favourite ? Words.desktopUnfavouriteLabel : Words.desktopFavouriteLabel
-                                        color: Tokens.text
+                                        color: root.coronaInk
                                         size: 13
                                         weight: Font.DemiBold
                                     }
@@ -1123,6 +1388,18 @@ ThemeScreen {
                         }
                     }
                     // Right monolith: the 16:9 preview stage, six facts, the synopsis and the actions.
+                    Glow {
+                        visible: rightMonolith.visible && !root.isLight
+                        x: rightMonolith.x
+                        y: rightMonolith.y
+                        width: rightMonolith.width
+                        height: rightMonolith.height
+                        radius: rightMonolith.radius
+                        color: Qt.rgba(0, 0, 0, 0.62)
+                        blur: 72 * root.px
+                        offsetY: 28 * root.px
+                        pixelScale: canvas.unit
+                    }
                     Rectangle {
                         id: rightMonolith
                         objectName: "gamesAside"
@@ -1134,9 +1411,12 @@ ThemeScreen {
                         width: root.asideW
                         height: root.asideH
                         radius: 26 * root.px
-                        color: root.pane
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: root.glassTop }
+                            GradientStop { position: 1.0; color: root.glassFoot }
+                        }
                         border.width: 1 * root.px
-                        border.color: ink.plateEdge
+                        border.color: root.glassEdge
                         Row {
                             x: rightMonolith.pad
                             y: 18 * root.px
@@ -1227,6 +1507,18 @@ ThemeScreen {
                                 }
                             }
                         }
+                        Glow {
+                            objectName: "gamesPreviewGlow"
+                            x: previewVideoWrap.x
+                            y: previewVideoWrap.y
+                            width: previewVideoWrap.width
+                            height: previewVideoWrap.height
+                            radius: previewVideoWrap.radius
+                            color: Qt.rgba(root.systemGlow.r, root.systemGlow.g, root.systemGlow.b, root.isLight ? 0.18 : 0.24)
+                            blur: 40 * root.px
+                            spread: 0
+                            pixelScale: canvas.unit
+                        }
                         Rectangle {
                             id: previewVideoWrap
                             objectName: "gamesPreviewStage"
@@ -1285,6 +1577,16 @@ ThemeScreen {
                                 }
                             }
                         }
+                        Rectangle {
+                            x: previewVideoWrap.x - 1.5 * root.px
+                            y: previewVideoWrap.y - 1.5 * root.px
+                            width: previewVideoWrap.width + 3 * root.px
+                            height: previewVideoWrap.height + 3 * root.px
+                            radius: previewVideoWrap.radius + 1.5 * root.px
+                            color: "transparent"
+                            border.width: 1.5 * root.px
+                            border.color: root.isLight ? ink.plateEdge : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.30)
+                        }
                         Grid {
                             id: previewSpecs
                             objectName: "gamesFacts"
@@ -1306,9 +1608,9 @@ ThemeScreen {
                                 width: previewSpecs.cellW
                                 height: 80 * root.px
                                 radius: 14 * root.px
-                                color: sc.lead ? Qt.rgba(root.successInk.r, root.successInk.g, root.successInk.b, 0.10) : Qt.rgba(Tokens.text.r, Tokens.text.g, Tokens.text.b, 0.04)
+                                color: sc.lead ? Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.10) : root.tileFill
                                 border.width: 1 * root.px
-                                border.color: sc.lead ? Qt.rgba(root.successInk.r, root.successInk.g, root.successInk.b, 0.45) : ink.plateEdge
+                                border.color: sc.lead ? Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.40) : root.tileEdge
                                 Star { visible: sc.starred; unit: root.px; side: 14; x: 16 * root.px; y: 16 * root.px; ink: Tokens.muted }
                                 Line { objectName: "gamesFactLabel." + sc.factIndex; unit: root.px; x: 16 * root.px; y: 14 * root.px; width: parent.width - 32 * root.px; elide: Text.ElideRight; text: sc.lbl; color: Tokens.muted; size: 13; weight: Font.Medium }
                                 Line { objectName: "gamesFactValue." + sc.factIndex; unit: root.px; x: 16 * root.px; y: 40 * root.px; width: parent.width - 32 * root.px; elide: Text.ElideRight; text: sc.val.length > 0 ? sc.val : Words.desktopDash; color: Tokens.textStrong; size: 20; weight: Font.DemiBold }
@@ -1392,6 +1694,16 @@ ThemeScreen {
                                 pixelScale: canvas.unit
                                 onActivated: Actions.play(root.focusedCell?.key ?? "")
                                 KeyNavigation.left: favBadgeBtn
+                                Glow {
+                                    z: -1
+                                    visible: !root.isLight
+                                    anchors.fill: parent
+                                    radius: height / 2
+                                    color: Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.30)
+                                    blur: 30 * root.px
+                                    offsetY: 10 * root.px
+                                    pixelScale: canvas.unit
+                                }
                                 KeyNavigation.right: pagePill
                                 KeyNavigation.up: status.search
                             }
@@ -1541,12 +1853,28 @@ ThemeScreen {
                         ink: ink.help
                         middle: 1148
                         inset: 40
-                        Line {
-                            objectName: "gamesFootSummary"
-                            unit: root.px
-                            text: Words.line([Browse.heading, Browse.countLine])
-                            color: ink.help
-                            size: 16
+                        Row {
+                            spacing: 10 * root.px
+                            PlanetSphere {
+                                objectName: "gamesFootPlanet"
+                                unit: root.px
+                                anchors.verticalCenter: parent.verticalCenter
+                                planet: -2
+                                engine: root.inConsole ? root.sectionEngine : root.gameEngine
+                                libretro: root.inConsole ? root.sectionLibretro : root.gameLibretro
+                                side: 20
+                                glowBlur: 8
+                                glowSpread: 1
+                                pixelScale: canvas.unit
+                            }
+                            Line {
+                                objectName: "gamesFootSummary"
+                                unit: root.px
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Words.line([Browse.heading, Browse.countLine])
+                                color: ink.help
+                                size: 16
+                            }
                         }
                     }
                 }

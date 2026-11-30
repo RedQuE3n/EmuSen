@@ -174,8 +174,23 @@ fn eclipse_v2_pilot_gallery_captures_16x10_and_16x9_views() {
     scene.wait(300);
     capture_16x10(&mut scene, "v2-library-games.png");
     capture_16x9(&mut scene, "v2-library-games-16x9.png");
+    let venus = read(&scene.tree(), "gamesBackdrop", "accentColor").to_lowercase();
+    assert_eq!(venus, "#e8b34b", "Super Nintendo's Game Selection glows in its core Venus's gold");
     unsafe { Pin::new_unchecked(&mut *screens_ptr) }.back();
     wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+
+    // 1c. Game Boy Color's and the NES's Game Selection: each system's own glow, not Super Nintendo's.
+    for (console, title, picture) in [("gbc", "Lumen Garden", "v2-library-games-gbc.png"), ("nes", "Cobalt Harbor", "v2-library-games-nes.png")] {
+        unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open(&QString::from(console));
+        wait_for(&mut scene, "screens", "shown", "Grid", 3000);
+        wait_for(&mut scene, "gamesTitle", "text", title, 3000);
+        scene.wait(300);
+        let glow = read(&scene.tree(), "gamesBackdrop", "accentColor").to_lowercase();
+        assert_ne!(glow, venus, "{console}'s Game Selection glows in its own system's colour");
+        capture_16x10(&mut scene, picture);
+        unsafe { Pin::new_unchecked(&mut *screens_ptr) }.back();
+        wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+    }
 
     // 2. v2-collections (1920x1200)
     unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open_section(&QString::from("collections"));

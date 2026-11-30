@@ -250,7 +250,9 @@ ThemeScreen {
                                 spacing: 9 * root.px
                                 PlanetSphere {
                                     unit: root.px
-                                    planet: root.shown ? root.shown.index : -2
+                                    planet: -2
+                                    engine: root.shown ? root.shown.engineName : ""
+                                    libretro: root.shown ? root.shown.libretro : false
                                     side: 16
                                     pixelScale: canvas.unit
                                     anchors.verticalCenter: parent.verticalCenter
@@ -517,7 +519,9 @@ ThemeScreen {
                                 PlanetSphere {
                                     objectName: "plateMark." + plate.index
                                     unit: root.px
-                                    planet: plate.index
+                                    planet: -2
+                                    engine: plate.engineName
+                                    libretro: plate.libretro
                                     side: 132
                                     glowBlur: 40
                                     glowSpread: 10
@@ -585,7 +589,9 @@ ThemeScreen {
                                         PlanetSphere {
                                             id: pSphere
                                             unit: root.px
-                                            planet: plate.index
+                                            planet: -2
+                                            engine: plate.engineName
+                                            libretro: plate.libretro
                                             side: 30
                                             pixelScale: canvas.unit
                                             anchors.verticalCenter: parent.verticalCenter

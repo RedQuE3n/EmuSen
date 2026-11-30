@@ -1,4 +1,4 @@
-//! Shared oracle for Eclipse 2.0 Quick Menu (HomeCard) and Library Options (ListCard) centered modals.
+//! Shared oracle for the Eclipse 2.0 Quick Menu (HomeCard) left drawer and Library Options (ListCard) centered modal.
 #![allow(dead_code)]
 
 use crate::common::{draw_covers, sandbox, wait_for};
@@ -51,6 +51,19 @@ fn assert_modal_card(scene: &mut Scene<'_>, label: &str) {
         !tree.nodes.iter().any(|n| n.visible && n.name == "cardDisc"),
         "{label}: Eclipse 2.0 Quick Menu / List Card must never render CoronaDisc"
     );
+}
+
+fn assert_left_drawer(scene: &mut Scene<'_>, label: &str) {
+    let tree = scene.tree();
+    let shown = |name: &str| tree.nodes.iter().any(|n| n.visible && n.name == name);
+    assert!(shown("quickMenuDrawerBg"), "{label}: quickMenuDrawerBg visible");
+    assert!(!shown("cardModal"), "{label}: no centered cardModal");
+    assert!(!shown("cardDisc"), "{label}: Eclipse 2.0 Quick Menu must never render CoronaDisc");
+    let bx = boxes(&tree, 1.0);
+    let drawer = bx.get("quickMenuDrawerBg").unwrap_or_else(|| panic!("{label}: quickMenuDrawerBg placed"));
+    assert!(drawer.x >= 12.0 && drawer.x <= 40.0, "{label}: drawer should dock left, got x={:.1}", drawer.x);
+    assert!(drawer.w >= 330.0 && drawer.w <= 580.0, "{label}: drawer width {:.1} out of range", drawer.w);
+    assert!(drawer.h >= 720.0, "{label}: drawer should run full height, got h={:.1}", drawer.h);
 }
 
 fn startable_board() -> Value {
@@ -158,7 +171,7 @@ pub fn cards(backend: &str) {
     scene.pad(UiButton::Menu);
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     scene.wait(400);
-    assert_modal_card(&mut scene, "HomeCard");
+    assert_left_drawer(&mut scene, "HomeCard");
     assert_eq!(scene.property("homeCardModel", "hasContinue"), "true");
     assert_eq!(
         card_rows(&mut scene),
@@ -189,12 +202,12 @@ pub fn cards(backend: &str) {
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
     scene.wait(300);
 
-    // Start Console subpage opened from HomeCard renders inside centered modal with firmware status.
+    // Start Console subpage opened from HomeCard renders inside the left drawer with firmware status.
     assert!(scene.set_property("homeCardModel", "start", home_card::START_CONSOLE));
     scene.pad(UiButton::Menu);
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     scene.wait(400);
-    assert_modal_card(&mut scene, "Start Console");
+    assert_left_drawer(&mut scene, "Start Console");
     assert_eq!(scene.property("homeCardModel", "page"), home_card::START_CONSOLE);
     assert_eq!(
         card_rows(&mut scene),

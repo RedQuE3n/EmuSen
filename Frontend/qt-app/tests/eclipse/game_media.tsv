@@ -1,7 +1,7 @@
 # Eclipse's game page, its Media tab, against its board, EclipseGameMedia.dc.html (1920 by 1200), one row an element (EmuSen_Qt.md §3.4.12).
 # board_height: 1200
 # Read from EclipseGameMedia.dc.html in Chrome after document.fonts.ready (g3-boards/media.json); held by tests/eclipse_board/mod.rs.
-# The page as the board draws it: Aurora Drift on the Super Nintendo, Media tab, 5 tiles, tile 1 focused ("2 of 5"); words held by tests/eclipse_game_media.rs.
+# The page as the board draws it: Aurora Drift on the Super Nintendo, Media tab, 5 tiles, tile 1 focused ("2 of 6"); words held by tests/eclipse_game_media.rs.
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 backdropGround	17	the ground	the kit's Backdrop, its ground: Ink.ground	Rectangle	0	0	right:0	1200	-	#FF0A1024	-	built	-
 backdropField.0	19	a colour field: #1FC9A8, an ellipse, blurred 90 px at 0.85	the kit's BackdropField	-	980	-160	980	800	-	opacity:0.85	blur:90	built	field 0 -1 #1FC9A8 0
@@ -55,7 +55,7 @@ tab.4	60	"Options"	Actions.pageTab(4)	Item	after:tab.3:40	top:tabs:0	-	43	-	-	-	
 tabWords.4	60	"Options", muted	the tab's name	Line	in:tab.4:0	top:tab.4:0	-	-	-	Tokens.muted	24	built	400 0 none
 tab.5	61	"Cheats", the game having cheats	Actions.pageTab(5)	Item	after:tab.4:40	top:tabs:0	-	43	-	-	-	built	-
 tabWords.5	61	"Cheats", muted	the tab's name	Line	in:tab.5:0	top:tab.5:0	-	-	-	Tokens.muted	24	built	400 0 none
-gameMediaPlace	72	"2 of 5", at the tabs' right	Page.rowPlace	Line	-	662	right:96	-	-	Tokens.muted	20	built	400 0 none
+gameMediaPlace	72	"2 of 6", at the tabs' right	Page.rowPlace	Line	-	662	right:96	-	-	Tokens.muted	20	built	400 0 none
 media.0	66	first media tile, 316 wide	Page.mediaTiles[0]	MediaCard	96	748	316	239	-	-	-	built	-
 mediaArt.0	67	picture box, 316 by 198	the tile's art box	Item	in:media.0:0	top:media.0:0	316	198	-	-	-	built	-
 mediaPicture.0	67	rounded picture, radius 18	RoundPicture	RoundPicture	in:media.0:0	top:media.0:0	316	198	18	-	-	built	-
@@ -91,4 +91,4 @@ ownGlyph-Section	82	LB in a 2 px box, 30 inside, corner 8, padding 10	Eclipse's 
 ownGlyph2-Section	83	RB, the pair's second	the kit's HelpBar's pair	-	after:ownGlyph-Section:10	mid:helpSections	-	34	-	-	-	built	word 15 400 8 10
 helpSectionsWords	84	"Section"	help.rs PAGE_SECTION	Text	after:ownGlyph2-Section:10	mid:helpSections	-	-	-	#FFD8DBE6	21	built	400 0 none
 helpSectionsDivider	85	"·"	Words.between	Text	after:helpSectionsWords:10	mid:helpSections	-	-	-	Tokens.muted	21	built	400 0 none
-helpSectionsPlace	86	"2 of 5"	Page.rowPlace	Text	after:helpSectionsDivider:10	mid:helpSections	inright:helpSections:18	-	-	Tokens.muted	21	built	400 0 none
+helpSectionsPlace	86	"2 of 6"	Page.rowPlace	Text	after:helpSectionsDivider:10	mid:helpSections	inright:helpSections:18	-	-	Tokens.muted	21	built	400 0 none

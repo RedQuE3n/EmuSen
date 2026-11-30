@@ -984,31 +984,20 @@ FocusScope {
                         width: parent.width
                         unit: root.unit
                         boardLine: true
-                        text: gRow.itemData.cells?.[0] ?? ""
+                        text: gRow.itemData.cells?.[1] ?? ""
                         size: 16
                         weight: Font.DemiBold
                         color: Kit.Tokens.textStrong
                         elide: Text.ElideRight
                     }
-                    Row {
+                    CardLine {
                         width: parent.width
-                        spacing: 10 * root.unit
-                        CardLine {
-                            unit: root.unit
-                            boardLine: true
-                            text: gRow.itemData.cells?.[1] ?? ""
-                            size: 13
-                            color: Kit.Tokens.muted
-                        }
-                        CardLine {
-                            width: Math.max(0, parent.width - 150 * root.unit)
-                            unit: root.unit
-                            boardLine: true
-                            text: gRow.itemData.cells?.[3] ?? ""
-                            size: 13
-                            color: ThemeInk.dim
-                            elide: Text.ElideRight
-                        }
+                        unit: root.unit
+                        boardLine: true
+                        text: gRow.itemData.cells?.[3] ?? ""
+                        size: 13
+                        color: Kit.Tokens.muted
+                        elide: Text.ElideRight
                     }
                 }
 

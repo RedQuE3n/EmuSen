@@ -45,11 +45,22 @@ fn the_filter_choices_are_counted_once_and_are_the_filter_pages_rows() {
         ]
     );
     assert!(choices(&games, library::FAVOURITES, &[]).iter().all(|c| c.key != list_card::FAVOURITES_ONLY), "the Favourites section has no Favourites choice");
-    // The List card's Filter page shows the same choices, Not played among them.
+    // The List card's Filter page shows all 8 choices on Eclipse and the 4 base rows on Mistress.
     let facts = serde_json::json!({ "filters": made, "section": "NES", "count": "4 games" });
-    let page = pages_of(list_card::CARD).unwrap().page(list_card::FILTER, &facts);
-    let rows: Vec<(String, String)> = page.rows.iter().map(|r| (r.key.clone(), r.label.clone())).collect();
-    assert_eq!(rows, made.iter().map(|c| (c.key.clone(), c.name.clone())).collect::<Vec<_>>());
+    let eclipse_page = pages_of(list_card::CARD).unwrap().page_for(list_card::FILTER, &facts, true);
+    let eclipse_rows: Vec<(String, String)> = eclipse_page.rows.iter().map(|r| (r.key.clone(), r.label.clone())).collect();
+    assert_eq!(eclipse_rows, made.iter().map(|c| (c.key.clone(), c.name.clone())).collect::<Vec<_>>());
+    let mistress_page = pages_of(list_card::CARD).unwrap().page(list_card::FILTER, &facts);
+    let mistress_rows: Vec<(String, String)> = mistress_page.rows.iter().map(|r| (r.key.clone(), r.label.clone())).collect();
+    assert_eq!(
+        mistress_rows,
+        vec![
+            (list_card::EVERY_GAME.into(), words::EVERY_GAME.into()),
+            (list_card::FAVOURITES_ONLY.into(), words::FAVOURITES_FILTER.into()),
+            (list_card::NOT_PLAYED.into(), words::NOT_PLAYED.into()),
+            ("collection:7".into(), "Couch".into()),
+        ]
+    );
     let first = pages_of(list_card::CARD).unwrap().page(list_card::FIRST, &serde_json::json!({ "filter": words::NOT_PLAYED, "sort": "Name" }));
     assert!(first.rows.iter().any(|r| r.value == words::NOT_PLAYED), "the Filter row says Not played");
 }

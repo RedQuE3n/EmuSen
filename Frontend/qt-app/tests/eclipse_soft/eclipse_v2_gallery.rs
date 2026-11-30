@@ -279,35 +279,13 @@ fn eclipse_v2_pilot_gallery_captures_16x10_and_16x9_views() {
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
 
-    // 11. v2-launch-marquee (1920x1200)
-    assert!(scene.set_property("program", "launchMarquee", "true"));
-    unsafe { Pin::new_unchecked(&mut *launch_ptr) }.begin_marquee(
-        &QString::from("/roms/psx/Tower Set.cue"),
-        &QString::from("Tower Set"),
-        &QString::from("PlayStation"),
-        6,
-        &QString::from("Diamond"),
-        &QString::from("Cycle"),
-        &QString::from("Serenity CRT"),
-        &QString::from("Auto-Resume"),
-        &QString::from(""),
-        &QString::from(""),
-        false,
-    );
-    wait_for(&mut scene, "launchMarquee", "visible", "true", 2000);
-    unsafe { Pin::new_unchecked(&mut *launch_ptr) }.tick_marquee(1500);
-    scene.wait(80);
-    assert_eq!(scene.property("launchMarqueeTitle", "text"), "Tower Set");
-    capture_16x10(&mut scene, "v2-launch-marquee.png");
-    unsafe { Pin::new_unchecked(&mut *launch_ptr) }.cancel_marquee();
-    wait_for(&mut scene, "launchMarquee", "visible", "false", 2000);
-
-    // 12. v2-rewind-window (16:10 + 16:9) & 13. v2-cheat-search (16:10 + 16:9)
+    // 11. v2-rewind-window (16:10 + 16:9) & 12. v2-cheat-search (16:10 + 16:9)
     unsafe { Pin::new_unchecked(&mut *session_ptr) }.attach_resume_test_session(rt, sid, &test_rom.to_string_lossy());
     wait_for(&mut scene, "session", "resumeAsked", "true", 2000);
     scene.pad(UiButton::Accept);
     wait_for(&mut scene, "screens", "shown", "Game", 5000);
     wait_for(&mut scene, "session", "resumeAsked", "false", 5000);
+    wait_for(&mut scene, "game", "activeFocus", "true", 5000);
     scene.wait(120);
 
     scene.pad(UiButton::Guide);
@@ -353,6 +331,38 @@ fn eclipse_v2_pilot_gallery_captures_16x10_and_16x9_views() {
     assert_eq!(scene.property("cheatSearch", "shown"), "true");
     capture_16x10(&mut scene, "v2-cheat-search.png");
     capture_16x9(&mut scene, "v2-cheat-search-16x9.png");
+
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "cheatSearch", "shown", "false", 3000);
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    wait_for(&mut scene, "session", "running", "false", 5000);
+    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open_section(&QString::from("home"));
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+    scene.wait(120);
+
+    // 13. v2-launch-marquee (1920x1200)
+    assert!(scene.set_property("program", "launchMarquee", "true"));
+    unsafe { Pin::new_unchecked(&mut *launch_ptr) }.begin_marquee(
+        &QString::from("/roms/psx/Tower Set.cue"),
+        &QString::from("Tower Set"),
+        &QString::from("PlayStation"),
+        6,
+        &QString::from("Diamond"),
+        &QString::from("Cycle"),
+        &QString::from("Serenity CRT"),
+        &QString::from("Auto-Resume"),
+        &QString::from(""),
+        &QString::from(""),
+        false,
+    );
+    wait_for(&mut scene, "launchMarquee", "visible", "true", 2000);
+    unsafe { Pin::new_unchecked(&mut *launch_ptr) }.tick_marquee(300);
+    scene.wait(80);
+    assert_eq!(scene.property("launchMarqueeTitle", "text"), "Tower Set");
+    capture_16x10(&mut scene, "v2-launch-marquee.png");
+    unsafe { Pin::new_unchecked(&mut *launch_ptr) }.cancel_marquee();
+    wait_for(&mut scene, "launchMarquee", "visible", "false", 2000);
+    assert!(scene.set_property("program", "launchMarquee", "false"));
 
     sdl.detach(pad);
 }

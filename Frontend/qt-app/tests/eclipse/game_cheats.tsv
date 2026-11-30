@@ -89,7 +89,7 @@ pageRowKnob.4	73	switch knob, Off, 30 by 30	Ink.emptyLine	Rectangle	in:pageRowSw
 pageRowWords.4	70	"Off", 12 px before switch	the row's value	Line	-	mid:pageRow.4	before:pageRowSwitch.4:12	-	-	Tokens.text	21	built	400 0 none
 gameAside	78	the aside column, 764 wide	Page.rowSentence, Page.rowPlace	Column	1060	752	764	-	-	-	-	built	-
 gameAsideWords	79	the cheats hint, 2 lines at 31.9 px	Page.rowSentence	Text	1060	752	764	-	-	#FFC9CDDB	22	built	300 0 none
-gameAsidePlace	80	"2 of 12 · 3 of 12 on", 14 px under the hint	Page.rowPlace	Line	1060	below:gameAsideWords:14	-	-	-	Tokens.muted	20	built	400 0 none
+gameAsidePlace	80	"2 of 14 · 3 of 12 on", 14 px under the hint	Page.rowPlace	Line	1060	below:gameAsideWords:14	-	-	-	Tokens.muted	20	built	400 0 none
 help	83	the help line's entries, 40 above the foot	Page.boardHelp, Help.PageCheatOn	HelpBar	96	mid:1141	-	-	-	#FFD8DBE6	21	built	400 0 none
 ownGlyph-Turn off	85	the help line's A, a filled disc of 34	Eclipse's Glyph, lead	-	in:help:0	mid:help	34	34	-	-	-	built	glyph 17 700
 ownGlyph-All cheats	86	X, 34 inside a 2 px ring	Eclipse's Glyph	-	-	mid:help	38	38	-	-	-	built	glyph 16 400
@@ -100,4 +100,4 @@ ownGlyph-Section	91	LB in a 2 px box, 30 inside, corner 8, padding 10	Eclipse's 
 ownGlyph2-Section	92	RB, the pair's second	the kit's HelpBar's pair	-	after:ownGlyph-Section:10	mid:helpSections	-	34	-	-	-	built	word 15 400 8 10
 helpSectionsWords	93	"Section"	help.rs PAGE_SECTION	Text	after:ownGlyph2-Section:10	mid:helpSections	-	-	-	#FFD8DBE6	21	built	400 0 none
 helpSectionsDivider	94	"·"	Words.between	Text	after:helpSectionsWords:10	mid:helpSections	-	-	-	Tokens.muted	21	built	400 0 none
-helpSectionsPlace	95	"2 of 12 · 3 of 12 on"	Page.rowPlace	Text	after:helpSectionsDivider:10	mid:helpSections	inright:helpSections:18	-	-	Tokens.muted	21	built	400 0 none
+helpSectionsPlace	95	"2 of 14 · 3 of 12 on"	Page.rowPlace	Text	after:helpSectionsDivider:10	mid:helpSections	inright:helpSections:18	-	-	Tokens.muted	21	built	400 0 none

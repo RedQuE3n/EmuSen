@@ -1291,7 +1291,7 @@ FocusScope {
                             objectName: presetSlot.itemData.metaName ?? ""
                             x: 114 * root.px
                             y: 48.5 * root.px
-                            width: 170 * root.px
+                            width: Math.max(60 * root.px, pBadges.x - pMeta.x - 10 * root.px)
                             unit: root.px
                             boardLine: true
                             size: 16
@@ -1301,6 +1301,7 @@ FocusScope {
                             text: presetSlot.itemData.meta ?? ""
                         }
                         Row {
+                            id: pBadges
                             anchors.right: parent.right
                             anchors.rightMargin: 46 * root.px
                             y: 49 * root.px

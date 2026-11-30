@@ -1,7 +1,4 @@
-//! Eclipse's nav on the real program (EmuSen_Qt.md §3.4.8, R-20261115-7): from Home and from Choose a console the shoulders
-//! of an in-process SDL pad step to the sections either side and a tapped section opens, each opening the program's screen
-//! for it, B coming back; the nav marks the section shown; under the reference theme the shoulders on Home open nothing.
-//! One test, as the harness is one per process.
+//! Eclipse global LB/RB and tap navigation across Home, Library (Console Selection), Collections, and Settings & Tools (EmuSen_Qt.md §3.4.8, R-20261115-7).
 
 use crate::common;
 
@@ -111,7 +108,6 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
     assert_eq!(scene.property("host.theme", "failed"), "false", "{}", scene.property("host.theme", "warnings"));
     assert_eq!(marked(&mut scene), ["home"], "the nav marks Home");
 
-    let all = |s: &str| s.to_owned();
     // Home's LB wraps to Settings & Tools; B back to Home.
     shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
     wait_for(&mut scene, "screens", "shown", "Settings", 2000);
@@ -121,17 +117,24 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
     back(&mut scene, "Home");
     assert_eq!(marked(&mut scene), ["home"], "back on Home, the nav marks Home");
 
-    // Home's RB: Library, the games view at every game; RB goes to Collections, B returns to Home.
+    // Home's RB: Library, Console Selection; RB goes to Collections, B returns to Home.
     shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
-    wait_for(&mut scene, "screens", "shown", "Grid", 2000);
+    wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
     settle(&mut scene);
-    assert_eq!(at(&mut scene)[..2], [all("Grid"), all(games::ALL)], "RB on Home opens Library: every game");
+    assert_eq!(at(&mut scene)[0], "Consoles", "RB on Home opens Library: Console Selection");
     assert_eq!(scene.property("screens", "section"), "library");
     assert_eq!(marked(&mut scene), ["library"], "Library's nav marks Library");
-    back(&mut scene, "Home");
-    assert_eq!(marked(&mut scene), ["home"], "B from top-level Library goes Home");
-    shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
+    // A console's games: Game Selection, B back to Console Selection with Library still marked.
+    scene.pad(UiButton::Accept);
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
+    settle(&mut scene);
+    assert_ne!(scene.property("screens", "key"), games::ALL, "A on the first console opens that console's games");
+    back(&mut scene, "Consoles");
+    assert_eq!(marked(&mut scene), ["library"], "back on Console Selection, the nav marks Library");
+    back(&mut scene, "Home");
+    assert_eq!(marked(&mut scene), ["home"], "B from Library goes Home");
+    shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
+    wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
     settle(&mut scene);
     shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);
@@ -141,9 +144,9 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
 
     // Collections' LB returns to Library; RB back to Collections, then RB to Settings & Tools.
     shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
-    wait_for(&mut scene, "screens", "shown", "Grid", 2000);
+    wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
     settle(&mut scene);
-    assert_eq!(at(&mut scene)[..2], [all("Grid"), all(games::ALL)], "LB on Collections opens Library");
+    assert_eq!(at(&mut scene)[0], "Consoles", "LB on Collections opens Library: Console Selection");
     assert_eq!(marked(&mut scene), ["library"], "LB from Collections marks Library");
     shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);

@@ -390,10 +390,9 @@ fn step_in_at(themed: bool, at: &str, shown: Shown, ask: &Ask) -> Option<(Shown,
     }
 }
 
-fn eclipse_section_at(shown: Shown, key: &str) -> Option<&'static str> {
+fn eclipse_section_at(shown: Shown, _key: &str) -> Option<&'static str> {
     match shown {
         Shown::Home => Some(HOME),
-        Shown::Grid if key == crate::library::ALL => Some("library"),
         Shown::Consoles => Some("library"),
         Shown::Collections => Some("collections"),
         Shown::Settings => Some("settings"),
@@ -417,20 +416,18 @@ pub fn step_in_look_at(eclipse: bool, themed: bool, shown: Shown, at: &str, ask:
     match (shown, ask) {
         (_, Ask::Section(key)) => {
             let current = eclipse_section_at(shown, at)?;
-            if current == key.as_str() && !(shown == Shown::Consoles && key == "library") {
+            if current == key.as_str() {
                 return None;
             }
             match key.as_str() {
                 HOME => Some((Shown::Home, None)),
-                "library" => Some((Shown::Grid, Some(crate::library::ALL.to_owned()))),
+                "library" => Some((Shown::Consoles, None)),
                 "collections" => Some((Shown::Collections, None)),
                 "settings" => Some((Shown::Settings, None)),
                 "consoles" => Some((Shown::Consoles, None)),
                 _ => None,
             }
         }
-        (Shown::Grid, Ask::Act(key)) if at == crate::library::ALL && key == PREVIOUS => Some((Shown::Home, None)),
-        (Shown::Grid, Ask::Act(key)) if at == crate::library::ALL && key == NEXT => Some((Shown::Collections, None)),
         (Shown::Collections, Ask::Open(key)) => Some((Shown::Grid, Some(key.clone()))),
         (Shown::Collections | Shown::Tools, Ask::Back) => Some((Shown::Home, None)),
         (Shown::Collections | Shown::Tools, Ask::Act(key)) if key == HOME => Some((Shown::Home, None)),
@@ -450,6 +447,16 @@ pub fn neighbour_shelf(rows: &[crate::library::LibraryRow], current: &str, delta
     let at = rows.iter().position(|r| r.key == current)?;
     let next = (at as isize + delta as isize).rem_euclid(rows.len() as isize) as usize;
     Some(rows[next].key.clone())
+}
+
+/// Eclipse's Game Selection shelf step: from All Games or a console, LB / RB walks only All Games and the consoles.
+pub fn eclipse_neighbour_shelf(rows: &[crate::library::LibraryRow], current: &str, delta: i32) -> Option<String> {
+    let walkable = |r: &crate::library::LibraryRow| r.key == crate::library::ALL || r.kind == Some(crate::library::Kind::Console);
+    if !rows.iter().any(|r| r.key == current && walkable(r)) {
+        return neighbour_shelf(rows, current, delta);
+    }
+    let shelves: Vec<crate::library::LibraryRow> = rows.iter().filter(|r| walkable(r)).cloned().collect();
+    neighbour_shelf(&shelves, current, delta)
 }
 
 /// Face-aware screen step allowing Desktop launches and Game Page transitions from any non-running Desktop view.
@@ -957,7 +964,8 @@ impl qobject::Screens {
     fn shelf_step(&self, current: &str, delta: i32) -> Option<String> {
         // Safety: library_model is the window's LibraryModel, alive as long as Screens.
         let library = unsafe { self.library_model.as_ref() }?;
-        neighbour_shelf(library.view().rows.rows(), current, delta)
+        let rows = library.view().rows.rows();
+        if self.eclipse { eclipse_neighbour_shelf(rows, current, delta) } else { neighbour_shelf(rows, current, delta) }
     }
 
     pub fn open_game(self: Pin<&mut Self>, path: &QString) {
@@ -1233,13 +1241,16 @@ mod tests {
     }
 
     #[test]
-    fn eclipse_top_level_library_steps_between_home_and_collections() {
-        assert_eq!(eclipse_section_at(Shown::Grid, crate::library::ALL), Some("library"));
+    fn eclipse_library_opens_console_selection_and_game_selection_walks_shelves() {
+        assert_eq!(eclipse_section_at(Shown::Grid, crate::library::ALL), None);
         assert_eq!(eclipse_section_at(Shown::Grid, "snes"), None);
         assert_eq!(eclipse_section_at(Shown::Settings, ""), Some("settings"));
         assert_eq!(eclipse_section_at(Shown::Consoles, ""), Some("library"));
-        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(PREVIOUS.into())), Some((Shown::Home, None)));
-        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(NEXT.into())), Some((Shown::Collections, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(PREVIOUS.into())), None);
+        assert_eq!(step_in_look_at(true, false, Shown::Grid, crate::library::ALL, &Ask::Act(NEXT.into())), None);
+        assert_eq!(step_in_look_at(true, false, Shown::Home, "", &Ask::Section("library".into())), Some((Shown::Consoles, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Settings, "", &Ask::Section("library".into())), Some((Shown::Consoles, None)));
+        assert_eq!(step_in_look_at(true, false, Shown::Consoles, "", &Ask::Section("library".into())), None);
         assert_eq!(step_in_look_at(true, false, Shown::Home, "", &Ask::Section("settings".into())), Some((Shown::Settings, None)));
         assert_eq!(step_in_look_at(true, false, Shown::Settings, "", &Ask::Section("home".into())), Some((Shown::Home, None)));
         assert_eq!(step_in_look_at(true, false, Shown::Settings, "", &Ask::Section("collections".into())), Some((Shown::Collections, None)));

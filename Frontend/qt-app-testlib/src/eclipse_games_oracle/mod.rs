@@ -84,7 +84,7 @@ fn read_shown(tree: &Tree, name: &str, property: &str) -> String {
     emusen_qt_test::ffi::ffi::harness_property(crate::eclipse_board::object(n.id.parse().unwrap()), &cxx_qt_lib::QString::from(name), &cxx_qt_lib::QString::from(property)).to_string()
 }
 
-/// Eclipse 2.0 games layout held at every gate size: backdrop without CoronaDisc, 5-mode toggle, preview card with zero right-edge overflow, and five columns at 16:10.
+/// Eclipse 2.0 Design B held at every gate size: sidebar without global tabs, bottom-anchored cover hero, video and telemetry monolith, and rail fit.
 fn board_held(scene: &mut Scene<'_>) {
     let mut differences = Vec::new();
     for (width, height) in SIZES {
@@ -97,26 +97,19 @@ fn board_held(scene: &mut Scene<'_>) {
         if (scale - unit).abs() > 1e-9 {
             differences.push(format!("{at}: gamesBackdrop pixelScale {scale} != unit {unit}"));
         }
-        if shown(&tree, "gamesDisc").is_some() {
-            differences.push(format!("{at}: Eclipse 2.0 Games must not draw gamesDisc"));
+        for gone in ["gamesDisc", "nav", "wordmark", "gamesConsoleRibbon", "gamesViewToggle"] {
+            if shown(&tree, gone).is_some() {
+                differences.push(format!("{at}: Game Selection must not draw {gone}"));
+            }
         }
         for name in [
-            "gamesBrand", "wordmark", "nav", "gamesStatus", "battery", "clock",
-            "gamesConsoleRibbon", "gamesRibbonConsoles", "gamesRibbonAll",
-            "gamesUtilityBar", "gamesFilterCycle", "gamesSort", "gamesListOptions",
-            "gamesViewToggle", "gamesModeConsoles", "gamesMode2d", "gamesMode3d", "gamesModeMix", "gamesModeList",
-            "gamesConsoleOptions", "gamesRail", "gamesGrid", "gamesAside", "gamesFanartBackdrop",
-            "gamesPreviewStage", "gamesTitle", "gamesFacts", "gamesActions",
-            "gamesStart", "gamesPage", "gamesMenuBtn", "help", "gamesFootSummary",
+            "gamesStatus", "battery", "clock", "search", "gamesSidebar", "gamesCrumb", "gamesConsoleStepper", "gamesHeading",
+            "gamesFilterCycle", "gamesSort", "gamesCounter", "gamesRail", "gamesGrid", "gamesCoverMonolith", "gamesCoverArt",
+            "gamesConsole", "gamesTitle", "gamesFavBtn", "gamesAside", "gamesMediaSource", "gamesPreviewStage", "gamesFacts",
+            "gamesActions", "gamesStart", "gamesPage", "gamesMenuBtn", "help", "gamesFootSummary",
         ] {
             if shown(&tree, name).is_none() {
                 differences.push(format!("{at}: {name} not shown"));
-            }
-        }
-        for field in ["backdropField.0", "backdropField.1"] {
-            let paint = crate::eclipse_board::read(&tree, field, "paint");
-            if paint.is_empty() || paint == "#00000000" {
-                differences.push(format!("{at}: {field} paint missing ({paint:?})"));
             }
         }
         if let (Some(aside), Some(start), Some(page), Some(menu)) = (shown(&tree, "gamesAside"), shown(&tree, "gamesStart"), shown(&tree, "gamesPage"), shown(&tree, "gamesMenuBtn")) {
@@ -129,14 +122,64 @@ fn board_held(scene: &mut Scene<'_>) {
                 differences.push(format!("{at}: gamesActions pills overlap (start={:.1}+{:.1}, page={:.1}+{:.1}, menu={:.1})", start.x, start.w, page.x, page.w, menu.x));
             }
         }
-        if f64::from(width) / f64::from(height) == 1.6 {
-            let y = |name: &str| shown(&tree, name).map(|n| n.y);
-            if y("gamesTile.4") != y("gamesTile.0") || y("gamesTile.5") == y("gamesTile.0") {
-                differences.push(format!("{at}: not five columns at the board's shape"));
+        if let (Some(card), Some(aside), Some(sidebar)) = (shown(&tree, "gamesCoverMonolith"), shown(&tree, "gamesAside"), shown(&tree, "gamesSidebar")) {
+            if ((card.y + card.h) - (aside.y + aside.h)).abs() > 1.0 {
+                differences.push(format!("{at}: gamesCoverMonolith bottom {:.1} not flush with gamesAside bottom {:.1}", card.y + card.h, aside.y + aside.h));
+            }
+            if card.x + card.w > aside.x || card.x < sidebar.x + sidebar.w {
+                differences.push(format!("{at}: gamesCoverMonolith {:?} not between the sidebar's edge {:.1} and the monolith {:.1}", (card.x, card.w), sidebar.x + sidebar.w, aside.x));
+            }
+            if aside.x + aside.w > f64::from(width) {
+                differences.push(format!("{at}: gamesAside runs past the window's right edge"));
+            }
+        }
+        if let Some(stage) = shown(&tree, "gamesPreviewStage") {
+            if (stage.w / stage.h - 16.0 / 9.0).abs() > 0.02 {
+                differences.push(format!("{at}: gamesPreviewStage {:.1}x{:.1} is not 16:9", stage.w, stage.h));
+            }
+        }
+        if let Some(rail) = shown(&tree, "gamesRail") {
+            let last = tree.nodes.iter().filter(|n| n.visible && n.name.starts_with("gamesRailLetter.")).map(|n| n.y + n.h).fold(0.0, f64::max);
+            if last > rail.y + rail.h {
+                differences.push(format!("{at}: the rail's last letter at {last:.1} runs past the rail's foot {:.1}", rail.y + rail.h));
             }
         }
     }
     assert!(differences.is_empty(), "Eclipse's games view against its board:\n{}", differences.join("\n"));
+}
+
+/// The cover hero at each fixture cover's own natural shape, never cropped or stretched, anchored flush with the monolith's bottom beside it.
+fn covers_held(scene: &mut Scene<'_>) {
+    crate::eclipse_board::resize_settle(scene, 1920, 1200);
+    let mut sorted: Vec<(&str, (u32, u32))> = COVERS.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(b.0));
+    let mut heights = Vec::new();
+    for (i, (title, (w, h))) in sorted.iter().enumerate() {
+        let tree = scene.tree();
+        assert!(scene.focus_item(&tree, tree.find_named(&format!("gamesTile.{i}")).expect("the cover's tile")));
+        wait_for(scene, "gamesTitle", "text", title, 2000);
+        let want = f64::from(*w) / f64::from(*h);
+        let mut last = String::new();
+        let mut held = false;
+        for _ in 0..40 {
+            scene.wait(50);
+            let tree = scene.tree();
+            let (Some(art), Some(card), Some(aside)) = (shown(&tree, "gamesCoverArt"), shown(&tree, "gamesCoverMonolith"), shown(&tree, "gamesAside")) else { continue };
+            let ratio = art.w / art.h;
+            last = format!("{title}: art {:.1}x{:.1} ({ratio:.3}, want {want:.3}), card {:.1}x{:.1} at {:.1}, aside foot {:.1}", art.w, art.h, card.w, card.h, card.y, aside.y + aside.h);
+            if (ratio - want).abs() / want < 0.02 && card.h > art.h && art.w <= card.w + 0.5 && ((card.y + card.h) - (aside.y + aside.h)).abs() <= 1.0 {
+                heights.push(art.h);
+                held = true;
+                break;
+            }
+        }
+        assert!(held, "the cover hero at its own shape: {last}");
+    }
+    // Amber Relay is wide, Aurora Drift tall, Basalt Kings square: the tall the tallest, the wide the shortest.
+    assert!(heights[1] > heights[2] && heights[2] > heights[0], "cover heights tall > square > wide: {heights:?}");
+    let tree = scene.tree();
+    assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").unwrap()));
+    wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
 }
 
 /// The pictures for the tester, when a folder is named.
@@ -151,9 +194,9 @@ fn pictures(scene: &mut Scene<'_>, backend: &str, game: &str) {
     }
 }
 
-/// The game with no facts focused: optional genre/players/description stay hidden while console tag, 2x2 specs and Start pill stay shown.
+/// The game with no facts focused: optional genre/players/description stay hidden while console tag, telemetry and Start pill stay shown.
 fn bare_flows(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad) {
-    press(scene, sdl, pad, PadControl::Right);
+    press(scene, sdl, pad, PadControl::Down);
     wait_for(scene, "gamesTitle", "text", BARE, 2000);
     let mut tree = scene.tree();
     for _ in 0..100 {
@@ -428,6 +471,7 @@ pub fn board_and_facts(backend: &str) {
     with_games_view("qt-app-eclipse-games-facts", |scene, sdl, pad| {
         scene.wait(200);
         board_held(scene);
+        covers_held(scene);
         let tree = scene.tree();
         assert_eq!(read_shown(&tree, "genreChip", "tagText"), "Action");
         assert_eq!(read_shown(&tree, "playersChip", "tagText"), "1 to 2 players");
@@ -439,7 +483,7 @@ pub fn board_and_facts(backend: &str) {
         crate::eclipse_board::resize_settle(scene, 1280, 800);
         bare_flows(scene, sdl, pad);
         pictures(scene, backend, "none");
-        press(scene, sdl, pad, PadControl::Left);
+        press(scene, sdl, pad, PadControl::Up);
         wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
     });
 }
@@ -451,9 +495,10 @@ pub fn controls_and_navigation() {
         assert_eq!(words(scene, "buttonLabel.0"), "Resume");
         assert_eq!(words(scene, "buttonLabel.1"), "Game page");
         assert_eq!(words(scene, "gamesFactLabel.0"), "Core");
-        assert_eq!(words(scene, "gamesFactLabel.1"), "Last played");
+        assert_eq!(words(scene, "gamesFactLabel.1"), "Year");
         assert_eq!(words(scene, "gamesFactLabel.2"), "States");
         assert_eq!(words(scene, "gamesFactLabel.3"), "Time played");
+        assert_eq!(words(scene, "gamesFactLabel.4"), "Players");
         let helped: Vec<String> = scene.tree().nodes.iter().filter(|n| n.visible && n.name.starts_with("help-")).map(|n| n.name.clone()).collect();
         assert_eq!(helped, ["help-Start", "help-Back", "help-Favourite"], "the foot names A, B and Y");
 
@@ -471,53 +516,34 @@ pub fn controls_and_navigation() {
         wait_for(scene, "gamesRail", "activeLetter", "A", 2000);
         wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
 
-        // Utility bar pad navigation from tile 0.
+        // The pad's walk from the first row: the filter pill and search above, the actions and favourite to the right, the rail to the left.
         let tree = scene.tree();
         assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").unwrap()));
         press(scene, sdl, pad, PadControl::Up);
         assert_eq!(focused(scene), "gamesFilterCycle");
+        press(scene, sdl, pad, PadControl::Up);
+        assert_eq!(focused(scene), "search");
+        press(scene, sdl, pad, PadControl::Down);
+        assert_eq!(focused(scene), "gamesFilterCycle");
+        press(scene, sdl, pad, PadControl::Down);
+        assert_eq!(focused(scene), "gamesTile.0");
         press(scene, sdl, pad, PadControl::Right);
-        if shown(&scene.tree(), "gamesGenre").is_some() {
-            assert_eq!(focused(scene), "gamesGenre");
-            press(scene, sdl, pad, PadControl::Right);
-        }
-        assert_eq!(focused(scene), "gamesSort");
+        assert_eq!(focused(scene), "gamesStart");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesListOptions");
+        assert_eq!(focused(scene), "gamesPage");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesModeConsoles");
+        assert_eq!(focused(scene), "gamesMenuBtn");
+        press(scene, sdl, pad, PadControl::Left);
+        press(scene, sdl, pad, PadControl::Left);
+        assert_eq!(focused(scene), "gamesStart");
+        press(scene, sdl, pad, PadControl::Left);
+        assert_eq!(focused(scene), "gamesFavBtn");
+        press(scene, sdl, pad, PadControl::Left);
+        assert_eq!(focused(scene), "gamesTile.0");
+        press(scene, sdl, pad, PadControl::Left);
+        assert_eq!(focused(scene), "gamesRailLetter.0");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesMode2d");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesMode3d");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesModeMix");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesModeList");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesConsoleOptions");
-
-        // 5-mode toggle switching (Consoles, List, 3D, Mix, 2D).
-        let (x, y) = middle(scene, "gamesModeConsoles");
-        scene.click(x, y);
-        scene.wait(150);
-        assert!(shown(&scene.tree(), "gamesConsolesMode").is_some(), "Consoles mode shown");
-        let (x, y) = middle(scene, "gamesModeList");
-        scene.click(x, y);
-        scene.wait(150);
-        assert!(shown(&scene.tree(), "gamesListView").is_some(), "List mode shown");
-        let (x, y) = middle(scene, "gamesMode3d");
-        scene.click(x, y);
-        scene.wait(150);
-        assert_eq!(crate::eclipse_board::read(&scene.tree(), "grid", "viewMode"), "2");
-        let (x, y) = middle(scene, "gamesModeMix");
-        scene.click(x, y);
-        scene.wait(150);
-        assert_eq!(crate::eclipse_board::read(&scene.tree(), "grid", "viewMode"), "3");
-        let (x, y) = middle(scene, "gamesMode2d");
-        scene.click(x, y);
-        scene.wait(150);
-        assert_eq!(crate::eclipse_board::read(&scene.tree(), "grid", "viewMode"), "1");
+        assert_eq!(focused(scene), "gamesTile.0");
 
         // Filter cycle pill narrows to Favourites, then resets to Every game.
         let tree = scene.tree();
@@ -526,14 +552,7 @@ pub fn controls_and_navigation() {
         wait_for(scene, "gamesGrid", "count", &FAVOURITES.to_string(), 3000);
         set_filter(scene, emusen_qt_models::list_card::EVERY_GAME, GAMES);
 
-        // List options pill and preview card VIEW PLACES button both open the List card.
-        let tree = scene.tree();
-        assert!(scene.focus_item(&tree, tree.find_named("gamesListOptions").unwrap()));
-        press(scene, sdl, pad, PadControl::South);
-        wait_for(scene, "screens", "shown", "List", 2000);
-        scene.wait(300);
-        press(scene, sdl, pad, PadControl::East);
-        wait_for(scene, "screens", "shown", "Grid", 2000);
+        // The monolith's PLACES button opens the List card.
         let (x, y) = middle(scene, "gamesMenuBtn");
         scene.click(x, y);
         wait_for(scene, "screens", "shown", "List", 2000);
@@ -541,35 +560,47 @@ pub fn controls_and_navigation() {
         press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Grid", 2000);
 
-        // Eclipse 2.0 4-tab global nav (Home | Library | Collections | Settings; no nav.consoles).
-        press(scene, sdl, pad, PadControl::East);
-        wait_for(scene, "screens", "shown", "Consoles", 2000);
-        press(scene, sdl, pad, PadControl::East);
-        wait_for(scene, "screens", "shown", "Home", 2000);
-        assert_eq!(scene.property("screens", "section"), "home");
+        // LB / RB and the stepper pill step the console beside this one; no global tabs are drawn here.
+        let here = scene.property("screens", "key");
         press(scene, sdl, pad, PadControl::RightShoulder);
-        wait_for(scene, "screens", "shown", "Grid", 2000);
-        assert_eq!(scene.property("screens", "key"), "all");
-        assert_eq!(scene.property("screens", "section"), "library");
+        stepped_from(scene, &here, true);
+        assert_eq!(scene.property("screens", "shown"), "Grid", "RB stays on Game Selection");
+        press(scene, sdl, pad, PadControl::LeftShoulder);
+        stepped_from(scene, &here, false);
+        let tree = scene.tree();
+        let stepper = shown(&tree, "gamesConsoleStepper").expect("the console stepper");
+        let (sx, sy, sw) = (stepper.x, stepper.y + stepper.h / 2.0, stepper.w);
+        scene.click(sx + sw * 0.75, sy);
+        stepped_from(scene, &here, true);
+        scene.click(sx + sw * 0.25, sy);
+        stepped_from(scene, &here, false);
         wait_for(scene, "gamesGrid", "count", &GAMES.to_string(), 3000);
         scene.wait(200);
         {
             let tree = scene.tree();
-            assert!(shown(&tree, "wordmark").is_some(), "top-level Library draws wordmark");
-            assert!(shown(&tree, "nav").is_some(), "top-level Library draws section nav");
-            assert!(shown(&tree, "navUnderline.library").is_some(), "Library tab underlined");
-            assert!(shown(&tree, "search").is_some(), "top-level Library draws search button");
-            assert!(shown(&tree, "nav.consoles").is_none(), "Eclipse 2.0 omits nav.consoles");
+            assert!(shown(&tree, "nav").is_none(), "Game Selection draws no global tabs");
+            assert!(shown(&tree, "wordmark").is_none(), "Game Selection draws no wordmark");
+            assert!(shown(&tree, "gamesCrumb").is_some(), "Game Selection draws its breadcrumb");
+            assert!(shown(&tree, "search").is_some(), "Game Selection draws its search button");
         }
-        press(scene, sdl, pad, PadControl::RightShoulder);
-        wait_for(scene, "screens", "shown", "Collections", 2000);
-        assert_eq!(scene.property("screens", "section"), "collections");
-        press(scene, sdl, pad, PadControl::LeftShoulder);
-        wait_for(scene, "screens", "shown", "Grid", 2000);
-        assert_eq!(scene.property("screens", "key"), "all");
-        press(scene, sdl, pad, PadControl::LeftShoulder);
+
+        // B returns to Console Selection, and from there to Home.
+        press(scene, sdl, pad, PadControl::East);
+        wait_for(scene, "screens", "shown", "Consoles", 2000);
+        press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Home", 2000);
     });
+}
+
+/// Waits until the section shown is another than `from` (`away`), or `from` again.
+fn stepped_from(scene: &mut Scene<'_>, from: &str, away: bool) {
+    for _ in 0..60 {
+        if (scene.property("screens", "key") != from) == away {
+            return;
+        }
+        scene.wait(50);
+    }
+    panic!("the section after the step: {} (from {from}, away {away})", scene.property("screens", "key"));
 }
 
 pub fn grid_scroll_1920x1200() {

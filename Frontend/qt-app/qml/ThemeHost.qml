@@ -87,6 +87,8 @@ Item {
     readonly property var splashScreen: splashSlot.placed ? (splashSlot.item as Placing)?.screen.children[0] ?? null : null
     // The game's page placed, read as a theme's ThemeScreen, whose pageSections the page's model hears (1.13).
     readonly property var gameScreen: gameSlot.placed ? (gameSlot.item as Placing)?.screen.children[0] ?? null : null
+    // The games screen placed, read as a theme's ThemeScreen, whose preview stage the host's clip is drawn over.
+    readonly property var gamesScreen: gamesSlot.placed ? (gamesSlot.item as Placing)?.screen.children[0] ?? null : null
     readonly property bool leads: themed.splash && (themed.splashScreen?.entersHome ?? false)
     readonly property bool splashComing: themed.bigScreen && themed.splashShown && host.ready && !host.failed && host.provides(Host.ThemeHost.Splash) && !themed.splash
     signal played(string path)
@@ -417,6 +419,33 @@ Item {
         inputs: themed.inputs && !themed.typing && !themed.listOpen
         backdrop: themed.listOpen
         shown: themed.bigScreen && (themed.screens.shown === Screens.Grid || themed.listOpen || themed.searching)
+    }
+    // Trusted host stage for the games screen's gameplay preview: keeps QtMultimedia out of the theme sandbox.
+    Loader {
+        id: gamesClipStage
+        objectName: "themeGamesClipStage"
+        anchors.fill: parent
+        active: themed.bigScreen && gamesSlot.shown && !themed.listOpen && !themed.searching && !(themed.screens.shown === Screens.Page) && (themed.gamesScreen?.previewClipActive ?? false) && (themed.gamesScreen?.previewClipSource?.length ?? 0) > 0 && (themed.gamesScreen?.previewStageW ?? 0) > 0 && (themed.gamesScreen?.previewStageH ?? 0) > 0
+        sourceComponent: Item {
+            Item {
+                enabled: false
+                x: themed.gamesScreen?.previewStageX ?? 0
+                y: themed.gamesScreen?.previewStageY ?? 0
+                width: themed.gamesScreen?.previewStageW ?? 0
+                height: themed.gamesScreen?.previewStageH ?? 0
+                clip: true
+                Kit.VideoTile {
+                    objectName: "themeGamesClip"
+                    anchors.fill: parent
+                    source: themed.gamesScreen?.previewClipSource ?? ""
+                    still: themed.gamesScreen?.previewStillSource ?? ""
+                    playing: true
+                    muted: themed.gamesScreen?.previewMuted ?? true
+                    fillMode: Image.PreserveAspectCrop
+                    delay: 350
+                }
+            }
+        }
     }
     Slot {
         id: settingsSlot

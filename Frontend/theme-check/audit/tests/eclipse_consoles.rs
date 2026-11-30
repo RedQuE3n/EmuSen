@@ -1,4 +1,4 @@
-// Eclipse's Choose a console held to its board's table, and held whole over the crowds (EmuSen_Qt.md §3.4.9, Proof).
+// Eclipse 2.0's Console Selection, a panoramic shelf of monolith cards, held to its layout and held whole over the crowds (EmuSen_Qt.md §3.4.9, Proof).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -20,25 +20,22 @@ const REQUIRED_ITEMS: &[&str] = &[
     "nav.collections",
     "nav.settings",
     "consolesStatus",
-    "consolesRibbon",
     "consolesUtilityBar",
     "chip.0",
     "chip.1",
     "chip.2",
     "sort",
+    "consoleFocus",
     "plates",
+    "allGamesPlate",
+    "allGamesName",
+    "allGamesLine",
     "plate.0",
     "plate.1",
     "plate.2",
-    "plate.3",
+    "plateName.0",
+    "plateLine.0",
     "plateRing",
-    "consoleAside",
-    "consoleEyebrow",
-    "consoleName",
-    "consoleFan",
-    "consoleFacts",
-    "consoleOpen",
-    "consoleOptions",
     "consolesHelp",
     "consolePlace",
 ];
@@ -105,7 +102,7 @@ fn qt_3_4_9_eclipse_s_consoles_stands_where_its_board_stands_it() {
     let (out, err) = audit("eleven", Some("Super Nintendo"), &dir);
     let mut differences = Vec::new();
     let mut held = 0;
-    for (size, height) in [("1280x800", 800.0), ("1920x1200", 1200.0)] {
+    for (size, height) in [("1280x800", 800.0_f64), ("1920x1200", 1200.0)] {
         let unit = height / 1200.0;
         let recorded = states(&dir, size);
         assert!(!recorded.is_empty(), "Consoles recorded at {size}: {err}");
@@ -119,33 +116,42 @@ fn qt_3_4_9_eclipse_s_consoles_stands_where_its_board_stands_it() {
                 }
             }
             assert!(!items.contains_key("nav.consoles"), "{file}: Eclipse 2.0 has no nav.consoles tab");
-            assert!(!items.contains_key("consoleDisc"), "{file}: Eclipse 2.0 replaces consoleDisc with consoleFan");
-            if let (Some(p0), Some(p1), Some(p2), Some(p3)) = (items.get("plate.0"), items.get("plate.1"), items.get("plate.2"), items.get("plate.3")) {
-                let close = |a: f64, b: f64| (a - b).abs() <= 0.02;
-                if !close(p0.at[1], p1.at[1]) || !close(p0.at[1], p2.at[1]) {
-                    differences.push(format!("{file}: row 0 plates y differ: {:?} {:?} {:?}", p0.at, p1.at, p2.at));
+            for gone in ["consolesRibbon", "consoleAside", "consoleFan", "consoleFacts", "consoleDisc"] {
+                assert!(!items.contains_key(gone), "{file}: the monolith shelf replaces {gone}");
+            }
+            let close = |a: f64, b: f64| (a - b).abs() <= 0.6;
+            if let (Some(all), Some(p0), Some(p1), Some(p2)) = (items.get("allGamesPlate"), items.get("plate.0"), items.get("plate.1"), items.get("plate.2")) {
+                // One row of monoliths: All Games first, each card the same box, one card and a gap apart.
+                let pitch = (320.0 + 22.0) * unit;
+                for (name, card, want_x) in [("plate.0", p0, all.at[0] + pitch), ("plate.1", p1, all.at[0] + 2.0 * pitch), ("plate.2", p2, all.at[0] + 3.0 * pitch)] {
+                    if !close(card.at[1], all.at[1]) || !close(card.at[2], all.at[2]) || !close(card.at[3], all.at[3]) {
+                        differences.push(format!("{file}: {name} {:?} is not All Games' box {:?}", card.at, all.at));
+                    }
+                    if !close(card.at[0], want_x) {
+                        differences.push(format!("{file}: {name} x {} differs from {want_x:.2}", card.at[0]));
+                    }
                 }
-                if !close(p0.at[2], p1.at[2]) || !close(p0.at[2], p2.at[2]) || !close(p0.at[3], p1.at[3]) || !close(p0.at[3], p2.at[3]) {
-                    differences.push(format!("{file}: row 0 plates dimensions differ: {:?} {:?} {:?}", p0.at, p1.at, p2.at));
+                if !close(all.at[2], 320.0 * unit) || !close(all.at[3], 884.0 * unit) || !close(all.at[1], 176.0 * unit) {
+                    differences.push(format!("{file}: All Games {:?} is not a 320x884 monolith at y 176", all.at));
                 }
-                if !(p1.at[0] > p0.at[0] && p2.at[0] > p1.at[0]) {
-                    differences.push(format!("{file}: row 0 plates x order invalid: {:?} {:?} {:?}", p0.at, p1.at, p2.at));
-                }
-                if !close(p3.at[0], p0.at[0]) {
-                    differences.push(format!("{file}: plate.3 x {} differs from plate.0 x {}", p3.at[0], p0.at[0]));
-                }
-                let want_y = p0.at[1] + p0.at[3] + 14.0 * unit;
-                if !close(p3.at[1], want_y) {
-                    differences.push(format!("{file}: plate.3 y {} differs from expected row 1 y {want_y:.2}", p3.at[1]));
+                if all.at[1] + all.at[3] > height {
+                    differences.push(format!("{file}: the shelf {:?} runs past the window's foot", all.at));
                 }
                 held += 4;
+            } else {
+                differences.push(format!("{file}: All Games and the first three consoles are not all recorded"));
             }
             let fill = items.get("chipFill.0").unwrap_or_else(|| panic!("{file}: chipFill.0 is not recorded"));
             assert!(fill.paints.iter().any(|p| p == "#F6E7D8FF"), "{file}: the active chip is filled in the accent: {:?}", fill.paints);
-            let label = |i: usize| items.get(&format!("consoleFactLabel.{i}")).map(|s| s.text.as_str()).unwrap_or("");
-            let labels: Vec<&str> = (0..4).map(label).collect();
-            assert_eq!(labels, emusen_qt_models::words::FACT_LABELS, "{file}: the facts' four labels");
-            assert_eq!(items.get("consoleName").map(|s| s.text.as_str()), Some("Super Nintendo"), "{file}: focused console name");
+            let focused = (0..11).find(|k| items.get(&format!("plateName.{k}")).is_some_and(|s| s.text == "Super Nintendo"));
+            let focused = focused.unwrap_or_else(|| panic!("{file}: a card names Super Nintendo"));
+            let (ring, card) = (&items["plateRing"], &items[&format!("plate.{focused}")]);
+            if !(ring.at[0] <= card.at[0] + 0.6 && ring.at[1] <= card.at[1] + 0.6 && ring.at[0] + ring.at[2] >= card.at[0] + card.at[2] - 0.6 && ring.at[1] + ring.at[3] >= card.at[1] + card.at[3] - 0.6) {
+                differences.push(format!("{file}: plateRing {:?} does not ring the focused plate.{focused} {:?}", ring.at, card.at));
+            }
+            assert_eq!(items.get("allGamesName").map(|s| s.text.as_str()), Some(emusen_qt_models::words::DESKTOP_ALL_GAMES_LABEL), "{file}: All Games heading");
+            assert_eq!(items.get("allGamesLine").map(|s| s.text.as_str()), Some(emusen_qt_models::words::games(6424).as_str()), "{file}: All Games counts every game");
+            assert_eq!(items.get("sortWords").map(|s| s.text.as_str()), Some(emusen_qt_models::words::CONSOLE_SORTS[0]), "{file}: initial console sort label");
             let place = items.get("consolePlace").map(|s| s.text.as_str()).unwrap_or("");
             assert_eq!(place, emusen_qt_models::words::summary(11, 6424), "{file}: summary line");
         }

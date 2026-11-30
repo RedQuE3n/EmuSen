@@ -1,6 +1,6 @@
 //! Eclipse 2.0 pilot gallery verification and 16:10 / 16:9 screenshot capture suite on the software backend.
 
-use crate::common::{approved_console_core, pick_card_rows, wait_for};
+use crate::common::{approved_console_core, draw_covers, pick_card_rows, wait_for};
 use crate::eclipse_board::{picture, read};
 use crate::eclipse_resume_oracle::{open_eclipse_program_with_cores, prepare_testcore_slot0};
 use core::pin::Pin;
@@ -114,6 +114,9 @@ fn setup_gallery_world(server: &RecordedScraper) -> (World, std::path::PathBuf) 
     let cobalt = nes_rom.to_string_lossy().into_owned();
     db.change(&json!({ "op": "started", "path": aurora, "at": "2026-11-29T10:00:00Z" })).unwrap();
     db.change(&json!({ "op": "toggle_favourite", "path": aurora })).unwrap();
+    let facts = json!({ "releasedate": "1994-03-18", "genre": "Racing", "players": "1-2", "description": "Aurora Drift is a game invented for EmuSen's tests: a night race under the northern lights, drawn here as flat colour." });
+    db.change(&json!({ "op": "save_edits", "path": aurora, "changes": facts, "at": "2026-11-29T10:00:00Z" })).unwrap();
+    db.change(&json!({ "op": "played", "path": aurora, "seconds": 12_000.0, "max_hours": 24 })).unwrap();
     let c1 = db.change(&json!({ "op": "create_collection", "name": "Couch co-op", "at": "2026-11-29T10:00:00Z" })).unwrap().as_i64().unwrap();
     db.change(&json!({ "op": "add_to_collection", "id": c1, "path": aurora })).unwrap();
     db.change(&json!({ "op": "add_to_collection", "id": c1, "path": cobalt })).unwrap();
@@ -135,6 +138,14 @@ fn eclipse_v2_pilot_gallery_captures_16x10_and_16x9_views() {
     let sdl = Sdl::open();
     let pad = sdl.attach("Wireless Controller", 0x045e, 0x028e);
     let mut harness = Harness::new();
+    // Drawn covers and shots in place of the 1x1 stand-ins, so Game Selection shows a cover at its own shape.
+    let media = world.dir("Home/Media");
+    let art: Vec<_> = [("snes", "Aurora Drift", (300, 420)), ("nes", "Cobalt Harbor", (300, 420)), ("gbc", "Lumen Garden", (360, 360))]
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (sys, title, size))| [(media.join(sys).join("covers").join(format!("{title}.png")), *size, i, title.to_string()), (media.join(sys).join("screenshots").join(format!("{title}.png")), (512, 448), i + 3, title.to_string())])
+        .collect();
+    draw_covers(&mut harness, &world.root, &art, |_| {});
     let (rt, sid, _) = prepare_testcore_slot0(&world, &mut harness, &test_rom, None);
     let mut scene = open_eclipse_program_with_cores(&mut harness, 1280, 800, true, Some(&pad.id.to_string()), Some(&cores));
     assert!(scene.set_property("program", "coverStores", world.dir("Home/Media").to_str().unwrap()));
@@ -148,12 +159,23 @@ fn eclipse_v2_pilot_gallery_captures_16x10_and_16x9_views() {
     let session_ptr = scene.object("session") as *mut SessionModel;
     assert!(!screens_ptr.is_null() && !settings_ptr.is_null() && !launch_ptr.is_null() && !session_ptr.is_null());
 
-    // 1. v2-library-consoles (1920x1200)
-    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open_section(&QString::from("consoles"));
+    // 1. v2-library-consoles (1920x1200): the Library section opens Console Selection
+    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open_section(&QString::from("library"));
     wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
     scene.wait(200);
     assert_eq!(scene.property("screens", "shown"), "Consoles");
     capture_16x10(&mut scene, "v2-library-consoles.png");
+    capture_16x9(&mut scene, "v2-library-consoles-16x9.png");
+
+    // 1b. v2-library-games (16:10 + 16:9): Super Nintendo's Game Selection, Aurora Drift focused
+    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open(&QString::from("snes"));
+    wait_for(&mut scene, "screens", "shown", "Grid", 3000);
+    wait_for(&mut scene, "gamesTitle", "text", "Aurora Drift", 3000);
+    scene.wait(300);
+    capture_16x10(&mut scene, "v2-library-games.png");
+    capture_16x9(&mut scene, "v2-library-games-16x9.png");
+    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.back();
+    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
 
     // 2. v2-collections (1920x1200)
     unsafe { Pin::new_unchecked(&mut *screens_ptr) }.open_section(&QString::from("collections"));

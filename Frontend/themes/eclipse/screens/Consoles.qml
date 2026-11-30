@@ -3,13 +3,13 @@ import QtQuick
 import EmuSen.Theme
 import "../parts"
 
-// Eclipse 2.0 Consoles view: unified L2/R2 ribbon, utility bar, 3-column console cards, and right 3-cover fan + 2x2 spec aside.
+// Eclipse 2.0 Console Selection: landscape backdrop, filter chips, and a panoramic shelf of monolith cards led by All Games.
 ThemeScreen {
     id: screen
     objectName: "consolesScreen"
     role: ThemeScreen.Consoles
     focusItems: [
-        root.firstPlate ?? root.firstChip
+        root.listing.count > 0 ? plates : root.firstChip
     ]
     NormalizedCanvas {
         id: canvas
@@ -20,36 +20,36 @@ ThemeScreen {
             anchors.fill: parent
             focus: true
             readonly property real px: board.unit
-            readonly property real margin: 72 * root.px
-            readonly property real asideWidth: 436 * root.px
-            readonly property real asideGap: 24 * root.px
-            readonly property real workTop: 238 * root.px
-            readonly property real workFoot: 1094 * root.px
-            readonly property real workHeight: root.workFoot - root.workTop
-            readonly property real gridWidth: Math.max(320 * root.px, root.width - 2 * root.margin - root.asideWidth - root.asideGap)
-            readonly property int columns: 3
-            readonly property real plateGap: 14 * root.px
-            readonly property real plateWidth: Math.floor((root.gridWidth - (root.columns - 1) * root.plateGap) / root.columns)
-            readonly property real plateHeight: 112 * root.px
-            readonly property int plateRows: Math.max(1, Math.floor((root.workHeight + root.plateGap) / (root.plateHeight + root.plateGap)))
-            readonly property real platesHeight: root.plateRows * (root.plateHeight + root.plateGap) - root.plateGap
+            readonly property real margin: 88 * root.px
+            readonly property real shelfTop: 176 * root.px
+            readonly property real plateGap: 22 * root.px
+            readonly property real plateWidth: 320 * root.px
+            readonly property real plateHeight: 884 * root.px
+            readonly property real artHeight: Math.round(root.plateHeight * 0.62)
+            readonly property real radius: 24 * root.px
             property int show: 0
             property int order: 0
             readonly property var listing: Library.consolesBy(root.show, root.order, [])
+            readonly property bool showAllCard: root.show === 0 && root.listing.count > 0
+            property string allShelfKey
             property Item shown: null
             property Item lastPlate: null
-            property Item firstPlate: null
             property Item firstChip: null
             property string sortAction
             property string optionsAction
+            readonly property color focusedGlowColor: root.shown && root.shown.glow.length > 0 ? root.shown.glow : Tokens.coronaColor
+            readonly property color cardGround: ink.isLight ? Qt.rgba(1, 250 / 255, 246 / 255, 0.96) : Qt.rgba(12 / 255, 15 / 255, 28 / 255, 0.94)
+            readonly property color cardClear: Qt.rgba(root.cardGround.r, root.cardGround.g, root.cardGround.b, 0)
+            readonly property color cardEdge: ink.isLight ? Tokens.border : Qt.rgba(1, 1, 1, 0.15)
             readonly property color successInk: "#45C49E"
             readonly property color successBg: Qt.rgba(69 / 255, 196 / 255, 158 / 255, 0.16)
-            readonly property string openedKey: {
-                for (let i = 0; i < plates.count; i++) {
-                    if (plates.itemAt(i)?.key === Browse.section)
-                        return Browse.section
+            readonly property int openedIndex: {
+                void sourceRows.count;
+                for (let i = 0; i < sourceRows.count; i++) {
+                    if (sourceRows.itemAt(i)?.key === Browse.section)
+                        return i;
                 }
-                return ""
+                return 0;
             }
             signal invoked(string key)
             onInvoked: (key) => {
@@ -67,43 +67,37 @@ ThemeScreen {
             Ink {
                 id: ink
             }
-            FieldInk {
-                id: field0
-                board: Qt.rgba(0x5B / 255, 0x3F / 255, 0xD6 / 255, 1)
-                hue: root.shown ? Qt.color(root.shown.glow).hslHue * 360 : NaN
-            }
-            FieldInk {
-                id: field1
-                board: Qt.rgba(0xC0 / 255, 0x48 / 255, 0x6F / 255, 1)
-                hue: root.shown ? Qt.color(root.shown.glow).hslHue * 360 : NaN
-            }
-            // Atmospheric backdrop tinted by focused console hue.
-            Backdrop {
-                objectName: "consolesBackdrop"
-                readonly property bool backdrop: true
-                anchors.fill: parent
-                ground: ink.ground
-                pixelScale: canvas.unit
-                fields: [
-                    BackdropField {
-                        x: 1120 * root.px
-                        y: 60 * root.px
-                        width: 920 * root.px
-                        height: 900 * root.px
-                        color: root.shown ? field0.color : "transparent"
-                        blur: 140 * root.px
-                        opacity: 0.34
-                    },
-                    BackdropField {
-                        x: 1440 * root.px
-                        y: 480 * root.px
-                        width: 680 * root.px
-                        height: 680 * root.px
-                        color: root.shown ? field1.color : "transparent"
-                        blur: 150 * root.px
-                        opacity: 0.28
+            // The listing's keys, every row instantiated, so the console last opened is found off screen too.
+            Item {
+                visible: false
+                Repeater {
+                    id: sourceRows
+                    model: root.listing
+                    Item {
+                        required property string key
                     }
-                ]
+                }
+                Repeater {
+                    id: shelvesWatch
+                    model: Library.shelves
+                    onItemAdded: (index, item) => root.allShelfKey = index === 0 ? item.key : root.allShelfKey
+                    Item {
+                        required property string key
+                    }
+                }
+            }
+            EclipseLandscape {
+                id: backdrop
+                objectName: "consolesBackdrop"
+                anchors.fill: parent
+                unit: root.px
+                pixelScale: canvas.unit
+                tone: Tokens.tone
+                dimmed: true
+                moonX: 1036
+                moonY: 206
+                moonR: 112
+                accentColor: root.focusedGlowColor
             }
             Frame {
                 id: frame
@@ -158,127 +152,16 @@ ThemeScreen {
                         glassColor: ink.glass
                         pixelScale: canvas.unit
                         battery: true
-                        below: ribAllChip.visible ? ribAllChip : (chipRow.itemAt(root.show) ?? root.firstPlate)
+                        below: chipRow.itemAt(root.show) ?? root.firstChip
                         x: root.width - root.margin - width
                         y: 62 * root.px - height / 2
                     }
-                    // L2 / R2 Console Ribbon matching Pilot v2-library-consoles.png.
-                    Item {
-                        id: consoleRibbon
-                        objectName: "consolesRibbon"
-                        x: root.margin
-                        y: 112 * root.px
-                        width: root.width - 2 * root.margin
-                        height: 44 * root.px
-                        Item {
-                            id: ribPrev
-                            x: 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 44 * root.px
-                            height: 36 * root.px
-                            TapHandler { onTapped: Actions.stepSection(-1) }
-                            Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
-                            Glyph { unit: root.px; anchors.centerIn: parent; button: PadGlyph.First; wordSize: 13; ink: Tokens.muted }
-                        }
-                        Item {
-                            id: ribViewport
-                            x: ribPrev.width + 10 * root.px
-                            y: 0
-                            width: parent.width - ribPrev.width - ribNext.width - 20 * root.px
-                            height: parent.height
-                            clip: true
-                            Row {
-                                id: ribRow
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 10 * root.px
-                                Rectangle {
-                                    height: 38 * root.px
-                                    width: activeConLbl.implicitWidth + 28 * root.px
-                                    radius: height / 2
-                                    color: Tokens.accent
-                                    Line {
-                                        id: activeConLbl
-                                        unit: root.px
-                                        anchors.centerIn: parent
-                                        text: Words.line([Words.desktopConsolesHeading, Words.count(root.listing.count)])
-                                        color: Tokens.overAccent
-                                        size: 14
-                                        weight: Font.DemiBold
-                                    }
-                                }
-                                Walkable {
-                                    id: ribAllChip
-                                    controller: frame.controller
-                                    visible: ribAllChip.x + ribAllChip.width <= ribViewport.width
-                                    height: 38 * root.px
-                                    width: ribAllTxt.implicitWidth + 28 * root.px
-                                    Accessible.name: Words.desktopAllGamesLabel
-                                    KeyNavigation.up: status.search
-                                    KeyNavigation.down: chipRow.itemAt(root.show)
-                                    KeyNavigation.right: (ribRepeater.count > 0 && ribRepeater.itemAt(0)?.chipVisible) ? ribRepeater.itemAt(0).chipItem : null
-                                    onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
-                                    Rectangle { anchors.fill: parent; radius: height / 2; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
-                                    Line { id: ribAllTxt; unit: root.px; anchors.centerIn: parent; text: Words.line([Words.desktopAllGamesLabel, Words.count(Library.gameCount)]); color: Tokens.text; size: 14; weight: Font.Medium }
-                                    FocusRing { anchors.fill: parent; radius: height / 2; visible: ribAllChip.activeFocus }
-                                }
-                                Repeater {
-                                    id: ribRepeater
-                                    model: Library.consoles
-                                    Item {
-                                        id: rSlot
-                                        required property int index
-                                        required property string key
-                                        required property string name
-                                        required property int count
-                                        readonly property alias chipItem: rChip
-                                        readonly property bool chipVisible: rChip.visible
-                                        width: rChip.chipW
-                                        height: 38 * root.px
-                                        Walkable {
-                                            id: rChip
-                                            readonly property real chipW: rChipRow.implicitWidth + 24 * root.px
-                                            controller: frame.controller
-                                            visible: rSlot.x + rSlot.width <= ribViewport.width
-                                            height: rSlot.height
-                                            width: rChip.chipW
-                                            Accessible.name: Words.line([rSlot.name, Words.count(rSlot.count)])
-                                            KeyNavigation.up: status.search
-                                            KeyNavigation.down: chipRow.itemAt(root.show)
-                                            KeyNavigation.left: (ribRepeater && rSlot.index > 0) ? (ribRepeater.itemAt(rSlot.index - 1)?.chipItem ?? ribAllChip) : ribAllChip
-                                            KeyNavigation.right: (ribRepeater && rSlot.index + 1 < ribRepeater.count && ribRepeater.itemAt(rSlot.index + 1)?.chipVisible) ? ribRepeater.itemAt(rSlot.index + 1).chipItem : null
-                                            onActivated: Actions.openConsole(rSlot.key)
-                                            Rectangle { anchors.fill: parent; radius: height / 2; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
-                                            Row {
-                                                id: rChipRow
-                                                anchors.centerIn: parent
-                                                spacing: 7 * root.px
-                                                PlanetSphere { unit: root.px; planet: rSlot.index; side: 15; pixelScale: canvas.unit; anchors.verticalCenter: parent.verticalCenter }
-                                                Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: rSlot.name; color: Tokens.text; size: 14; weight: Font.Medium }
-                                                Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: Words.count(rSlot.count); color: Tokens.muted; size: 12 }
-                                            }
-                                            FocusRing { anchors.fill: parent; radius: height / 2; visible: rChip.activeFocus }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Item {
-                            id: ribNext
-                            x: parent.width - width
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 44 * root.px
-                            height: 36 * root.px
-                            TapHandler { onTapped: Actions.stepSection(1) }
-                            Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
-                            Glyph { unit: root.px; anchors.centerIn: parent; button: PadGlyph.Last; wordSize: 13; ink: Tokens.muted }
-                        }
-                    }
-                    // Utility bar: Filter chips + Sort pill on left; 5-mode segmented toggle + Console Options on right.
+                    // Sub-header: filter chips and the sort pill at the left, the focused console at the right.
                     Item {
                         id: utilityBar
                         objectName: "consolesUtilityBar"
                         x: root.margin
-                        y: 170 * root.px
+                        y: 126 * root.px - height / 2
                         width: root.width - 2 * root.margin
                         height: 44 * root.px
                         Row {
@@ -303,16 +186,16 @@ ThemeScreen {
                                     height: 38 * root.px
                                     KeyNavigation.left: chip.index > 0 ? chipRow.itemAt(chip.index - 1) : null
                                     KeyNavigation.right: chip.index + 1 < chipRow.count ? chipRow.itemAt(chip.index + 1) : sortEntry
-                                    KeyNavigation.up: ribAllChip.visible ? ribAllChip : status.search
-                                    Keys.onDownPressed: (root.lastPlate ?? root.firstPlate)?.forceActiveFocus()
+                                    KeyNavigation.up: status.search
+                                    Keys.onDownPressed: if (plates.visible) plates.forceActiveFocus()
                                     onActivated: root.show = chip.index
                                     Rectangle {
                                         objectName: "chipFill." + chip.index
                                         anchors.fill: parent
-                                        radius: 10 * root.px
+                                        radius: height / 2
                                         color: chip.pressed ? Tokens.accent : ink.glass
                                         border.width: chip.pressed ? 0 : 1 * root.px
-                                        border.color: ink.plateEdge
+                                        border.color: ink.chipLine
                                     }
                                     Line {
                                         id: chipWords
@@ -324,7 +207,7 @@ ThemeScreen {
                                         size: 14
                                         weight: chip.pressed ? Font.DemiBold : Font.Normal
                                     }
-                                    FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: chip.activeFocus }
+                                    FocusRing { anchors.fill: parent; radius: height / 2; visible: chip.activeFocus }
                                 }
                             }
                             Walkable {
@@ -335,11 +218,10 @@ ThemeScreen {
                                 height: 38 * root.px
                                 width: sortRow.implicitWidth + 24 * root.px
                                 KeyNavigation.left: chipRow.itemAt(chipRow.count - 1)
-                                KeyNavigation.right: toLibraryMode
-                                KeyNavigation.up: ribAllChip.visible ? ribAllChip : status.search
-                                Keys.onDownPressed: (root.lastPlate ?? root.firstPlate)?.forceActiveFocus()
+                                KeyNavigation.up: status.search
+                                Keys.onDownPressed: if (plates.visible) plates.forceActiveFocus()
                                 onActivated: root.invoked(root.sortAction)
-                                Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
+                                Rectangle { anchors.fill: parent; radius: height / 2; color: ink.glass; border.width: 1 * root.px; border.color: ink.chipLine }
                                 Row {
                                     id: sortRow
                                     anchors.centerIn: parent
@@ -347,117 +229,251 @@ ThemeScreen {
                                     Glyph { id: sortGlyph; objectName: "sortGlyph"; unit: root.px; anchors.verticalCenter: parent.verticalCenter; button: PadGlyph.Search; side: 22; letterSize: 12; ink: Tokens.muted }
                                     Line { id: sortWords; objectName: "sortWords"; unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: Words.consoleSorts[root.order]; color: Tokens.text; size: 14 }
                                 }
-                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: sortEntry.activeFocus }
+                                FocusRing { anchors.fill: parent; radius: height / 2; visible: sortEntry.activeFocus }
                             }
                         }
-                        Row {
+                        Rectangle {
+                            id: focusPill
+                            objectName: "consoleFocus"
+                            visible: plates.visible
                             x: parent.width - width
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 10 * root.px
-                            Rectangle {
-                                height: 38 * root.px
-                                width: modeStrip.implicitWidth + 8 * root.px
-                                radius: 10 * root.px
-                                color: ink.glass
-                                border.width: 1 * root.px
-                                border.color: ink.plateEdge
-                                Row {
-                                    id: modeStrip
-                                    anchors.centerIn: parent
-                                    spacing: 4 * root.px
-                                    Rectangle {
-                                        height: 30 * root.px
-                                        width: mConTxt.implicitWidth + 20 * root.px
-                                        radius: 7 * root.px
-                                        color: Tokens.accent
-                                        Line { id: mConTxt; unit: root.px; anchors.centerIn: parent; text: Words.desktopConsolesHeading; color: Tokens.overAccent; size: 13; weight: Font.DemiBold }
-                                    }
-                                    Walkable {
-                                        id: toLibraryMode
-                                        controller: frame.controller
-                                        height: 30 * root.px
-                                        width: mLibTxt.implicitWidth + 20 * root.px
-                                        Accessible.name: Words.bigPictureArtModes[0]
-                                        KeyNavigation.left: sortEntry
-                                        KeyNavigation.right: topOptionsBtn
-                                        KeyNavigation.up: ribAllChip.visible ? ribAllChip : status.search
-                                        Keys.onDownPressed: (root.lastPlate ?? root.firstPlate ?? (openButton.visible ? openButton : null))?.forceActiveFocus()
-                                        onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
-                                        Line { id: mLibTxt; unit: root.px; anchors.centerIn: parent; text: Words.bigPictureArtModes[0]; color: Tokens.muted; size: 13; weight: Font.Medium }
-                                        FocusRing { anchors.fill: parent; radius: 7 * root.px; visible: toLibraryMode.activeFocus }
-                                    }
+                            width: focusRow.implicitWidth + 28 * root.px
+                            height: 38 * root.px
+                            radius: height / 2
+                            color: ink.glass
+                            border.width: 1 * root.px
+                            border.color: ink.chipLine
+                            Row {
+                                id: focusRow
+                                anchors.centerIn: parent
+                                spacing: 9 * root.px
+                                PlanetSphere {
+                                    unit: root.px
+                                    planet: root.shown ? root.shown.index : -2
+                                    side: 16
+                                    pixelScale: canvas.unit
+                                    anchors.verticalCenter: parent.verticalCenter
                                 }
-                            }
-                            Walkable {
-                                id: topOptionsBtn
-                                controller: frame.controller
-                                height: 38 * root.px
-                                width: topOptRow.implicitWidth + 24 * root.px
-                                Accessible.name: Words.desktopConsoleOptionsLabel
-                                KeyNavigation.left: toLibraryMode
-                                KeyNavigation.up: status.search
-                                Keys.onDownPressed: (openButton.visible ? openButton : (root.lastPlate ?? root.firstPlate))?.forceActiveFocus()
-                                onActivated: Actions.consoleOptions(root.shown?.key ?? "")
-                                Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
-                                Row {
-                                    id: topOptRow
-                                    anchors.centerIn: parent
-                                    spacing: 8 * root.px
-                                    PlanetSphere { unit: root.px; planet: root.shown ? root.shown.index : 0; side: 16; pixelScale: canvas.unit; anchors.verticalCenter: parent.verticalCenter }
-                                    Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: Words.desktopConsoleOptionsLabel; color: Tokens.text; size: 13; weight: Font.DemiBold }
+                                Line {
+                                    objectName: "consoleFocusName"
+                                    unit: root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.shown ? root.shown.name : Words.desktopAllGamesLabel
+                                    color: Tokens.textStrong
+                                    size: 14
+                                    weight: Font.DemiBold
                                 }
-                                FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: topOptionsBtn.activeFocus }
+                                Line {
+                                    unit: root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Words.games(root.shown ? root.shown.count : Library.gameCount)
+                                    color: Tokens.muted
+                                    size: 13
+                                }
                             }
                         }
                     }
-                    // 3-column Console Cards grid matching Pilot v2-library-consoles.png.
-                    Flickable {
-                        id: grid
-                        objectName: "plates"
-                        visible: root.listing.count > 0
+                    // Panoramic shelf: All Games first, then one monolith card per console.
+                    EdgeFade {
+                        id: shelf
                         x: root.margin
-                        y: root.workTop
-                        width: root.gridWidth
-                        height: root.platesHeight
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        readonly property real pitch: root.plateHeight + root.plateGap
-                        property int firstRow: 0
-                        readonly property int maxFirstRow: Math.max(0, Math.ceil(plates.count / root.columns) - root.plateRows)
-                        contentHeight: Math.max(0, Math.ceil(plates.count / root.columns) * grid.pitch - root.plateGap)
-                        signal syncScroll()
-                        onSyncScroll: grid.contentY = grid.firstRow * grid.pitch
-                        onFirstRowChanged: grid.syncScroll()
-                        onHeightChanged: grid.syncScroll()
-                        onWidthChanged: grid.syncScroll()
-                        onMovementEnded: {
-                            grid.firstRow = Math.max(0, Math.min(grid.maxFirstRow, Math.round(grid.contentY / grid.pitch)))
-                            grid.syncScroll()
-                        }
-                        WheelHandler {
-                            onWheel: (event) => {
-                                const delta = Math.max(1, Math.round(Math.abs(event.angleDelta.y) / 120))
-                                grid.firstRow = Math.max(0, Math.min(grid.maxFirstRow, grid.firstRow + (event.angleDelta.y < 0 ? delta : -delta)))
-                                event.accepted = true
-                            }
-                        }
-                        Repeater {
+                        y: root.shelfTop
+                        width: root.width - 2 * root.margin
+                        height: root.plateHeight
+                        length: 56 * root.px
+                        fadeLeft: plates.fadeLeft
+                        fadeRight: plates.fadeRight
+                        ListView {
                             id: plates
+                            objectName: "plates"
+                            // The edges faded, declared on the scroller, where the fit audit reads them.
+                            readonly property bool fadeLeft: !plates.atXBeginning
+                            readonly property bool fadeRight: !plates.atXEnd
+                            anchors.fill: parent
+                            visible: root.listing.count > 0
+                            focus: root.listing.count > 0
                             model: root.listing
-                            onCountChanged: {
-                                if (grid.firstRow > grid.maxFirstRow)
-                                    grid.firstRow = grid.maxFirstRow
-                                grid.syncScroll()
+                            currentIndex: root.openedIndex
+                            orientation: ListView.Horizontal
+                            spacing: root.plateGap
+                            clip: true
+                            keyNavigationEnabled: false
+                            keyNavigationWraps: false
+                            boundsBehavior: Flickable.StopAtBounds
+                            highlightFollowsCurrentItem: true
+                            highlightRangeMode: ListView.ApplyRange
+                            preferredHighlightBegin: Math.min(2 * (root.plateWidth + root.plateGap), Math.max(0, plates.width - 2 * root.plateWidth))
+                            preferredHighlightEnd: Math.max(plates.preferredHighlightBegin, plates.width - root.plateWidth - root.plateGap)
+                            highlightMoveDuration: Tokens.reducedMotion ? 0 : 160
+                            header: root.showAllCard ? allGamesCard : null
+                            WheelHandler {
+                                orientation: Qt.Vertical
+                                onWheel: (event) => plates.contentX = Math.max(plates.originX, Math.min(plates.originX + plates.contentWidth - plates.width, plates.contentX - event.angleDelta.y / 120 * (root.plateWidth + root.plateGap)))
                             }
-                            onItemAdded: (index, item) => {
-                                if (!item.opening)
+                            Keys.onLeftPressed: {
+                                if (plates.headerItem?.activeFocus)
                                     return
-                                root.firstPlate = item
-                                const row = Math.floor(index / root.columns)
-                                if (row >= grid.firstRow + root.plateRows)
-                                    grid.firstRow = Math.min(grid.maxFirstRow, row - root.plateRows + 1)
+                                if (plates.currentIndex > 0)
+                                    plates.decrementCurrentIndex()
+                                else if (plates.headerItem)
+                                    plates.headerItem.forceActiveFocus()
                             }
-                            Walkable {
+                            Keys.onRightPressed: {
+                                if (plates.headerItem?.activeFocus) {
+                                    plates.positionViewAtIndex(plates.currentIndex, ListView.Contain)
+                                    plates.currentItem?.forceActiveFocus()
+                                } else if (plates.currentIndex + 1 < plates.count) {
+                                    plates.incrementCurrentIndex()
+                                }
+                            }
+                            Keys.onUpPressed: (chipRow.itemAt(root.show) ?? root.firstChip)?.forceActiveFocus()
+                            Keys.onDownPressed: {}
+                            Keys.onPressed: (event) => {
+                                if (event.key !== Qt.Key_Home && event.key !== Qt.Key_End)
+                                    return
+                                event.accepted = true
+                                if (plates.headerItem?.activeFocus && event.key === Qt.Key_Home)
+                                    return
+                                plates.currentIndex = Math.max(0, Math.min(plates.count - 1, plates.currentIndex + (event.key === Qt.Key_Home ? -4 : 4)))
+                                plates.currentItem?.forceActiveFocus()
+                            }
+                            Component {
+                                id: allGamesCard
+                                FocusScope {
+                                    id: allSlot
+                                    width: root.plateWidth + root.plateGap
+                                    height: plates.height
+                                    Walkable {
+                                        id: allCard
+                                        objectName: "allGamesPlate"
+                                        controller: frame.controller
+                                        focus: true
+                                        width: root.plateWidth
+                                        height: plates.height
+                                        Accessible.name: Words.desktopAllGamesLabel
+                                        onActiveFocusChanged: {
+                                            if (!allCard.activeFocus)
+                                                return
+                                            root.shown = null
+                                            root.lastPlate = allSlot
+                                            plates.positionViewAtBeginning()
+                                        }
+                                        onActivated: Actions.openPlace(root.allShelfKey)
+                                        Rectangle {
+                                            objectName: "allGamesFill"
+                                            anchors.fill: parent
+                                            radius: root.radius
+                                            color: root.cardGround
+                                            border.width: 1 * root.px
+                                            border.color: root.cardEdge
+                                        }
+                                        Repeater {
+                                            model: root.allShelfKey.length > 0 ? Library.firstOf(root.allShelfKey, 4) : null
+                                            RoundPicture {
+                                                id: slice
+                                                required property int index
+                                                required property string cover
+                                                required property string hero
+                                                objectName: "allGamesArt." + slice.index
+                                                readonly property bool backdrop: true
+                                                x: 10 * root.px
+                                                y: 10 * root.px + slice.index * (root.artHeight - 10 * root.px) / 4
+                                                width: allCard.width - 20 * root.px
+                                                height: (root.artHeight - 10 * root.px) / 4 - 6 * root.px
+                                                radius: 12 * root.px
+                                                crop: true
+                                                pixelScale: canvas.unit
+                                                source: slice.hero.length > 0 ? slice.hero : slice.cover
+                                            }
+                                        }
+                                        Rectangle {
+                                            x: 0
+                                            y: root.artHeight * 0.4
+                                            width: allCard.width
+                                            height: root.artHeight * 0.6 + 2 * root.px
+                                            gradient: Gradient {
+                                                GradientStop { position: 0.0; color: root.cardClear }
+                                                GradientStop { position: 1.0; color: root.cardGround }
+                                            }
+                                        }
+                                        Rectangle {
+                                            x: 1 * root.px
+                                            y: root.artHeight
+                                            width: allCard.width - 2 * root.px
+                                            height: allCard.height - root.artHeight - root.radius
+                                            gradient: Gradient {
+                                                GradientStop { position: 0.0; color: "transparent" }
+                                                GradientStop { position: 1.0; color: Qt.rgba(Tokens.coronaColor.r, Tokens.coronaColor.g, Tokens.coronaColor.b, allCard.activeFocus ? 0.22 : 0.12) }
+                                            }
+                                        }
+                                        Column {
+                                            x: 24 * root.px
+                                            y: allCard.height - height - 26 * root.px
+                                            width: allCard.width - 48 * root.px
+                                            spacing: 10 * root.px
+                                            PlanetSphere {
+                                                unit: root.px
+                                                planet: -2
+                                                side: 30
+                                                pixelScale: canvas.unit
+                                            }
+                                            Line {
+                                                objectName: "allGamesName"
+                                                unit: root.px
+                                                width: parent.width
+                                                wrapMode: Text.WordWrap
+                                                maximumLineCount: 2
+                                                text: Words.desktopAllGamesLabel
+                                                color: Tokens.textStrong
+                                                size: allCard.activeFocus ? 32 : 28
+                                                weight: Font.Bold
+                                            }
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 1 * root.px
+                                                color: root.cardEdge
+                                            }
+                                            Item {
+                                                width: parent.width
+                                                height: Math.max(allCores.height, allLine.height)
+                                                Rectangle {
+                                                    id: allCores
+                                                    objectName: "allCores"
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: allCoresWords.implicitWidth + 20 * root.px
+                                                    height: 26 * root.px
+                                                    radius: height / 2
+                                                    color: ink.glass
+                                                    border.width: 1 * root.px
+                                                    border.color: root.cardEdge
+                                                    Line {
+                                                        id: allCoresWords
+                                                        unit: root.px
+                                                        anchors.centerIn: parent
+                                                        text: Words.line([Words.desktopConsolesHeading, Words.count(sourceRows.count)])
+                                                        color: Tokens.accent
+                                                        size: 12
+                                                        weight: Font.Bold
+                                                    }
+                                                }
+                                                Line {
+                                                    id: allLine
+                                                    objectName: "allGamesLine"
+                                                    unit: root.px
+                                                    x: parent.width - width
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: Words.games(Library.gameCount)
+                                                    color: allCard.activeFocus ? Tokens.accent : Tokens.text
+                                                    size: 15
+                                                    weight: Font.DemiBold
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            delegate: Walkable {
                                 id: plate
                                 required property int index
                                 required property string key
@@ -476,300 +492,170 @@ ThemeScreen {
                                 required property int group
                                 required property int groupIndex
                                 required property int groupSize
-                                readonly property bool opening: root.openedKey.length > 0 ? plate.key === root.openedKey : plate.index === 0
+                                readonly property color glowInk: plate.glow.length > 0 ? plate.glow : Tokens.coronaColor
                                 controller: frame.controller
                                 objectName: "plate." + plate.index
-                                visible: grid.moving || (Math.floor(plate.index / root.columns) >= grid.firstRow && Math.floor(plate.index / root.columns) < grid.firstRow + root.plateRows)
-                                focus: plate.opening
                                 Accessible.name: plate.displayName
-                                x: (plate.index % root.columns) * (root.plateWidth + root.plateGap)
-                                y: Math.floor(plate.index / root.columns) * grid.pitch
                                 width: root.plateWidth
-                                height: root.plateHeight
-                                Keys.onLeftPressed: {
-                                    if (plate.index % root.columns === 0)
-                                        return
-                                    const row = Math.floor((plate.index - 1) / root.columns)
-                                    if (row < grid.firstRow)
-                                        grid.firstRow = row
-                                    else if (row >= grid.firstRow + root.plateRows)
-                                        grid.firstRow = row - root.plateRows + 1
-                                    plates.itemAt(plate.index - 1)?.forceActiveFocus()
-                                }
-                                Keys.onRightPressed: {
-                                    if (plate.index % root.columns + 1 < root.columns && plate.index + 1 < plates.count) {
-                                        const row = Math.floor((plate.index + 1) / root.columns)
-                                        if (row < grid.firstRow)
-                                            grid.firstRow = row
-                                        else if (row >= grid.firstRow + root.plateRows)
-                                            grid.firstRow = row - root.plateRows + 1
-                                        plates.itemAt(plate.index + 1)?.forceActiveFocus()
-                                    } else {
-                                        openButton.forceActiveFocus()
-                                    }
-                                }
-                                Keys.onUpPressed: {
-                                    if (plate.index < root.columns) {
-                                        chipRow.itemAt(root.show)?.forceActiveFocus()
-                                        return
-                                    }
-                                    const prevRow = Math.floor((plate.index - root.columns) / root.columns)
-                                    if (prevRow < grid.firstRow)
-                                        grid.firstRow = prevRow
-                                    else if (prevRow >= grid.firstRow + root.plateRows)
-                                        grid.firstRow = prevRow - root.plateRows + 1
-                                    plates.itemAt(plate.index - root.columns)?.forceActiveFocus()
-                                }
-                                Keys.onDownPressed: {
-                                    const nextIdx = plate.index + root.columns
-                                    if (nextIdx >= plates.count)
-                                        return
-                                    const nextRow = Math.floor(nextIdx / root.columns)
-                                    if (nextRow < grid.firstRow)
-                                        grid.firstRow = nextRow
-                                    else if (nextRow >= grid.firstRow + root.plateRows)
-                                        grid.firstRow = nextRow - root.plateRows + 1
-                                    plates.itemAt(nextIdx)?.forceActiveFocus()
-                                }
+                                height: plates.height
                                 onActiveFocusChanged: {
                                     if (!plate.activeFocus)
                                         return
                                     root.shown = plate
                                     root.lastPlate = plate
-                                    const row = Math.floor(plate.index / root.columns)
-                                    if (row < grid.firstRow)
-                                        grid.firstRow = row
-                                    else if (row >= grid.firstRow + root.plateRows)
-                                        grid.firstRow = row - root.plateRows + 1
                                     Actions.focus(plate.key)
                                 }
                                 onActivated: Actions.openConsole(plate.key)
                                 Rectangle {
                                     objectName: "plateFill." + plate.index
                                     anchors.fill: parent
-                                    radius: 14 * root.px
-                                    color: Tokens.inputSurface
-                                    border.width: plate.activeFocus ? 0 : 1 * root.px
-                                    border.color: ink.plateEdge
+                                    radius: root.radius
+                                    color: root.cardGround
+                                    border.width: 1 * root.px
+                                    border.color: root.cardEdge
                                 }
                                 PlanetSphere {
-                                    id: pSphere
+                                    objectName: "plateMark." + plate.index
                                     unit: root.px
                                     planet: plate.index
-                                    side: 26
+                                    side: 132
+                                    glowBlur: 40
+                                    glowSpread: 10
                                     pixelScale: canvas.unit
-                                    x: 16 * root.px
-                                    y: 16 * root.px
+                                    x: (plate.width - width) / 2
+                                    y: (root.artHeight - height) / 2
+                                }
+                                Repeater {
+                                    model: plate.count > 0 ? Library.firstOf(plate.key, 1) : null
+                                    RoundPicture {
+                                        id: art
+                                        required property string cover
+                                        required property string hero
+                                        objectName: "plateArt." + plate.index
+                                        readonly property bool backdrop: true
+                                        x: 0
+                                        y: 0
+                                        width: plate.width
+                                        height: root.artHeight
+                                        radius: root.radius
+                                        crop: true
+                                        pixelScale: canvas.unit
+                                        source: art.cover.length > 0 ? art.cover : art.hero
+                                    }
+                                }
+                                Rectangle {
+                                    x: 0
+                                    y: root.artHeight * 0.4
+                                    width: plate.width
+                                    height: root.artHeight * 0.6 + 2 * root.px
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.cardClear }
+                                        GradientStop { position: 1.0; color: root.cardGround }
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "plateHue." + plate.index
+                                    x: 1 * root.px
+                                    y: root.artHeight
+                                    width: plate.width - 2 * root.px
+                                    height: plate.height - root.artHeight - root.radius
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: "transparent" }
+                                        GradientStop { position: 1.0; color: Qt.rgba(plate.glowInk.r, plate.glowInk.g, plate.glowInk.b, plate.activeFocus ? 0.30 : 0.16) }
+                                    }
+                                }
+                                Line {
+                                    id: nameMeasure
+                                    visible: false
+                                    unit: root.px
+                                    width: plate.width - 48 * root.px
+                                    wrapMode: Text.WordWrap
+                                    text: plate.displayName
+                                    size: plate.activeFocus ? 32 : 28
+                                    weight: Font.Bold
                                 }
                                 Column {
-                                    x: pSphere.x + pSphere.width + 10 * root.px
-                                    y: 14 * root.px
-                                    width: parent.width - x - pCorePill.width - 22 * root.px
-                                    spacing: 2 * root.px
+                                    x: 24 * root.px
+                                    y: plate.height - height - 26 * root.px
+                                    width: plate.width - 48 * root.px
+                                    spacing: 10 * root.px
+                                    Row {
+                                        width: parent.width
+                                        spacing: 10 * root.px
+                                        PlanetSphere {
+                                            id: pSphere
+                                            unit: root.px
+                                            planet: plate.index
+                                            side: 30
+                                            pixelScale: canvas.unit
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Line {
+                                            objectName: "plateMaker." + plate.index
+                                            unit: root.px
+                                            width: parent.width - pSphere.width - parent.spacing
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            elide: Text.ElideRight
+                                            text: Words.line([plate.maker, plate.year > 0 ? String(plate.year) : ""])
+                                            capitalization: Font.AllUppercase
+                                            color: ink.rose
+                                            size: 12
+                                            weight: Font.Bold
+                                            spacing: 0.12 * 12
+                                        }
+                                    }
                                     Line {
                                         objectName: "plateName." + plate.index
                                         unit: root.px
                                         width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        maximumLineCount: 2
                                         elide: Text.ElideRight
-                                        text: plate.name
+                                        text: nameMeasure.lineCount > 2 ? plate.name : plate.displayName
                                         color: Tokens.textStrong
-                                        size: 16
+                                        size: plate.activeFocus ? 32 : 28
                                         weight: Font.Bold
                                     }
-                                    Line {
-                                        unit: root.px
+                                    Rectangle {
                                         width: parent.width
-                                        elide: Text.ElideRight
-                                        text: Words.line([plate.maker, plate.year > 0 ? String(plate.year) : ""])
-                                        color: Tokens.muted
-                                        size: 12
+                                        height: 1 * root.px
+                                        color: root.cardEdge
                                     }
-                                }
-                                Rectangle {
-                                    id: pCorePill
-                                    visible: plate.engineName.length > 0
-                                    x: parent.width - width - 14 * root.px
-                                    y: 16 * root.px
-                                    width: pCoreTxt.implicitWidth + 16 * root.px
-                                    height: 24 * root.px
-                                    radius: height / 2
-                                    color: plate.libretro ? ink.glass : root.successBg
-                                    border.width: 1 * root.px
-                                    border.color: plate.libretro ? ink.plateEdge : root.successInk
-                                    Line {
-                                        id: pCoreTxt
-                                        unit: root.px
-                                        anchors.centerIn: parent
-                                        text: plate.engineName
-                                        color: plate.libretro ? Tokens.text : root.successInk
-                                        size: 11
-                                        weight: Font.DemiBold
-                                    }
-                                }
-                                Line {
-                                    objectName: "plateLine." + plate.index
-                                    unit: root.px
-                                    x: 16 * root.px
-                                    y: parent.height - height - 14 * root.px
-                                    text: plate.count > 0 ? Words.games(plate.count) : Words.noGamesLine
-                                    color: plate.count > 0 ? Tokens.muted : ink.emptyLine
-                                    size: 13
-                                }
-                                Line {
-                                    unit: root.px
-                                    x: parent.width - width - 16 * root.px
-                                    y: parent.height - height - 14 * root.px
-                                    text: plate.screen
-                                    color: Tokens.muted
-                                    size: 12
-                                }
-                            }
-                        }
-                    }
-                    FocusRing {
-                        objectName: "plateRing"
-                        visible: root.lastPlate !== null && root.lastPlate.activeFocus
-                        x: grid.x + (root.lastPlate ? root.lastPlate.x : 0)
-                        y: grid.y + (root.lastPlate ? root.lastPlate.y : 0) - grid.contentY
-                        width: root.plateWidth
-                        height: root.plateHeight
-                        radius: 14 * root.px
-                        gap: 3 * root.px
-                        thickness: 2.5 * root.px
-                        glowColor: ink.ringGlow
-                        glowBlur: 32 * root.px
-                        glowSpread: 8 * root.px
-                        bandRadius: 20 * root.px
-                        pixelScale: canvas.unit
-                    }
-                    // Right Console Aside: 3-cover fan + 2x2 spec card + Open / BIOS / Options CTAs.
-                    Rectangle {
-                        id: aside
-                        objectName: "consoleAside"
-                        visible: root.shown !== null
-                        x: root.width - root.margin - root.asideWidth
-                        y: root.workTop
-                        width: root.asideWidth
-                        height: root.workHeight
-                        radius: 20 * root.px
-                        color: ink.glass
-                        border.width: 1 * root.px
-                        border.color: ink.plateEdge
-                        Row {
-                            id: asideHeader
-                            x: 24 * root.px
-                            y: 24 * root.px
-                            spacing: 14 * root.px
-                            PlanetSphere {
-                                unit: root.px
-                                planet: root.shown ? root.shown.index : 0
-                                side: 42
-                                pixelScale: canvas.unit
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Column {
-                                width: aside.width - 104 * root.px
-                                spacing: 2 * root.px
-                                Line {
-                                    objectName: "consoleEyebrow"
-                                    unit: root.px
-                                    width: parent.width
-                                    elide: Text.ElideRight
-                                    text: root.shown ? Words.line([root.shown.maker, root.shown.year > 0 ? String(root.shown.year) : ""]) : ""
-                                    capitalization: Font.AllUppercase
-                                    color: Tokens.muted
-                                    size: 12
-                                    weight: Font.Bold
-                                    spacing: 0.08 * 12
-                                }
-                                Line {
-                                    objectName: "consoleName"
-                                    unit: root.px
-                                    width: parent.width
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                    text: root.shown ? root.shown.displayName : ""
-                                    color: Tokens.textStrong
-                                    size: 24
-                                    weight: Font.Bold
-                                }
-                            }
-                        }
-                        // 3-cover fan matching Pilot v2-library-consoles.png.
-                        Item {
-                            id: consoleFan
-                            objectName: "consoleFan"
-                            x: 24 * root.px
-                            y: asideHeader.y + asideHeader.height + 24 * root.px
-                            width: parent.width - 48 * root.px
-                            height: 174 * root.px
-                            Repeater {
-                                model: root.shown ? Library.firstOf(root.shown.key, 3) : null
-                                RoundPicture {
-                                    id: fanArt
-                                    required property int index
-                                    required property string cover
-                                    required property string hero
-                                    objectName: "consoleFanArt." + fanArt.index
-                                    readonly property bool center: fanArt.index === 0
-                                    readonly property bool backdrop: !fanArt.center
-                                    z: center ? 3 : (fanArt.index === 1 ? 1 : 2)
-                                    width: (center ? 116 : 98) * root.px
-                                    height: (center ? 156 : 132) * root.px
-                                    x: (consoleFan.width - width) / 2 + (center ? 0 : (fanArt.index === 1 ? -76 * root.px : 76 * root.px))
-                                    y: (consoleFan.height - height) / 2 + (center ? 0 : 10 * root.px)
-                                    rotation: center ? 0 : (fanArt.index === 1 ? -10 : 10)
-                                    radius: 10 * root.px
-                                    crop: true
-                                    pixelScale: canvas.unit
-                                    source: fanArt.cover.length > 0 ? fanArt.cover : fanArt.hero
-                                }
-                            }
-                        }
-                        // 2x2 Spec Card (Default Core, Library Count, Save Medium / Screen, Played).
-                        Rectangle {
-                            id: specsBox
-                            objectName: "consoleFacts"
-                            x: 24 * root.px
-                            y: consoleFan.y + consoleFan.height + 20 * root.px
-                            width: parent.width - 48 * root.px
-                            height: 126 * root.px
-                            radius: 14 * root.px
-                            color: Tokens.inputSurface
-                            border.width: 1 * root.px
-                            border.color: ink.plateEdge
-                            Grid {
-                                anchors.fill: parent
-                                anchors.margins: 16 * root.px
-                                columns: 2
-                                rowSpacing: 14 * root.px
-                                columnSpacing: 16 * root.px
-                                Repeater {
-                                    model: Words.factLabels
-                                    Column {
-                                        id: fact
-                                        required property int index
-                                        required property string modelData
-                                        objectName: "consoleFact." + fact.index
-                                        width: (specsBox.width - 48 * root.px) / 2
-                                        spacing: 3 * root.px
-                                        Line {
-                                            objectName: "consoleFactLabel." + fact.index
-                                            unit: root.px
-                                            text: fact.modelData
-                                            capitalization: Font.AllUppercase
-                                            color: Tokens.muted
-                                            size: 11
-                                            weight: Font.Bold
+                                    Item {
+                                        width: parent.width
+                                        height: Math.max(pCorePill.height, pLine.height)
+                                        Rectangle {
+                                            id: pCorePill
+                                            objectName: "plateCore." + plate.index
+                                            visible: plate.engineName.length > 0
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.min(parent.width - pLine.width - 12 * root.px, pCoreTxt.implicitWidth + 20 * root.px)
+                                            height: 26 * root.px
+                                            radius: height / 2
+                                            color: plate.libretro ? ink.glass : root.successBg
+                                            border.width: 1 * root.px
+                                            border.color: plate.libretro ? root.cardEdge : root.successInk
+                                            Line {
+                                                id: pCoreTxt
+                                                unit: root.px
+                                                x: 10 * root.px
+                                                width: Math.min(implicitWidth, parent.width - 20 * root.px)
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                elide: Text.ElideRight
+                                                text: plate.engineName
+                                                color: plate.libretro ? Tokens.accent : root.successInk
+                                                size: 12
+                                                weight: Font.Bold
+                                            }
                                         }
                                         Line {
-                                            objectName: "consoleFactValue." + fact.index
+                                            id: pLine
+                                            objectName: "plateLine." + plate.index
                                             unit: root.px
-                                            width: parent.width
-                                            elide: Text.ElideRight
-                                            text: root.shown ? (fact.index === 0 ? Words.games(root.shown.count) : fact.index === 1 ? Words.count(root.shown.played) : fact.index === 2 ? root.shown.engineName : root.shown.screen) : ""
-                                            color: fact.index === 2 ? root.successInk : Tokens.textStrong
+                                            x: parent.width - width
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: plate.count > 0 ? Words.games(plate.count) : Words.noGamesLine
+                                            color: plate.count > 0 ? (plate.activeFocus ? Tokens.accent : Tokens.text) : ink.emptyLine
                                             size: 15
                                             weight: Font.DemiBold
                                         }
@@ -777,74 +663,29 @@ ThemeScreen {
                                 }
                             }
                         }
-                        Column {
-                            x: 24 * root.px
-                            y: parent.height - height - 24 * root.px
-                            width: parent.width - 48 * root.px
-                            spacing: 10 * root.px
-                            Pill {
-                                id: openButton
-                                objectName: "consoleOpen"
-                                width: parent.width
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Accept
-                                label: root.shown ? Words.line([root.shown.name, Words.games(root.shown.count)]) : Words.desktopAllGamesLabel
-                                filled: true
-                                glows: false
-                                tall: 52
-                                glyphSide: 32
-                                labelSize: 16
-                                pixelScale: canvas.unit
-                                Keys.onLeftPressed: root.lastPlate?.forceActiveFocus()
-                                KeyNavigation.up: topOptionsBtn
-                                KeyNavigation.down: startConsoleButton.visible ? startConsoleButton : optionsButton
-                                onActivated: Actions.openConsole(root.shown?.key ?? "")
-                            }
-                            Pill {
-                                id: startConsoleButton
-                                objectName: "consoleStartEmpty"
-                                visible: root.shown !== null && root.shown.startsEmpty && root.shown.engineName.length > 0
-                                width: parent.width
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Menu
-                                label: root.shown ? Words.line([Words.desktopPlayLabel, root.shown.name]) : ""
-                                outline: ink.pillLine
-                                tall: 46
-                                glyphSide: 28
-                                labelSize: 15
-                                pixelScale: canvas.unit
-                                Keys.onLeftPressed: root.lastPlate?.forceActiveFocus()
-                                KeyNavigation.up: openButton
-                                KeyNavigation.down: optionsButton
-                                onActivated: Actions.startConsole(root.shown?.key ?? "")
-                            }
-                            Pill {
-                                id: optionsButton
-                                objectName: "consoleOptions"
-                                width: parent.width
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Screensaver
-                                label: Words.desktopConsoleOptionsLabel
-                                outline: ink.pillLine
-                                tall: 46
-                                glyphSide: 28
-                                labelSize: 15
-                                pixelScale: canvas.unit
-                                Keys.onLeftPressed: root.lastPlate?.forceActiveFocus()
-                                KeyNavigation.up: startConsoleButton.visible ? startConsoleButton : openButton
-                                onActivated: Actions.consoleOptions(root.shown?.key ?? "")
-                            }
-                        }
                     }
-                    // Empty state when no console matches filter.
+                    FocusRing {
+                        objectName: "plateRing"
+                        visible: plates.visible && root.lastPlate !== null && root.lastPlate.activeFocus
+                        x: shelf.x + (root.lastPlate ? root.lastPlate.x : 0) - plates.contentX
+                        y: shelf.y + (root.lastPlate ? root.lastPlate.y : 0) - plates.contentY
+                        width: root.plateWidth
+                        height: root.plateHeight
+                        radius: root.radius
+                        gap: 4 * root.px
+                        thickness: 2.5 * root.px
+                        glowColor: Qt.rgba(root.focusedGlowColor.r, root.focusedGlowColor.g, root.focusedGlowColor.b, 0.55)
+                        glowBlur: 40 * root.px
+                        glowSpread: 8 * root.px
+                        bandRadius: root.radius + 6 * root.px
+                        pixelScale: canvas.unit
+                    }
+                    // Empty state when no console matches the chip.
                     Column {
                         objectName: "noConsoles"
                         visible: root.listing.count === 0
                         x: root.margin
-                        y: root.workTop + 40 * root.px
+                        y: root.shelfTop + 40 * root.px
                         width: 820 * root.px
                         spacing: 14 * root.px
                         Line {
@@ -880,7 +721,6 @@ ThemeScreen {
                 Line {
                     objectName: "consolePlace"
                     unit: root.px
-                    visible: root.shown !== null
                     text: Words.summary(root.listing.count, Library.gameCount)
                     color: ink.help
                     size: 16

@@ -82,13 +82,15 @@ fn qt_3_4_eclipse_rhi_smoke_renders_all_screens_and_overlays_on_vulkan() {
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
 
-    // Unified Library and Consoles mode views (Eclipse 2.0 removed nav.consoles).
+    // Library opens Console Selection; A on the focused card opens Game Selection.
     click_named(&mut scene, "nav.library");
+    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+    check_rhi(&mut scene, "Consoles", Some("consolesCanvas"), &["consolesBackdrop"], &[(300.0, 600.0), (1400.0, 500.0)]);
+    scene.pad(UiButton::Accept);
     wait_for(&mut scene, "screens", "shown", "Grid", 3000);
     check_rhi(&mut scene, "Games", Some("gridCanvas"), &["gamesBackdrop"], &[(260.0, 600.0), (1200.0, 500.0)]);
-    click_named(&mut scene, "gamesModeConsoles");
-    check_rhi(&mut scene, "ConsolesMode", Some("gridCanvas"), &["gamesBackdrop"], &[(300.0, 600.0), (1400.0, 500.0)]);
-    click_named(&mut scene, "gamesMode2d");
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
 
     // Collections view.
     click_named(&mut scene, "nav.collections");

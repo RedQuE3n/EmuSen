@@ -151,7 +151,7 @@ fn qt_3_4_10_eclipses_chips_and_the_list_card_narrow_one_list() {
     assert_ne!(read, "0", "the collections were read");
     let tree = scene.tree();
     assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").unwrap()));
-    for (button, title) in [(UiButton::Right, IN_COLLECTION[1]), (UiButton::Left, IN_COLLECTION[0]), (UiButton::Right, IN_COLLECTION[1]), (UiButton::Left, IN_COLLECTION[0])] {
+    for (button, title) in [(UiButton::Down, IN_COLLECTION[1]), (UiButton::Up, IN_COLLECTION[0]), (UiButton::Down, IN_COLLECTION[1]), (UiButton::Up, IN_COLLECTION[0])] {
         scene.pad(button);
         wait_for(&mut scene, "gamesTitle", "text", title, 1000);
     }

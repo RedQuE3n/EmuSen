@@ -1,6 +1,6 @@
 //! The program's four top sections (EmuSen_Qt.md §3.4.8, R-20261115-7, R-20261128-7), without a window: order, words, and opened screens.
 
-use emusen_qt_models::screens::{step, step_in, Ask, Shown, SECTIONS};
+use emusen_qt_models::screens::{eclipse_neighbour_shelf, neighbour_shelf, step, step_in, step_in_look_at, Ask, Shown, SECTIONS};
 use emusen_qt_models::{help, library, list_card, sections, words};
 
 #[test]
@@ -59,4 +59,38 @@ fn qt_3_4_8_top_level_library_at_all_maps_to_library_and_drilldown_stays_none() 
     assert_eq!(sections::opened_at(Shown::Grid, library::ALL, "settings").map(|s| s.screen), Some(Shown::Settings));
     assert_eq!(sections::opened_at(Shown::Grid, library::ALL, "library"), None);
     assert_eq!(sections::opened_at(Shown::Grid, "snes", "home"), None);
+}
+
+#[test]
+fn eclipse_library_opens_console_selection_and_reference_library_stays_the_grid() {
+    for from in [Shown::Home, Shown::Collections, Shown::Settings] {
+        assert_eq!(step_in_look_at(true, false, from, "", &Ask::Section("library".into())), Some((Shown::Consoles, None)), "Eclipse Library: Console Selection");
+    }
+    assert_eq!(step_in_look_at(true, false, Shown::Consoles, "", &Ask::Section("library".into())), None, "the section shown stays");
+    assert_eq!(step_in_look_at(true, false, Shown::Consoles, "", &Ask::Section("home".into())), Some((Shown::Home, None)));
+    assert_eq!(step(Shown::Home, &Ask::Section("library".into())), Some((Shown::Grid, Some(library::ALL.to_owned()))), "Reference keeps every game");
+    assert_eq!(SECTIONS[1].screen, Shown::Grid);
+}
+
+#[test]
+fn eclipse_game_selection_lb_rb_walks_all_games_and_consoles_only() {
+    let row = |key: &str, kind: library::Kind| library::LibraryRow { key: key.to_owned(), kind: Some(kind), ..Default::default() };
+    let rows = [
+        row(library::ALL, library::Kind::Place),
+        row("favourites", library::Kind::Place),
+        row("recent", library::Kind::Place),
+        row("nes", library::Kind::Console),
+        row("snes", library::Kind::Console),
+    ];
+    for at in [library::ALL, "nes"] {
+        for key in [help::PREVIOUS, help::NEXT] {
+            assert_eq!(step_in_look_at(true, false, Shown::Grid, at, &Ask::Act(key.into())), None, "LB / RB fall through to the shelf step at {at}");
+        }
+    }
+    assert_eq!(eclipse_neighbour_shelf(&rows, library::ALL, 1).as_deref(), Some("nes"));
+    assert_eq!(eclipse_neighbour_shelf(&rows, library::ALL, -1).as_deref(), Some("snes"));
+    assert_eq!(eclipse_neighbour_shelf(&rows, "nes", -1).as_deref(), Some(library::ALL));
+    assert_eq!(eclipse_neighbour_shelf(&rows, "snes", 1).as_deref(), Some(library::ALL));
+    assert_eq!(eclipse_neighbour_shelf(&rows, "favourites", 1), neighbour_shelf(&rows, "favourites", 1), "a place keeps the full walk");
+    assert_eq!(neighbour_shelf(&rows, library::ALL, 1).as_deref(), Some("favourites"), "Reference walks every shelf");
 }

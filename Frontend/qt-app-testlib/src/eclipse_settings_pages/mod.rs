@@ -71,10 +71,10 @@ fn reach(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &Page) {
         if at(scene).1 == page.section {
             break;
         }
-        press(scene, sdl, pad, PadControl::RightShoulder);
+        press(scene, sdl, pad, PadControl::RightTrigger);
         settle(scene);
     }
-    assert_eq!(at(scene).1, page.section, "RB reaches {}", page.section);
+    assert_eq!(at(scene).1, page.section, "RT reaches {}", page.section);
     if let Some(row) = page.opens {
         let index = ids(scene).iter().position(|i| i == row).unwrap_or_else(|| panic!("{} has the row {row}", page.section));
         for _ in 0..index {
@@ -434,7 +434,7 @@ pub fn three_levels(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, page: &P
         if at(scene).1 == "consoles" {
             break;
         }
-        press(scene, sdl, pad, PadControl::LeftShoulder);
+        press(scene, sdl, pad, PadControl::LeftTrigger);
         settle(scene);
     }
     press(scene, sdl, pad, PadControl::South);
@@ -765,12 +765,12 @@ pub fn scraping(_backend: &str) {
         if rows.iter().any(|r| r.id == "scraping" || r.id == "scraperun") {
             differences.push(format!("Library still lists scraper rows: {:?}", rows.iter().map(|r| &r.id).collect::<Vec<_>>()));
         }
-        press(scene, sdl, pad, PadControl::RightShoulder);
+        press(scene, sdl, pad, PadControl::RightTrigger);
         settle(scene);
-        press(scene, sdl, pad, PadControl::RightShoulder);
+        press(scene, sdl, pad, PadControl::RightTrigger);
         settle(scene);
         if at(scene).1 != "tools" {
-            differences.push(format!("RB twice from Library reached {:?}, expected tools", at(scene)));
+            differences.push(format!("RT twice from Library reached {:?}, expected tools", at(scene)));
             return;
         }
         let tool_ids: Vec<String> = settings(scene).shown_rows().iter().map(|r| r.id.clone()).collect();
@@ -808,7 +808,7 @@ pub fn scraping(_backend: &str) {
         wait_for(scene, "screens", "shown", "Settings", 2000);
         settle(scene);
         for _ in 0..2 {
-            press(scene, sdl, pad, PadControl::LeftShoulder);
+            press(scene, sdl, pad, PadControl::LeftTrigger);
             settle(scene);
         }
         press(scene, sdl, pad, PadControl::Up);

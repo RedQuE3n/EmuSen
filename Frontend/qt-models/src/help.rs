@@ -478,26 +478,27 @@ pub fn card_named(list: Vec<Entry>) -> Vec<Entry> {
 /// X on a Settings row as Eclipse's boards name it: the row's value back to its default (R-20261116-22).
 pub const DEFAULT: &str = "default";
 pub const TO_DEFAULT: Entry = (UiButton::Screensaver, "Back to the default", Some(DEFAULT));
-/// Settings Consoles' Y filter and LT/RT letter-jump actions (board #27, R-20261116-22).
+/// Settings Consoles' Y filter and LT/RT section-stepping actions.
 pub const CONSOLES_FILTER: &str = "consolesFilter";
 pub const CONSOLES_LETTER_BACK: &str = "consolesLetterBack";
 pub const CONSOLES_LETTER_ON: &str = "consolesLetterOn";
+pub const SETTINGS_SECTION_BACK: &str = "settingsSectionBack";
+pub const SETTINGS_SECTION_ON: &str = "settingsSectionOn";
 
-/// Settings Consoles' help entries as board #27 and R-20261123-20 name and order them.
+/// Settings Consoles' help entries in Eclipse order.
 pub fn consoles_settings_named(filtered: bool) -> Vec<Entry> {
     vec![
         (UiButton::Accept, "Open the console", None),
-        (UiButton::First, "Jump a letter", Some(CONSOLES_LETTER_BACK)),
         (UiButton::Search, if filtered { "All consoles" } else { "Only consoles with games" }, Some(CONSOLES_FILTER)),
         (UiButton::Back, "Back", None),
-        (UiButton::PageUp, "Section", None),
+        (UiButton::First, "Section", Some(SETTINGS_SECTION_BACK)),
         (UiButton::Menu, "Home", Some(HOME)),
     ]
 }
 
-/// Settings Consoles' declared action lines, including RT's forward letter jump beside LT's backward jump.
+/// Settings Consoles' declared action lines, including RT's forward section step beside LT's backward step.
 pub fn consoles_settings_lines(list: &[Entry]) -> String {
-    format!("{}{CONSOLES_LETTER_ON} {:?}\n", lines_of(Screen::Settings, list), UiButton::Last)
+    format!("{}{SETTINGS_SECTION_ON} {:?}\n", lines_of(Screen::Settings, list), UiButton::Last)
 }
 
 /// Settings Memory cards' help entries as boards #58, #63 and #64 name and order them.
@@ -510,15 +511,16 @@ pub fn cards_settings_named() -> Vec<Entry> {
     ]
 }
 
-/// A Settings list as Eclipse's boards name and order it, X added where a value steps and Home kept (EmuSen_Qt.md §3.4.11, R-20261123-20).
+/// A Settings list as Eclipse's boards name and order it, X added where a value steps and Home kept.
 pub fn settings_named(list: Vec<Entry>) -> Vec<Entry> {
-    const ORDER: [UiButton; 6] = [UiButton::Left, UiButton::Accept, UiButton::Screensaver, UiButton::Back, UiButton::PageUp, UiButton::Menu];
+    const ORDER: [UiButton; 7] = [UiButton::Left, UiButton::Accept, UiButton::Screensaver, UiButton::Back, UiButton::First, UiButton::PageUp, UiButton::Menu];
     let steps = list.iter().any(|e| e.0 == UiButton::Left);
     let mut named: Vec<Entry> = list
         .into_iter()
-        .map(|(button, label, action)| match (button, label) {
-            (UiButton::Accept, "Change") => (button, "Choose or open", action),
-            (UiButton::Left, "Value") => (button, "Change", action),
+        .map(|(button, label, action)| match (button, label, action) {
+            (UiButton::Accept, "Change", _) => (button, "Choose or open", action),
+            (UiButton::Left, "Value", _) => (button, "Change", action),
+            (UiButton::PageUp, "Section", None) => (UiButton::First, "Section", Some(SETTINGS_SECTION_BACK)),
             _ => (button, label, action),
         })
         .collect();

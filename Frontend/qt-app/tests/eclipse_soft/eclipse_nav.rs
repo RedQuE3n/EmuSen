@@ -31,6 +31,23 @@ fn shoulder(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, control: PadCont
 
 const LB: (PadControl, UiButton) = (PadControl::LeftShoulder, UiButton::PageUp);
 const RB: (PadControl, UiButton) = (PadControl::RightShoulder, UiButton::PageDown);
+const LT: (PadControl, UiButton) = (PadControl::LeftTrigger, UiButton::First);
+const RT: (PadControl, UiButton) = (PadControl::RightTrigger, UiButton::Last);
+
+/// A trigger pulled and released via SDL trigger axes, waiting until the router releases it.
+fn trigger(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, control: PadControl, button: UiButton) {
+    let axis = if control == PadControl::LeftTrigger { 4 } else { 5 };
+    sdl.axis(pad, axis, i16::MAX);
+    scene.wait(100);
+    sdl.axis(pad, axis, 0);
+    for _ in 0..40 {
+        scene.wait(25);
+        if !scene.pad_held(button) {
+            return;
+        }
+    }
+    panic!("the router still holds {button:?}");
+}
 
 /// Which of the nav's sections is marked: the one whose underline is drawn.
 fn marked(scene: &mut Scene<'_>) -> Vec<String> {
@@ -144,6 +161,46 @@ fn qt_3_4_8_the_shoulders_and_a_tap_open_eclipse_s_sections_from_home_and_consol
             assert!(tree.nodes.iter().any(|n| n.name == name && n.visible), "{name} is drawn on Settings header");
         }
     }
+
+    // Two-tier nav on Settings: LT/RT steps Settings sections while staying on Settings; LB/RB steps global tabs.
+    assert_eq!(scene.property("settingsModel", "section"), "0");
+    trigger(&mut scene, &sdl, &pad, RT.0, RT.1);
+    wait_for(&mut scene, "settingsModel", "section", "1", 2000);
+    assert_eq!(scene.property("screens", "shown"), "Settings");
+    trigger(&mut scene, &sdl, &pad, LT.0, LT.1);
+    wait_for(&mut scene, "settingsModel", "section", "0", 2000);
+    assert_eq!(scene.property("screens", "shown"), "Settings");
+
+    shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
+    wait_for(&mut scene, "screens", "shown", "Collections", 2000);
+    settle(&mut scene);
+    assert_eq!(marked(&mut scene), ["collections"], "LB on Settings goes to Collections");
+    // Two-tier nav on Collections: RT/LT cycles filter subtabs (all -> smart -> custom -> all).
+    assert_eq!(scene.property("collectionsEclipseModel", "filter"), "all");
+    trigger(&mut scene, &sdl, &pad, RT.0, RT.1);
+    wait_for(&mut scene, "collectionsEclipseModel", "filter", "smart", 2000);
+    trigger(&mut scene, &sdl, &pad, RT.0, RT.1);
+    wait_for(&mut scene, "collectionsEclipseModel", "filter", "custom", 2000);
+    trigger(&mut scene, &sdl, &pad, RT.0, RT.1);
+    wait_for(&mut scene, "collectionsEclipseModel", "filter", "all", 2000);
+    trigger(&mut scene, &sdl, &pad, LT.0, LT.1);
+    wait_for(&mut scene, "collectionsEclipseModel", "filter", "custom", 2000);
+    trigger(&mut scene, &sdl, &pad, RT.0, RT.1);
+    wait_for(&mut scene, "collectionsEclipseModel", "filter", "all", 2000);
+
+    // RB from Collections -> Settings, RB from Settings -> Home, LB from Home -> Settings.
+    shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
+    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
+    settle(&mut scene);
+    shoulder(&mut scene, &sdl, &pad, RB.0, RB.1);
+    wait_for(&mut scene, "screens", "shown", "Home", 2000);
+    settle(&mut scene);
+    assert_eq!(marked(&mut scene), ["home"], "RB on Settings wraps to Home");
+
+    // Return to Settings before pointer tap assertions.
+    shoulder(&mut scene, &sdl, &pad, LB.0, LB.1);
+    wait_for(&mut scene, "screens", "shown", "Settings", 2000);
+    settle(&mut scene);
 
     // A tap: Collections from Settings, Back to Home, Settings from Home, and Home from Settings.
     tap(&mut scene, "collections");

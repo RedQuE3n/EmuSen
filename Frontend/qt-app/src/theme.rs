@@ -489,8 +489,8 @@ impl ActionSink for Sink {
     fn act(&mut self, action: &Action) -> bool {
         // Safety: the cell holds the feed while it lives and null after; the theme's engine runs on the feed's thread.
         let Some(feed) = (unsafe { self.feed.get().as_mut() }) else { return false };
-        // X back to default, Hotkeys X clear, Themes X check, Consoles Y filter, and LT/RT letter jump on a theme's Settings (R-20261116-22, -24).
-        if matches!(action, Action::Act(key) if matches!(key.as_str(), help::DEFAULT | help::CLEAR | help::CHECK | help::CONSOLES_FILTER | help::CONSOLES_LETTER_BACK | help::CONSOLES_LETTER_ON)) {
+        // Settings actions: X default/clear/check, Consoles Y filter, and LT/RT section stepping.
+        if matches!(action, Action::Act(key) if matches!(key.as_str(), help::DEFAULT | help::CLEAR | help::CHECK | help::CONSOLES_FILTER | help::CONSOLES_LETTER_BACK | help::CONSOLES_LETTER_ON | help::SETTINGS_SECTION_BACK | help::SETTINGS_SECTION_ON)) {
             let settings = feed.settings_taken().then(|| unsafe { feed.settings.as_mut() }).flatten().map(|m| unsafe { Pin::new_unchecked(m) });
             return settings.is_some_and(|s| match action {
                 Action::Act(key) if key == help::DEFAULT => {
@@ -508,6 +508,16 @@ impl ActionSink for Sink {
                 Action::Act(key) if key == help::CONSOLES_FILTER => s.toggle_consoles_with_games(),
                 Action::Act(key) if key == help::CONSOLES_LETTER_BACK => s.jump_console_letter(-1),
                 Action::Act(key) if key == help::CONSOLES_LETTER_ON => s.jump_console_letter(1),
+                Action::Act(key) if key == help::SETTINGS_SECTION_BACK || key == help::SETTINGS_SECTION_ON => {
+                    let len = s.sections().iter().count();
+                    if !s.view().trail().is_empty() || len == 0 {
+                        return false;
+                    }
+                    let delta = if key == help::SETTINGS_SECTION_BACK { -1 } else { 1 };
+                    let next = (*s.section() + delta).rem_euclid(len as i32);
+                    s.set_section(next);
+                    true
+                }
                 _ => false,
             });
         }

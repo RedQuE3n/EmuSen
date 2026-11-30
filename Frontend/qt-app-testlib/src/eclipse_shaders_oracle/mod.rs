@@ -151,7 +151,7 @@ fn with_shaders_world(tag: &str, with_host: bool, f: impl FnOnce(&mut Scene<'_>,
     until(&mut scene, "Eclipse draws Settings", |s| s.property("theme", "settings") == "true");
     scene.wait(150);
     for _ in 0..6 {
-        scene.pad(emusen_kit_core::input::UiButton::PageDown);
+        scene.pad(emusen_kit_core::input::UiButton::Last);
         scene.wait(80);
     }
     for _ in 0..12 {

@@ -97,7 +97,7 @@ ThemeScreen {
                     Nav {
                         id: nav
                         unit: design.unit
-                        controller: navSink
+                        controller: Settings.trail.length === 0 ? frame.controller : navSink
                         x: brand.x + brand.width + 46 * design.unit
                         y: 80 * design.unit - height / 2
                     }
@@ -233,7 +233,7 @@ ThemeScreen {
                             model: root.isConsoles ? null : Settings.rows
                             window: rowsScope.height
                             gap: 10 * design.unit
-                            sections: Settings.sections.length
+                            sections: 0
                             section: Settings.section
                             trailShown: Settings.trail.length > 0
                             onStepped: (row, by) => Actions.settingsStep(row, by)

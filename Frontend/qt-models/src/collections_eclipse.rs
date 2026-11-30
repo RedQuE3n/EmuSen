@@ -630,7 +630,7 @@ impl qobject::CollectionsEclipseModel {
             "keyRingPrefix": "collectionKeyRing.",
             "keyBgPrefix": "collectionKeyBg.",
             "keyTextPrefix": "collectionKeyText.",
-            "actionLines": "previous PageUp\nnext PageDown\nnew Search\nmanage Screensaver\n",
+            "actionLines": "previous PageUp\nnext PageDown\nsubtabPrev First\nsubtabNext Last\nnew Search\nmanage Screensaver\n",
             "typingActionLines": "space Search\ndone Screensaver\n",
         });
         let meta_str = payload.to_string();
@@ -1020,6 +1020,14 @@ impl qobject::CollectionsEclipseModel {
         match k.as_str() {
             "new" => self.as_mut().start_create(),
             "manage" => self.as_mut().manage(),
+            "subtabPrev" | "subtabNext" => {
+                const TABS: [&str; 3] = ["all", "smart", "custom"];
+                let cur = self.filter.to_string();
+                let at = TABS.iter().position(|t| *t == cur).unwrap_or(0);
+                let delta: isize = if k == "subtabPrev" { -1 } else { 1 };
+                let next = (at as isize + delta).rem_euclid(TABS.len() as isize) as usize;
+                self.as_mut().set_filter(&QString::from(TABS[next]));
+            }
             _ => {}
         }
     }

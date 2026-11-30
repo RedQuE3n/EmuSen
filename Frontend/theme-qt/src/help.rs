@@ -437,7 +437,10 @@ impl qobject::ThemeHelpEntries {
         } else {
             help::settings_named(help::entries(screen).to_vec())
         };
-        let lines = help::lines_of(screen, &list);
+        let mut lines = help::lines_of(screen, &list);
+        if list.iter().any(|e| e.2 == Some(help::SETTINGS_SECTION_BACK)) {
+            lines.push_str(&format!("{} {:?}\n", help::SETTINGS_SECTION_ON, UiButton::Last));
+        }
         self.as_mut().rust_mut().screen = screen;
         self.as_mut().rust_mut().defaultable = defaultable;
         self.as_mut().rust_mut().list = list;

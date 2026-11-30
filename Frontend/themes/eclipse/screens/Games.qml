@@ -8,6 +8,9 @@ ThemeScreen {
     id: screen
     objectName: "gridScreen"
     role: ThemeScreen.Games
+    focusItems: [
+        root.noLibrary ? onboardFolderBtn : (root.inConsoles ? consoleCards.itemAt(0) : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn)))
+    ]
     component Cell: Walkable {
         required property int index
         required property string key
@@ -50,6 +53,7 @@ ThemeScreen {
             readonly property real tileWidth: Math.floor(root.gridWidth / root.columns) - root.tileGap
             readonly property real tileHeight: Math.round(root.tileWidth * 1.24)
             readonly property int rowsShown: Math.max(1, Math.floor((root.workHeight + root.tileGap) / (root.tileHeight + root.tileGap)))
+            readonly property real rowsHeight: root.rowsShown * (root.tileHeight + root.tileGap) - root.tileGap
             readonly property real reach: 28 * root.px
             // 0 = Consoles, 1 = 2D Box, 2 = 3D Box, 3 = Miximage, 4 = List
             property int viewMode: 1
@@ -128,6 +132,7 @@ ThemeScreen {
             }
             RoundPicture {
                 objectName: "gamesFanartBackdrop"
+                readonly property bool backdrop: true
                 visible: !root.noLibrary && !root.inConsoles && root.focusedArt.length > 0
                 x: parent.width * 0.28
                 y: 0
@@ -233,16 +238,16 @@ ThemeScreen {
                         y: 112 * root.px
                         width: root.width - 2 * root.margin
                         height: 44 * root.px
-                        Walkable {
+                        Item {
                             id: ribbonPrev
                             objectName: "gamesRibbonPrev"
-                            controller: frame.controller
                             x: 0
                             anchors.verticalCenter: parent.verticalCenter
                             width: 44 * root.px
                             height: 36 * root.px
-                            Accessible.name: Words.chooseAConsole
-                            onActivated: Actions.stepSection(-1)
+                            TapHandler {
+                                onTapped: Actions.stepSection(-1)
+                            }
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 10 * root.px
@@ -257,19 +262,15 @@ ThemeScreen {
                                 wordSize: 13
                                 ink: Tokens.muted
                             }
-                            FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: ribbonPrev.activeFocus }
                         }
-                        Flickable {
-                            id: ribbonFlick
+                        Item {
+                            id: ribbonViewport
                             objectName: "gamesRibbonFlick"
                             x: ribbonPrev.width + 10 * root.px
                             y: 0
                             width: parent.width - ribbonPrev.width - ribbonNext.width - 20 * root.px
                             height: parent.height
                             clip: true
-                            contentWidth: ribbonRow.width
-                            contentHeight: height
-                            boundsBehavior: Flickable.StopAtBounds
                             Row {
                                 id: ribbonRow
                                 anchors.verticalCenter: parent.verticalCenter
@@ -282,8 +283,9 @@ ThemeScreen {
                                     width: rcRow.implicitWidth + 28 * root.px
                                     Accessible.name: Words.desktopConsolesHeading
                                     onActivated: root.viewMode = 0
-                                    KeyNavigation.right: ribbonAllChip
-                                    KeyNavigation.down: filterCyclePill
+                                    KeyNavigation.right: ribbonAllChip.visible ? ribbonAllChip : null
+                                    KeyNavigation.up: status.search
+                                    KeyNavigation.down: root.noLibrary ? onboardFolderBtn : filterCyclePill
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: height / 2
@@ -315,6 +317,7 @@ ThemeScreen {
                                     id: ribbonAllChip
                                     objectName: "gamesRibbonAll"
                                     controller: frame.controller
+                                    visible: ribbonAllChip.x + ribbonAllChip.width <= ribbonViewport.width
                                     readonly property bool active: !root.inConsoles && Browse.kind === Library.shelves.count ? false : (!root.inConsoles && Browse.section === Library.section)
                                     height: 38 * root.px
                                     width: raRow.implicitWidth + 28 * root.px
@@ -325,8 +328,9 @@ ThemeScreen {
                                         Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
                                     }
                                     KeyNavigation.left: ribbonConsolesChip
-                                    KeyNavigation.right: ribbonSystems.count > 0 ? ribbonSystems.itemAt(0) : null
-                                    KeyNavigation.down: filterCyclePill
+                                    KeyNavigation.right: (ribbonSystems.count > 0 && ribbonSystems.itemAt(0)?.shown) ? ribbonSystems.itemAt(0).button : null
+                                    KeyNavigation.up: status.search
+                                    KeyNavigation.down: root.noLibrary ? onboardFolderBtn : filterCyclePill
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: height / 2
@@ -357,75 +361,85 @@ ThemeScreen {
                                 Repeater {
                                     id: ribbonSystems
                                     model: Library.consoles
-                                    Walkable {
-                                        id: sysChip
+                                    Item {
+                                        id: sysSlot
                                         required property int index
                                         required property string key
                                         required property string name
                                         required property int count
-                                        readonly property bool active: !root.inConsoles && Browse.section === sysChip.key
-                                        objectName: "gamesRibbonConsole." + sysChip.index
-                                        controller: frame.controller
+                                        readonly property alias button: sysChip
+                                        readonly property bool shown: sysChip.visible
                                         height: 38 * root.px
-                                        width: sysChipRow.implicitWidth + 24 * root.px
-                                        Accessible.name: sysChip.name
-                                        onActivated: {
-                                            if (root.inConsoles)
-                                                root.viewMode = 1
-                                            Actions.openConsole(sysChip.key)
-                                        }
-                                        KeyNavigation.left: sysChip.index > 0 ? ribbonSystems.itemAt(sysChip.index - 1) : ribbonAllChip
-                                        KeyNavigation.right: sysChip.index + 1 < ribbonSystems.count ? ribbonSystems.itemAt(sysChip.index + 1) : ribbonNext
-                                        KeyNavigation.down: filterCyclePill
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: height / 2
-                                            color: sysChip.active ? Tokens.accent : ink.glass
-                                            border.width: sysChip.active ? 0 : 1 * root.px
-                                            border.color: ink.plateEdge
-                                        }
-                                        Row {
-                                            id: sysChipRow
-                                            anchors.centerIn: parent
-                                            spacing: 7 * root.px
-                                            PlanetSphere {
-                                                unit: root.px
-                                                planet: sysChip.index
-                                                side: 15
-                                                pixelScale: canvas.unit
-                                                anchors.verticalCenter: parent.verticalCenter
+                                        width: sysChip.chipWidth
+                                        Walkable {
+                                            id: sysChip
+                                            readonly property real chipWidth: sysChipRow.implicitWidth + 24 * root.px
+                                            readonly property bool active: !root.inConsoles && Browse.section === sysSlot.key
+                                            objectName: "gamesRibbonConsole." + sysSlot.index
+                                            controller: frame.controller
+                                            visible: sysSlot.x + sysSlot.width <= ribbonViewport.width
+                                            height: sysSlot.height
+                                            width: sysChip.chipWidth
+                                            Accessible.name: Words.line([sysSlot.name, Words.count(sysSlot.count)])
+                                            onActivated: {
+                                                if (root.inConsoles)
+                                                    root.viewMode = 1
+                                                Actions.openConsole(sysSlot.key)
                                             }
-                                            Line {
-                                                unit: root.px
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: sysChip.name
-                                                color: sysChip.active ? Tokens.overAccent : Tokens.text
-                                                size: 14
-                                                weight: sysChip.active ? Font.DemiBold : Font.Medium
+                                            KeyNavigation.left: (ribbonSystems && sysSlot.index > 0) ? (ribbonSystems.itemAt(sysSlot.index - 1)?.button ?? ribbonAllChip) : ribbonAllChip
+                                            KeyNavigation.right: (ribbonSystems && sysSlot.index + 1 < ribbonSystems.count && ribbonSystems.itemAt(sysSlot.index + 1)?.shown) ? ribbonSystems.itemAt(sysSlot.index + 1).button : null
+                                            KeyNavigation.up: status.search
+                                            KeyNavigation.down: root.noLibrary ? onboardFolderBtn : filterCyclePill
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: height / 2
+                                                color: sysChip.active ? Tokens.accent : ink.glass
+                                                border.width: sysChip.active ? 0 : 1 * root.px
+                                                border.color: ink.plateEdge
                                             }
-                                            Line {
-                                                unit: root.px
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: Words.count(sysChip.count)
-                                                color: sysChip.active ? Tokens.overAccent : Tokens.muted
-                                                size: 12
+                                            Row {
+                                                id: sysChipRow
+                                                anchors.centerIn: parent
+                                                spacing: 7 * root.px
+                                                PlanetSphere {
+                                                    unit: root.px
+                                                    planet: sysSlot.index
+                                                    side: 15
+                                                    pixelScale: canvas.unit
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                }
+                                                Line {
+                                                    unit: root.px
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: sysSlot.name
+                                                    color: sysChip.active ? Tokens.overAccent : Tokens.text
+                                                    size: 14
+                                                    weight: sysChip.active ? Font.DemiBold : Font.Medium
+                                                }
+                                                Line {
+                                                    unit: root.px
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: Words.count(sysSlot.count)
+                                                    color: sysChip.active ? Tokens.overAccent : Tokens.muted
+                                                    size: 12
+                                                }
                                             }
+                                            FocusRing { anchors.fill: parent; radius: height / 2; visible: sysChip.activeFocus }
                                         }
-                                        FocusRing { anchors.fill: parent; radius: height / 2; visible: sysChip.activeFocus }
                                     }
                                 }
                             }
                         }
-                        Walkable {
+                        Item {
                             id: ribbonNext
                             objectName: "gamesRibbonNext"
-                            controller: frame.controller
                             x: parent.width - width
                             anchors.verticalCenter: parent.verticalCenter
                             width: 44 * root.px
                             height: 36 * root.px
-                            Accessible.name: Words.chooseAConsole
-                            onActivated: Actions.stepSection(1)
+                            TapHandler {
+                                onTapped: Actions.stepSection(1)
+                            }
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 10 * root.px
@@ -440,7 +454,6 @@ ThemeScreen {
                                 wordSize: 13
                                 ink: Tokens.muted
                             }
-                            FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: ribbonNext.activeFocus }
                         }
                     }
                     // Utility Bar: Filter, Genre, Sort, List Options on left; 5-mode segmented toggle + Console Options on right.
@@ -492,7 +505,7 @@ ThemeScreen {
                                 }
                                 KeyNavigation.right: genrePill.visible ? genrePill : sortPill
                                 KeyNavigation.up: ribbonConsolesChip
-                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn))
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.px
@@ -527,7 +540,7 @@ ThemeScreen {
                                 KeyNavigation.left: filterCyclePill
                                 KeyNavigation.right: sortPill
                                 KeyNavigation.up: ribbonConsolesChip
-                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn))
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.px
@@ -562,7 +575,7 @@ ThemeScreen {
                                 KeyNavigation.left: genrePill.visible ? genrePill : filterCyclePill
                                 KeyNavigation.right: listOptionsPill
                                 KeyNavigation.up: ribbonConsolesChip
-                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn))
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.px
@@ -596,7 +609,7 @@ ThemeScreen {
                                 KeyNavigation.left: sortPill
                                 KeyNavigation.right: modeToggle0
                                 KeyNavigation.up: ribbonConsolesChip
-                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn))
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.px
@@ -655,7 +668,7 @@ ThemeScreen {
                                     Accessible.name: mtab.labelText
                                     onActivated: root.viewMode = mtab.modeIndex
                                     KeyNavigation.up: ribbonConsolesChip
-                                    KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                    KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn))
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 7 * root.px
@@ -692,8 +705,8 @@ ThemeScreen {
                                 Accessible.name: Words.desktopConsoleOptionsLabel
                                 onActivated: Actions.consoleOptions(root.inConsoles && root.selectedConsole ? root.selectedConsole.key : (root.focusedCell ? root.focusedCell.consoleName : Browse.section))
                                 KeyNavigation.left: modeToggle4
-                                KeyNavigation.up: ribbonNext
-                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? listCells : cells)
+                                KeyNavigation.up: status.search
+                                KeyNavigation.down: root.inConsoles ? consoleGrid : (root.inList ? (listCells.count > 0 ? listCells : emptyFilterBtn) : (cells.count > 0 ? cells : emptyFilterBtn))
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 10 * root.px
@@ -940,6 +953,7 @@ ThemeScreen {
                                         required property string hero
                                         objectName: "gamesConsoleFanArt." + fanPic.index
                                         readonly property bool isCenter: fanPic.index === 0
+                                        readonly property bool backdrop: !fanPic.isCenter
                                         z: isCenter ? 3 : (fanPic.index === 1 ? 1 : 2)
                                         width: (isCenter ? 116 : 98) * root.px
                                         height: (isCenter ? 156 : 132) * root.px
@@ -1101,6 +1115,7 @@ ThemeScreen {
                                         id: onboardFolderBtn
                                         objectName: "emptyConfigureFolder"
                                         controller: frame.controller
+                                        focus: root.noLibrary
                                         unit: root.px
                                         button: PadGlyph.Accept
                                         label: Words.desktopSettingsHeading
@@ -1111,6 +1126,7 @@ ThemeScreen {
                                         labelSize: 16
                                         pixelScale: canvas.unit
                                         onActivated: Actions.openSection(nav.keys.length > 3 ? nav.keys[3] : "")
+                                        KeyNavigation.up: ribbonConsolesChip
                                         KeyNavigation.right: onboardScanBtn
                                     }
                                     Pill {
@@ -1126,6 +1142,7 @@ ThemeScreen {
                                         labelSize: 16
                                         pixelScale: canvas.unit
                                         onActivated: Actions.openSection(nav.keys.length > 3 ? nav.keys[3] : "")
+                                        KeyNavigation.up: ribbonAllChip
                                         KeyNavigation.left: onboardFolderBtn
                                     }
                                 }
@@ -1201,44 +1218,41 @@ ThemeScreen {
                             x: root.railWidth + 14 * root.px - root.reach
                             y: -root.reach
                             width: root.gridWidth + 2 * root.reach
-                            height: parent.height + 2 * root.reach
+                            height: root.rowsHeight + 2 * root.reach
                             leftMargin: root.reach
                             rightMargin: root.reach
                             topMargin: root.reach
                             bottomMargin: root.reach
                             clip: true
-                            focus: !root.inConsoles && !root.inList && !root.noLibrary
+                            focus: !root.inConsoles && !root.inList && !root.noLibrary && cells.count > 0
                             cellWidth: root.tileWidth + root.tileGap
                             cellHeight: root.tileHeight + root.tileGap
                             highlightFollowsCurrentItem: false
                             keyNavigationEnabled: true
                             boundsBehavior: Flickable.StopAtBounds
-                            model: Browse.games
-                            onCurrentIndexChanged: {
-                                if (cells.currentIndex < 0)
-                                    return
-                                const row = Math.floor(cells.currentIndex / root.columns)
-                                const itemTop = cells.originY + row * cells.cellHeight
-                                const itemBottom = itemTop + root.tileHeight
-                                const viewTop = cells.contentY + cells.topMargin
-                                const viewBottom = viewTop + root.workHeight
-                                const rows = Math.ceil(cells.count / root.columns)
-                                const minY = cells.originY - cells.topMargin
-                                const maxY = minY + Math.max(0, rows * cells.cellHeight - root.tileGap - root.workHeight)
-                                if (itemTop < viewTop)
-                                    cells.contentY = Math.max(minY, Math.min(maxY, itemTop - cells.topMargin))
-                                else if (itemBottom > viewBottom)
-                                    cells.contentY = Math.max(minY, Math.min(maxY, itemBottom - root.workHeight - cells.topMargin))
+                            readonly property int lastFirst: Math.max(0, Math.ceil(cells.count / root.columns) - root.rowsShown)
+                            property int firstRow: 0
+                            readonly property int focusRow: Math.floor(Math.max(0, cells.currentIndex) / root.columns)
+                            onFocusRowChanged: cells.firstRow = Math.max(0, Math.min(cells.firstRow, cells.focusRow), cells.focusRow - root.rowsShown + 1)
+                            signal placeRows()
+                            onPlaceRows: cells.contentY = cells.originY - cells.topMargin + cells.cellHeight * cells.firstRow
+                            onFirstRowChanged: cells.placeRows()
+                            onHeightChanged: cells.placeRows()
+                            onWidthChanged: cells.placeRows()
+                            onCountChanged: {
+                                if (cells.firstRow > cells.lastFirst)
+                                    cells.firstRow = cells.lastFirst
+                                cells.placeRows()
                             }
+                            onMovementEnded: {
+                                cells.firstRow = Math.max(0, Math.min(cells.lastFirst, Math.round((cells.contentY - cells.originY + cells.topMargin) / cells.cellHeight)))
+                                cells.placeRows()
+                            }
+                            model: Browse.games
                             WheelHandler {
                                 onWheel: (event) => {
-                                    const step = event.angleDelta.y / 120
-                                    if (step === 0)
-                                        return
-                                    const rows = Math.ceil(cells.count / root.columns)
-                                    const minY = cells.originY - cells.topMargin
-                                    const maxY = minY + Math.max(0, rows * cells.cellHeight - root.tileGap - root.workHeight)
-                                    cells.contentY = Math.max(minY, Math.min(maxY, cells.contentY - step * cells.cellHeight))
+                                    const notches = Math.max(1, Math.round(Math.abs(event.angleDelta.y) / 120))
+                                    cells.firstRow = Math.max(0, Math.min(cells.lastFirst, cells.firstRow + (event.angleDelta.y < 0 ? notches : -notches)))
                                     event.accepted = true
                                 }
                             }
@@ -1265,6 +1279,8 @@ ThemeScreen {
                             delegate: Cell {
                                 id: cell
                                 readonly property bool lit: cell.GridView.isCurrentItem && cells.activeFocus
+                                readonly property int row: Math.floor(cell.index / root.columns)
+                                visible: cells.moving || (cell.row >= cells.firstRow && cell.row < cells.firstRow + root.rowsShown)
                                 controller: frame.controller
                                 objectName: "gamesTile." + cell.index
                                 Accessible.name: cell.title
@@ -1361,7 +1377,7 @@ ThemeScreen {
                             height: parent.height
                             clip: true
                             spacing: 8 * root.px
-                            focus: root.inList && !root.noLibrary
+                            focus: root.inList && !root.noLibrary && listCells.count > 0
                             highlightMoveDuration: 0
                             keyNavigationEnabled: true
                             boundsBehavior: Flickable.StopAtBounds
@@ -1482,6 +1498,9 @@ ThemeScreen {
                                 weight: Font.DemiBold
                             }
                             Pill {
+                                id: emptyFilterBtn
+                                objectName: "gamesClearFilters"
+                                focus: !root.inConsoles && !root.noLibrary && cells.count === 0
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 controller: frame.controller
                                 unit: root.px
@@ -1493,6 +1512,8 @@ ThemeScreen {
                                 glyphSide: 28
                                 labelSize: 15
                                 pixelScale: canvas.unit
+                                KeyNavigation.up: filterCyclePill
+                                KeyNavigation.left: letters.count > 0 ? letters.itemAt(0) : null
                                 onActivated: Actions.setFilter(filterItems.count > 0 ? filterItems.itemAt(0).key : "")
                             }
                         }
@@ -1593,6 +1614,9 @@ ThemeScreen {
                                         height: 30 * root.px
                                         width: favBadgeTxt.implicitWidth + 20 * root.px
                                         Accessible.name: Words.desktopFavouriteLabel
+                                        KeyNavigation.left: root.inList ? listCells : cells
+                                        KeyNavigation.up: consoleOptBtn
+                                        KeyNavigation.down: startPill
                                         onActivated: Actions.favourite(root.focusedCell?.key ?? "")
                                         Rectangle {
                                             anchors.fill: parent

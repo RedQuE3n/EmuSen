@@ -19,6 +19,8 @@ Window {
     // Out of full screen, graphics.json's WindowWidth, WindowHeight and WindowResizable, as the start read them; left at 0 where not read whole.
     property int windowedWidth: 0
     property int windowedHeight: 0
+    property int savedWindowWidth: 0
+    property int savedWindowHeight: 0
     property bool windowResizable: true
     color: Kit.Tokens.voidFill
     property string platformLibrary
@@ -34,9 +36,9 @@ Window {
     // What was last asked of the window, apart from the visibility the compositor gives it: the start's (`full_screen`), then the Fullscreen hotkey's.
     property bool fullScreenAsked: false
     property bool bigScreen: true
-    // Seed pre-show full-screen geometry outside nested Game Mode so the compositor owns live dimensions once shown.
-    Binding { target: program; property: "width"; value: program.screen.width; when: program.fullScreenAsked && !program.visible && !program.gameMode && program.screen !== null; restoreMode: Binding.RestoreNone }
-    Binding { target: program; property: "height"; value: program.screen.height; when: program.fullScreenAsked && !program.visible && !program.gameMode && program.screen !== null; restoreMode: Binding.RestoreNone }
+    // Track full-screen geometry outside nested Game Mode so Gamescope keeps compositor dimensions.
+    Binding { target: program; property: "width"; value: program.screen.width; when: program.fullScreenAsked && !program.gameMode && program.screen !== null; restoreMode: Binding.RestoreNone }
+    Binding { target: program; property: "height"; value: program.screen.height; when: program.fullScreenAsked && !program.gameMode && program.screen !== null; restoreMode: Binding.RestoreNone }
     // Out of full screen, the setting's size, given when the window is asked out of it and again at the compositor's answer,
     // which Qt's Wayland plugin applies as a size of its own; never later, so a size the player gives the window stays
     // (EmuSen_Qt.md §7.7.H7, The window's size). Nothing is given or held where the setting was not read whole.
@@ -45,7 +47,37 @@ Window {
         id: compositorAnswer
         objectName: "compositorAnswer"
         window: program
-        onFullScreenChanged: if (!compositorAnswer.fullScreen && !program.fullScreenAsked && program.windowedSizeRead) { program.width = program.windowedWidth; program.height = program.windowedHeight }
+        onFullScreenChanged: {
+            if (!compositorAnswer.fullScreen && !program.fullScreenAsked) {
+                if (program.windowedSizeRead) {
+                    program.width = program.windowedWidth
+                    program.height = program.windowedHeight
+                } else if (program.savedWindowWidth > 0 && program.savedWindowHeight > 0) {
+                    program.width = program.savedWindowWidth
+                    program.height = program.savedWindowHeight
+                }
+                program.requestUpdate()
+            }
+        }
+    }
+    signal applyFullScreenToggle()
+    onApplyFullScreenToggle: {
+        if (program.visibility !== Window.FullScreen && !program.windowedSizeRead && program.width > 0 && program.height > 0) {
+            program.savedWindowWidth = program.width
+            program.savedWindowHeight = program.height
+        }
+        program.fullScreenAsked = program.visibility !== Window.FullScreen
+        program.visibility = program.fullScreenAsked ? Window.FullScreen : Window.Windowed
+        if (!program.fullScreenAsked) {
+            if (program.windowedSizeRead) {
+                program.width = program.windowedWidth
+                program.height = program.windowedHeight
+            } else if (program.savedWindowWidth > 0 && program.savedWindowHeight > 0) {
+                program.width = program.savedWindowWidth
+                program.height = program.savedWindowHeight
+            }
+        }
+        program.requestUpdate()
     }
     // WindowResizable off holds the window at the setting's size, Qt's way: its least and greatest sizes made equal.
     Binding { target: program; property: "minimumWidth"; value: program.windowedWidth; when: !program.fullScreenAsked && !program.windowResizable && program.windowedSizeRead }
@@ -496,14 +528,7 @@ Window {
                 screens.library()
             }
             onBigScreenAsked: program.bigScreen = !program.bigScreen
-            onFullScreenAsked: {
-                program.fullScreenAsked = program.visibility !== Window.FullScreen
-                program.visibility = program.fullScreenAsked ? Window.FullScreen : Window.Windowed
-                if (!program.fullScreenAsked && program.windowedSizeRead) {
-                    program.width = program.windowedWidth
-                    program.height = program.windowedHeight
-                }
-            }
+            onFullScreenAsked: program.applyFullScreenToggle()
         }
         // The grid's games: the section shown, sorted, narrowed and searched as the List card and the search ask; a theme's
         // Games screen draws them (EmuSen_Qt.md §3.2, Browse).
@@ -582,10 +607,7 @@ Window {
                 screens.openGame(path)
             }
             onDoorRequested: (name) => screens.openDesktopDoor(name)
-            onToggleFullScreenRequested: {
-                program.fullScreenAsked = program.visibility !== Window.FullScreen
-                program.visibility = program.fullScreenAsked ? Window.FullScreen : Window.Windowed
-            }
+            onToggleFullScreenRequested: program.applyFullScreenToggle()
         }
         Connections {
             target: desktopModel
@@ -759,10 +781,7 @@ Window {
                 builtInManifests: BuiltInThemes.manifests
                 themedViewActive: !program.bigScreen && (desktopModel.gameShown ? (program.themeHost?.desktopPlaying ?? false) : desktopModel.view === 0 ? (program.themeHost?.desktopLibrary ?? false) : desktopModel.view === 1 ? (program.themeHost?.desktopTable ?? false) : desktopModel.view === 2 ? (program.themeHost?.desktopSettings ?? false) : false)
                 onBigPictureRequested: program.bigScreen = true
-                onFullScreenRequested: {
-                    program.fullScreenAsked = program.visibility !== Window.FullScreen
-                    program.visibility = program.fullScreenAsked ? Window.FullScreen : Window.Windowed
-                }
+                onFullScreenRequested: program.applyFullScreenToggle()
                 onLibraryRequested: {
                     player.session.pause()
                     screens.library()
@@ -815,10 +834,7 @@ Window {
                 onFreshPlayed: (path) => program.playFresh(path)
                 onConsoleStarted: (key) => program.startConsoleFlow(key)
                 onToolRequested: (key) => screens.openTool(key)
-                onFullScreenToggleRequested: {
-                    program.fullScreenAsked = program.visibility !== Window.FullScreen
-                    program.visibility = program.fullScreenAsked ? Window.FullScreen : Window.Windowed
-                }
+                onFullScreenToggleRequested: program.applyFullScreenToggle()
                 // Loaded once the host is whole, so its connections hear the new engine and feed it the models as they stand.
                 folder: chosenTheme.status === Loader.Ready ? program.theme : ""
                 coverStores: program.coverStores

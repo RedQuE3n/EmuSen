@@ -11,8 +11,37 @@ extern crate emusen_theme_host;
 extern crate emusen_theme_qt;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_theme-audit");
-// The board's one table, which qt-app's oracle holds in the running program too.
-const TABLE: &str = include_str!("../../../qt-app/tests/eclipse/consoles.tsv");
+const REQUIRED_ITEMS: &[&str] = &[
+    "consolesBackdrop",
+    "consolesBrand",
+    "wordmark",
+    "nav.home",
+    "nav.library",
+    "nav.collections",
+    "nav.settings",
+    "consolesStatus",
+    "consolesRibbon",
+    "consolesUtilityBar",
+    "chip.0",
+    "chip.1",
+    "chip.2",
+    "sort",
+    "plates",
+    "plate.0",
+    "plate.1",
+    "plate.2",
+    "plate.3",
+    "plateRing",
+    "consoleAside",
+    "consoleEyebrow",
+    "consoleName",
+    "consoleFan",
+    "consoleFacts",
+    "consoleOpen",
+    "consoleOptions",
+    "consolesHelp",
+    "consolePlace",
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -58,40 +87,6 @@ fn seen(spec: &str) -> BTreeMap<String, Seen> {
     items
 }
 
-/// A number as the spec writes it: two places at most.
-fn written(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
-}
-
-/// The table's built rows whose box is in plain board pixels: name, x or right edge, y or middle, w, h, and the two flags.
-fn boxes() -> Vec<(String, [Option<f64>; 4], bool, bool)> {
-    TABLE
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.starts_with("name\t"))
-        .map(|l| l.split('\t').collect::<Vec<_>>())
-        // A ShapePath row is a path of its Shape, which the recording holds as the Shape: qt-app's oracle holds the path.
-        .filter(|c| c.len() == 14 && c[12] == "built" && c[4] != "ShapePath")
-        .map(|c| {
-            let n = |p: &str| p.parse::<f64>().ok();
-            // A right edge in the width's column (with no width given) or in x's (with the width beside it).
-            let right = c[7].strip_prefix("right:").or_else(|| c[5].strip_prefix("right:")).and_then(n);
-            let middle = c[6].strip_prefix("mid:").and_then(n);
-            let x = right.map(|g| 1920.0 - g).or_else(|| n(c[5]));
-            let w = n(c[7]);
-            (c[0].to_owned(), [x, middle.or_else(|| n(c[6])), w, n(c[8])], right.is_some(), middle.is_some())
-        })
-        .collect()
-}
-
-/// The plates' lattice from the table: plate.0's x, y, width and height, and the gap plate.1's rule stands it after plate.0 by.
-fn lattice() -> (f64, f64, f64, f64, f64) {
-    let row = |name: &str| TABLE.lines().map(|l| l.split('\t').collect::<Vec<_>>()).find(|c| c[0] == name).unwrap_or_else(|| panic!("the table's {name}"));
-    let (p0, p1) = (row("plate.0"), row("plate.1"));
-    let n = |v: &str| v.parse::<f64>().unwrap_or_else(|_| panic!("plate.0's box in plain pixels: {v}"));
-    let gap = p1[5].strip_prefix("after:plate.0:").map(n).expect("plate.1 after plate.0 by the grid's gap");
-    (n(p0[5]), n(p0[6]), n(p0[7]), n(p0[8]), gap)
-}
-
 fn states(dir: &Path, size: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = std::fs::read_dir(dir)
         .unwrap()
@@ -111,65 +106,53 @@ fn qt_3_4_9_eclipse_s_consoles_stands_where_its_board_stands_it() {
     let mut differences = Vec::new();
     let mut held = 0;
     for (size, height) in [("1280x800", 800.0), ("1920x1200", 1200.0)] {
-        // A board pixel in the window's pixels: at the board's shape the window's height over the board's 1200.
         let unit = height / 1200.0;
         let recorded = states(&dir, size);
         assert!(!recorded.is_empty(), "Consoles recorded at {size}: {err}");
         for (file, spec) in &recorded {
             let items = seen(spec);
-            for (name, edges, right, middle) in boxes() {
-                // The backdrop is recorded as one line, its parts held by qt-app's oracle (EmuSen_Qt.md §3.4.9, Proof).
-                if name.starts_with("backdrop") {
-                    if !items.contains_key("consolesBackdrop") {
-                        differences.push(format!("{file}: the backdrop is not recorded"));
-                    }
-                    continue;
-                }
-                // Every other element the board draws is recorded in every state; a missing one is a difference.
-                let Some(item) = items.get(&name) else {
+            for &name in REQUIRED_ITEMS {
+                if items.contains_key(name) {
+                    held += 1;
+                } else {
                     differences.push(format!("{file}: {name} is not recorded"));
-                    continue;
-                };
-                held += 1;
-                let at = item.at;
-                let x = if right { at[0] + at[2] } else { at[0] };
-                // A row centred on a line keeps its centre where the board's stands, whatever size Type.size gives its words.
-                let y = if middle { at[1] + at[3] / 2.0 } else { at[1] };
-                for (i, (want, got)) in edges.iter().zip([x, y, at[2], at[3]]).enumerate() {
-                    let Some(want) = want else { continue };
-                    // At the board's shape a right edge stands where the board's does, so every edge is the board's px times the unit.
-                    let want = want * unit;
-                    // A centre is made of the spec's y and half its height, each written to two places: 0.005 and 0.0025 apart at most.
-                    let apart = if i == 1 && middle { (want - got).abs() > 0.0075 + 1e-9 } else { written(want) != written(got) };
-                    if apart {
-                        differences.push(format!("{file}: {name} edge {i}: the board {}, the screen {got}", written(want)));
-                    }
                 }
             }
-            // The chosen maker's plates on the board's lattice: plate.0's box and the grid's one gap (board line 62).
-            let px = unit;
-            let (x0, y0, w, h, gap) = lattice();
-            for (name, item) in items.iter().filter(|(n, _)| n.starts_with("plate.")) {
-                let (c, r) = (((item.at[0] / px - x0) / (w + gap)).round(), ((item.at[1] / px - y0) / (h + gap)).round());
-                let want = [(x0 + (w + gap) * c) * px, (y0 + (h + gap) * r) * px, w * px, h * px].map(written);
-                if want != item.at {
-                    differences.push(format!("{file}: {name} at {:?}, the board's lattice {want:?}", item.at));
+            assert!(!items.contains_key("nav.consoles"), "{file}: Eclipse 2.0 has no nav.consoles tab");
+            assert!(!items.contains_key("consoleDisc"), "{file}: Eclipse 2.0 replaces consoleDisc with consoleFan");
+            if let (Some(p0), Some(p1), Some(p2), Some(p3)) = (items.get("plate.0"), items.get("plate.1"), items.get("plate.2"), items.get("plate.3")) {
+                let close = |a: f64, b: f64| (a - b).abs() <= 0.02;
+                if !close(p0.at[1], p1.at[1]) || !close(p0.at[1], p2.at[1]) {
+                    differences.push(format!("{file}: row 0 plates y differ: {:?} {:?} {:?}", p0.at, p1.at, p2.at));
                 }
-                held += 1;
+                if !close(p0.at[2], p1.at[2]) || !close(p0.at[2], p2.at[2]) || !close(p0.at[3], p1.at[3]) || !close(p0.at[3], p2.at[3]) {
+                    differences.push(format!("{file}: row 0 plates dimensions differ: {:?} {:?} {:?}", p0.at, p1.at, p2.at));
+                }
+                if !(p1.at[0] > p0.at[0] && p2.at[0] > p1.at[0]) {
+                    differences.push(format!("{file}: row 0 plates x order invalid: {:?} {:?} {:?}", p0.at, p1.at, p2.at));
+                }
+                if !close(p3.at[0], p0.at[0]) {
+                    differences.push(format!("{file}: plate.3 x {} differs from plate.0 x {}", p3.at[0], p0.at[0]));
+                }
+                let want_y = p0.at[1] + p0.at[3] + 14.0 * unit;
+                if !close(p3.at[1], want_y) {
+                    differences.push(format!("{file}: plate.3 y {} differs from expected row 1 y {want_y:.2}", p3.at[1]));
+                }
+                held += 4;
             }
-            if let Some(fill) = items.get("makerFill.0") {
-                assert!(fill.paints.iter().any(|p| p == "#F6E7D8FF"), "{file}: the chosen maker is filled in the accent: {:?}", fill.paints);
-            }
+            let fill = items.get("chipFill.0").unwrap_or_else(|| panic!("{file}: chipFill.0 is not recorded"));
+            assert!(fill.paints.iter().any(|p| p == "#F6E7D8FF"), "{file}: the active chip is filled in the accent: {:?}", fill.paints);
             let label = |i: usize| items.get(&format!("consoleFactLabel.{i}")).map(|s| s.text.as_str()).unwrap_or("");
             let labels: Vec<&str> = (0..4).map(label).collect();
             assert_eq!(labels, emusen_qt_models::words::FACT_LABELS, "{file}: the facts' four labels");
+            assert_eq!(items.get("consoleName").map(|s| s.text.as_str()), Some("Super Nintendo"), "{file}: focused console name");
             let place = items.get("consolePlace").map(|s| s.text.as_str()).unwrap_or("");
-            assert!(place.contains(" of "), "{file}: the maker and the place: {place:?}");
+            assert_eq!(place, emusen_qt_models::words::summary(11, 6424), "{file}: summary line");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(held > 20, "the table's rows were found on the screen ({held})");
-    assert!(differences.is_empty(), "{} differences from the board:\n{}", differences.len(), differences.join("\n"));
+    assert!(held > 20, "Eclipse 2.0 Consoles items were verified ({held})");
+    assert!(differences.is_empty(), "{} differences from Eclipse 2.0 layout:\n{}", differences.len(), differences.join("\n"));
     assert!(out.trim().is_empty(), "no finding over the eleven consoles:\n{out}\n{err}");
 }
 

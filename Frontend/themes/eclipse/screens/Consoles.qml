@@ -31,6 +31,8 @@ ThemeScreen {
             readonly property real plateGap: 14 * root.px
             readonly property real plateWidth: Math.floor((root.gridWidth - (root.columns - 1) * root.plateGap) / root.columns)
             readonly property real plateHeight: 112 * root.px
+            readonly property int plateRows: Math.max(1, Math.floor((root.workHeight + root.plateGap) / (root.plateHeight + root.plateGap)))
+            readonly property real platesHeight: root.plateRows * (root.plateHeight + root.plateGap) - root.plateGap
             property int show: 0
             property int order: 0
             readonly property var listing: Library.consolesBy(root.show, root.order, [])
@@ -148,6 +150,7 @@ ThemeScreen {
                         y: 62 * root.px - height / 2
                     }
                     Status {
+                        id: status
                         objectName: "consolesStatus"
                         unit: root.px
                         controller: frame.controller
@@ -155,6 +158,7 @@ ThemeScreen {
                         glassColor: ink.glass
                         pixelScale: canvas.unit
                         battery: true
+                        below: ribAllChip.visible ? ribAllChip : (chipRow.itemAt(root.show) ?? root.firstPlate)
                         x: root.width - root.margin - width
                         y: 62 * root.px - height / 2
                     }
@@ -166,28 +170,23 @@ ThemeScreen {
                         y: 112 * root.px
                         width: root.width - 2 * root.margin
                         height: 44 * root.px
-                        Walkable {
+                        Item {
                             id: ribPrev
-                            controller: frame.controller
                             x: 0
                             anchors.verticalCenter: parent.verticalCenter
                             width: 44 * root.px
                             height: 36 * root.px
-                            Accessible.name: Words.chooseAConsole
-                            onActivated: Actions.stepSection(-1)
+                            TapHandler { onTapped: Actions.stepSection(-1) }
                             Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
                             Glyph { unit: root.px; anchors.centerIn: parent; button: PadGlyph.First; wordSize: 13; ink: Tokens.muted }
-                            FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: ribPrev.activeFocus }
                         }
-                        Flickable {
+                        Item {
+                            id: ribViewport
                             x: ribPrev.width + 10 * root.px
                             y: 0
                             width: parent.width - ribPrev.width - ribNext.width - 20 * root.px
                             height: parent.height
                             clip: true
-                            contentWidth: ribRow.width
-                            contentHeight: height
-                            boundsBehavior: Flickable.StopAtBounds
                             Row {
                                 id: ribRow
                                 anchors.verticalCenter: parent.verticalCenter
@@ -210,53 +209,68 @@ ThemeScreen {
                                 Walkable {
                                     id: ribAllChip
                                     controller: frame.controller
+                                    visible: ribAllChip.x + ribAllChip.width <= ribViewport.width
                                     height: 38 * root.px
                                     width: ribAllTxt.implicitWidth + 28 * root.px
                                     Accessible.name: Words.desktopAllGamesLabel
+                                    KeyNavigation.up: status.search
+                                    KeyNavigation.down: chipRow.itemAt(root.show)
+                                    KeyNavigation.right: (ribRepeater.count > 0 && ribRepeater.itemAt(0)?.chipVisible) ? ribRepeater.itemAt(0).chipItem : null
                                     onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
                                     Rectangle { anchors.fill: parent; radius: height / 2; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
                                     Line { id: ribAllTxt; unit: root.px; anchors.centerIn: parent; text: Words.line([Words.desktopAllGamesLabel, Words.count(Library.gameCount)]); color: Tokens.text; size: 14; weight: Font.Medium }
                                     FocusRing { anchors.fill: parent; radius: height / 2; visible: ribAllChip.activeFocus }
                                 }
                                 Repeater {
+                                    id: ribRepeater
                                     model: Library.consoles
-                                    Walkable {
-                                        id: rChip
+                                    Item {
+                                        id: rSlot
                                         required property int index
                                         required property string key
                                         required property string name
                                         required property int count
-                                        controller: frame.controller
+                                        readonly property alias chipItem: rChip
+                                        readonly property bool chipVisible: rChip.visible
+                                        width: rChip.chipW
                                         height: 38 * root.px
-                                        width: rChipRow.implicitWidth + 24 * root.px
-                                        Accessible.name: rChip.name
-                                        onActivated: Actions.openConsole(rChip.key)
-                                        Rectangle { anchors.fill: parent; radius: height / 2; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
-                                        Row {
-                                            id: rChipRow
-                                            anchors.centerIn: parent
-                                            spacing: 7 * root.px
-                                            PlanetSphere { unit: root.px; planet: rChip.index; side: 15; pixelScale: canvas.unit; anchors.verticalCenter: parent.verticalCenter }
-                                            Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: rChip.name; color: Tokens.text; size: 14; weight: Font.Medium }
-                                            Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: Words.count(rChip.count); color: Tokens.muted; size: 12 }
+                                        Walkable {
+                                            id: rChip
+                                            readonly property real chipW: rChipRow.implicitWidth + 24 * root.px
+                                            controller: frame.controller
+                                            visible: rSlot.x + rSlot.width <= ribViewport.width
+                                            height: rSlot.height
+                                            width: rChip.chipW
+                                            Accessible.name: Words.line([rSlot.name, Words.count(rSlot.count)])
+                                            KeyNavigation.up: status.search
+                                            KeyNavigation.down: chipRow.itemAt(root.show)
+                                            KeyNavigation.left: (ribRepeater && rSlot.index > 0) ? (ribRepeater.itemAt(rSlot.index - 1)?.chipItem ?? ribAllChip) : ribAllChip
+                                            KeyNavigation.right: (ribRepeater && rSlot.index + 1 < ribRepeater.count && ribRepeater.itemAt(rSlot.index + 1)?.chipVisible) ? ribRepeater.itemAt(rSlot.index + 1).chipItem : null
+                                            onActivated: Actions.openConsole(rSlot.key)
+                                            Rectangle { anchors.fill: parent; radius: height / 2; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
+                                            Row {
+                                                id: rChipRow
+                                                anchors.centerIn: parent
+                                                spacing: 7 * root.px
+                                                PlanetSphere { unit: root.px; planet: rSlot.index; side: 15; pixelScale: canvas.unit; anchors.verticalCenter: parent.verticalCenter }
+                                                Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: rSlot.name; color: Tokens.text; size: 14; weight: Font.Medium }
+                                                Line { unit: root.px; anchors.verticalCenter: parent.verticalCenter; text: Words.count(rSlot.count); color: Tokens.muted; size: 12 }
+                                            }
+                                            FocusRing { anchors.fill: parent; radius: height / 2; visible: rChip.activeFocus }
                                         }
-                                        FocusRing { anchors.fill: parent; radius: height / 2; visible: rChip.activeFocus }
                                     }
                                 }
                             }
                         }
-                        Walkable {
+                        Item {
                             id: ribNext
-                            controller: frame.controller
                             x: parent.width - width
                             anchors.verticalCenter: parent.verticalCenter
                             width: 44 * root.px
                             height: 36 * root.px
-                            Accessible.name: Words.chooseAConsole
-                            onActivated: Actions.stepSection(1)
+                            TapHandler { onTapped: Actions.stepSection(1) }
                             Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
                             Glyph { unit: root.px; anchors.centerIn: parent; button: PadGlyph.Last; wordSize: 13; ink: Tokens.muted }
-                            FocusRing { anchors.fill: parent; radius: 10 * root.px; visible: ribNext.activeFocus }
                         }
                     }
                     // Utility bar: Filter chips + Sort pill on left; 5-mode segmented toggle + Console Options on right.
@@ -289,6 +303,7 @@ ThemeScreen {
                                     height: 38 * root.px
                                     KeyNavigation.left: chip.index > 0 ? chipRow.itemAt(chip.index - 1) : null
                                     KeyNavigation.right: chip.index + 1 < chipRow.count ? chipRow.itemAt(chip.index + 1) : sortEntry
+                                    KeyNavigation.up: ribAllChip.visible ? ribAllChip : status.search
                                     Keys.onDownPressed: (root.lastPlate ?? root.firstPlate)?.forceActiveFocus()
                                     onActivated: root.show = chip.index
                                     Rectangle {
@@ -320,6 +335,8 @@ ThemeScreen {
                                 height: 38 * root.px
                                 width: sortRow.implicitWidth + 24 * root.px
                                 KeyNavigation.left: chipRow.itemAt(chipRow.count - 1)
+                                KeyNavigation.right: toLibraryMode
+                                KeyNavigation.up: ribAllChip.visible ? ribAllChip : status.search
                                 Keys.onDownPressed: (root.lastPlate ?? root.firstPlate)?.forceActiveFocus()
                                 onActivated: root.invoked(root.sortAction)
                                 Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
@@ -361,6 +378,10 @@ ThemeScreen {
                                         height: 30 * root.px
                                         width: mLibTxt.implicitWidth + 20 * root.px
                                         Accessible.name: Words.bigPictureArtModes[0]
+                                        KeyNavigation.left: sortEntry
+                                        KeyNavigation.right: topOptionsBtn
+                                        KeyNavigation.up: ribAllChip.visible ? ribAllChip : status.search
+                                        Keys.onDownPressed: (root.lastPlate ?? root.firstPlate ?? (openButton.visible ? openButton : null))?.forceActiveFocus()
                                         onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
                                         Line { id: mLibTxt; unit: root.px; anchors.centerIn: parent; text: Words.bigPictureArtModes[0]; color: Tokens.muted; size: 13; weight: Font.Medium }
                                         FocusRing { anchors.fill: parent; radius: 7 * root.px; visible: toLibraryMode.activeFocus }
@@ -373,6 +394,9 @@ ThemeScreen {
                                 height: 38 * root.px
                                 width: topOptRow.implicitWidth + 24 * root.px
                                 Accessible.name: Words.desktopConsoleOptionsLabel
+                                KeyNavigation.left: toLibraryMode
+                                KeyNavigation.up: status.search
+                                Keys.onDownPressed: (openButton.visible ? openButton : (root.lastPlate ?? root.firstPlate))?.forceActiveFocus()
                                 onActivated: Actions.consoleOptions(root.shown?.key ?? "")
                                 Rectangle { anchors.fill: parent; radius: 10 * root.px; color: ink.glass; border.width: 1 * root.px; border.color: ink.plateEdge }
                                 Row {
@@ -394,15 +418,45 @@ ThemeScreen {
                         x: root.margin
                         y: root.workTop
                         width: root.gridWidth
-                        height: root.workHeight
+                        height: root.platesHeight
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
                         readonly property real pitch: root.plateHeight + root.plateGap
-                        contentHeight: Math.ceil(plates.count / root.columns) * grid.pitch
+                        property int firstRow: 0
+                        readonly property int maxFirstRow: Math.max(0, Math.ceil(plates.count / root.columns) - root.plateRows)
+                        contentHeight: Math.max(0, Math.ceil(plates.count / root.columns) * grid.pitch - root.plateGap)
+                        signal syncScroll()
+                        onSyncScroll: grid.contentY = grid.firstRow * grid.pitch
+                        onFirstRowChanged: grid.syncScroll()
+                        onHeightChanged: grid.syncScroll()
+                        onWidthChanged: grid.syncScroll()
+                        onMovementEnded: {
+                            grid.firstRow = Math.max(0, Math.min(grid.maxFirstRow, Math.round(grid.contentY / grid.pitch)))
+                            grid.syncScroll()
+                        }
+                        WheelHandler {
+                            onWheel: (event) => {
+                                const delta = Math.max(1, Math.round(Math.abs(event.angleDelta.y) / 120))
+                                grid.firstRow = Math.max(0, Math.min(grid.maxFirstRow, grid.firstRow + (event.angleDelta.y < 0 ? delta : -delta)))
+                                event.accepted = true
+                            }
+                        }
                         Repeater {
                             id: plates
                             model: root.listing
-                            onItemAdded: (index, item) => root.firstPlate = item.opening ? item : root.firstPlate
+                            onCountChanged: {
+                                if (grid.firstRow > grid.maxFirstRow)
+                                    grid.firstRow = grid.maxFirstRow
+                                grid.syncScroll()
+                            }
+                            onItemAdded: (index, item) => {
+                                if (!item.opening)
+                                    return
+                                root.firstPlate = item
+                                const row = Math.floor(index / root.columns)
+                                if (row >= grid.firstRow + root.plateRows)
+                                    grid.firstRow = Math.min(grid.maxFirstRow, row - root.plateRows + 1)
+                            }
                             Walkable {
                                 id: plate
                                 required property int index
@@ -425,25 +479,68 @@ ThemeScreen {
                                 readonly property bool opening: root.openedKey.length > 0 ? plate.key === root.openedKey : plate.index === 0
                                 controller: frame.controller
                                 objectName: "plate." + plate.index
+                                visible: grid.moving || (Math.floor(plate.index / root.columns) >= grid.firstRow && Math.floor(plate.index / root.columns) < grid.firstRow + root.plateRows)
                                 focus: plate.opening
                                 Accessible.name: plate.displayName
                                 x: (plate.index % root.columns) * (root.plateWidth + root.plateGap)
                                 y: Math.floor(plate.index / root.columns) * grid.pitch
                                 width: root.plateWidth
                                 height: root.plateHeight
-                                KeyNavigation.left: plate.index % root.columns > 0 ? plates.itemAt(plate.index - 1) : null
-                                KeyNavigation.right: plate.index % root.columns + 1 < root.columns && plate.index + 1 < plates.count ? plates.itemAt(plate.index + 1) : openButton
-                                KeyNavigation.up: plate.index >= root.columns ? plates.itemAt(plate.index - root.columns) : chipRow.itemAt(root.show)
-                                KeyNavigation.down: plate.index + root.columns < plates.count ? plates.itemAt(plate.index + root.columns) : null
+                                Keys.onLeftPressed: {
+                                    if (plate.index % root.columns === 0)
+                                        return
+                                    const row = Math.floor((plate.index - 1) / root.columns)
+                                    if (row < grid.firstRow)
+                                        grid.firstRow = row
+                                    else if (row >= grid.firstRow + root.plateRows)
+                                        grid.firstRow = row - root.plateRows + 1
+                                    plates.itemAt(plate.index - 1)?.forceActiveFocus()
+                                }
+                                Keys.onRightPressed: {
+                                    if (plate.index % root.columns + 1 < root.columns && plate.index + 1 < plates.count) {
+                                        const row = Math.floor((plate.index + 1) / root.columns)
+                                        if (row < grid.firstRow)
+                                            grid.firstRow = row
+                                        else if (row >= grid.firstRow + root.plateRows)
+                                            grid.firstRow = row - root.plateRows + 1
+                                        plates.itemAt(plate.index + 1)?.forceActiveFocus()
+                                    } else {
+                                        openButton.forceActiveFocus()
+                                    }
+                                }
+                                Keys.onUpPressed: {
+                                    if (plate.index < root.columns) {
+                                        chipRow.itemAt(root.show)?.forceActiveFocus()
+                                        return
+                                    }
+                                    const prevRow = Math.floor((plate.index - root.columns) / root.columns)
+                                    if (prevRow < grid.firstRow)
+                                        grid.firstRow = prevRow
+                                    else if (prevRow >= grid.firstRow + root.plateRows)
+                                        grid.firstRow = prevRow - root.plateRows + 1
+                                    plates.itemAt(plate.index - root.columns)?.forceActiveFocus()
+                                }
+                                Keys.onDownPressed: {
+                                    const nextIdx = plate.index + root.columns
+                                    if (nextIdx >= plates.count)
+                                        return
+                                    const nextRow = Math.floor(nextIdx / root.columns)
+                                    if (nextRow < grid.firstRow)
+                                        grid.firstRow = nextRow
+                                    else if (nextRow >= grid.firstRow + root.plateRows)
+                                        grid.firstRow = nextRow - root.plateRows + 1
+                                    plates.itemAt(nextIdx)?.forceActiveFocus()
+                                }
                                 onActiveFocusChanged: {
                                     if (!plate.activeFocus)
                                         return
                                     root.shown = plate
                                     root.lastPlate = plate
-                                    if (plate.y < grid.contentY)
-                                        grid.contentY = plate.y
-                                    else if (plate.y + plate.height > grid.contentY + grid.height)
-                                        grid.contentY = plate.y + plate.height - grid.height
+                                    const row = Math.floor(plate.index / root.columns)
+                                    if (row < grid.firstRow)
+                                        grid.firstRow = row
+                                    else if (row >= grid.firstRow + root.plateRows)
+                                        grid.firstRow = row - root.plateRows + 1
                                     Actions.focus(plate.key)
                                 }
                                 onActivated: Actions.openConsole(plate.key)
@@ -616,6 +713,7 @@ ThemeScreen {
                                     required property string hero
                                     objectName: "consoleFanArt." + fanArt.index
                                     readonly property bool center: fanArt.index === 0
+                                    readonly property bool backdrop: !fanArt.center
                                     z: center ? 3 : (fanArt.index === 1 ? 1 : 2)
                                     width: (center ? 116 : 98) * root.px
                                     height: (center ? 156 : 132) * root.px
@@ -699,6 +797,7 @@ ThemeScreen {
                                 labelSize: 16
                                 pixelScale: canvas.unit
                                 Keys.onLeftPressed: root.lastPlate?.forceActiveFocus()
+                                KeyNavigation.up: topOptionsBtn
                                 KeyNavigation.down: startConsoleButton.visible ? startConsoleButton : optionsButton
                                 onActivated: Actions.openConsole(root.shown?.key ?? "")
                             }

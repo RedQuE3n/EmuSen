@@ -7,9 +7,12 @@ name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 settingsBackdrop	42	the dimmed landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	42	the page's glow tint	EclipseLandscape valley glow, SettingsInk.pageGlow	Rectangle	0	260	right:0	420	-	-	-	built	-
 mark	95	the crescent mark, 34	Marks.crescent, Eclipse's Brand part unnamed	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
-settingsTitle	96	"Settings", 20 px after the mark	Library.places' name for the settings place (qt-models/src/words.rs HOME_PLACES)	Text	after:mark:20	mid:80	-	-	-	Tokens.text	34	built	600 0 none
-battery	98	"82%"	Device.battery as Words.percent gives it, Eclipse's Status part	Text	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
-clock	98	"9:41 PM"	Device.shortTime, Eclipse's Status part	Text	-	mid:80	right:96	-	-	Tokens.text	22	built	600 0 none
+wordmark	46	"EmuSen", 14 px after the mark	Words.name, Eclipse's Brand part	Text	after:mark:14	mid:80	-	-	-	Tokens.text	24	built	600 0.02 none
+nav	97	4-tab global nav, 46 px after Brand	Nav	Nav	after:settingsBrand:46	mid:80	-	-	-	-	-	built	-
+settingsStatus	105	right-hand glass status pill	Status	Status	-	mid:80	right:96	52	-	-	-	built	-
+battery	380	"82%" with battery icon	Device.battery, Eclipse's Status part	Item	-	mid:80	before:clock:14	-	-	-	-	built	-
+batteryLevel	421	"82%"	Words.percent(Device.battery)	Text	after:batteryIcon:7	mid:80	-	-	-	Tokens.text	15	built	400 0 none
+clock	357	"9:41 PM"	Device.shortTime, Eclipse's Status part	Text	-	mid:80	inright:settingsStatus:18	-	-	Tokens.text	18	built	600 0 none
 section.0	103	section link 0, 300 by 66 at a corner of 16, filled: the section shown	Settings.sections, SettingsNav	Rectangle	72	170	300	66	16	Tokens.accent	-	built	-
 sectionWords.0	105	its words, 20 + 28 + 16 px in	the section's name, Settings.sections	Text	in:section.0:64	mid:section.0	-	-	-	Tokens.overAccent	23	built	600 0 none
 sectionIcon.0	104	its icon, 28 px, stroked 1.7 in the words' colour, 20 px in (G:7-14)	SettingsInk.sectionIcons by Settings.sectionKeys (1.11)	Item	in:section.0:20	mid:section.0	28	28	-	Tokens.overAccent	-	built	-
@@ -30,14 +33,7 @@ sectionWords.5	105	its words, 20 + 28 + 16 px in	the section's name, Settings.se
 sectionIcon.5	104	its icon, 28 px, stroked 1.7 in the words' colour, 20 px in (G:7-14)	SettingsInk.sectionIcons by Settings.sectionKeys (1.11)	Item	in:section.5:20	mid:section.5	28	28	-	#FFD8DBE6	-	built	-
 settingsHeading	68	"Controllers", the page's heading; its line box and baseline in the lines table	Settings.heading	Text	500	-	-	-	-	Tokens.text	44	built	600 0 none
 settingsRows	67	the rows, 22 px under the heading (its 12 px margin and the 10 px gap), at 228	MeasuredWalk's window, to the ninth row's foot	FocusScope	500	228	820	-	-	-	-	built	-
-row.0	27	row 0, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	top:settingsRows:0	820	84	20	-	-	built	-
-rowFill.0	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.0:0	top:row.0:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
-rowName.0	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.0:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.0	30	the program's hint, cut at the value where it is too long (R-20261123-31); its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.0:24	-	-	-	-	Tokens.muted	17	built	400 0 none
-rowValue.0	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.0	inright:row.0:24	-	-	-	-	built	-
-rowWords.0	36	the value, muted, as the board colours a door's; its line box and baseline in the page's lines table	the row's value	Text	in:rowValue.0:0	-	-	-	-	Tokens.muted	22	built	400 0 none
-rowDoor.0	44	›, 22 px, muted, 14 px after the value	Chevron	Chevron	after:rowWords.0:14	mid:row.0	inright:rowValue.0:0	22	-	Tokens.muted	-	built	-
-row.1	27	row 1, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.0:10	820	84	20	-	-	built	-
+row.1	27	row 1, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	top:settingsRows:0	820	84	20	-	-	built	-
 rowFill.1	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.1:0	top:row.1:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.1	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.1:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.1	30	the program's hint, cut at the value where it is too long (R-20261123-31); its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.1:24	-	-	-	-	Tokens.muted	17	built	400 0 none
@@ -85,31 +81,29 @@ rowName.7	29	its name; its line box and baseline in the page's lines table	the r
 rowAbout.7	30	the program's hint, cut at the value where it is too long (R-20261123-31); its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.7:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.7	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.7	inright:row.7:24	-	-	-	-	built	-
 rowDoor.7	44	›, 22 px, muted, 14 px after the empty value	Chevron	Chevron	-	mid:row.7	inright:rowValue.7:0	22	-	Tokens.muted	-	built	-
-row.8	27	row 8, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.7:10	820	84	20	-	-	built	-
-rowFill.8	27	its fill and no line, focused	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.8:0	top:row.8:0	820	84	20	Tokens.surfaceRaised	-	built	line 0 -
+row.8	27	row 8, Input & Rumble Tester, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.7:10	820	84	20	-	-	built	-
+rowFill.8	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.8:0	top:row.8:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.8	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.8:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.8	30	its short line; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.8:24	-	-	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.8	30	the program's hint, cut at the value where it is too long (R-20261123-31); its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.8:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.8	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.8	inright:row.8:24	-	-	-	-	built	-
-rowLess.8	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.8:0	mid:row.8	22	22	-	Tokens.accent	-	built	-
-rowWords.8	36	the value, 14 px after it; its line box and baseline in the page's lines table	the row's value	Text	after:rowLess.8:14	-	-	-	-	Tokens.text	22	built	400 0 none
-rowMore.8	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.8:14	mid:row.8	22	22	-	Tokens.accent	-	built	-
-row.9	27	row 9, Only the first controller, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.8:10	820	84	20	-	-	built	-
-rowFill.9	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.9:0	top:row.9:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
+rowDoor.8	44	›, 22 px, muted, 14 px after the empty value	Chevron	Chevron	-	mid:row.8	inright:rowValue.8:0	22	-	Tokens.muted	-	built	-
+row.9	27	row 9, Controller type, 84 high at least	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.8:10	820	84	20	-	-	built	-
+rowFill.9	27	its fill and no line, focused	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.9:0	top:row.9:0	820	84	20	Tokens.surfaceRaised	-	built	line 0 -
 rowName.9	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.9:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.9	30	its short line; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.9:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.9	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.9	inright:row.9:24	-	-	-	-	built	-
-rowWords.9	36	"Off"; its line box and baseline in the page's lines table	the row's value	Text	in:rowValue.9:0	-	-	-	-	Tokens.text	22	built	400 0 none
-rowSwitch.9	41	the switch, 68 by 38 inside its 2 px line #5A6076, off	Settings.rows' switchOn	Rectangle	after:rowWords.9:14	mid:row.9	68	38	19	#00000000	-	built	line 2 #FF5A6076
-rowKnob.9	41	its knob, 26, at the left end 4 px in, muted	switchOn	Rectangle	in:rowSwitch.9:6	mid:row.9	26	26	13	Tokens.muted	-	built	-
-row.10	27	row 10, Controller notices, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.9:10	820	84	20	-	-	built	-
+rowLess.9	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.9:0	mid:row.9	22	22	-	Tokens.accent	-	built	-
+rowWords.9	36	the value, 14 px after it; its line box and baseline in the page's lines table	the row's value	Text	after:rowLess.9:14	-	-	-	-	Tokens.text	22	built	400 0 none
+rowMore.9	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.9:14	mid:row.9	22	22	-	Tokens.accent	-	built	-
+row.10	27	row 10, Only the first controller, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.9:10	820	84	20	-	-	built	-
 rowFill.10	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.10:0	top:row.10:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.10	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.10:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.10	30	its short line, cut at the value as the board cuts it; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.10:24	-	before:rowValue.10:24	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.10	30	its short line; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.10:24	-	-	-	-	Tokens.muted	17	built	400 0 none
 rowValue.10	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.10	inright:row.10:24	-	-	-	-	built	-
-rowWords.10	36	"On"; its line box and baseline in the page's lines table	the row's value	Text	in:rowValue.10:0	-	-	-	-	Tokens.text	22	built	400 0 none
-rowSwitch.10	41	the switch, 68 by 38 inside its 2 px line, on	Settings.rows' switchOn	Rectangle	after:rowWords.10:14	mid:row.10	68	38	19	Tokens.accent	-	built	line 2 #FFF6E7D8
-rowKnob.10	41	its knob, 26, at the right end 4 px in	switchOn	Rectangle	in:rowSwitch.10:36	mid:row.10	26	26	13	Tokens.overAccent	-	built	-
-row.11	27	row 11, Left stick as the D-pad, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.10:10	820	84	20	-	-	built	-
+rowWords.10	36	"Off"; its line box and baseline in the page's lines table	the row's value	Text	in:rowValue.10:0	-	-	-	-	Tokens.text	22	built	400 0 none
+rowSwitch.10	41	the switch, 68 by 38 inside its 2 px line #5A6076, off	Settings.rows' switchOn	Rectangle	after:rowWords.10:14	mid:row.10	68	38	19	#00000000	-	built	line 2 #FF5A6076
+rowKnob.10	41	its knob, 26, at the left end 4 px in, muted	switchOn	Rectangle	in:rowSwitch.10:6	mid:row.10	26	26	13	Tokens.muted	-	built	-
+row.11	27	row 11, Controller notices, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.10:10	820	84	20	-	-	built	-
 rowFill.11	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.11:0	top:row.11:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.11	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.11:24	-	-	-	-	Tokens.text	24	built	600 0 none
 rowAbout.11	30	its short line, cut at the value as the board cuts it; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.11:24	-	before:rowValue.11:24	-	-	Tokens.muted	17	built	400 0 none
@@ -117,14 +111,22 @@ rowValue.11	32	its value, 24 px in from the right	the row's value form	Row	-	mid
 rowWords.11	36	"On"; its line box and baseline in the page's lines table	the row's value	Text	in:rowValue.11:0	-	-	-	-	Tokens.text	22	built	400 0 none
 rowSwitch.11	41	the switch, 68 by 38 inside its 2 px line, on	Settings.rows' switchOn	Rectangle	after:rowWords.11:14	mid:row.11	68	38	19	Tokens.accent	-	built	line 2 #FFF6E7D8
 rowKnob.11	41	its knob, 26, at the right end 4 px in	switchOn	Rectangle	in:rowSwitch.11:36	mid:row.11	26	26	13	Tokens.overAccent	-	built	-
-row.12	27	row 12, Stick deadzone, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.11:10	820	84	20	-	-	built	-
+row.12	27	row 12, Left stick as the D-pad, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.11:10	820	84	20	-	-	built	-
 rowFill.12	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.12:0	top:row.12:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
 rowName.12	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.12:24	-	-	-	-	Tokens.text	24	built	600 0 none
-rowAbout.12	30	its short line; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.12:24	-	-	-	-	Tokens.muted	17	built	400 0 none
+rowAbout.12	30	its short line, cut at the value as the board cuts it; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.12:24	-	before:rowValue.12:24	-	-	Tokens.muted	17	built	400 0 none
 rowValue.12	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.12	inright:row.12:24	-	-	-	-	built	-
-rowLess.12	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.12:0	mid:row.12	22	22	-	Tokens.accent	-	built	-
-rowWords.12	36	the value, 14 px after it; its line box and baseline in the page's lines table	the row's value	Text	after:rowLess.12:14	-	-	-	-	Tokens.text	22	built	400 0 none
-rowMore.12	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.12:14	mid:row.12	22	22	-	Tokens.accent	-	built	-
+rowWords.12	36	"On"; its line box and baseline in the page's lines table	the row's value	Text	in:rowValue.12:0	-	-	-	-	Tokens.text	22	built	400 0 none
+rowSwitch.12	41	the switch, 68 by 38 inside its 2 px line, on	Settings.rows' switchOn	Rectangle	after:rowWords.12:14	mid:row.12	68	38	19	Tokens.accent	-	built	line 2 #FFF6E7D8
+rowKnob.12	41	its knob, 26, at the right end 4 px in	switchOn	Rectangle	in:rowSwitch.12:36	mid:row.12	26	26	13	Tokens.overAccent	-	built	-
+row.13	27	row 13, Stick deadzone, 84 high at least, held when scrolled into the window	Settings.rows, SettingsRow	SettingsRow	in:settingsRows:0	below:row.12:10	820	84	20	-	-	built	-
+rowFill.13	27	its fill and its 1 px inset line #22263A	Tokens.surfaceRaised focused, else SettingsInk.row	Rectangle	in:row.13:0	top:row.13:0	820	84	20	#FF0F111A	-	built	line 1 #FF22263A
+rowName.13	29	its name; its line box and baseline in the page's lines table	the row's label	Text	in:row.13:24	-	-	-	-	Tokens.text	24	built	600 0 none
+rowAbout.13	30	its short line; its line box and baseline in the page's lines table	the row's about (qt-models/data/settings_screen.json, else its hint)	Text	in:row.13:24	-	-	-	-	Tokens.muted	17	built	400 0 none
+rowValue.13	32	its value, 24 px in from the right	the row's value form	Row	-	mid:row.13	inright:row.13:24	-	-	-	-	built	-
+rowLess.13	34	◀, 22 px, stroked in the accent	Chevron	Chevron	in:rowValue.13:0	mid:row.13	22	22	-	Tokens.accent	-	built	-
+rowWords.13	36	the value, 14 px after it; its line box and baseline in the page's lines table	the row's value	Text	after:rowLess.13:14	-	-	-	-	Tokens.text	22	built	400 0 none
+rowMore.13	38	▶, 14 px after the value	Chevron	Chevron	after:rowWords.13:14	mid:row.13	22	22	-	Tokens.accent	-	built	-
 rowRing	63	the focused row's ring: 3 px of #07080F, 3 px of the accent, 40 px of glow 8 px out at rgba(240, 180, 196, 0.4)	the kit's FocusRing	FocusRing	-	-	-	-	-	-	-	built	ring 3 3 40 8 26 #66F0B4C4 #FF07080F #FFF6E7D8
 settingsAside	139	the About panel, 424 wide, 96 px from the right	SettingsAside	SettingsAside	-	236	right:96	-	-	-	-	built	-
 asideFaces	183	the picture's panel, 424 by 132, corner 22, #11131C, its 1 px inset line #262A3A	SettingsFaces, Settings.preview 6	SettingsFaces	in:settingsAside:0	top:settingsAside:0	424	132	22	#FF11131C	-	built	line 1 #FF262A3A

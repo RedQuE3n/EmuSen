@@ -135,10 +135,11 @@ ThemeScreen {
                     Row {
                         id: crumbRow
                         objectName: "settingsCrumbRow"
+                        readonly property bool showHeaderPills: Settings.inlinePills.length > 1 && Settings.preview !== 3
                         visible: !root.isConsoles && crumb.text.length > 0
                         x: 500 * design.unit
                         y: 150 * design.unit
-                        height: Settings.inlinePills.length > 0 ? 34 * design.unit : crumb.height
+                        height: crumbRow.showHeaderPills ? 34 * design.unit : crumb.height
                         spacing: 18 * design.unit
                         Line {
                             id: crumb
@@ -153,7 +154,7 @@ ThemeScreen {
                         Row {
                             id: inlinePills
                             objectName: "settingsInlinePills"
-                            visible: Settings.inlinePills.length > 0 && Settings.preview !== 2
+                            visible: crumbRow.showHeaderPills
                             spacing: 8 * design.unit
                             Repeater {
                                 model: Settings.inlinePills
@@ -168,7 +169,7 @@ ThemeScreen {
                                     radius: 17 * design.unit
                                     color: pill.active ? Tokens.accent : (pillHover.hovered ? ink.glass : "transparent")
                                     border.width: pill.active ? 0 : 2 * design.unit
-                                    border.color: pillHover.hovered ? Tokens.accent : own.ringMuted
+                                    border.color: pillHover.hovered ? Tokens.accent : (own ? own.ringMuted : "transparent")
                                     HoverHandler {
                                         id: pillHover
                                         cursorShape: Qt.PointingHandCursor

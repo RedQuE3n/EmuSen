@@ -196,9 +196,9 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
         ],
         ..Facts::default()
     });
-    // Board #5 with suspended game and game in hand: Menu title, Continue card + 7 drawn rows.
+    // Board #5 with suspended game and game in hand: EmuSen Quick Menu title, Continue card + 8 drawn rows.
     let menu = home.page_for(home_card::FIRST, &f, true);
-    assert!(menu.menu && menu.title == "Menu");
+    assert!(menu.menu && menu.title == "EmuSen Quick Menu");
     assert_eq!(menu.continue_card.as_ref().map(|c| (c.title.as_str(), c.subtitle.as_str())), Some(("Chrono Trigger", "Suspended · Super Nintendo")));
     assert_eq!(
         menu.rows.iter().map(|r| (r.label.as_str(), r.value.as_str(), r.icon.as_str())).collect::<Vec<_>>(),
@@ -207,6 +207,7 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
             ("Game page", "Super Metroid", "menu.gamePage"),
             ("Search", "1,284 games", "menu.search"),
             ("Library", "", "menu.library"),
+            ("Start Console", "2 Systems", "menu.tools"),
             ("Tools", "Cores, Scraper, Packages", "menu.tools"),
             ("Settings & Tools", "", "menu.settings"),
             ("Power", "Sleep, restart, shut down", "menu.power"),

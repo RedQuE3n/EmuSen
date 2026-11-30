@@ -142,6 +142,48 @@ pub fn settle(scene: &mut Scene<'_>) {
     scene.wait(120);
 }
 
+/// Active screen and overlay flags checked before and after a pad press.
+fn surface_flags(scene: &mut Scene<'_>) -> [String; 4] {
+    [
+        scene.property("screens", "shown"),
+        scene.property("settingsModel", "bindingsShown"),
+        scene.property("settingsModel", "shadersShown"),
+        scene.property("settingsModel", "savesShown"),
+    ]
+}
+
+/// Presses a control on the virtual pad, treating screen/bindings/shaders/saves overlay changes as acknowledgement.
+pub fn press_crossing(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, control: PadControl) {
+    let button = control.press().expect("a control the interface hears");
+    let before = surface_flags(scene);
+    for down in [true, false] {
+        match emusen_qt_endymion::reading::sdl_button(control) {
+            Some(code) => sdl.press(pad, code, down),
+            None => sdl.axis(pad, if control == PadControl::LeftTrigger { 4 } else { 5 }, if down { i16::MAX } else { 0 }),
+        }
+        let mut elapsed = 0;
+        let mut acknowledged = false;
+        while elapsed < 2000 {
+            if scene.pad_held(button) == down || (down && surface_flags(scene) != before) {
+                acknowledged = true;
+                break;
+            }
+            scene.wait(8);
+            elapsed += 8;
+        }
+        assert!(acknowledged, "pad {control:?} {} ignored; flags {:?}, focus {}", if down { "down" } else { "up" }, surface_flags(scene), focused(scene));
+    }
+    let mut prev = (focused(scene), surface_flags(scene));
+    for _ in 0..8 {
+        scene.wait(8);
+        let cur = (focused(scene), surface_flags(scene));
+        if cur == prev {
+            break;
+        }
+        prev = cur;
+    }
+}
+
 /// What a row's own action does to it, undone again, by `act` (a press or a click); the differences pushed.
 pub fn acted(scene: &mut Scene<'_>, page: &str, i: usize, how: &str, differences: &mut Vec<String>, mut act: impl FnMut(&mut Scene<'_>, i32), back: &mut dyn FnMut(&mut Scene<'_>)) {
     let row = settings(scene).shown_rows()[i].clone();
@@ -170,6 +212,14 @@ pub fn acted(scene: &mut Scene<'_>, page: &str, i: usize, how: &str, differences
             } else if scene.property("settingsModel", "shadersShown") == "true" {
                 back(scene);
                 wait_for(scene, "settingsModel", "shadersShown", "false", 2000);
+                settle(scene);
+            } else if scene.property("settingsModel", "bindingsShown") == "true" {
+                back(scene);
+                wait_for(scene, "settingsModel", "bindingsShown", "false", 2000);
+                settle(scene);
+            } else if scene.property("settingsModel", "savesShown") == "true" {
+                back(scene);
+                wait_for(scene, "settingsModel", "savesShown", "false", 2000);
                 settle(scene);
             } else if at(scene).1 != page {
                 back(scene);
@@ -321,10 +371,11 @@ fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str
         let facets = s.view().facets();
         let sections: Vec<String> = s.sections().iter().map(|t| t.to_string()).collect();
         let mut words = vec![
-            ("settingsTitle".to_owned(), "Settings & Tools".to_owned()),
+            ("wordmark".to_owned(), "EmuSen".to_owned()),
+            ("navWords.settings".to_owned(), "Settings & Tools".to_owned()),
             ("settingsHeading".to_owned(), "Display".to_owned()),
             ("clock".to_owned(), read(&tree, "clock", "text")),
-            ("battery".to_owned(), "82%".to_owned()),
+            ("batteryLevel".to_owned(), "82%".to_owned()),
             ("settingsPlace".to_owned(), format!("2 of {count}")),
             ("asideHeading".to_owned(), "Crop overscan".to_owned()),
             ("asideSentence".to_owned(), "What is hidden at the picture's edges on a console that had a television: the whole picture, the part a television showed, or a crop of your own.".to_owned()),

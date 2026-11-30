@@ -119,8 +119,17 @@ pub mod qobject {
         #[qproperty(bool, master_cheats, cxx_name = "masterCheats", READ, NOTIFY)]
         /// Friendly active core name for the running session HUD.
         #[qproperty(QString, active_core, cxx_name = "activeCore", READ, NOTIFY)]
+        /// Formatted Eclipse 2.0 top-left HUD pill text (FPS, speed, active core).
+        #[qproperty(QString, hud_fps_pill, cxx_name = "hudFpsPill", READ, NOTIFY)]
+        #[qproperty(QString, hud_guide_pill, cxx_name = "hudGuidePill", READ, CONSTANT)]
+        #[qproperty(QString, hud_rewind_pill, cxx_name = "hudRewindPill", READ, CONSTANT)]
+        #[qproperty(QString, hud_pause_pill, cxx_name = "hudPausePill", READ, CONSTANT)]
+        #[qproperty(QString, resume_continue_label, cxx_name = "resumeContinueLabel", READ, CONSTANT)]
+        #[qproperty(QString, resume_fresh_label, cxx_name = "resumeFreshLabel", READ, CONSTANT)]
         #[qproperty(QString, resume_pick_slot_label, cxx_name = "resumePickSlotLabel", READ, CONSTANT)]
         #[qproperty(QString, resume_pick_slot_sub, cxx_name = "resumePickSlotSub", READ, CONSTANT)]
+        #[qproperty(QString, resume_cancel_label, cxx_name = "resumeCancelLabel", READ, CONSTANT)]
+        #[qproperty(QString, resume_cancel_sub, cxx_name = "resumeCancelSub", READ, CONSTANT)]
         type SessionModel = super::SessionModelRust;
 
         #[cxx_name = "setPlatformLibrary"]
@@ -446,8 +455,16 @@ pub struct SessionModelRust {
     cheats: Option<crate::cheats::Given>,
     master_cheats: bool,
     active_core: QString,
+    hud_fps_pill: QString,
+    hud_guide_pill: QString,
+    hud_rewind_pill: QString,
+    hud_pause_pill: QString,
+    resume_continue_label: QString,
+    resume_fresh_label: QString,
     resume_pick_slot_label: QString,
     resume_pick_slot_sub: QString,
+    resume_cancel_label: QString,
+    resume_cancel_sub: QString,
     /// The runtime holding the game after a Frame Advance, until a resume lets it run (Mistress's `AdvanceOneFrame`).
     stepped: bool,
     /// The game running and when it began to, for the play time recorded when it stops.
@@ -522,12 +539,35 @@ impl Default for SessionModelRust {
             cheats: None,
             master_cheats: true,
             active_core: QString::default(),
+            hud_fps_pill: format_hud_fps_pill("", 100, ""),
+            hud_guide_pill: QString::from("Guide+Up Save \u{00b7} Guide+Down Load \u{00b7} Guide+R1 Shot \u{2715}"),
+            hud_rewind_pill: QString::from("Rewind (R / Select)"),
+            hud_pause_pill: QString::from("Pause Menu"),
+            resume_continue_label: QString::from("Resume Where You Left Off"),
+            resume_fresh_label: QString::from("Start From Beginning"),
             resume_pick_slot_label: QString::from("Pick State Slot (1\u{2013}8)"),
             resume_pick_slot_sub: QString::from("Choose slot"),
+            resume_cancel_label: QString::from("Cancel"),
+            resume_cancel_sub: QString::from("Back to library"),
             stepped: false,
             playing: None,
         }
     }
+}
+
+fn format_hud_fps_pill(fps_words: &str, speed: u32, active_core: &str) -> QString {
+    let mut out = String::new();
+    if !fps_words.is_empty() {
+        out.push_str(fps_words);
+        out.push_str(" \u{00b7} ");
+    }
+    out.push_str(&format!("{speed}%"));
+    if !active_core.is_empty() {
+        out.push_str(" \u{00b7} ");
+        out.push_str(active_core);
+        out.push_str(" Core");
+    }
+    QString::from(out.as_str())
 }
 
 /// A state's time as ISO 8601, worded in the player's time as Mistress words a slot's ("Sun 8 Nov, 21:42").
@@ -1332,6 +1372,23 @@ impl qobject::SessionModel {
         facts.cards = card_facts(&runtime, session, &info.console);
         facts.cheats = self.cheats.as_ref().map(|g| g.list.switches()).unwrap_or_default();
         facts.master_cheats = self.master_cheats;
+        facts.active_core = self.active_core.to_string();
+        facts.active_shader = if let Some(preset) = &self.display.preset {
+            std::path::Path::new(preset)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| preset.clone())
+        } else if self.display.filter == display::PLAIN {
+            "No Filter".to_owned()
+        } else {
+            self.catalogue
+                .as_ref()
+                .and_then(|cat| cat["filters"].as_array())
+                .and_then(|arr| arr.iter().find(|f| f["key"] == self.display.filter.as_str()))
+                .and_then(|f| f["name"].as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| self.display.filter.clone())
+        };
         let text = QString::from(facts.to_json().as_str());
         if self.card_facts != text {
             self.as_mut().rust_mut().card_facts = text;
@@ -1613,6 +1670,7 @@ impl qobject::SessionModel {
         if !self.active_core.is_empty() {
             self.as_mut().rust_mut().active_core = QString::default();
             self.as_mut().active_core_changed();
+            self.as_mut().refresh_hud_fps_pill();
         }
         self.as_mut().rust_mut().holding = None;
         self.as_mut().rust_mut().from_state = None;
@@ -1626,12 +1684,21 @@ impl qobject::SessionModel {
         self.set_status(String::new());
     }
 
+    fn refresh_hud_fps_pill(mut self: Pin<&mut Self>) {
+        let next = format_hud_fps_pill(&self.fps_words.to_string(), self.speed, &self.active_core.to_string());
+        if self.hud_fps_pill != next {
+            self.as_mut().rust_mut().hud_fps_pill = next;
+            self.hud_fps_pill_changed();
+        }
+    }
+
     fn set_fps(mut self: Pin<&mut Self>, fps: f64) {
         if self.fps != fps {
             self.as_mut().rust_mut().fps = fps;
             self.as_mut().rust_mut().fps_words = QString::from(&pause::fps_words(fps));
             self.as_mut().fps_changed();
-            self.fps_words_changed();
+            self.as_mut().fps_words_changed();
+            self.refresh_hud_fps_pill();
         }
     }
 
@@ -1654,6 +1721,7 @@ impl qobject::SessionModel {
                 if self.active_core != core_q {
                     self.as_mut().rust_mut().active_core = core_q;
                     self.as_mut().active_core_changed();
+                    self.as_mut().refresh_hud_fps_pill();
                 }
                 self.as_mut().rust_mut().display_console = console;
                 let game = self.game.to_string();
@@ -1748,6 +1816,7 @@ impl qobject::SessionModel {
         if self.speed != percent {
             self.as_mut().rust_mut().speed = percent;
             self.as_mut().speed_changed();
+            self.as_mut().refresh_hud_fps_pill();
             self.as_mut().apply_speed();
             if self.paused {
                 self.read_card_facts();

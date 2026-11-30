@@ -6,9 +6,12 @@ name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 settingsBackdrop	42	the dimmed landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	42	the page's glow tint	EclipseLandscape valley glow, SettingsInk.pageGlow	Rectangle	0	260	right:0	420	-	-	-	built	-
 mark	24	the crescent mark, 34	Marks.crescent, Eclipse's Brand part unnamed	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
-settingsTitle	25	"Settings", 20 px after the mark	Settings.title	Text	after:mark:20	mid:80	-	-	-	Tokens.text	34	built	600 0 none
-battery	27	"82%"	Device.battery as Words.percent gives it	Text	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
-clock	27	"9:41 PM"	Device.shortTime	Text	-	mid:80	right:96	-	-	Tokens.text	22	built	600 0 none
+wordmark	46	"EmuSen", 14 px after the mark	Words.name, Eclipse's Brand part	Text	after:mark:14	mid:80	-	-	-	Tokens.text	24	built	600 0.02 none
+nav	97	4-tab global nav, 46 px after Brand	Nav	Nav	after:settingsBrand:46	mid:80	-	-	-	-	-	built	-
+settingsStatus	105	right-hand glass status pill	Status	Status	-	mid:80	right:96	52	-	-	-	built	-
+battery	380	"82%" with battery icon	Device.battery, Eclipse's Status part	Item	-	mid:80	before:clock:14	-	-	-	-	built	-
+batteryLevel	421	"82%"	Words.percent(Device.battery)	Text	after:batteryIcon:7	mid:80	-	-	-	Tokens.text	15	built	400 0 none
+clock	357	"9:41 PM"	Device.shortTime, Eclipse's Status part	Text	-	mid:80	inright:settingsStatus:18	-	-	Tokens.text	18	built	600 0 none
 section.0	32	section link 0	Settings.sections, SettingsNav	Rectangle	72	170	300	66	16	#00000000	-	built	-
 sectionWords.0	34	its words	Settings.sections	Text	in:section.0:64	mid:section.0	-	-	-	#FFD8DBE6	23	built	400 0 none
 sectionIcon.0	33	its icon	SettingsNav	Item	in:section.0:20	mid:section.0	28	28	-	#FFD8DBE6	-	built	-

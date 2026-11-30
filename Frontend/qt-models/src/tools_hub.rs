@@ -78,7 +78,7 @@ pub fn open_tools_settings(tool: &str, mut settings: Pin<&mut crate::settings_mo
         return (depth >= 2).then_some(depth);
     }
     if tool == "cards" {
-        if settings.view().themed_settings {
+        if settings.view().themed_settings && *settings.eclipse_shaders() {
             settings.as_mut().open_saves_workbench();
             return Some(1);
         }
@@ -107,7 +107,7 @@ pub fn open_tools_settings(tool: &str, mut settings: Pin<&mut crate::settings_mo
         return (depth >= 2).then_some(depth);
     }
     if tool == "shaders" {
-        if settings.view().themed_settings {
+        if settings.view().themed_settings && *settings.eclipse_shaders() {
             settings.as_mut().open_shaders_door();
             return Some(1);
         }

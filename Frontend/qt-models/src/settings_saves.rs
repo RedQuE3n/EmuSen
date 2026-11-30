@@ -248,7 +248,7 @@ impl SettingsView {
 
     /// Whether the 3-column Memory Cards & Saves workbench should be presented in Eclipse.
     pub fn saves_workbench_shown(&self) -> bool {
-        self.saves_workbench_open || (self.themed_settings && matches!(self.page(), Some(Page::Cards(_) | Page::Drawer(..) | Page::Saves(..) | Page::Save(..) | Page::Delete(..))))
+        self.saves_workbench_open || (self.themed_settings && self.eclipse && matches!(self.page(), Some(Page::Cards(_) | Page::Drawer(..) | Page::Saves(..) | Page::Save(..) | Page::Delete(..))))
     }
 
     /// Closes the 3-column Memory Cards & Saves workbench.

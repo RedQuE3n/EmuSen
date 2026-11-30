@@ -29,6 +29,8 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qvector.h");
         type QVector_i32 = cxx_qt_lib::QVector<i32>;
+        include!("emusen-qt-models/src/settings_model.cxxqt.h");
+        type SettingsModel = crate::settings_model::qobject::SettingsModel;
     }
 
     /// The card's pages.
@@ -92,6 +94,8 @@ pub mod qobject {
         #[qproperty(QVariant, drawer_labels, cxx_name = "drawerLabels", READ, NOTIFY)]
         #[qproperty(QVariant, rewind_window, cxx_name = "rewindWindow", READ, NOTIFY)]
         #[qproperty(bool, rewind_window_open, cxx_name = "rewindWindowOpen", READ, NOTIFY)]
+        #[qproperty(*mut SettingsModel, settings_model, cxx_name = "settingsModel")]
+        #[qproperty(QString, shaders_tool_key, cxx_name = "shadersToolKey", READ, CONSTANT)]
         type PauseModel = super::PauseModelRust;
     }
 
@@ -186,6 +190,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "openLoadSlots"]
         fn open_load_slots(self: Pin<&mut PauseModel>);
+
+        #[qinvokable]
+        #[cxx_name = "openShaders"]
+        fn open_shaders(self: Pin<&mut PauseModel>);
 
         /// The card closes and the game is to resume once it is gone.
         #[qsignal]
@@ -309,6 +317,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "systemDebugAsked"]
         fn system_debug_asked(self: Pin<&mut PauseModel>);
+
+        #[qsignal]
+        #[cxx_name = "shadersAsked"]
+        fn shaders_asked(self: Pin<&mut PauseModel>);
     }
 
     unsafe extern "RustQt" {
@@ -361,6 +373,8 @@ pub struct PauseModelRust {
     drawer_labels_json: String,
     rewind_window: QVariant,
     rewind_window_open: bool,
+    settings_model: *mut qobject::SettingsModel,
+    shaders_tool_key: QString,
     window_reel: Option<RewindWindow>,
     card: Card,
     rows: Vec<pause::Row>,
@@ -403,6 +417,8 @@ impl Default for PauseModelRust {
             drawer_labels_json,
             rewind_window: QVariant::default(),
             rewind_window_open: false,
+            settings_model: core::ptr::null_mut(),
+            shaders_tool_key: QString::from("shaders"),
             window_reel: None,
             card,
             rows,
@@ -739,6 +755,14 @@ impl qobject::PauseModel {
     pub fn open_load_slots(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().card.open_load_slots();
         self.turned();
+    }
+
+    pub fn open_shaders(self: Pin<&mut Self>) {
+        // Safety: settings_model is bound to the window's live SettingsModel in PauseCard.qml.
+        if let Some(settings) = unsafe { self.settings_model.as_mut() }.map(|p| unsafe { Pin::new_unchecked(p) }) {
+            settings.open_shaders_door();
+        }
+        self.shaders_asked();
     }
 
     pub fn step_quick_strip(mut self: Pin<&mut Self>, delta: i32) {

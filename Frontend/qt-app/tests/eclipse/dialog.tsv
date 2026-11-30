@@ -1,14 +1,14 @@
 # Eclipse Dialog and Failure Notice (#14) against EclipseDialog.dc.html (1920 by 1200, Chrome JSON dialog.json).
 # board_height: 1200
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
-noticeShadow	23	notice drop shadow 0 18 50	Kit.Glow	Glow	in:notice:0	top:notice:0	960	-	22	#99000000	-	built	glow 50 0 0 18
-notice	23	top-centered failure notice card	NoticeEclipse	Rectangle	-	56	960	-	22	Tokens.surfaceRaised	-	built	line 2 #FFF4F1EC
-noticeIcon	24	warning triangle icon 34 px	Marks.path	Item	in:notice:26	top:notice:24	34	34	-	Tokens.textStrong	-	built	-
-noticeHeading	26	"Tower Set could not start"	NoticePresenter.heading	CardLine	after:noticeIcon:18	top:notice:22	-	30	-	Tokens.textStrong	24	built	600 0 none
-noticeBody	27	failure notice body text	NoticePresenter.body	CardLine	after:noticeIcon:18	below:noticeHeading:6	-	55.1	-	#FFD7D8DE	19	built	400 0 none
-noticeAction	29	X Open its folder action pill	NoticePresenter.actionLabel	Item	-	top:notice:22	inright:notice:26	36	-	-	-	built	-
-noticeActionGlyph	29	X outlined glyph 36 px	CardGlyph	CardGlyph	in:noticeAction:0	mid:noticeAction	36	36	-	-	-	built	glyph 15 400
-noticeActionLabel	29	"Open its folder"	NoticePresenter.actionLabel	CardLine	after:noticeActionGlyph:10	mid:noticeAction	inright:noticeAction:0	-	-	#FFD7D8DE	18	built	400 0 none
+noticeShadow	27	notice drop shadow 0 14 36	Kit.Glow	Glow	in:notice:0	top:notice:0	-	-	16	#99000000	-	built	glow 36 0 0 14
+notice	44	top-right failure notice toast	NoticeEclipse	Rectangle	-	32	right:32	-	16	-	-	built	-
+noticeIcon	75	warning triangle icon 24 px	Marks.path	Item	in:notice:18	top:notice:16	24	24	-	Tokens.coronaColor	-	built	-
+noticeHeading	106	"Tower Set could not start"	NoticePresenter.heading	CardLine	in:notice:52	top:notice:14	-	-	-	Tokens.coronaColor	18	built	600 0 none
+noticeBody	118	failure notice body text	NoticePresenter.body	CardLine	in:notice:52	below:noticeHeading:4	-	-	-	Tokens.text	15	built	400 0 none
+noticeAction	132	X Open its folder action pill	NoticePresenter.actionLabel	Item	-	mid:notice	inright:notice:18	-	-	-	-	built	-
+noticeActionGlyph	140	X outlined glyph 30 px (26 + 2px ring)	CardGlyph	CardGlyph	in:noticeAction:0	mid:noticeAction	30	30	-	-	-	built	glyph 13 400
+noticeActionLabel	154	"Open its folder"	NoticePresenter.actionLabel	CardLine	after:noticeActionGlyph:8	mid:noticeAction	inright:noticeAction:0	-	-	-	15	built	500 0 none
 dialogScrim	21	dimming scrim rgba(4,5,10,0.72)	Rectangle	Rectangle	0	0	right:0	1200	-	#B804050A	-	built	-
 dialogDisc	32	centered 780x780 eclipse disc	Kit.CoronaDisc	CoronaDisc	-	300	780	780	-	Tokens.surface	-	built	-
 coronaRim	32	2 px corona rim	Tokens.coronaColor	Rectangle	in:dialogDisc:-2	top:dialogDisc:-2	784	784	-	Tokens.coronaColor	-	built	-

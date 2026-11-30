@@ -5,14 +5,23 @@ import EmuSen.Models
 import EmuSen.App
 
 // Tool 7: Eclipse 2.0 3-column Memory Cards & Saves workbench.
-Kit.NormalizedCanvas {
-    id: canvas
-    objectName: "memoryCardsEclipse"
+FocusScope {
+    id: outer
     required property SettingsModel settings
     required property int padFamily
     property int battery: -1
     property string clockText: ""
     property bool inputs: true
+    focus: true
+
+    Kit.NormalizedCanvas {
+        id: canvas
+        objectName: "memoryCardsEclipse"
+        readonly property SettingsModel settings: outer.settings
+        readonly property int padFamily: outer.padFamily
+        readonly property int battery: outer.battery
+        readonly property string clockText: outer.clockText
+        readonly property bool inputs: outer.inputs
 
     readonly property var meta: canvas.settings.savesMeta ?? ({})
     readonly property var ui: canvas.meta.ui ?? ({})
@@ -49,6 +58,12 @@ Kit.NormalizedCanvas {
             target: Kit.PadRouter
             enabled: canvas.inputs && canvas.settings.savesShown
             function onPressed(button, repeat, jump) { canvas.settings.savesPadButton(button, repeat) }
+        }
+        Timer {
+            interval: 16
+            repeat: true
+            running: canvas.inputs && canvas.settings.savesShown && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
+            onTriggered: Kit.PadRouter.pump()
         }
 
         Rectangle {
@@ -815,5 +830,6 @@ Kit.NormalizedCanvas {
                 }
             }
         }
+    }
     }
 }

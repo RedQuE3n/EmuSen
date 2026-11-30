@@ -203,6 +203,7 @@ pub fn tools_t4(backend: &str) {
             "scrapeThreadsPill",
             "scrapeAllBtn",
             "scrapeFilteredBtn",
+            "scraperSystemsRail",
             "scrapeStatusFilterBar",
             "scrapeRightTabs",
             "scrapeTabMedia",
@@ -216,7 +217,6 @@ pub fn tools_t4(backend: &str) {
             ("trailWords.1", "Scraper", false),
             ("battery", "82%", false),
             ("clock", "9:41 PM", false),
-            ("toolTitle", "Scraper", false),
             ("filterWords.all", "All", false),
             ("asideHeading", "Lumen Garden", false),
             ("asideConsole", "Console: Game Boy Color", false),
@@ -229,6 +229,18 @@ pub fn tools_t4(backend: &str) {
         &["Mark", "Back", "Console", "More", "List", "Apply…"],
         &mut differences,
     );
+    {
+        let tree = scene.tree();
+        let placed = crate::eclipse_board::boxes(&tree, 1.0);
+        let rail = placed.get("scraperSystemsRail").expect("scraperSystemsRail placed");
+        assert!(rail.h > rail.w, "Scraper Systems rail is a vertical sidebar (w={}, h={})", rail.w, rail.h);
+        assert!(rail.x < 100.0, "Scraper Systems rail sits on the left edge (x={})", rail.x);
+        assert_eq!(
+            tree.nodes.iter().any(|n| n.name == "toolTitle" && n.visible),
+            false,
+            "Scraper 3-pane workbench omits oversized hero title"
+        );
+    }
     picture(&mut scene, &format!("scraper-1920x1200-{backend}.png"));
 
     // Pointer click on Videos & Overwrite toggle pills flips state live.
@@ -338,7 +350,6 @@ pub fn tools_t4(backend: &str) {
             ("trailWords.1", "Library Manager", false),
             ("battery", "82%", false),
             ("clock", "9:41 PM", false),
-            ("toolTitle", "Library Manager", false),
             ("filterWords.all", "All", false),
             ("filterWords.same_dump", "Same Dump", false),
             ("asideContractHeading", "Read-only library guarantee", false),
@@ -348,6 +359,18 @@ pub fn tools_t4(backend: &str) {
         &["Hide…", "Mark", "Filter", "Sort & jobs", "Apply marked…", "Back"],
         &mut differences,
     );
+    {
+        let tree = scene.tree();
+        let placed = crate::eclipse_board::boxes(&tree, 1.0);
+        let rail = placed.get("libConsoleFilterBar").expect("libConsoleFilterBar placed");
+        assert!(rail.h > rail.w, "Library Manager Systems rail is a vertical sidebar (w={}, h={})", rail.w, rail.h);
+        assert!(rail.x < 100.0, "Library Manager Systems rail sits on the left edge (x={})", rail.x);
+        assert_eq!(
+            tree.nodes.iter().any(|n| n.name == "toolTitle" && n.visible),
+            false,
+            "Library Manager 3-pane workbench omits oversized hero title"
+        );
+    }
     picture(&mut scene, &format!("library_manager-1920x1200-{backend}.png"));
 
     // Verify findings filter pills, A Hide… -> games.db hide + Show Again…, and X More mark + START Apply… batch.

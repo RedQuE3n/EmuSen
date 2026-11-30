@@ -650,12 +650,18 @@ impl EclipseScraper {
         };
         let mut filters = Vec::with_capacity(self.consoles.len() + 1);
         let mut all_filter = eclipse_filter(super::scraper::ALL, "All", self.active_filter == super::scraper::ALL);
+        all_filter["railCount"] = json!(grouped(self.games.len()));
+        all_filter["hasMissing"] = json!(without_art > 0);
         if running && active_workers > 0 {
             all_filter["liveCount"] = json!(active_workers);
         }
         filters.push(all_filter);
         for (id, label) in &self.consoles {
             let mut f = eclipse_filter(id, label, self.active_filter == *id);
+            let total_c = self.games.iter().filter(|g| g.system == *id).count();
+            let miss_c = self.games.iter().filter(|g| g.system == *id && !g.missing.is_empty()).count();
+            f["railCount"] = json!(if miss_c > 0 { format!("{miss_c} miss") } else { grouped(total_c) });
+            f["hasMissing"] = json!(miss_c > 0);
             if running && active_workers > 0 && active_sys == Some(id.as_str()) {
                 f["liveCount"] = json!(active_workers);
             }
@@ -918,6 +924,8 @@ impl EclipseScraper {
             "monitor": monitor,
             "percentSuffix": "%",
             "trail": eclipse_trail(&["Tools", "Scraper"]),
+            "percentSuffix": "%",
+            "systemsRailHeading": format!("SYSTEMS ({})", self.consoles.len()),
             "title": "Scraper",
             "subtitle": subtitle,
             "filters": filters,

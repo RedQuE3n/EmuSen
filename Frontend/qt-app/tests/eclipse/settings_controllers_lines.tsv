@@ -10,9 +10,6 @@ rowWords.4	28.5	27	49.5
 rowName.5	14.5	30	37.5
 rowAbout.5	48.5	21	64.5
 rowWords.5	28.5	27	49.5
-rowName.8	14.5	30	37.5
-rowAbout.8	48.5	21	64.5
-rowWords.8	28.5	27	49.5
 rowName.9	14.5	30	37.5
 rowAbout.9	48.5	21	64.5
 rowWords.9	28.5	27	49.5
@@ -25,4 +22,7 @@ rowWords.11	28.5	27	49.5
 rowName.12	14.5	30	37.5
 rowAbout.12	48.5	21	64.5
 rowWords.12	28.5	27	49.5
+rowName.13	14.5	30	37.5
+rowAbout.13	48.5	21	64.5
+rowWords.13	28.5	27	49.5
 settingsHeading	150	56	193	settingsCanvas

@@ -190,7 +190,7 @@ pub fn sys2(backend: &str) {
         &[
             ("searchQueryText", "aur", false),
             ("searchCount", "3 of 4 games", false),
-            ("searchHeading", "Games", false),
+            ("searchHeading", "Search Games, Systems & Genres", false),
             ("searchResultTitle.0", "Aurora Drift", false),
             ("searchResultMeta.0", "Super Nintendo · 1994", false),
             ("searchResultTitle.1", "Laurel Crown", false),
@@ -207,6 +207,12 @@ pub fn sys2(backend: &str) {
     if backend == "card" {
         picture(&mut scene, "search.png");
     }
+
+    // System filter chip isolates SNES results and All restores all 3 matches.
+    click_named(&mut scene, "searchSysChip.snes");
+    wait_for(&mut scene, "searchEclipseModel", "resultCount", "1", 2000);
+    click_named(&mut scene, "searchSysChip.all");
+    wait_for(&mut scene, "searchEclipseModel", "resultCount", "3", 2000);
 
     // Search interactions: RT -> SearchGrid -> arrow -> open GamePage -> back -> RT back -> 123 toggle -> Space -> B erase/close.
     scene.pad(UiButton::Last);
@@ -231,13 +237,10 @@ pub fn sys2(backend: &str) {
     }
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
 
-    // Board #11: Collections via Consoles -> RB.
-    click_named(&mut scene, "nav.consoles");
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
-    scene.wait(300);
-    scene.pad(UiButton::PageDown);
+    // Board #11: Collections via 4-tab global nav.
+    click_named(&mut scene, "nav.collections");
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);
-    wait_node(&mut scene, "collectionCardTitle.6", "text", "Role-playing", 5000);
+    wait_node(&mut scene, "collectionCardTitle.0", "text", "Favorites", 5000);
     scene.wait(200);
 
     check_board(
@@ -248,38 +251,46 @@ pub fn sys2(backend: &str) {
         &[
             ("wordmark", "EMUSEN", true),
             ("navWords.collections", "Collections", false),
-            ("battery", "82%", false),
             ("clock", "9:41 PM", false),
-            ("collectionCardTitle.0", "Favourites", false),
-            ("collectionCardMeta.0", "1 game · yours", false),
-            ("collectionCardTitle.1", "Couch co-op", false),
-            ("collectionCardMeta.1", "2 games · yours", false),
-            ("collectionCardTitle.2", "Finished", false),
-            ("collectionCardMeta.2", "1 game · yours", false),
-            ("collectionCardTitle.3", "Recently played", false),
-            ("collectionCardMeta.3", "1 game · kept by EmuSen", false),
-            ("collectionCardTitle.4", "Platformers", false),
-            ("collectionCardMeta.4", "2 games · kept by EmuSen", false),
-            ("newCollectionLabel", "New collection", false),
-            ("collectionsFooterSummary", "1 of 7 · 3 made by you, 4 kept by EmuSen", false),
+            ("collectionCardTitle.0", "Favorites", false),
+            ("collectionCardMeta.0", "1 game · Pinned to Home", false),
+            ("collectionCardTitle.1", "Recently Played", false),
+            ("collectionCardMeta.1", "1 game · Library List", false),
+            ("collectionCardTitle.2", "Platformers", false),
+            ("collectionCardMeta.2", "2 games · Library List", false),
+            ("collectionCardTitle.3", "Racing", false),
+            ("collectionCardMeta.3", "1 game · Library List", false),
+            ("collectionsAsideTitle", "Favorites", false),
+            ("collectionsAsideCount", "1 GAMES", false),
+            ("newCollectionLabel", "+ New Custom List", false),
+            ("collectionsFooterSummary", "7 Collections · Editing lists never deletes ROM files", false),
         ],
         "collectionsHelp",
-        &["Open", "Rename or remove", "Back"],
-        &["A", "X", "B"],
+        &["Open Collection", "New Collection", "Switch Tab"],
+        &["A", "Y", "LB"],
         &mut differences,
     );
     if backend == "card" {
         picture(&mut scene, "collections.png");
     }
 
-    // Create, rename, and remove collection in games.db + open genre/user collections into Games grid.
+    // Subtab filter pills switch between Smart, Custom, and All collections.
+    click_named(&mut scene, "collectionsSubtab.custom");
+    wait_for(&mut scene, "collectionsEclipseModel", "totalCount", "2", 2000);
+    click_named(&mut scene, "collectionsSubtab.smart");
+    wait_for(&mut scene, "collectionsEclipseModel", "totalCount", "5", 2000);
+    click_named(&mut scene, "collectionsSubtab.all");
+    wait_for(&mut scene, "collectionsEclipseModel", "totalCount", "7", 2000);
+
+    // Create, rename, and remove collection in games.db + open genre collection into Games grid.
     click_named(&mut scene, "newCollectionCard");
     wait_for(&mut scene, "collectionsEclipseModel", "typingOpen", "true", 2000);
     type_word(&mut scene, "shmups");
     wait_node(&mut scene, "collectionTyped", "text", "shmups", 2000);
     click_named(&mut scene, "collectionKey.33");
     wait_for(&mut scene, "collectionsEclipseModel", "typingOpen", "false", 3000);
-    wait_node(&mut scene, "collectionCardTitle.3", "text", "shmups", 5000);
+    wait_for(&mut scene, "collectionsEclipseModel", "totalCount", "8", 3000);
+    wait_node(&mut scene, "collectionsAsideTitle", "text", "shmups", 5000);
 
     scene.pad(UiButton::Screensaver);
     wait_for(&mut scene, "collectionsEclipseModel", "dialogOpen", "true", 2000);
@@ -294,7 +305,7 @@ pub fn sys2(backend: &str) {
     wait_node(&mut scene, "collectionTyped", "text", "arcade", 2000);
     click_named(&mut scene, "collectionKey.33");
     wait_for(&mut scene, "collectionsEclipseModel", "typingOpen", "false", 3000);
-    wait_node(&mut scene, "collectionCardTitle.1", "text", "arcade", 5000);
+    wait_node(&mut scene, "collectionsAsideTitle", "text", "arcade", 5000);
 
     scene.pad(UiButton::Screensaver);
     wait_for(&mut scene, "collectionsEclipseModel", "dialogOpen", "true", 2000);
@@ -306,9 +317,12 @@ pub fn sys2(backend: &str) {
     wait_for(&mut scene, "collectionsDialog", "opened", "true", 2000);
     scene.pad(UiButton::Accept);
     wait_for(&mut scene, "collectionsCanvas", "sheetOpen", "false", 2000);
-    wait_node(&mut scene, "collectionCardTitle.3", "text", "Recently played", 5000);
+    wait_for(&mut scene, "collectionsEclipseModel", "totalCount", "7", 3000);
 
-    click_named(&mut scene, "collectionCard.4");
+    // Focus and open Platformers (card 2, 2 games) into Grid, then return.
+    click_named(&mut scene, "collectionCard.2");
+    wait_node(&mut scene, "collectionsAsideTitle", "text", "Platformers", 2000);
+    click_named(&mut scene, "collectionsOpenBtn");
     wait_for(&mut scene, "screens", "shown", "Grid", 3000);
     wait_for(&mut scene, "gridGames", "count", "2", 3000);
     scene.pad(UiButton::Back);

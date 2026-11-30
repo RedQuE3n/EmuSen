@@ -58,6 +58,7 @@ fn base_facts(tower_path: &str, slot1: &str, slot2: &str) -> Facts {
         slot_when,
         discs: DiscFacts { count: 3, index: Some(0), lid_open: false, unread: false, can_change: true },
         cheats: vec![Switch { description: "Infinite lives".into(), on: false }],
+        active_shader: "Serenity CRT".into(),
         ..Facts::default()
     };
     facts.cards = card_facts(&["Card 1", "Card 2", "Card 3"], 2);
@@ -249,6 +250,16 @@ pub fn pause(backend: &str) {
         ]
     );
     assert_eq!(read(&scene.tree(), "cardTitle", "text"), "Tower Set");
+    assert_eq!(read(&scene.tree(), "quickMenuWords", "text"), "Serenity CRT");
+    let root_boxes = boxes(&scene.tree(), 1.0);
+    let resume_box = root_boxes.get("cardRow.0").expect("Resume row visible");
+    let strip_box = root_boxes.get("quickStateStrip").expect("Quick State Strip visible");
+    let save_box = root_boxes.get("cardRow.1").expect("Save State row visible");
+    let load_box = root_boxes.get("cardRow.2").expect("Load State row visible");
+    assert!(resume_box.y + resume_box.h <= strip_box.y + 1.0, "Resume must appear above Quick State Strip");
+    assert!(strip_box.y + strip_box.h <= save_box.y + 1.0, "Quick State Strip must appear above Save/Load pair");
+    assert!((save_box.y - load_box.y).abs() <= 2.0 && save_box.x + save_box.w <= load_box.x + 1.0, "Save/Load must sit 2-up side-by-side");
+    assert_eq!(read(&scene.tree(), "rowDesc.3", "text"), "Preview captured states & scrub timeline");
     picture(&mut scene, &format!("pause-1920x1200-{backend}.png"));
 
     // Save State opens 2-up 8-slot grid inside the left drawer; Load State does the same.
@@ -382,6 +393,7 @@ pub fn pause(backend: &str) {
             ("Picture shape".into(), "TV shape".into()),
         ]
     );
+    assert_eq!(read(&scene.tree(), "pauseOpenShadersLabel", "text"), "Open Shaders (PlayStation) \u{203a}");
     picture(&mut scene, &format!("pause-display-1920x1200-{backend}.png"));
     scene.pad(UiButton::Right);
     until(&mut scene, 5, "Shader CRT (Lottes)", |s| card_words(s)[0].1 == "CRT (Lottes)");

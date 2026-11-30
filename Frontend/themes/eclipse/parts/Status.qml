@@ -21,6 +21,7 @@ Item {
     property real pixelScale: 1
     readonly property Item search: searchButton
     property Item below: null
+    property bool padSearchable: root.below !== null
     readonly property string selectLabel: selectGlyph.letter.length > 0 ? selectGlyph.letter : selectGlyph.name
     readonly property string padLabel: {
         if (Device.controllers <= 0)
@@ -152,6 +153,7 @@ Item {
             objectName: "search"
             controller: root.controller
             visible: root.searchable
+            activeFocusOnTab: root.searchable && root.padSearchable
             y: (statusRow.height - height) / 2
             width: searchRow.width + 24 * root.unit
             height: 36 * root.unit
@@ -249,17 +251,14 @@ Item {
                 }
             }
         }
-        Walkable {
+        Item {
             id: padButton
             objectName: "padPill"
-            controller: root.controller
             visible: root.quickMenu
             y: (statusRow.height - height) / 2
             width: padRow.width + 22 * root.unit
             height: 32 * root.unit
             Accessible.name: root.padLabel
-            onActivated: Actions.openHomeCard()
-            KeyNavigation.down: root.below
             HoverHandler {
                 id: padHover
                 cursorShape: Qt.PointingHandCursor
@@ -269,13 +268,7 @@ Item {
                 radius: height / 2
                 color: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.06) : Qt.rgba(1, 1, 1, 0.04)
                 border.width: root.unit
-                border.color: (padHover.hovered || padButton.activeFocus) ? Tokens.coronaColor : (ink.isLight ? Tokens.border : Qt.rgba(1, 1, 1, 0.14))
-            }
-            FocusRing {
-                anchors.fill: parent
-                radius: height / 2
-                pixelScale: root.pixelScale
-                visible: padButton.activeFocus
+                border.color: padHover.hovered ? Tokens.coronaColor : (ink.isLight ? Tokens.border : Qt.rgba(1, 1, 1, 0.14))
             }
             Row {
                 id: padRow
@@ -291,7 +284,7 @@ Item {
                 }
                 Item {
                     id: padIcon
-                    readonly property color strokeInk: (padHover.hovered || padButton.activeFocus) ? Tokens.text : Tokens.muted
+                    readonly property color strokeInk: padHover.hovered ? Tokens.text : Tokens.muted
                     y: (parent.height - height) / 2
                     width: 17 * root.unit
                     height: 17 * root.unit
@@ -341,9 +334,12 @@ Item {
                     y: (parent.height - height) / 2
                     unit: root.unit
                     text: root.padLabel
-                    color: (padHover.hovered || padButton.activeFocus) ? Tokens.text : Tokens.muted
+                    color: padHover.hovered ? Tokens.text : Tokens.muted
                     size: 13
                 }
+            }
+            TapHandler {
+                onTapped: Actions.openHomeCard()
             }
         }
         Loader {

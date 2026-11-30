@@ -150,7 +150,7 @@ ThemeScreen {
                             batteryPicture: true
                             x: parent.width - 96 * design.unit - width
                             y: 80 * design.unit - height / 2
-                            below: root.firstButton ?? root.currentTile ?? (allGamesChip.visible ? allGamesChip : root.firstQuickItem)
+                            below: root.firstButton ?? root.currentTile ?? (allGamesChip.visible ? allGamesChip : (root.firstQuickItem ?? (openCollectionsLink.visible ? openCollectionsLink : null)))
                         }
                         Binding {
                             target: status.search
@@ -455,6 +455,7 @@ ThemeScreen {
                                 }
                                 RoundPicture {
                                     objectName: "heroPreviewPicture"
+                                    readonly property bool backdrop: true
                                     anchors.fill: parent
                                     visible: !(root.resuming && Session.frame !== null)
                                     source: heroMedia.visible ? root.heroPicture : ""
@@ -465,6 +466,7 @@ ThemeScreen {
                                 Shape {
                                     id: liveSessionStage
                                     objectName: "heroSessionPicture"
+                                    readonly property bool backdrop: true
                                     anchors.fill: parent
                                     visible: root.resuming && Session.frame !== null
                                     preferredRendererType: Shape.CurveRenderer
@@ -625,7 +627,7 @@ ThemeScreen {
                             Accessible.name: Words.games(Library.gameCount)
                             onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
                             KeyNavigation.up: root.firstButton ?? status.search
-                            KeyNavigation.down: root.currentTile ?? root.firstQuickItem
+                            KeyNavigation.down: root.currentTile ?? root.firstQuickItem ?? (openCollectionsLink.visible ? openCollectionsLink : null)
                             Rectangle {
                                 anchors.fill: parent
                                 radius: height / 2
@@ -708,7 +710,7 @@ ThemeScreen {
                                     KeyNavigation.left: tile.index > 0 ? tiles.itemAt(tile.index - 1) : null
                                     KeyNavigation.right: tiles.count > tile.index + 1 && tile.index < 5 ? tiles.itemAt(tile.index + 1) : null
                                     KeyNavigation.up: root.firstButton ?? status.search
-                                    KeyNavigation.down: root.firstQuickItem ?? allGamesChip
+                                    KeyNavigation.down: root.firstQuickItem ?? (openCollectionsLink.visible ? openCollectionsLink : (allGamesChip.visible ? allGamesChip : null))
                                     Glow {
                                         objectName: "tileShadow." + tile.index
                                         anchors.fill: parent
@@ -862,8 +864,9 @@ ThemeScreen {
                                     height: 26 * design.unit
                                     Accessible.name: Words.summary(Library.consoles.count, Library.gameCount)
                                     onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
-                                    KeyNavigation.up: root.currentTile
-                                    KeyNavigation.down: root.firstQuickConsole
+                                    KeyNavigation.up: root.currentTile ?? (allGamesChip.visible ? allGamesChip : status.search)
+                                    KeyNavigation.down: root.firstQuickConsole ?? allSystemsChip
+                                    KeyNavigation.right: openCollectionsLink.visible ? openCollectionsLink : (allGamesChip.visible ? allGamesChip : null)
                                     Line {
                                         id: browseAllConsolesWords
                                         unit: design.unit
@@ -905,7 +908,7 @@ ThemeScreen {
                                             height: 62 * quickConsole.u
                                             Accessible.name: quickConsole.name
                                             onActivated: Actions.openConsole(quickConsole.key)
-                                            KeyNavigation.up: root.currentTile ?? status.search
+                                            KeyNavigation.up: browseAllConsoles
                                             KeyNavigation.left: quickConsole.index > 0 ? quickConsoles.itemAt(quickConsole.index - 1) : null
                                             KeyNavigation.right: quickConsole.index + 1 < Math.min(4, quickConsoles.count) ? quickConsoles.itemAt(quickConsole.index + 1) : allSystemsChip
                                             Rectangle {
@@ -964,9 +967,9 @@ ThemeScreen {
                                         height: 62 * design.unit
                                         Accessible.name: Words.desktopConsolesHeading
                                         onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
-                                        KeyNavigation.up: root.currentTile ?? status.search
+                                        KeyNavigation.up: browseAllConsoles
                                         KeyNavigation.left: quickConsoles.count > 0 ? quickConsoles.itemAt(Math.min(4, quickConsoles.count) - 1) : null
-                                        KeyNavigation.right: root.firstFavMini
+                                        KeyNavigation.right: root.firstFavMini ?? (openCollectionsLink.visible ? openCollectionsLink : null)
                                         Rectangle {
                                             anchors.fill: parent
                                             radius: 12 * design.unit
@@ -1090,8 +1093,9 @@ ThemeScreen {
                                     height: 26 * design.unit
                                     Accessible.name: Words.places
                                     onActivated: Actions.openSection(nav.keys.length > 2 ? nav.keys[2] : "")
-                                    KeyNavigation.up: root.currentTile
-                                    KeyNavigation.down: root.firstFavMini
+                                    KeyNavigation.left: browseAllConsoles.visible ? browseAllConsoles : null
+                                    KeyNavigation.up: allGamesChip.visible ? allGamesChip : (root.currentTile ?? status.search)
+                                    KeyNavigation.down: root.firstFavMini ?? (allSystemsChip.visible ? allSystemsChip : null)
                                     Line {
                                         id: openColWords
                                         unit: design.unit
@@ -1134,8 +1138,8 @@ ThemeScreen {
                                             height: 62 * design.unit
                                             Accessible.name: favCard.title
                                             onActivated: Actions.openPage(favCard.key)
-                                            KeyNavigation.up: root.currentTile ?? status.search
-                                            KeyNavigation.left: favCard.index > 0 ? favMinis.itemAt(favCard.index - 1) : allSystemsChip
+                                            KeyNavigation.up: openCollectionsLink
+                                            KeyNavigation.left: favCard.index > 0 ? favMinis.itemAt(favCard.index - 1) : (allSystemsChip.visible ? allSystemsChip : openCollectionsLink)
                                             KeyNavigation.right: favCard.index + 1 < Math.min(4, favMinis.count) ? favMinis.itemAt(favCard.index + 1) : null
                                             Rectangle {
                                                 anchors.fill: parent

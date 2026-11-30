@@ -185,6 +185,7 @@ ThemeScreen {
             Item {
                 id: fanartBackdrop
                 objectName: "gameFanartBackdrop"
+                readonly property bool backdrop: true
                 visible: !root.inSubpage
                 x: 0
                 y: 0

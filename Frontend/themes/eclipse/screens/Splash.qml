@@ -70,13 +70,13 @@ ThemeScreen {
                 objectName: "splashGround"
                 anchors.fill: parent
                 color: ink.splashGround
-                opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : 1 - Math.min(1, (root.t - 0.25) / 0.65)) : (root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.16))
+                opacity: Tokens.reducedMotion ? 1 : (root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.16))
             }
             // Seeded starfield.
             Item {
                 objectName: "splashStars"
                 anchors.fill: parent
-                opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : Math.max(0, 1 - (root.t - 0.25) / 0.65)) : (root.t < 0.08 ? root.t / 0.08 : root.t < 0.72 ? 1 : Math.max(0, 1 - (root.t - 0.72) / 0.16))
+                opacity: Tokens.reducedMotion ? 1 : (root.t < 0.08 ? root.t / 0.08 : root.t < 0.72 ? 1 : Math.max(0, 1 - (root.t - 0.72) / 0.16))
                 visible: opacity > 0
                 Repeater {
                     id: starField
@@ -113,7 +113,7 @@ ThemeScreen {
                 color: ink.glass
                 border.width: 1 * root.u
                 border.color: Tokens.rule
-                opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : Math.max(0, 1 - (root.t - 0.25) / 0.65)) : (root.t < 0.04 ? 0 : root.t < 0.16 ? (root.t - 0.04) / 0.12 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
+                opacity: Tokens.reducedMotion ? 1 : (root.t < 0.04 ? 0 : root.t < 0.16 ? (root.t - 0.04) / 0.12 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
                 visible: opacity > 0
                 Row {
                     id: statusRow
@@ -453,7 +453,7 @@ ThemeScreen {
                 y: Tokens.reducedMotion ? 640 * root.u : (root.ey - 176) * root.u
                 width: 860 * root.u
                 height: 390 * root.u
-                opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : Math.max(0, 1 - (root.t - 0.25) / 0.65)) : (root.t < 0.36 ? 0 : root.t < 0.54 ? (root.t - 0.36) / 0.18 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
+                opacity: Tokens.reducedMotion ? 1 : (root.t < 0.36 ? 0 : root.t < 0.54 ? (root.t - 0.36) / 0.18 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
                 visible: opacity > 0
                 Rectangle {
                     id: lockupBadge

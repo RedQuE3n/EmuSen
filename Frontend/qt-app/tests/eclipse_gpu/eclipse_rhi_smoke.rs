@@ -82,18 +82,16 @@ fn qt_3_4_eclipse_rhi_smoke_renders_all_screens_and_overlays_on_vulkan() {
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
 
-    // Consoles and Games views.
-    click_named(&mut scene, "nav.consoles");
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
-    check_rhi(&mut scene, "Consoles", Some("consolesCanvas"), &["consolesBackdrop", "consoleDisc"], &[(300.0, 600.0), (1400.0, 500.0)]);
-    click_named(&mut scene, "plate.0");
+    // Unified Library and Consoles mode views (Eclipse 2.0 removed nav.consoles).
+    click_named(&mut scene, "nav.library");
     wait_for(&mut scene, "screens", "shown", "Grid", 3000);
-    check_rhi(&mut scene, "Games", Some("gridCanvas"), &["gamesBackdrop", "gamesDisc"], &[(260.0, 600.0), (1200.0, 500.0)]);
-    scene.pad(UiButton::Back);
-    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+    check_rhi(&mut scene, "Games", Some("gridCanvas"), &["gamesBackdrop"], &[(260.0, 600.0), (1200.0, 500.0)]);
+    click_named(&mut scene, "gamesModeConsoles");
+    check_rhi(&mut scene, "ConsolesMode", Some("gridCanvas"), &["gamesBackdrop"], &[(300.0, 600.0), (1400.0, 500.0)]);
+    click_named(&mut scene, "gamesMode2d");
 
     // Collections view.
-    scene.pad(UiButton::PageDown);
+    click_named(&mut scene, "nav.collections");
     wait_for(&mut scene, "screens", "shown", "Collections", 3000);
     check_rhi(&mut scene, "Collections", Some("collectionsCanvas"), &["collectionsBackdrop"], &[(960.0, 500.0)]);
 

@@ -55,6 +55,7 @@
         {"id": "chords", "row": "AppSettings GuideChords", "about": "Guide held with Up saves, with Down loads, with R1 takes a screenshot."},
         {"id": "keys", "label": "Keyboard keys", "hint": "Each console's buttons on the keyboard, drawn on its controller.", "controllers": "keys"},
         {"id": "hotkeys", "label": "Hotkeys", "hint": "The emulator's own keys: fast forward, rewind, states, pause and the rest, shared by every console.", "controllers": "hotkeys"},
+        {"id": "tester", "label": "Input & Rumble Tester", "hint": "Live switches, stick deadzone vector scopes, triggers, and motor pulse tests.", "controllers": "tester"},
         {"id": "type", "row": "AppSettings ControllerType", "about": "Which buttons the help bar draws.", "pane": {"preview": "buttons", "muted": ["{choices}"]}},
         {"id": "firstonly", "row": "AppSettings FirstControllerOnly", "about": "Only the first controller connected steers the menus."},
         {"id": "notices", "row": "AppSettings ControllerNotifications"},
@@ -135,10 +136,11 @@
       "id": "emusen",
       "name": "EmuSen",
       "rows": [
+        {"id": "bigscreen", "row": "AppSettings BigScreen", "about": "Start in Big Picture couch mode, or Desktop workspace mode."},
         {"id": "saves", "label": "Saves and states", "hint": "Where states go, what happens when a game starts again, and how play time is counted.", "page": "Saves and states",
          "pane": {"sentence": "States and saves are kept in EmuSen's own Saves folder, with one resume point per game.", "muted": ["Resume · {AppSettings ResumeOnLaunch}"]}},
         {"id": "background", "row": "AppSettings PauseInBackground"},
-        {"id": "about", "label": "About", "hint": "EmuSen's version.", "value": {"fact": "bare_version", "code": true},
+        {"id": "about", "label": "About", "about": "Release build, Core ABI, Platform ABI, Crystal API, and open-source notices.", "hint": "EmuSen's version, native boundaries, and open-source notices.", "page": "about", "value": {"fact": "bare_version", "code": true},
          "pane": {"preview": "mark", "lines": ["{value}"]}}
       ]
     },

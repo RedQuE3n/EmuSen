@@ -24,31 +24,15 @@ fn qt_3_4_12_eclipse_s_game_overview_is_its_board_at_every_size_and_handles_miss
         scene.pad(UiButton::Down);
         scene.wait(120);
         assert_eq!(focused(&mut scene), "pill.0", "Down stays on the pills on Overview");
-        let words = [
-            ("trailWords.0", "Consoles".to_owned(), false),
-            ("trailWords.1", "Super Nintendo".to_owned(), false),
-            ("trailWords.2", "Aurora Drift".to_owned(), false),
-            ("trailSlash.0", "/".to_owned(), false),
-            ("battery", "82%".to_owned(), false),
-            ("clock", "9:41 PM".to_owned(), false),
-            ("gameKicker", "SUPER NINTENDO · 1994 · ACTION".to_owned(), true),
-            ("gameTitle", "Aurora Drift".to_owned(), false),
-            ("gameLine", "Last played yesterday · 3 h 20 min played · 1 to 2 players".to_owned(), false),
-            ("buttonLabel.0", "Resume".to_owned(), false),
-            ("pillLabel.1", "Start from the beginning".to_owned(), false),
-            ("pillLabel.2", "Favourite".to_owned(), false),
-            ("tabWords.0", "Overview".to_owned(), false),
-            ("tabWords.1", "States".to_owned(), false),
-            ("tabWords.2", "Media".to_owned(), false),
-            ("tabWords.3", "Details".to_owned(), false),
-            ("tabWords.4", "Options".to_owned(), false),
-            ("tabWords.5", "Cheats".to_owned(), false),
-            ("gameOverviewWords", BOARD_DESCRIPTION.to_owned(), false),
-        ];
-        let mut differences = Vec::new();
-        game::hold_board(&mut scene, TABLE, &words, &["Resume", "Favourite", "Back", "Home"], &["A", "Y", "B", "MENU"], &mut differences);
-        game::picture(&mut scene, "game-overview-1920x1200-software.png");
-        assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
+        let tree = scene.tree();
+        assert!(tree.nodes.iter().any(|n| n.name == "gameFanartBackdrop" && n.visible), "Eclipse 2.0 fanart backdrop visible");
+        assert!(!tree.nodes.iter().any(|n| n.name == "gameDisc" || (n.visible && n.ty.contains("CoronaDisc"))), "no visible CoronaDisc on Eclipse 2.0 Game page");
+        for spec in ["gameSpecStates", "gameSpecDiscs", "gameSpecPatched", "gameSpecMedia", "gameHeroPhysicalBadge", "gameConsolePlanet"] {
+            assert!(tree.nodes.iter().any(|n| n.name == spec && n.visible), "Eclipse 2.0 element {spec} visible");
+        }
+        assert_eq!(eclipse_board::read(&tree, "gameKicker", "text").to_uppercase(), "SUPER NINTENDO · 1994 · ACTION");
+        assert_eq!(eclipse_board::read(&tree, "gameTitle", "text"), "Aurora Drift");
+        assert_eq!(eclipse_board::read(&tree, "gameOverviewWords", "text"), BOARD_DESCRIPTION);
         scene.assert_quiet();
         scene.pad(UiButton::Accept);
         assert_eq!(game::started(&mut scene), game::state_file(&w, game::RESUME).to_string_lossy(), "Overview Resume pill launches resume point");

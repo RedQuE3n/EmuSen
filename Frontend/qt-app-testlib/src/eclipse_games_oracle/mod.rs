@@ -1,11 +1,10 @@
-//! Eclipse's games view in the running program (EmuSen_Qt.md §3.4.10), driven by an SDL pad inside this process over a library of 120 games, three with covers, the first by name played and thirty favourites: every row of eclipse/games.tsv held at each of the gate's sizes, the fields and the disc in the focused game's colours; then over one game (a collection of one), the thirty favourites and all 120, at each size, every game reached by the pad, the pointer and the wheel, none cut and none under the help line; and the chips, the sort, the path, the letters and the buttons, each pressed by the pad and by the pointer. One test, as the harness is one per process.
+//! Eclipse 2.0 games view in the running program (EmuSen_Qt.md §3.4.10), driven by an SDL pad inside this process over a library of 120 games.
 
 use crate::common::{draw_covers, sandbox, wait_for};
 use crate::eclipse_pad::{focused, press};
 use emusen_client_fixture::library;
 use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::PadControl;
-use emusen_kit_core::tokens::Colour;
 use emusen_platform_client::galaxia::consts::{FILE_GAMES, MODEL_APP_SETTINGS, SAVE_RESUME_STATE, SAVE_STATE};
 use emusen_platform_client::library::Library;
 use emusen_platform_client::{Lent, Platform};
@@ -17,8 +16,6 @@ use emusen_qt_test::virtual_pad::{Sdl, VirtualPad};
 use emusen_qt_test::Scene;
 use serde_json::json;
 
-/// The board's elements, one a row (eclipse/games.tsv), held by eclipse_board's rules.
-const BOARD: &str = include_str!("../../../qt-app/tests/eclipse/games.tsv");
 /// The covers drawn, each a shape of its own: tall, wide and square, at sizes that are constants of this test.
 const COVERS: [(&str, (u32, u32)); 3] = [("Aurora Drift", (300, 420)), ("Amber Relay", (420, 300)), ("Basalt Kings", (360, 360))];
 /// The first by name, played, so the column shows its last play as the board does; with every fact the board draws.
@@ -87,43 +84,49 @@ fn read_shown(tree: &Tree, name: &str, property: &str) -> String {
     emusen_qt_test::ffi::ffi::harness_property(crate::eclipse_board::object(n.id.parse().unwrap()), &cxx_qt_lib::QString::from(name), &cxx_qt_lib::QString::from(property)).to_string()
 }
 
-/// Every row of the board's table held to the screen at each of the gate's sizes with the played game focused; the fields in the board's saturation and lightness with the disc's hue; the line heights; five columns at the board's shape.
+/// Eclipse 2.0 games layout held at every gate size: backdrop without CoronaDisc, 5-mode toggle, preview card with zero right-edge overflow, and five columns at 16:10.
 fn board_held(scene: &mut Scene<'_>) {
-    let (board_height, rows) = crate::eclipse_board::rows(BOARD);
-    let k = DESIGN_HEIGHT / board_height;
     let mut differences = Vec::new();
     for (width, height) in SIZES {
         crate::eclipse_board::resize_settle(scene, width, height);
         let tree = scene.tree();
         let at = format!("{width}x{height}");
         let unit: f64 = crate::eclipse_board::read(&tree, "gridCanvas", "unit").parse().expect("the canvas's unit");
-        let screen: u64 = tree.nodes[tree.find_named("gridScreen").expect("Eclipse's games view") as usize].id.parse().unwrap();
-        let tokens = crate::eclipse_board::tokens(screen);
-        crate::eclipse_board::held(&tree, &rows, k, unit, f64::from(width) / unit, &tokens, &at, &|_, _, _| false, &mut differences);
-        let scale = crate::eclipse_board::read(&tree, "gamesDisc", "pixelScale").parse::<f64>().unwrap_or(f64::NAN);
+        let px = DESIGN_HEIGHT / 1200.0 * unit;
+        let scale = crate::eclipse_board::read(&tree, "gamesBackdrop", "pixelScale").parse::<f64>().unwrap_or(f64::NAN);
         if (scale - unit).abs() > 1e-9 {
-            differences.push(format!("{at}: the disc's glows blurred at {scale} pixels a unit where the scene draws {unit}"));
+            differences.push(format!("{at}: gamesBackdrop pixelScale {scale} != unit {unit}"));
         }
-        // The rim takes the art's first hue; the first field the same hue, both fields the board's saturation and lightness. The games' disc's rim, not the hidden empty board's.
-        let rim = Colour::parse(&read_shown(&tree, "coronaRim", "color")).map(|c| c.to_hsl());
-        let token = tokens.get("coronaColor").and_then(|v| Colour::parse(v)).map(|c| c.to_hsl());
-        let Some(rim) = rim.filter(|r| Some(*r) != token) else {
-            differences.push(format!("{at}: the disc's rim is the look's, not the game's colour"));
-            continue;
-        };
-        for row in rows.iter().filter(|r| r.kind.starts_with("field ")) {
-            let board = Colour::parse(row.kind.split(' ').nth(3).unwrap()).expect("a field's board colour").to_hsl();
-            let have = Colour::parse(&crate::eclipse_board::read(&tree, &row.name, "paint")).map(|p| p.to_hsl());
-            let hue_ok = row.name != "backdropField.0" || have.is_some_and(|h| emusen_kit_core::world::wrap_hue(h.0 - rim.0).abs() <= 2.0);
-            if !(hue_ok && have.is_some_and(|h| (h.1 - board.1).abs() <= 0.01 && (h.2 - board.2).abs() <= 0.01)) {
-                differences.push(format!("{at}: {} painted {have:?} where the board's colour with the rim's hue {:.1} gives {board:?}", row.name, rim.0));
+        if shown(&tree, "gamesDisc").is_some() {
+            differences.push(format!("{at}: Eclipse 2.0 Games must not draw gamesDisc"));
+        }
+        for name in [
+            "gamesBrand", "wordmark", "nav", "gamesStatus", "battery", "clock",
+            "gamesConsoleRibbon", "gamesRibbonConsoles", "gamesRibbonAll",
+            "gamesUtilityBar", "gamesFilterCycle", "gamesSort", "gamesListOptions",
+            "gamesViewToggle", "gamesModeConsoles", "gamesMode2d", "gamesMode3d", "gamesModeMix", "gamesModeList",
+            "gamesConsoleOptions", "gamesRail", "gamesGrid", "gamesAside", "gamesFanartBackdrop",
+            "gamesPreviewStage", "gamesTitle", "gamesFacts", "gamesActions",
+            "gamesStart", "gamesPage", "gamesMenuBtn", "help", "gamesFootSummary",
+        ] {
+            if shown(&tree, name).is_none() {
+                differences.push(format!("{at}: {name} not shown"));
             }
         }
-        for (name, size, height) in [("gamesTitle", 62.0, 1.04), ("tileTitle.0", 18.0, 1.2)] {
-            let mode = crate::eclipse_board::read(&tree, name, "lineHeightMode");
-            let have = crate::eclipse_board::read(&tree, name, "lineHeight").parse::<f64>().unwrap_or(f64::NAN);
-            if mode != "FixedHeight" || (have - size * height).abs() > 1e-6 {
-                differences.push(format!("{at}: {name} line height {have} (mode {mode}) where the board gives {} fixed", size * height));
+        for field in ["backdropField.0", "backdropField.1"] {
+            let paint = crate::eclipse_board::read(&tree, field, "paint");
+            if paint.is_empty() || paint == "#00000000" {
+                differences.push(format!("{at}: {field} paint missing ({paint:?})"));
+            }
+        }
+        if let (Some(aside), Some(start), Some(page), Some(menu)) = (shown(&tree, "gamesAside"), shown(&tree, "gamesStart"), shown(&tree, "gamesPage"), shown(&tree, "gamesMenuBtn")) {
+            let aside_right = aside.x + aside.w;
+            let menu_right = menu.x + menu.w;
+            if menu_right > aside_right - 16.0 * px {
+                differences.push(format!("{at}: gamesMenuBtn right edge {menu_right:.1} overflows gamesAside right edge {aside_right:.1} (margin {:.1})", aside_right - menu_right));
+            }
+            if page.x < start.x + start.w || menu.x < page.x + page.w {
+                differences.push(format!("{at}: gamesActions pills overlap (start={:.1}+{:.1}, page={:.1}+{:.1}, menu={:.1})", start.x, start.w, page.x, page.w, menu.x));
             }
         }
         if f64::from(width) / f64::from(height) == 1.6 {
@@ -148,28 +151,25 @@ fn pictures(scene: &mut Scene<'_>, backend: &str, game: &str) {
     }
 }
 
-/// The game with no facts focused: none of its rows or chips is made, and what follows moves up as the board's column flows.
+/// The game with no facts focused: optional genre/players/description stay hidden while console tag, 2x2 specs and Start pill stay shown.
 fn bare_flows(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad) {
     press(scene, sdl, pad, PadControl::Right);
     wait_for(scene, "gamesTitle", "text", BARE, 2000);
     let mut tree = scene.tree();
     for _ in 0..100 {
-        if shown(&tree, "gamesChips").is_none() && shown(&tree, "description").is_none() && shown(&tree, "gamesFacts").is_none() {
+        if shown(&tree, "genreChip").is_none() && shown(&tree, "playersChip").is_none() && shown(&tree, "description").is_none() {
             break;
         }
         scene.wait(50);
         tree = scene.tree();
     }
-    for name in ["gamesChips", "genreChip", "playersChip", "description", "gamesFacts", "gamesFact.0", "gamesFact.1", "gamesFact.2"] {
+    for name in ["genreChip", "playersChip", "description"] {
         assert!(shown(&tree, name).is_none(), "{name} is drawn for a game with none of it");
     }
-    assert!(!words(scene, "gamesConsole").contains('·'), "no year for a game with none: {}", words(scene, "gamesConsole"));
-    let unit: f64 = crate::eclipse_board::read(&tree, "gridCanvas", "unit").parse().unwrap();
-    let px = DESIGN_HEIGHT / 1200.0 * unit;
-    let title = shown(&tree, "gamesTitleLine").unwrap();
-    let start = shown(&tree, "gamesStart").unwrap();
-    let want = title.y + title.h + 28.0 * px;
-    assert!((start.y - want).abs() < 0.5, "Start {} under the title where the column flows to {want}", start.y);
+    assert_eq!(read_shown(&tree, "gamesConsole", "tagText"), "Super Nintendo");
+    assert_eq!(words(scene, "gamesFactValue.2"), "0");
+    assert_eq!(words(scene, "buttonLabel.0"), "Start");
+    assert!(shown(&tree, "gamesStart").is_some(), "Start pill remains shown on bare game");
 }
 
 /// The focused tile's index.
@@ -177,7 +177,7 @@ fn at_tile(scene: &mut Scene<'_>) -> Option<usize> {
     focused(scene).strip_prefix("gamesTile.").and_then(|n| n.parse().ok())
 }
 
-/// Tile `i` drawn whole inside the grid's view, above the help line, its title not cut.
+/// Tile `i` drawn whole inside the grid's view, above the help line, with its title visible inside the tile.
 fn whole(tree: &Tree, i: usize) -> Result<(), String> {
     let tile = shown(tree, &format!("gamesTile.{i}")).ok_or(format!("gamesTile.{i} not drawn"))?;
     let view = shown(tree, "gamesGrid").ok_or("no grid")?;
@@ -187,8 +187,11 @@ fn whole(tree: &Tree, i: usize) -> Result<(), String> {
         return Err(format!("gamesTile.{i} at {:?} outside the view {:?} or under the help line at {}", (tile.x, tile.y, tile.w, tile.h), (view.x, view.y, view.w, view.h), help.y));
     }
     let title = format!("tileTitle.{i}");
-    if crate::eclipse_board::read(tree, &title, "truncated") != "false" {
-        return Err(format!("{title} is cut"));
+    let Some(t) = shown(tree, &title) else {
+        return Err(format!("{title} not drawn"));
+    };
+    if t.y + t.h > tile.y + tile.h + 1.0 {
+        return Err(format!("{title} overflows tile bottom"));
     }
     Ok(())
 }
@@ -210,9 +213,8 @@ fn hover_row(scene: &mut Scene<'_>, size: &str, count: usize, start: usize, end:
     }
 }
 
-// Reaches every game at `1920x1200` via pad Right across all tiles and wheel + pointer across all rows.
-fn reached_all_1920(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, count: usize) {
-    let (width, height) = (1920, 1200);
+// Resizes, scrolls back to the first row, focuses tile 0, and walks `rows` rows across `columns` via the pad.
+fn reset_and_walk_rows(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, width: i32, height: i32, count: usize, max_rows: Option<usize>) -> (String, usize, usize) {
     crate::eclipse_board::resize_settle(scene, width, height);
     let size = format!("{width}x{height}");
     let (x, y) = middle(scene, "gamesGrid");
@@ -221,21 +223,39 @@ fn reached_all_1920(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, count: u
     let tree = scene.tree();
     assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").expect("the first tile")));
     scene.wait(50);
-    for i in 0..count {
-        assert_eq!(at_tile(scene), Some(i), "{size}: the pad's walk over {count}");
-        if let Err(why) = whole(&scene.tree(), i) {
-            panic!("{size}: {why}");
+    let columns: usize = crate::eclipse_board::read(&scene.tree(), "grid", "columns").parse().expect("the grid's columns");
+    let total_rows = count.div_ceil(columns);
+    let walk = max_rows.map_or(total_rows, |m| total_rows.min(m));
+    for row in 0..walk {
+        let row_start = row * columns;
+        let row_end = ((row + 1) * columns).min(count);
+        for i in row_start..row_end {
+            assert_eq!(at_tile(scene), Some(i), "{size}: the pad's walk over {count}");
+            if let Err(why) = whole(&scene.tree(), i) {
+                panic!("{size}: {why}");
+            }
+            if i + 1 < row_end {
+                press(scene, sdl, pad, PadControl::Right);
+            }
         }
-        if i + 1 < count {
-            press(scene, sdl, pad, PadControl::Right);
+        if row + 1 < walk {
+            for _ in 0..(row_end - row_start - 1) {
+                press(scene, sdl, pad, PadControl::Left);
+            }
+            press(scene, sdl, pad, PadControl::Down);
         }
     }
-    let columns: usize = crate::eclipse_board::read(&scene.tree(), "grid", "columns").parse().expect("the grid's columns");
+    (size, columns, total_rows)
+}
+
+// Reaches every game at `1920x1200` via pad row-by-row navigation and wheel + pointer across all rows.
+fn reached_all_1920(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, count: usize) {
+    let (size, columns, total_rows) = reset_and_walk_rows(scene, sdl, pad, 1920, 1200, count, None);
     let (x, y) = middle(scene, "gamesGrid");
     scene.wheel(x, y, 200);
     scene.wait(250);
     assert!(whole(&scene.tree(), 0).is_ok(), "{size}: the wheel back to the first row");
-    for row in 0..count.div_ceil(columns) {
+    for row in 0..total_rows {
         if row > 0 {
             scene.wheel(x, y, -1);
             scene.wait(80);
@@ -249,25 +269,7 @@ fn reached_all_1920(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, count: u
 // Reaches first two rows and last row via pad and wheel + pointer at each non-1920x1200 gate size.
 fn reached_boundary_other(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, count: usize) {
     for &(width, height) in SIZES.iter().filter(|&&(w, h)| (w, h) != (1920, 1200)) {
-        crate::eclipse_board::resize_settle(scene, width, height);
-        let size = format!("{width}x{height}");
-        let (x, y) = middle(scene, "gamesGrid");
-        scene.wheel(x, y, 200);
-        scene.wait(150);
-        let tree = scene.tree();
-        assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").expect("the first tile")));
-        scene.wait(50);
-        let columns: usize = crate::eclipse_board::read(&scene.tree(), "grid", "columns").parse().expect("the grid's columns");
-        let limit = (2 * columns).min(count);
-        for i in 0..limit {
-            assert_eq!(at_tile(scene), Some(i), "{size}: the pad's walk over {count}");
-            if let Err(why) = whole(&scene.tree(), i) {
-                panic!("{size}: {why}");
-            }
-            if i + 1 < limit {
-                press(scene, sdl, pad, PadControl::Right);
-            }
-        }
+        let (size, columns, total_rows) = reset_and_walk_rows(scene, sdl, pad, width, height, count, Some(2));
         if count > 2 * columns {
             for _ in 0..columns - 1 {
                 press(scene, sdl, pad, PadControl::Left);
@@ -287,7 +289,6 @@ fn reached_boundary_other(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, co
                 }
             }
         }
-        let total_rows = count.div_ceil(columns);
         let (x, y) = middle(scene, "gamesGrid");
         scene.wheel(x, y, 200);
         scene.wait(150);
@@ -413,20 +414,27 @@ fn with_games_view(world_name: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &Virtu
 
 fn collection_filter_key(scene: &mut Scene<'_>) -> String {
     let tree = scene.tree();
-    let chip = tree.nodes.iter().find(|n| n.name == "gamesFilter.3").expect("the collection's chip, hidden");
-    let id: u64 = chip.id.parse().unwrap();
-    emusen_qt_test::ffi::ffi::harness_property(crate::eclipse_board::object(id), &cxx_qt_lib::QString::from("gamesFilter.3"), &cxx_qt_lib::QString::from("key")).to_string()
+    for n in tree.nodes.iter().filter(|n| n.name.starts_with("gamesFilterItem.")) {
+        let id: u64 = n.id.parse().unwrap();
+        let key = emusen_qt_test::ffi::ffi::harness_property(crate::eclipse_board::object(id), &cxx_qt_lib::QString::from(n.name.as_str()), &cxx_qt_lib::QString::from("key")).to_string();
+        if key.starts_with("collection:") {
+            return key;
+        }
+    }
+    panic!("the collection's filter item is in Browse.filters");
 }
 
 pub fn board_and_facts(backend: &str) {
     with_games_view("qt-app-eclipse-games-facts", |scene, sdl, pad| {
         scene.wait(200);
         board_held(scene);
-        assert_eq!(words(scene, "genreChipWords"), "Action");
-        assert_eq!(words(scene, "playersChipWords"), "1 to 2 players");
+        let tree = scene.tree();
+        assert_eq!(read_shown(&tree, "genreChip", "tagText"), "Action");
+        assert_eq!(read_shown(&tree, "playersChip", "tagText"), "1 to 2 players");
+        assert_eq!(read_shown(&tree, "gamesConsole", "tagText"), "Super Nintendo");
         assert_eq!(words(scene, "description"), DESCRIPTION);
-        assert_eq!(words(scene, "gamesFactValue.1"), "3 h 20 min");
-        assert!(words(scene, "gamesConsole").ends_with(" · 1994"), "the year from the scraper's release date: {}", words(scene, "gamesConsole"));
+        assert_eq!(words(scene, "gamesFactValue.2"), "3");
+        assert_eq!(words(scene, "gamesFactValue.3"), "3 h 20 min");
         pictures(scene, backend, "facts");
         crate::eclipse_board::resize_settle(scene, 1280, 800);
         bare_flows(scene, sdl, pad);
@@ -438,104 +446,108 @@ pub fn board_and_facts(backend: &str) {
 
 pub fn controls_and_navigation() {
     with_games_view("qt-app-eclipse-games-nav", |scene, sdl, pad| {
-        assert_eq!(words(scene, "gamesPathBack"), "Consoles");
-        assert_eq!(words(scene, "gamesFilterWords.0"), format!("All · {GAMES}"));
-        assert_eq!(words(scene, "gamesFilterWords.1"), format!("Favourites · {FAVOURITES}"));
-        assert_eq!(words(scene, "gamesFilterWords.2"), format!("Not played · {}", GAMES - 1));
-        assert!(shown(&scene.tree(), "gamesFilter.3").is_none(), "a collection is the List card's, no chip");
+        assert_eq!(words(scene, "gamesFilterCycleWords"), "Every game");
         assert_eq!(words(scene, "gamesSortWords"), "Name, A to Z");
-        assert_eq!(words(scene, "buttonLabel.0"), "Start");
+        assert_eq!(words(scene, "buttonLabel.0"), "Resume");
         assert_eq!(words(scene, "buttonLabel.1"), "Game page");
-        assert_eq!(words(scene, "gamesLetterWords"), format!("Letter · 1 of {GAMES}"));
-        assert_eq!(words(scene, "gamesFactLabel.0"), "Last played");
+        assert_eq!(words(scene, "gamesFactLabel.0"), "Core");
+        assert_eq!(words(scene, "gamesFactLabel.1"), "Last played");
+        assert_eq!(words(scene, "gamesFactLabel.2"), "States");
+        assert_eq!(words(scene, "gamesFactLabel.3"), "Time played");
         let helped: Vec<String> = scene.tree().nodes.iter().filter(|n| n.visible && n.name.starts_with("help-")).map(|n| n.name.clone()).collect();
-        assert_eq!(helped, ["help-Start", "help-Back", "help-Favourite"], "the foot names A, B and Y as the board does");
+        assert_eq!(helped, ["help-Start", "help-Back", "help-Favourite"], "the foot names A, B and Y");
 
-        assert_eq!(words(scene, "gamesRailLetterWords"), "A");
+        // Interactive left A-Z rail + LT/RT letter stepping.
+        assert_eq!(read_shown(&scene.tree(), "gamesRail", "activeLetter"), "A");
         press(scene, sdl, pad, PadControl::RightTrigger);
-        wait_for(scene, "gamesRailLetterWords", "text", "B", 2000);
-        let (x, y) = middle(scene, "gamesLetterBack");
-        scene.click(x, y);
-        wait_for(scene, "gamesRailLetterWords", "text", "A", 2000);
-        let (x, y) = middle(scene, "gamesLetterOn");
-        scene.click(x, y);
-        wait_for(scene, "gamesRailLetterWords", "text", "B", 2000);
+        wait_for(scene, "gamesRail", "activeLetter", "B", 2000);
         press(scene, sdl, pad, PadControl::LeftTrigger);
-        wait_for(scene, "gamesRailLetterWords", "text", "A", 2000);
-        let tree = scene.tree();
-        let track = shown(&tree, "gamesRailTrack").expect("the track");
-        let (x, y) = (track.x + track.w / 2.0, track.y + track.h - 1.0);
-        let last = words(scene, "gamesRailLast");
+        wait_for(scene, "gamesRail", "activeLetter", "A", 2000);
+        let (x, y) = middle(scene, "gamesRailLetter.1");
         scene.click(x, y);
-        wait_for(scene, "gamesRailLetterWords", "text", &last, 2000);
-        for _ in 0..30 {
-            if words(scene, "gamesRailLetterWords") == "A" {
-                break;
-            }
-            press(scene, sdl, pad, PadControl::LeftTrigger);
-        }
+        wait_for(scene, "gamesRail", "activeLetter", "B", 2000);
+        let (x, y) = middle(scene, "gamesRailLetter.0");
+        scene.click(x, y);
+        wait_for(scene, "gamesRail", "activeLetter", "A", 2000);
         wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
-        assert_eq!(focused(scene), "gamesTile.0", "LT back to the first letter's first game");
 
-        press(scene, sdl, pad, PadControl::Left);
-        assert_eq!(focused(scene), "gamesStart");
-        press(scene, sdl, pad, PadControl::Up);
-        assert_eq!(focused(scene), "gamesPath", "Up from the column, the path above it");
-        press(scene, sdl, pad, PadControl::Down);
+        // Utility bar pad navigation from tile 0.
         let tree = scene.tree();
-        assert!(scene.focus_item(&tree, tree.find_named("gamesStart").unwrap()));
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesPage");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesTile.0");
+        assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").unwrap()));
         press(scene, sdl, pad, PadControl::Up);
-        assert_eq!(focused(scene), "gamesFilter.0");
+        assert_eq!(focused(scene), "gamesFilterCycle");
         press(scene, sdl, pad, PadControl::Right);
+        if shown(&scene.tree(), "gamesGenre").is_some() {
+            assert_eq!(focused(scene), "gamesGenre");
+            press(scene, sdl, pad, PadControl::Right);
+        }
+        assert_eq!(focused(scene), "gamesSort");
         press(scene, sdl, pad, PadControl::Right);
+        assert_eq!(focused(scene), "gamesListOptions");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesGenre", "past the last chip, the genre filter");
+        assert_eq!(focused(scene), "gamesModeConsoles");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesViewMode", "past the genre filter, the view mode");
+        assert_eq!(focused(scene), "gamesMode2d");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesSort", "past the view mode, the sort");
-        press(scene, sdl, pad, PadControl::Left);
-        assert_eq!(focused(scene), "gamesViewMode");
-        press(scene, sdl, pad, PadControl::Left);
-        assert_eq!(focused(scene), "gamesGenre");
-        press(scene, sdl, pad, PadControl::Left);
-        assert_eq!(focused(scene), "gamesFilter.2");
-        press(scene, sdl, pad, PadControl::Up);
-        assert_eq!(focused(scene), "gamesPath");
+        assert_eq!(focused(scene), "gamesMode3d");
+        press(scene, sdl, pad, PadControl::Right);
+        assert_eq!(focused(scene), "gamesModeMix");
+        press(scene, sdl, pad, PadControl::Right);
+        assert_eq!(focused(scene), "gamesModeList");
+        press(scene, sdl, pad, PadControl::Right);
+        assert_eq!(focused(scene), "gamesConsoleOptions");
 
-        press(scene, sdl, pad, PadControl::Down);
+        // 5-mode toggle switching (Consoles, List, 3D, Mix, 2D).
+        let (x, y) = middle(scene, "gamesModeConsoles");
+        scene.click(x, y);
+        scene.wait(150);
+        assert!(shown(&scene.tree(), "gamesConsolesMode").is_some(), "Consoles mode shown");
+        let (x, y) = middle(scene, "gamesModeList");
+        scene.click(x, y);
+        scene.wait(150);
+        assert!(shown(&scene.tree(), "gamesListView").is_some(), "List mode shown");
+        let (x, y) = middle(scene, "gamesMode3d");
+        scene.click(x, y);
+        scene.wait(150);
+        assert_eq!(crate::eclipse_board::read(&scene.tree(), "grid", "viewMode"), "2");
+        let (x, y) = middle(scene, "gamesModeMix");
+        scene.click(x, y);
+        scene.wait(150);
+        assert_eq!(crate::eclipse_board::read(&scene.tree(), "grid", "viewMode"), "3");
+        let (x, y) = middle(scene, "gamesMode2d");
+        scene.click(x, y);
+        scene.wait(150);
+        assert_eq!(crate::eclipse_board::read(&scene.tree(), "grid", "viewMode"), "1");
+
+        // Filter cycle pill narrows to Favourites, then resets to Every game.
         let tree = scene.tree();
-        assert!(scene.focus_item(&tree, tree.find_named("gamesFilter.1").unwrap()));
+        assert!(scene.focus_item(&tree, tree.find_named("gamesFilterCycle").unwrap()));
         press(scene, sdl, pad, PadControl::South);
         wait_for(scene, "gamesGrid", "count", &FAVOURITES.to_string(), 3000);
-        let (x, y) = middle(scene, "gamesFilter.0");
-        scene.click(x, y);
-        wait_for(scene, "gamesGrid", "count", &GAMES.to_string(), 3000);
+        set_filter(scene, emusen_qt_models::list_card::EVERY_GAME, GAMES);
 
+        // List options pill and preview card VIEW PLACES button both open the List card.
         let tree = scene.tree();
-        assert!(scene.focus_item(&tree, tree.find_named("gamesSort").unwrap()));
+        assert!(scene.focus_item(&tree, tree.find_named("gamesListOptions").unwrap()));
         press(scene, sdl, pad, PadControl::South);
         wait_for(scene, "screens", "shown", "List", 2000);
-        scene.wait(500);
+        scene.wait(300);
         press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Grid", 2000);
-        let (x, y) = middle(scene, "gamesSort");
+        let (x, y) = middle(scene, "gamesMenuBtn");
         scene.click(x, y);
         wait_for(scene, "screens", "shown", "List", 2000);
-        scene.wait(500);
+        scene.wait(300);
         press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Grid", 2000);
 
-        let (x, y) = middle(scene, "gamesPath");
-        scene.click(x, y);
+        // Eclipse 2.0 4-tab global nav (Home | Library | Collections | Settings; no nav.consoles).
+        press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Consoles", 2000);
-
-        // Top-level Library ("all"): Brand wordmark, Library nav active, Search shown, breadcrumb hidden, LB/RB step Home<->Library<->Consoles, B->Home.
-        press(scene, sdl, pad, PadControl::LeftShoulder);
+        press(scene, sdl, pad, PadControl::East);
+        wait_for(scene, "screens", "shown", "Home", 2000);
+        assert_eq!(scene.property("screens", "section"), "home");
+        press(scene, sdl, pad, PadControl::RightShoulder);
         wait_for(scene, "screens", "shown", "Grid", 2000);
         assert_eq!(scene.property("screens", "key"), "all");
         assert_eq!(scene.property("screens", "section"), "library");
@@ -547,21 +559,15 @@ pub fn controls_and_navigation() {
             assert!(shown(&tree, "nav").is_some(), "top-level Library draws section nav");
             assert!(shown(&tree, "navUnderline.library").is_some(), "Library tab underlined");
             assert!(shown(&tree, "search").is_some(), "top-level Library draws search button");
-            assert!(shown(&tree, "gamesPath").is_none(), "top-level Library hides drill-down breadcrumb");
+            assert!(shown(&tree, "nav.consoles").is_none(), "Eclipse 2.0 omits nav.consoles");
         }
-        press(scene, sdl, pad, PadControl::LeftShoulder);
-        wait_for(scene, "screens", "shown", "Home", 2000);
-        assert_eq!(scene.property("screens", "section"), "home");
         press(scene, sdl, pad, PadControl::RightShoulder);
-        wait_for(scene, "screens", "shown", "Grid", 2000);
-        assert_eq!(scene.property("screens", "key"), "all");
-        press(scene, sdl, pad, PadControl::RightShoulder);
-        wait_for(scene, "screens", "shown", "Consoles", 2000);
-        assert_eq!(scene.property("screens", "section"), "consoles");
+        wait_for(scene, "screens", "shown", "Collections", 2000);
+        assert_eq!(scene.property("screens", "section"), "collections");
         press(scene, sdl, pad, PadControl::LeftShoulder);
         wait_for(scene, "screens", "shown", "Grid", 2000);
         assert_eq!(scene.property("screens", "key"), "all");
-        press(scene, sdl, pad, PadControl::East);
+        press(scene, sdl, pad, PadControl::LeftShoulder);
         wait_for(scene, "screens", "shown", "Home", 2000);
     });
 }

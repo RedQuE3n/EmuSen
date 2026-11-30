@@ -29,7 +29,28 @@ Kit.NormalizedCanvas {
     signal rewindWindowAsked()
     signal cheatSearchAsked()
     signal systemDebugAsked()
+    signal openRewindFromPlay()
+    signal openPickSlot()
     onFocusActive: if (card.open && !cardCanvas.overlayHidden) card.forceActiveFocus()
+    onOpenRewindFromPlay: {
+        if (!cardCanvas.bigScreen || !cardCanvas.gameShown) return
+        cardCanvas.session.pause()
+        cardCanvas.screens.menu()
+        card.model.openRewindWindow()
+        if (card.model.rewindWindowOpen)
+            cardCanvas.rewindWindowAsked()
+    }
+    onOpenPickSlot: {
+        if (!cardCanvas.bigScreen) return
+        cardCanvas.session.pause()
+        cardCanvas.screens.menu()
+        card.model.openLoadSlots()
+    }
+    Connections {
+        target: cardCanvas.session
+        function onRewindWindowAsked() { cardCanvas.openRewindFromPlay() }
+        function onPickSlotAsked() { cardCanvas.openPickSlot() }
+    }
     PauseCard {
         id: card
         anchors.fill: parent
@@ -52,6 +73,7 @@ Kit.NormalizedCanvas {
         onRewindWindowAsked: cardCanvas.rewindWindowAsked()
         onCheatSearchAsked: cardCanvas.cheatSearchAsked()
         onSystemDebugAsked: cardCanvas.systemDebugAsked()
+        onShadersAsked: cardCanvas.screens.openTool(card.model.shadersToolKey)
         onQuitGame: cardCanvas.session.close()
         onQuitAll: cardCanvas.screens.quit()
         onGone: if (cardCanvas.gameShown) cardCanvas.session.resume()

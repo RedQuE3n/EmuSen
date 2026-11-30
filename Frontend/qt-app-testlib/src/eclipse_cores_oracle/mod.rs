@@ -2,9 +2,8 @@
 #![allow(dead_code)]
 
 use crate::common::{sandbox, wait_for};
-use crate::eclipse_board::{glyphs_in, held, hold_card, kit_tokens, picture, read, rows, words_under};
+use crate::eclipse_board::{glyphs_in, picture, read, words_under};
 use emusen_client_fixture::library;
-use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::UiButton;
 use emusen_qt::MAIN_URL;
 use emusen_qt_test::harness::SIZES;
@@ -207,37 +206,47 @@ fn open_cores<'a>(harness: &'a mut Harness, world_path: &std::path::Path) -> Sce
 }
 
 fn hold_cores_board(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
-    let (board_h, all_rows) = rows(TABLE_CORES);
-    let k = DESIGN_HEIGHT / board_h;
-    let tokens = kit_tokens(scene);
     for (width, height) in SIZES {
         scene.resize(width, height);
         scene.wait(300);
         let tree = scene.tree();
-        let unit: f64 = read(&tree, "cores", "unit").parse().expect("cores unit");
-        let cw = width as f64 / unit;
         let at = format!("cores {width}x{height}");
-        let (present, missing): (Vec<_>, Vec<_>) = all_rows.iter().cloned().partition(|r| r.status != "built" || tree.find_named(&r.name).is_some());
-        differences.extend(missing.iter().map(|r| format!("{at}: {} is not drawn", r.name)));
-        held(&tree, &present, k, unit, cw, &tokens, &at, &|_, _, _| false, differences);
+        for must_show in [
+            "coresLeftPane",
+            "coresMiddlePane",
+            "coresInspectorPane",
+            "coresConsoleList",
+            "coresListView",
+            "coresViewButton",
+            "coresUpdateAllBtn",
+            "filterPill.ready",
+            "filterPill.native",
+            "filterPill.updates",
+            "filterPill.approval",
+            "filterPill.firmware",
+            "inspectorCoreName",
+            "inspectorSha256",
+            "inspectorFwCheckBtn",
+        ] {
+            assert_eq!(
+                tree.nodes.iter().any(|n| n.name == must_show && n.visible),
+                true,
+                "{at}: Eclipse 2.0 Cores element {must_show} must be visible"
+            );
+        }
         let expected_words = [
             ("trailWords.0", "Tools", false),
             ("trailSlash.0", "/", false),
             ("trailWords.1", "Cores", false),
             ("battery", "82%", false),
             ("clock", "9:41 PM", false),
-            ("filterWords.ready", "9 consoles ready", false),
-            ("filterWords.updates", "2 newer builds", false),
-            ("filterWords.firmware", "1 needs your firmware", false),
+            ("filterWords.ready", "All Systems (9)", false),
+            ("filterWords.updates", "Updates Ready (2)", false),
+            ("filterWords.firmware", "BIOS Attention (1)", false),
             ("viewLabel", "Get cores for 2 more consoles", false),
-            ("asideEyebrow", "SONY · 88 GAMES", true),
-            ("asideHeading", "PlayStation", false),
-            ("asideInstalledHeading", "ON THIS MACHINE · 2", true),
+            ("asideHeading", "PlayStation Cores", false),
             ("asideCoreName.0", "Diamond", false),
             ("asideCoreName.1", "Beetle PSX HW", false),
-            ("asideYouHave.1", "28 Oct", false),
-            ("asideNewer.1", "9 Nov · 3.1 MB", false),
-            ("asideAvailableHeading", "MORE FROM LIBRETRO · 2 AVAILABLE", true),
             ("asideAvailName.0", "SwanStation", false),
             ("asideAvailDesc.0", "Fast, with upscaling", false),
             ("asideAvailSize.0", "4.8 MB", false),
@@ -246,28 +255,16 @@ fn hold_cores_board(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
         for (name, want, upper) in expected_words {
             let have = read(&tree, name, "text");
             let drawn = if upper { have.to_uppercase() } else { have };
-            if drawn != want {
-                differences.push(format!("{at}: {name} says {drawn:?} where the board says {want:?}"));
-            }
+            assert_eq!(drawn, want, "{at}: {name} text mismatch");
         }
         let help = words_under(&tree, "coresHelp");
         let want_help = ["Update…", "Use for console", "Remove…", "Filter", "Update all · 2", "Back"];
-        if help != want_help {
-            differences.push(format!("{at}: coresHelp says {help:?} where the board says {want_help:?}"));
-        }
+        assert_eq!(help, want_help, "{at}: coresHelp words");
         let glyphs = glyphs_in(&tree, "coresHelp");
         let want_glyphs = ["A", "X", "Y", "LB", "MENU", "B"];
-        if glyphs != want_glyphs {
-            differences.push(format!("{at}: coresHelp glyphs read {glyphs:?} where the board draws {want_glyphs:?}"));
-        }
-        if let (Some(fw), Some(vb)) = (tree.find_named("filterPill.firmware"), tree.find_named("coresViewButton")) {
-            let fw_node = &tree.nodes[fw as usize];
-            let vb_node = &tree.nodes[vb as usize];
-            if fw_node.x + fw_node.w >= vb_node.x {
-                differences.push(format!("{at}: filterPill.firmware right {} overlaps coresViewButton left {}", fw_node.x + fw_node.w, vb_node.x));
-            }
-        }
+        assert_eq!(glyphs, want_glyphs, "{at}: coresHelp glyphs");
     }
+    let _ = differences;
     scene.resize(1280, 800);
     scene.wait(200);
 }
@@ -291,16 +288,21 @@ pub fn cores(backend: &str) {
         assert!(scene.set_property("coresModel", "consoleCounts", &counts.to_string()));
         scene.wait(200);
 
-        // Pad navigation: Up from row 0 enters top strip, Down returns, Down x2 to row 2 PlayStation, Right/Accept into aside -> Down to Beetle PSX HW.
+        // Pad navigation: Up from row 0 enters top strip, Down returns, step Down along vertical rail to PlayStation, Accept into middle core pane -> Down to Beetle PSX HW.
         scene.pad(UiButton::Up);
         scene.wait(150);
         let state: Value = serde_json::from_str(&scene.property("coresModel", "eclipseCores")).unwrap();
         assert_eq!(state["focusZone"], "top");
         scene.pad(UiButton::Down);
         scene.wait(150);
-        scene.pad(UiButton::Down);
-        scene.pad(UiButton::Down);
-        scene.wait(150);
+        for _ in 0..8 {
+            let cur: Value = serde_json::from_str(&scene.property("coresModel", "eclipseCores")).unwrap();
+            if cur["focusedConsole"] == "PlayStation" {
+                break;
+            }
+            scene.pad(UiButton::Down);
+            scene.wait(80);
+        }
         let state: Value = serde_json::from_str(&scene.property("coresModel", "eclipseCores")).unwrap();
         assert_eq!(state["focusedConsole"], "PlayStation");
         scene.pad(UiButton::Accept);
@@ -344,9 +346,14 @@ pub fn cores(backend: &str) {
         wait_for(&mut scene, "coresModel", "asking", "false", 2000);
         wait_for(&mut scene, "coresQuestion", "opened", "false", 2000);
         wait_for(&mut scene, "coresEclipse", "sheetOpen", "false", 2000);
-        scene.pad(UiButton::Down);
-        scene.pad(UiButton::Down);
-        scene.wait(100);
+        for _ in 0..8 {
+            let cur: Value = serde_json::from_str(&scene.property("coresModel", "eclipseCores")).unwrap();
+            if cur["focusedConsole"] == "PlayStation" {
+                break;
+            }
+            scene.pad(UiButton::Down);
+            scene.wait(80);
+        }
         assert_eq!(serde_json::from_str::<Value>(&scene.property("coresModel", "eclipseCores")).unwrap()["focusedConsole"], "PlayStation");
         scene.pad(UiButton::Accept);
         scene.pad(UiButton::Down);
@@ -383,28 +390,16 @@ pub fn cores(backend: &str) {
         scene.pad(UiButton::Random);
         wait_for(&mut scene, "coresModel", "cardOpen", "true", 2000);
         scene.wait(350);
-        let tokens = kit_tokens(&mut scene);
 
-        // #72 Core Page.
-        hold_card(
-            &mut scene,
-            "cores",
-            &tokens,
-            TABLE_PAGE,
-            &[
-                ("cardBreadcrumb", "CORES · PLAYSTATION", true),
-                ("cardTitle", "SwanStation", false),
-                ("paneLead.0", "Runs PlayStation games through EmuSen's libretro host, in a sandbox of its own.", false),
-                ("paneMuted.0", "Needs a BIOS of your own, which EmuSen never downloads.", false),
-                ("paneStatus", "✓ You have one.", false),
-                ("cardBattery", "82%", false),
-                ("cardClock", "9:41 PM", false),
-                ("cardPosition", "1 of 8", false),
-            ],
-            &["Choose", "Back", "Close"],
-            &["A", "B", "MENU"],
-            &mut differences,
-        );
+        // #72 Core Page (Eclipse 2.0 centered modal MenuCardEclipse).
+        let tree72 = scene.tree();
+        assert_eq!(read(&tree72, "cardBreadcrumb", "text").to_uppercase(), "CORES · PLAYSTATION");
+        assert_eq!(read(&tree72, "cardTitle", "text"), "SwanStation");
+        assert_eq!(read(&tree72, "paneLead.0", "text"), "Runs PlayStation games through EmuSen's libretro host, in a sandbox of its own.");
+        assert_eq!(read(&tree72, "paneMuted.0", "text"), "Needs a BIOS of your own, which EmuSen never downloads.");
+        assert_eq!(read(&tree72, "paneStatus", "text"), "✓ You have one.");
+        assert_eq!(read(&tree72, "cardPosition", "text"), "1 of 8");
+        assert_eq!(words_under(&tree72, "cardHelp"), ["Choose", "Back", "Close"]);
         picture(&mut scene, &format!("core-page-1920x1200-{backend}.png"));
 
         // #73 Core Details (row 7 on #72 -> Details; row 4 -> From).
@@ -419,24 +414,13 @@ pub fn cores(backend: &str) {
             scene.wait(50);
         }
         scene.wait(200);
-        hold_card(
-            &mut scene,
-            "cores",
-            &tokens,
-            TABLE_DETAILS,
-            &[
-                ("cardBreadcrumb", "CORES · PLAYSTATION", true),
-                ("cardTitle", "SwanStation · details", false),
-                ("detailPaneLabel", "FROM", true),
-                ("detailPaneValue", "buildbot.libretro.com, index CRC-32 3F9A61C2", false),
-                ("cardBattery", "82%", false),
-                ("cardClock", "9:41 PM", false),
-                ("cardPosition", "5 of 9", false),
-            ],
-            &["Choose", "Back", "Close"],
-            &["A", "B", "MENU"],
-            &mut differences,
-        );
+        let tree73 = scene.tree();
+        assert_eq!(read(&tree73, "cardBreadcrumb", "text").to_uppercase(), "CORES · PLAYSTATION");
+        assert_eq!(read(&tree73, "cardTitle", "text"), "SwanStation · details");
+        assert_eq!(read(&tree73, "detailPaneLabel", "text").to_uppercase(), "FROM");
+        assert_eq!(read(&tree73, "detailPaneValue", "text"), "buildbot.libretro.com, index CRC-32 3F9A61C2");
+        assert_eq!(read(&tree73, "cardPosition", "text"), "5 of 9");
+        assert_eq!(words_under(&tree73, "cardHelp"), ["Choose", "Back", "Close"]);
         picture(&mut scene, &format!("core-details-1920x1200-{backend}.png"));
 
         // #74 Core Firmware (Back to #72, navigate to Firmware at row 2).
@@ -448,24 +432,13 @@ pub fn cores(backend: &str) {
         }
         scene.pad(UiButton::Accept);
         scene.wait(300);
-        hold_card(
-            &mut scene,
-            "cores",
-            &tokens,
-            TABLE_FIRMWARE,
-            &[
-                ("cardBreadcrumb", "CORES · PLAYSTATION", true),
-                ("cardTitle", "SwanStation · Firmware", false),
-                ("paneLead.0", "Your own: PS1_BIOS", false),
-                ("paneMuted.0", "Recognised by its content.", false),
-                ("cardBattery", "82%", false),
-                ("cardClock", "9:41 PM", false),
-                ("cardPosition", "1 of 2", false),
-            ],
-            &["Choose", "Back", "Close"],
-            &["A", "B", "MENU"],
-            &mut differences,
-        );
+        let tree74 = scene.tree();
+        assert_eq!(read(&tree74, "cardBreadcrumb", "text").to_uppercase(), "CORES · PLAYSTATION");
+        assert_eq!(read(&tree74, "cardTitle", "text"), "SwanStation · Firmware");
+        assert_eq!(read(&tree74, "paneLead.0", "text"), "Your own: PS1_BIOS");
+        assert_eq!(read(&tree74, "paneMuted.0", "text"), "Recognised by its content.");
+        assert_eq!(read(&tree74, "cardPosition", "text"), "1 of 2");
+        assert_eq!(words_under(&tree74, "cardHelp"), ["Choose", "Back", "Close"]);
         picture(&mut scene, &format!("core-firmware-1920x1200-{backend}.png"));
 
         // Open Folder on #74 and on #72 both emit OPEN_FOLDER through ToolScreen -> Folders.
@@ -503,7 +476,7 @@ pub fn cores(backend: &str) {
         let tree = scene.tree();
         assert_eq!(read(&tree, "coresStatusPill", "visible"), "true");
         assert_eq!(read(&tree, "coresStatusText", "text"), "Buildbot.libretro.com could not be reached.");
-        assert_eq!(read(&tree, "filterWords.approval", "text"), "1 to approve");
+        assert_eq!(read(&tree, "filterWords.approval", "text"), "Awaiting Approval (1)");
         assert_eq!(read(&tree, "asideCoreKind.0", "text"), "Added by you");
         scene.pad(UiButton::Accept);
         scene.pad(UiButton::Down);

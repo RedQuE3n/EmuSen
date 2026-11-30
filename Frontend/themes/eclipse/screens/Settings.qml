@@ -64,37 +64,53 @@ ThemeScreen {
                     function onBackDeclined() { Actions.settingsBack() }
                 }
                 Item {
-                    x: -frame.safeX
-                    y: -frame.safeY
+                    x: -parent.x
+                    y: -parent.y
                     width: root.width
                     height: root.height
+                    Rectangle {
+                        objectName: "headerPill"
+                        visible: ink.isLight
+                        x: brand.x - 16 * design.unit
+                        y: 80 * design.unit - height / 2
+                        width: (nav.x + nav.width - brand.x) + 36 * design.unit
+                        height: 54 * design.unit
+                        radius: height / 2
+                        color: ink.glass
+                        border.width: 1 * design.unit
+                        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 56 / 255)
+                    }
                     Brand {
                         id: brand
                         objectName: "settingsBrand"
                         unit: design.unit
-                        named: false
+                        named: true
                         x: 96 * design.unit
                         y: 80 * design.unit - height / 2
                     }
-                    Line {
-                        objectName: "settingsTitle"
+                    QtObject {
+                        id: navSink
+                        property var sections
+                        property string selectedSection
+                        signal sectionChosen(string key)
+                    }
+                    Nav {
+                        id: nav
                         unit: design.unit
-                        x: brand.x + brand.width + 20 * design.unit
+                        controller: navSink
+                        x: brand.x + brand.width + 46 * design.unit
                         y: 80 * design.unit - height / 2
-                        text: Settings.title
-                        color: Tokens.text
-                        size: 34
-                        weight: Tokens.weightTitle
                     }
                     Status {
+                        id: status
                         objectName: "settingsStatus"
                         unit: design.unit
                         controller: frame.controller
-                        searchable: false
-                        glass: false
+                        glass: true
+                        glassColor: ink.glass
+                        pixelScale: canvas.unit
                         battery: true
-                        // No glass, so no inset: the clock ends at the margin (G:93, 98).
-                        pad: 0
+                        batteryPicture: true
                         x: parent.width - 96 * design.unit - width
                         y: 80 * design.unit - height / 2
                     }
@@ -119,10 +135,11 @@ ThemeScreen {
                     Row {
                         id: crumbRow
                         objectName: "settingsCrumbRow"
+                        readonly property bool showHeaderPills: Settings.inlinePills.length > 1 && Settings.preview !== 3
                         visible: !root.isConsoles && crumb.text.length > 0
                         x: 500 * design.unit
                         y: 150 * design.unit
-                        height: Settings.inlinePills.length > 0 ? 34 * design.unit : crumb.height
+                        height: crumbRow.showHeaderPills ? 34 * design.unit : crumb.height
                         spacing: 18 * design.unit
                         Line {
                             id: crumb
@@ -137,7 +154,7 @@ ThemeScreen {
                         Row {
                             id: inlinePills
                             objectName: "settingsInlinePills"
-                            visible: Settings.inlinePills.length > 0
+                            visible: crumbRow.showHeaderPills
                             spacing: 8 * design.unit
                             Repeater {
                                 model: Settings.inlinePills
@@ -152,7 +169,7 @@ ThemeScreen {
                                     radius: 17 * design.unit
                                     color: pill.active ? Tokens.accent : (pillHover.hovered ? ink.glass : "transparent")
                                     border.width: pill.active ? 0 : 2 * design.unit
-                                    border.color: pillHover.hovered ? Tokens.accent : own.ringMuted
+                                    border.color: pillHover.hovered ? Tokens.accent : (own ? own.ringMuted : "transparent")
                                     HoverHandler {
                                         id: pillHover
                                         cursorShape: Qt.PointingHandCursor
@@ -304,7 +321,7 @@ ThemeScreen {
                         unit: design.unit
                         controller: frame.controller
                         pixelScale: canvas.unit
-                        visible: !root.isConsoles
+                        visible: true
                         heading: Settings.boardAboutHeading
                         x: parent.width - 96 * design.unit - width
                         y: 236 * design.unit

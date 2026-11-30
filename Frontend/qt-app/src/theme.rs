@@ -1456,7 +1456,7 @@ impl qobject::ThemeFeed {
             cards,
             note: page.cards_note().to_owned(),
             trail: page.trail(),
-            trail_section: emusen_qt_models::screens::CONSOLES_KEY.to_owned(),
+            trail_section: "consoles".to_owned(),
             console: page.console().to_owned(),
             board_help: page.board_help_screen().and_then(emusen_theme_qt::help::kind_of).map_or(-1, |k| k.repr),
             has_description: page.has_description(),
@@ -1576,7 +1576,11 @@ impl qobject::ThemeFeed {
         };
         // Safety: as above.
         if let Some(splash) = unsafe { splash.as_mut() } {
-            unsafe { Pin::new_unchecked(splash) }.show(self.splash_shown, self.splash_time, self.splash_ease, self.splash_moonrise);
+            let moonrise = self.splash_moonrise
+                || self.library().is_some_and(|l| {
+                    l.view().catalog.settings.get("EmuSenSplash").and_then(serde_json::Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("moonrise"))
+                });
+            unsafe { Pin::new_unchecked(splash) }.show(self.splash_shown, self.splash_time, self.splash_ease, moonrise);
         }
     }
 

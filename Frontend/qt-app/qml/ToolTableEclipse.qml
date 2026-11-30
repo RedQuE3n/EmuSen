@@ -25,7 +25,9 @@ FocusScope {
     signal backed()
     readonly property real boardHeight: 1200
     readonly property real unit: Kit.CanvasUnits.designHeight / root.boardHeight
-    readonly property real topOffset: root.topSlot !== null && root.topSlotHeight > 0 ? (root.topSlotHeight + 16) * root.unit : 0
+    readonly property bool isCompressed: root.screenCode === 9
+    readonly property real effectiveTopH: root.isCompressed ? 88 : root.topSlotHeight
+    readonly property real topOffset: (root.topSlot !== null || root.isCompressed) && root.effectiveTopH > 0 ? (root.effectiveTopH + 16) * root.unit : 0
     readonly property bool screenShown: root.screenCode === 0 || root.tool.eclipseScreen === root.screenCode
     readonly property var view: root.screenShown ? root.tool.eclipseState : ({})
     readonly property var aside: root.view?.aside ?? ({})
@@ -349,13 +351,195 @@ FocusScope {
 
     Loader {
         id: topSlotLoader
-        active: root.tableShown && root.topSlot !== null && root.topSlotHeight > 0
+        active: root.tableShown && (root.topSlot !== null || root.isCompressed) && root.effectiveTopH > 0
         visible: active
         x: 96 * root.unit
         y: 266 * root.unit
         width: 1728 * root.unit
-        height: root.topSlotHeight * root.unit
-        sourceComponent: root.topSlot
+        height: root.effectiveTopH * root.unit
+        sourceComponent: root.isCompressed ? compressedTopSlot : root.topSlot
+    }
+
+    Component {
+        id: compressedTopSlot
+        Column {
+            spacing: 8 * root.unit
+            Rectangle {
+                objectName: "chdTopBar"
+                width: parent.width
+                height: 44 * root.unit
+                radius: 14 * root.unit
+                color: Kit.Tokens.surfaceRaised
+                border.width: 1 * root.unit
+                border.color: ThemeInk.hairline
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10 * root.unit
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8 * root.unit
+
+                    Rectangle {
+                        objectName: "chdCodecToggle"
+                        height: 30 * root.unit
+                        width: codecTxt.implicitWidth + 20 * root.unit
+                        radius: 15 * root.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * root.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: codecTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.codecButtonLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(5, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "chdDestToggle"
+                        height: 30 * root.unit
+                        width: destTxt.implicitWidth + 20 * root.unit
+                        radius: 15 * root.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * root.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: destTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.destButtonLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(6, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "chdFreeSpaceBadge"
+                        height: 28 * root.unit
+                        width: fsTxt.implicitWidth + 18 * root.unit
+                        radius: 14 * root.unit
+                        color: ThemeInk.successFill
+                        CardLine {
+                            id: fsTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.freeSpaceLabel ?? ""
+                            size: 12
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.success
+                        }
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10 * root.unit
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8 * root.unit
+
+                    Rectangle {
+                        objectName: "chdVerifyAllBtn"
+                        height: 30 * root.unit
+                        width: verAllTxt.implicitWidth + 20 * root.unit
+                        radius: 15 * root.unit
+                        color: Kit.Tokens.inputSurface
+                        border.width: 1 * root.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: verAllTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.verifyAllLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(1, "")
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "chdConvertQueueBtn"
+                        height: 30 * root.unit
+                        width: convQtxt.implicitWidth + 22 * root.unit
+                        radius: 15 * root.unit
+                        color: Kit.Tokens.accent
+                        CardLine {
+                            id: convQtxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.convertQueueLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.overAccent
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(2, "")
+                        }
+                    }
+                }
+            }
+
+            Row {
+                objectName: "chdConsoleBar"
+                width: parent.width
+                height: 32 * root.unit
+                spacing: 8 * root.unit
+                Repeater {
+                    model: root.view?.consoleFilters ?? []
+                    Rectangle {
+                        id: cPill
+                        required property var modelData
+                        objectName: cPill.modelData.objectName ?? ""
+                        height: 30 * root.unit
+                        width: cTxt.implicitWidth + 20 * root.unit
+                        radius: 15 * root.unit
+                        color: cPill.modelData.active === true ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                        border.width: cPill.modelData.active === true ? 0 : 1 * root.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: cTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: cPill.modelData.label ?? ""
+                            size: 13
+                            weight: cPill.modelData.active === true ? Font.DemiBold : Font.Normal
+                            color: cPill.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.muted
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(7, cPill.modelData.key ?? "")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Item {
@@ -640,6 +824,34 @@ FocusScope {
                         onClicked: root.tool.eclipseActCode(3, rowItem.itemData.key ?? "")
                         onDoubleClicked: root.tool.eclipseNav(4)
                     }
+                    Rectangle {
+                        objectName: "rowActionBtn." + rowItem.index
+                        visible: (rowItem.itemData.rowActionLabel ?? "").length > 0
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12 * root.unit
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 30 * root.unit
+                        width: rActTxt.implicitWidth + 20 * root.unit
+                        radius: 15 * root.unit
+                        color: Kit.Tokens.surfaceRaised
+                        border.width: 1 * root.unit
+                        border.color: ThemeInk.pillBorder
+                        CardLine {
+                            id: rActTxt
+                            anchors.centerIn: parent
+                            unit: root.unit
+                            boardLine: true
+                            text: rowItem.itemData.rowActionLabel ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.textStrong
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(rowItem.itemData.rowActionCode ?? 0, rowItem.itemData.key ?? "")
+                        }
+                    }
                 }
                 CardLine {
                     objectName: "tableEmpty"
@@ -743,12 +955,219 @@ FocusScope {
             sourceComponent: root.asideBottomSlot
         }
 
-        Column {
-            visible: root.isStructuredAside
+        // Pilot MAME 0.289 3-Way Verify & Inspector right pane for Compressed Discs (screenCode === 9).
+        Rectangle {
+            objectName: "compressedAside"
+            visible: root.isCompressed
             x: 1300 * root.unit
             y: 276 * root.unit + root.topOffset
             width: 524 * root.unit
-            spacing: 16 * root.unit
+            height: Math.max(200 * root.unit, 1018 * root.unit - y)
+            radius: 22 * root.unit
+            color: Kit.Tokens.inputSurface
+            border.width: 1 * root.unit
+            border.color: ThemeInk.hairline
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 22 * root.unit
+                spacing: 12 * root.unit
+
+                CardLine {
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.verifyHeading ?? ""
+                    size: 13
+                    weight: Font.DemiBold
+                    spacing: 1.4
+                    color: Kit.Tokens.muted
+                }
+
+                CardLine {
+                    objectName: "chdAsideTitle"
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    text: root.aside?.title ?? ""
+                    size: 22
+                    weight: Font.Bold
+                    color: Kit.Tokens.textStrong
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    objectName: "chdVerifyCard"
+                    width: parent.width
+                    height: verCol.implicitHeight + 22 * root.unit
+                    radius: 14 * root.unit
+                    color: Kit.Tokens.surfaceRaised
+                    border.width: 1 * root.unit
+                    border.color: ThemeInk.hairline
+                    Column {
+                        id: verCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 11 * root.unit
+                        spacing: 7 * root.unit
+                        CardLine {
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: root.aside?.verifyChdman ?? ""
+                            size: 14
+                            color: Kit.Tokens.textStrong
+                        }
+                        CardLine {
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: root.aside?.verifyToc ?? ""
+                            size: 14
+                            color: Kit.Tokens.textStrong
+                        }
+                        CardLine {
+                            width: parent.width
+                            unit: root.unit
+                            boardLine: true
+                            text: root.aside?.verifySha1 ?? ""
+                            size: 14
+                            color: Kit.Tokens.textStrong
+                        }
+                    }
+                }
+
+                Rectangle {
+                    objectName: "chdCmdPreview"
+                    width: parent.width
+                    height: cmdTxt.implicitHeight + 18 * root.unit
+                    radius: 10 * root.unit
+                    color: Kit.Tokens.surface
+                    border.width: 1 * root.unit
+                    border.color: ThemeInk.hairline
+                    CardLine {
+                        id: cmdTxt
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10 * root.unit
+                        anchors.rightMargin: 10 * root.unit
+                        unit: root.unit
+                        boardLine: true
+                        text: root.aside?.chdmanCmd ?? ""
+                        size: 12
+                        family: Kit.Tokens.faceCode
+                        color: Kit.Tokens.muted
+                        wrapMode: Text.WrapAnywhere
+                        maximumLineCount: 3
+                    }
+                }
+
+                CardLine {
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    text: root.aside?.m3uNote ?? ""
+                    size: 13
+                    color: Kit.Tokens.muted
+                    wrapMode: Text.WordWrap
+                }
+
+                Rectangle {
+                    objectName: "chdSavingsBanner"
+                    width: parent.width
+                    height: 54 * root.unit
+                    radius: 12 * root.unit
+                    color: Kit.Tokens.surfaceRaised
+                    border.width: 1 * root.unit
+                    border.color: ThemeInk.hairline
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 10 * root.unit
+                        spacing: 3 * root.unit
+                        CardLine {
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.alreadySavedLine ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.success
+                        }
+                        CardLine {
+                            unit: root.unit
+                            boardLine: true
+                            text: root.view?.queuePotentialLine ?? ""
+                            size: 13
+                            weight: Font.Medium
+                            color: Kit.Tokens.coronaColor
+                        }
+                    }
+                }
+
+                Rectangle {
+                    objectName: "chdConvertSingleBtn"
+                    visible: root.aside?.canConvert === true
+                    width: parent.width
+                    height: 38 * root.unit
+                    radius: 19 * root.unit
+                    color: Kit.Tokens.accent
+                    CardLine {
+                        anchors.centerIn: parent
+                        unit: root.unit
+                        boardLine: true
+                        text: root.aside?.convertSingleLabel ?? ""
+                        size: 14
+                        weight: Font.DemiBold
+                        color: Kit.Tokens.overAccent
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tool.eclipseActCode(4, root.aside?.sourcePath ?? "")
+                    }
+                }
+
+                Rectangle {
+                    objectName: "chdOpenFolderBtn"
+                    width: parent.width
+                    height: 36 * root.unit
+                    radius: 18 * root.unit
+                    color: Kit.Tokens.surfaceRaised
+                    border.width: 1 * root.unit
+                    border.color: ThemeInk.pillBorder
+                    CardLine {
+                        anchors.centerIn: parent
+                        unit: root.unit
+                        boardLine: true
+                        text: root.view?.openOutputLabel ?? ""
+                        size: 14
+                        weight: Font.Medium
+                        color: Kit.Tokens.textStrong
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tool.eclipseActCode(8, root.aside?.folderPath ?? "")
+                    }
+                }
+            }
+        }
+
+        Flickable {
+            visible: root.isStructuredAside && !root.isCompressed
+            x: 1300 * root.unit
+            y: 276 * root.unit + root.topOffset
+            width: 524 * root.unit
+            height: Math.max(120 * root.unit, 1018 * root.unit - y)
+            clip: true
+            contentWidth: width
+            contentHeight: structuredAsideCol.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+
+        Column {
+            id: structuredAsideCol
+            width: parent.width
+            spacing: 14 * root.unit
             Rectangle {
                 objectName: root.isStructuredAside ? (root.view?.asideObjectName ?? "") : ""
                 width: parent.width
@@ -945,6 +1364,14 @@ FocusScope {
                     }
                 }
             }
+            Loader {
+                active: root.asideBottomSlot !== null && root.isStructuredAside && !root.isCompressed
+                visible: active
+                width: parent.width
+                height: 158 * root.unit
+                sourceComponent: root.asideBottomSlot
+            }
+        }
         }
 
         Rectangle {

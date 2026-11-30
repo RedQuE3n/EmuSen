@@ -137,7 +137,13 @@ fn first_page_for(f: &Value, eclipse: bool) -> Page {
     if eclipse {
         crate::card::end_section_before(&mut rows, lower);
     }
-    Page { title: format!("{} · {}", words(f, "section"), words(f, "count")), breadcrumb: "List".to_owned(), rows, footer, ..Page::default() }
+    Page {
+        title: format!("{} · {}", words(f, "section"), words(f, "count")),
+        breadcrumb: if eclipse { "LIBRARY OPTIONS".to_owned() } else { "List".to_owned() },
+        rows,
+        footer,
+        ..Page::default()
+    }
 }
 
 /// Detail card text for a Filter row as Eclipse's board #45 draws it.
@@ -164,7 +170,11 @@ fn startable(f: &Value) -> Vec<crate::home_card::Startable> {
 /// The Filter page: the grid's choices where the facts carry them; else every game, Favourites, and collections.
 fn filter_page_for(f: &Value, eclipse: bool) -> Page {
     let mut rows: Vec<Row> = if let Some(choices) = f.get("filters").cloned().and_then(|c| serde_json::from_value::<Vec<crate::listing::Choice>>(c).ok()) {
-        choices.iter().map(|c| Row::new(&c.key, &c.name)).collect()
+        choices
+            .iter()
+            .filter(|c| eclipse || matches!(c.key.as_str(), EVERY_GAME | FAVOURITES_ONLY | NOT_PLAYED) || is_collection(&c.key))
+            .map(|c| Row::new(&c.key, &c.name))
+            .collect()
     } else {
         let mut out = vec![Row::new(EVERY_GAME, crate::words::EVERY_GAME)];
         if !f.get("favouritesSection").and_then(Value::as_bool).unwrap_or(false) {
@@ -183,7 +193,7 @@ fn filter_page_for(f: &Value, eclipse: bool) -> Page {
             crate::card::end_section_before(&mut rows, at);
         }
     }
-    Page { title: "Filter".to_owned(), breadcrumb: "List".to_owned(), rows, ..Page::default() }
+    Page { title: "Filter".to_owned(), breadcrumb: if eclipse { "LIBRARY OPTIONS".to_owned() } else { "List".to_owned() }, rows, ..Page::default() }
 }
 
 /// The List card's facts for a theme's gamelist, from what its last listing summed up, the entry at `focused` selected.

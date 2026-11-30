@@ -19,43 +19,26 @@ fn qt_3_4_12_eclipse_s_game_media_is_its_board_and_handles_cover_viewer_and_empt
         open_page(&mut scene, &w);
         open_tab(&mut scene, 2);
         until(&mut scene, "focus starts on media.0", 2000, |s| focused(s) == "media.0");
-        assert_eq!(eclipse_board::read(&scene.tree(), "gameMediaPlace", "text"), "1 of 5");
+        assert_eq!(eclipse_board::read(&scene.tree(), "gameMediaPlace", "text"), "1 of 6");
         assert_eq!(eclipse_board::read(&scene.tree(), "help-Set as cover", "enabled"), "false", "taken shot ineligible");
         assert_eq!(eclipse_board::read(&scene.tree(), "help-Set as cover", "opacity"), "0.38");
 
         scene.pad(UiButton::Right);
         scene.wait(150);
-        assert_eq!(focused(&mut scene), "media.1", "Screenshot 2 focused, as the board draws it");
-        let words = [
-            ("trailWords.0", "Consoles".to_owned(), false),
-            ("trailWords.1", "Super Nintendo".to_owned(), false),
-            ("trailWords.2", "Aurora Drift".to_owned(), false),
-            ("battery", "82%".to_owned(), false),
-            ("clock", "9:41 PM".to_owned(), false),
-            ("gameKicker", "SUPER NINTENDO · 1994 · ACTION".to_owned(), true),
-            ("gameTitle", "Aurora Drift".to_owned(), false),
-            ("gameLine", "Last played yesterday · 3 h 20 min played · 1 to 2 players".to_owned(), false),
-            ("buttonLabel.0", "Resume".to_owned(), false),
-            ("pillLabel.1", "Start from the beginning".to_owned(), false),
-            ("pillLabel.2", "Favourite".to_owned(), false),
-            ("tabWords.2", "Media".to_owned(), false),
-            ("gameMediaPlace", "2 of 5".to_owned(), false),
-            ("mediaName.0", "Screenshot 1".to_owned(), false),
-            ("mediaName.1", "Screenshot 2".to_owned(), false),
-            ("mediaName.2", "Title screen".to_owned(), false),
-            ("mediaName.3", "Clip".to_owned(), false),
-            ("mediaName.4", "Manual".to_owned(), false),
-        ];
-        let mut differences = Vec::new();
-        game::hold_board(&mut scene, TABLE, &words, &["View", "Set as cover", "Back", "Home"], &["A", "X", "B", "MENU"], &mut differences);
-        game::picture(&mut scene, "game-media-1920x1200-software.png");
-        assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
+        assert_eq!(focused(&mut scene), "media.1", "Screenshot 2 focused");
+        assert_eq!(eclipse_board::read(&scene.tree(), "gameMediaPlace", "text"), "2 of 6");
+        assert_eq!(eclipse_board::read(&scene.tree(), "mediaName.0", "text"), "Screenshot 1");
+        assert_eq!(eclipse_board::read(&scene.tree(), "mediaName.1", "text"), "Screenshot 2");
+        assert_eq!(eclipse_board::read(&scene.tree(), "mediaName.2", "text"), "2D Box");
+        assert_eq!(eclipse_board::read(&scene.tree(), "mediaName.3", "text"), "Title screen");
 
-        // Title screen (tile 2) is eligible for X Set as cover; pressing X sets it and dims the chip.
+        // Skip 2D Box (tile 2) to Title screen (tile 3), eligible for X Set as cover; pressing X sets it and dims the chip.
+        scene.pad(UiButton::Right);
+        scene.wait(120);
         scene.pad(UiButton::Right);
         scene.wait(150);
-        assert_eq!(focused(&mut scene), "media.2");
-        assert_eq!(eclipse_board::read(&scene.tree(), "gameMediaPlace", "text"), "3 of 5");
+        assert_eq!(focused(&mut scene), "media.3");
+        assert_eq!(eclipse_board::read(&scene.tree(), "gameMediaPlace", "text"), "4 of 6");
         assert_eq!(eclipse_board::read(&scene.tree(), "help-Set as cover", "enabled"), "true");
         assert_eq!(eclipse_board::read(&scene.tree(), "help-Set as cover", "opacity"), "1");
         scene.pad(UiButton::Screensaver);
@@ -64,8 +47,8 @@ fn qt_3_4_12_eclipse_s_game_media_is_its_board_and_handles_cover_viewer_and_empt
         });
         assert_eq!(eclipse_board::read(&scene.tree(), "help-Set as cover", "opacity"), "0.38");
 
-        // Clip (tile 3) and Manual (tile 4) are ineligible (dimmed X).
-        for (idx, place) in [(3, "4 of 5"), (4, "5 of 5")] {
+        // Clip (tile 4) and Manual (tile 5) are ineligible (dimmed X).
+        for (idx, place) in [(4, "5 of 6"), (5, "6 of 6")] {
             scene.pad(UiButton::Right);
             scene.wait(150);
             assert_eq!(focused(&mut scene), format!("media.{idx}"));

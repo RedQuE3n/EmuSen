@@ -55,6 +55,8 @@ pub enum Change {
     Edit(&'static str, Option<String>),
     /// The game's cheat at that place of its list switched on or off.
     Cheat(usize, bool),
+    /// The game's master cheats switch toggled on or off.
+    CheatsMaster(bool),
     /// The game's own crop; none follows the console's overscan.
     Crop(Option<Crop>),
     /// One of the game's own pictures, by its media type, made its cover; none puts back the cover found.
@@ -76,6 +78,7 @@ pub fn change_failed(change: &Change, why: &str) -> String {
         Change::Hide => "The game could not be hidden",
         Change::Edit(..) => "The game's details could not be stored",
         Change::Cheat(..) => "The cheat was not switched",
+        Change::CheatsMaster(_) => "The master cheat switch was not saved",
         Change::Crop(_) => "The game's crop could not be stored",
         Change::Cover(_) => "The game's cover could not be chosen",
         Change::ClearScraped => "Scraped data could not be cleared",
@@ -108,18 +111,32 @@ pub struct State {
     pub when: i64,
 }
 
-/// What a picture or clip of the game is.
+/// What a picture or clip of the game is (player screenshot plus all 11 Pilot media kinds).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     /// The player's own screenshot, taken while playing.
     Taken,
+    Cover,
+    BackCover,
+    Box3D,
+    Marquee,
     Screenshot,
     TitleScreen,
-    Clip,
-    Marquee,
+    Miximage,
+    PhysicalMedia,
     Fanart,
+    Clip,
     /// The game's PDF manual.
     Manual,
+}
+
+/// Optional per-cheat metadata shown in Eclipse's Cheats aside (codec, code, effect, conflict).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheatMeta {
+    pub codec: String,
+    pub code: String,
+    pub effect: String,
+    pub not_with: String,
 }
 
 /// One picture or clip of the game, the player's own or the scraper's, by its file.
@@ -193,6 +210,22 @@ pub struct Read {
     pub borrowed_console: Option<String>,
     /// The game's ES-DE system id for scraper search and forget requests.
     pub esde_system: String,
+    /// ROM file identity, multi-disc, execution face, shader, package and cheats metadata for Eclipse 2.0.
+    pub rom_path: String,
+    pub rom_crc32: String,
+    pub rom_size: u64,
+    pub chd_verified: bool,
+    pub collections: Vec<String>,
+    pub disc_count: usize,
+    pub active_disc: usize,
+    pub execution_faces: Vec<Choice>,
+    pub execution_face: Option<String>,
+    pub active_shader: String,
+    pub package_identity: String,
+    pub save_isolation: String,
+    pub nomultiscrape: bool,
+    pub cheats_master: bool,
+    pub cheat_meta: Vec<CheatMeta>,
 }
 
 /// File date and pixel dimensions of one media item, for Eclipse's Media Viewer caption (R-20261116-35).
@@ -396,6 +429,19 @@ pub const COVER_NONE: &str = "None";
 pub const FOLDER: &str = "folder";
 pub const HIDE: &str = "hide";
 pub const STANDARD: &str = "standard";
+pub const FACE: &str = "face";
+pub const SHADER: &str = "shader";
+pub const DISC: &str = "disc";
+pub const EXCLUDE_SCRAPER: &str = "nomultiscrape";
+pub const FILE_IDENTITY: &str = "file_identity";
+pub const CHEATS_MASTER: &str = "cheats_master";
+pub const CHEATS_SUITE: &str = "cheats_suite";
+pub const PKG_SOURCE: &str = "pkg_source";
+pub const PKG_CHECKSUM: &str = "pkg_checksum";
+pub const PKG_IDENTITY: &str = "pkg_identity";
+pub const PKG_ISOLATION: &str = "pkg_isolation";
+pub const PKG_LAYERS: &str = "pkg_layers";
+pub const PKG_EXPORT: &str = "pkg_export";
 
 /// The fields Edit Details offers, the scraper's names for them (its `metadata.rs` FIELDS), and their words.
 pub const DETAILS: [(&str, &str); 7] = [
@@ -505,6 +551,8 @@ pub enum Outcome {
     Type { field: &'static str, title: String, start: String },
     /// The folder holding the game's file, shown in the system's file manager.
     OpenFolder,
+    /// A named program tool or action key handed to the screens shell (e.g. shaders, all_cheats).
+    OpenTool(&'static str),
     /// A question first; the change is made when its second answer, Yes, is chosen.
     Ask(Question, Change),
 }
@@ -536,6 +584,8 @@ pub struct GamePage {
     pub scrape_query: String,
     /// The package's job: its key, whether it is running, and what it has said; none before one started.
     pub job: Option<(&'static str, bool, Run)>,
+    /// Whether Eclipse-only Details rows (Exclude from Multi-Scraper, File Identity) are included in `content()`.
+    pub eclipse: bool,
     /// This page's scrape: whether it is going, and what it last said; none before one started.
     pub run: Option<(bool, String)>,
 }
@@ -594,11 +644,16 @@ pub fn cover_words(choice: &CoverChoice) -> String {
 pub fn media_word(kind: MediaKind) -> &'static str {
     match kind {
         MediaKind::Taken => "Screenshot",
+        MediaKind::Cover => "2D Box",
+        MediaKind::BackCover => "Back Cover",
+        MediaKind::Box3D => "3D Box",
+        MediaKind::Marquee => "Marquee",
         MediaKind::Screenshot => "Scraped screenshot",
         MediaKind::TitleScreen => "Title screen",
-        MediaKind::Clip => "Clip",
-        MediaKind::Marquee => "Marquee",
+        MediaKind::Miximage => "Mix images",
+        MediaKind::PhysicalMedia => "Physical media",
         MediaKind::Fanart => "Fan art",
+        MediaKind::Clip => "Clip",
         MediaKind::Manual => "Manual",
     }
 }
@@ -606,12 +661,32 @@ pub fn media_word(kind: MediaKind) -> &'static str {
 /// The media store's type for a kind of the page's media, as ES-DE's viewer names its items.
 pub fn kind_word(kind: MediaKind) -> &'static str {
     match kind {
+        MediaKind::Cover => "cover",
+        MediaKind::BackCover => "backcover",
+        MediaKind::Box3D => "3dbox",
+        MediaKind::Marquee => "marquee",
         MediaKind::Taken | MediaKind::Screenshot => "screenshot",
         MediaKind::TitleScreen => "titlescreen",
-        MediaKind::Clip => "video",
-        MediaKind::Marquee => "marquee",
+        MediaKind::Miximage => "miximage",
+        MediaKind::PhysicalMedia => "physicalmedia",
         MediaKind::Fanart => "fanart",
+        MediaKind::Clip => "video",
         MediaKind::Manual => "manual",
+    }
+}
+
+/// Formats a byte count cleanly for the Metadata & File Identity card.
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_073_741_824 {
+        format!("{:.2} GiB", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
+        format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.0} KiB", bytes as f64 / 1024.0)
+    } else if bytes > 0 {
+        format!("{bytes} B")
+    } else {
+        String::new()
     }
 }
 
@@ -892,6 +967,37 @@ impl GamePage {
                 sentence: "The television the picture is drawn for: the game's own, NTSC or PAL.",
             });
         }
+        if !r.execution_faces.is_empty() {
+            rows.push(Row {
+                key: FACE,
+                label: "Execution Face".into(),
+                value: Self::text_of(&r.execution_faces, &r.execution_face),
+                steps: r.execution_faces.len() > 1,
+                opens: false,
+                sentence: "Choose the core execution face (Cycle-accurate or Byte-fast) for this game.",
+            });
+        }
+        if !r.active_shader.is_empty() {
+            rows.push(Row {
+                key: SHADER,
+                label: "Active Shader".into(),
+                value: r.active_shader.clone(),
+                steps: false,
+                opens: true,
+                sentence: "Display shader preset active for this game. Opens Shaders to change or tune it.",
+            });
+        }
+        if r.disc_count > 1 {
+            let active = r.active_disc.clamp(1, r.disc_count);
+            rows.push(Row {
+                key: DISC,
+                label: "Active Boot Disc".into(),
+                value: format!("Disc {active} of {}", r.disc_count),
+                steps: true,
+                opens: false,
+                sentence: "Multi-disc game: choose which disc boots when starting fresh.",
+            });
+        }
         if !r.cheats.is_empty() {
             rows.push(Row {
                 key: CHEATS,
@@ -924,17 +1030,40 @@ impl GamePage {
         rows
     }
 
-    /// Package's rows: what the package is, and the job that makes or checks it with how far it has gone.
+    /// Package's rows: what the package is, its job, and rich package metadata/isolation details when available.
     fn package_rows(&self) -> Vec<Row> {
         let r = &self.read;
-        let mut rows = vec![Row { key: PACKAGED, label: "Package".into(), value: package_words(r.package, r.layers), steps: false, opens: false, sentence: "" }];
+        let mut rows = vec![Row { key: PACKAGED, label: "Package".into(), value: package_words(r.package, r.layers), steps: false, opens: false, sentence: "Package mode and active soft-patch layer count." }];
         if let Some(job) = &r.package_job {
             let label = if job.key == MAKE { "Make Package" } else { "Check Package" };
             let value = match &self.job {
                 Some((key, running, run)) if *key == job.key => crate::tools::jobs::state_words(*running, Some(run)).words,
                 _ => "…".into(),
             };
-            rows.push(Row { key: JOB, label: label.into(), value, steps: false, opens: false, sentence: "" });
+            rows.push(Row { key: JOB, label: label.into(), value, steps: false, opens: false, sentence: "Creates or verifies this game's package manifest and hashes." });
+        }
+        if !r.rom_path.is_empty() {
+            let file_name = std::path::Path::new(&r.rom_path).file_name().and_then(|n| n.to_str()).unwrap_or(&r.rom_path);
+            rows.push(Row { key: PKG_SOURCE, label: "Source ROM (Read-Only)".into(), value: file_name.to_owned(), steps: false, opens: false, sentence: "Original ROM stays unmodified on disk; patches layer on top at launch." });
+        }
+        if !r.rom_crc32.is_empty() {
+            let status = if r.chd_verified { format!("{} {BETWEEN} Verified", r.rom_crc32) } else { r.rom_crc32.clone() };
+            rows.push(Row { key: PKG_CHECKSUM, label: "Base Checksum".into(), value: status, steps: false, opens: false, sentence: "Checksum of the base ROM image used to match soft patches." });
+        }
+        if !r.package_identity.is_empty() {
+            let shown = if r.package_identity.eq_ignore_ascii_case("patched") { "Patched" } else { "Base ROM" };
+            rows.push(Row { key: PKG_IDENTITY, label: "Scraper Identity".into(), value: shown.into(), steps: true, opens: false, sentence: "Whether scraping identifies this package by its base ROM or patched output." });
+        }
+        if !r.save_isolation.is_empty() {
+            rows.push(Row { key: PKG_ISOLATION, label: "Save Isolation Path".into(), value: r.save_isolation.clone(), steps: false, opens: false, sentence: "Isolated save-state and SRAM key derived from active soft-patch layers." });
+        }
+        if r.package != Package::None && !r.rom_path.is_empty() {
+            let layers = match r.layers {
+                0 => "None".into(),
+                1 => "1 active layer".into(),
+                n => format!("{n} active layers"),
+            };
+            rows.push(Row { key: PKG_LAYERS, label: "Soft-Patch Layers".into(), value: layers, steps: false, opens: false, sentence: "IPS, BPS, or UPS patches applied in memory without modifying the ROM." });
         }
         rows
     }
@@ -958,6 +1087,10 @@ impl GamePage {
     }
 
     fn detail_rows(&self) -> Vec<Row> {
+        self.detail_rows_for(self.eclipse)
+    }
+
+    fn detail_rows_for(&self, eclipse: bool) -> Vec<Row> {
         let row = |key, label: &str, value: &str, opens| Row { key, label: label.into(), value: value.to_owned(), steps: false, opens, sentence: "" };
         let scrape = match &self.run {
             Some((_, words)) => words.as_str(),
@@ -973,7 +1106,49 @@ impl GamePage {
             rows.push(row(COVER, COVER_ART, "", false));
         }
         rows.extend([row(FOLDER, "Open Folder", "", false), row(HIDE, "Hide from Library", "…", false)]);
+        if eclipse && (self.read.nomultiscrape || !self.read.rom_path.is_empty() || !self.read.rom_crc32.is_empty() || !self.read.collections.is_empty()) {
+            let excluded = if self.read.nomultiscrape { "On" } else { "Off" };
+            rows.push(Row {
+                key: EXCLUDE_SCRAPER,
+                label: "Exclude from Multi-Scraper".into(),
+                value: excluded.into(),
+                steps: true,
+                opens: false,
+                sentence: "Skip this game during batch multi-scraper runs.",
+            });
+            let id_summary = self.file_identity_summary();
+            if !id_summary.is_empty() {
+                rows.push(Row {
+                    key: FILE_IDENTITY,
+                    label: "File Identity".into(),
+                    value: id_summary,
+                    steps: false,
+                    opens: false,
+                    sentence: "ROM checksum, file size, verification status, and assigned collections.",
+                });
+            }
+        }
         rows
+    }
+
+    /// Compact summary of CRC32, size, CHD verification and collections for Metadata & File Identity.
+    pub fn file_identity_summary(&self) -> String {
+        let r = &self.read;
+        let mut parts = Vec::new();
+        if !r.rom_crc32.is_empty() {
+            parts.push(format!("CRC32 {}", r.rom_crc32));
+        }
+        let size = format_bytes(r.rom_size);
+        if !size.is_empty() {
+            parts.push(size);
+        }
+        if r.chd_verified {
+            parts.push("CHD Verified".into());
+        }
+        if !r.collections.is_empty() {
+            parts.push(r.collections.join(", "));
+        }
+        parts.join(&format!(" {BETWEEN} "))
     }
 
     /// The way back above Cover art's title: the game, then Details.
@@ -1016,17 +1191,24 @@ impl GamePage {
         }
     }
 
+    /// Returns the media store kind if `media` can be chosen as the game's cover and is not already in use.
+    fn cover_kind_of(&self, media: &Media) -> Option<String> {
+        if matches!(media.kind, MediaKind::Taken | MediaKind::Cover | MediaKind::Clip | MediaKind::Manual) {
+            return None;
+        }
+        let kind = kind_word(media.kind);
+        let own = CoverChoice::Own(kind.to_owned());
+        let offered = self.read.covers.iter().any(|c| c.choice == own);
+        (offered && self.read.cover_in_use != own).then(|| kind.to_owned())
+    }
+
     /// The media type of the picture the viewer shows where it can be the game's cover and is not already.
     pub fn viewer_cover(&self, viewer: &emusen_esde::scene::Viewer) -> Option<String> {
         if viewer.reading.is_some() {
             return None;
         }
         let shown: Vec<&Media> = self.read.media.iter().filter(|m| m.kind != MediaKind::Manual).collect();
-        let media = shown.get(viewer.index).filter(|m| m.kind != MediaKind::Taken)?;
-        let kind = kind_word(media.kind);
-        let own = CoverChoice::Own(kind.to_owned());
-        let offered = self.read.covers.iter().any(|c| c.choice == own);
-        (offered && self.read.cover_in_use != own).then(|| kind.to_owned())
+        self.cover_kind_of(shown.get(viewer.index)?)
     }
 
     /// Edit Details' rows: each detail with its value; A types it, Y puts back what was scraped.
@@ -1047,9 +1229,23 @@ impl GamePage {
 
     /// A on a row: Hide from Library asks first; any other row is its door.
     pub fn choose_row(&self, index: usize) -> Outcome {
-        let rows = match self.content() {
-            Content::Rows(rows) => rows,
-            _ => return Outcome::Nothing,
+        if self.cheating {
+            let n = self.read.cheats.len();
+            if index == n {
+                return Outcome::Changed(Change::CheatsMaster(!self.read.cheats_master));
+            }
+            if index == n + 1 {
+                return Outcome::OpenTool(crate::help::ALL_CHEATS);
+            }
+            return self.switch(index);
+        }
+        let rows = if self.shown() == Section::Details && !self.editing && !self.covering {
+            self.detail_rows_for(true)
+        } else {
+            match self.content() {
+                Content::Rows(rows) => rows,
+                _ => return Outcome::Nothing,
+            }
         };
         match rows.get(index) {
             Some(row) if row.key == HIDE && self.shown() == Section::Details => {
@@ -1068,10 +1264,19 @@ impl GamePage {
             Some(row) if row.key == SCRAPE => Outcome::Scrape,
             Some(row) if row.key == FOLDER => Outcome::OpenFolder,
             Some(row) if row.key == EDIT => Outcome::Edit,
+            Some(row) if row.key == EXCLUDE_SCRAPER => {
+                let next = if self.read.nomultiscrape { "0" } else { crate::edits::YES };
+                Outcome::Changed(Change::Edit(EXCLUDE_SCRAPER, Some(next.to_owned())))
+            }
             Some(row) if row.key == COVER => match &self.read.covers_unread {
                 Some(why) => Outcome::Said(format!("{COVER_UNREAD}: {why}")),
                 None => Outcome::CoverArt,
             },
+            Some(row) if row.key == SHADER => Outcome::OpenTool("shaders"),
+            Some(row) if row.key == PKG_IDENTITY => {
+                let next = if self.read.package_identity.eq_ignore_ascii_case("patched") { "base" } else { "patched" };
+                Outcome::Changed(Change::Edit("package_identity", Some(next.to_owned())))
+            }
             Some(row) if row.key == CHEATS => Outcome::Cheats,
             Some(row) if row.key == CHEAT => self.switch(index),
             Some(row) if row.key == CROP => Outcome::Crop,
@@ -1125,6 +1330,17 @@ impl GamePage {
             Change::Profile(v) => r.profile = v.clone(),
             Change::Standard(v) => r.standard = v.clone(),
             Change::Edit(field, value) => {
+                match *field {
+                    EXCLUDE_SCRAPER => r.nomultiscrape = value.as_deref() == Some(crate::edits::YES),
+                    "execution_face" => r.execution_face = value.clone(),
+                    "active_disc" => {
+                        if let Some(d) = value.as_deref().and_then(|s| s.parse::<usize>().ok()) {
+                            r.active_disc = d.clamp(1, r.disc_count.max(1));
+                        }
+                    }
+                    "package_identity" => r.package_identity = value.clone().unwrap_or_default(),
+                    _ => {}
+                }
                 for list in [&mut r.details, &mut r.all_details] {
                     if let Some(d) = list.iter_mut().find(|d| d.field == *field) {
                         d.edited = value.is_some();
@@ -1141,6 +1357,7 @@ impl GamePage {
                     c.on = *on;
                 }
             }
+            Change::CheatsMaster(on) => r.cheats_master = *on,
             Change::Crop(v) => {
                 if let Some(crop) = r.crop.as_mut() {
                     crop.own = *v;
@@ -1163,9 +1380,22 @@ impl GamePage {
         }
     }
 
-    /// Left or Right on a row: the engine, the profile or the standard stepped, wrapping, and saved.
+    /// Left or Right on a row: the engine, the profile, face, disc or standard stepped, wrapping, and saved.
     pub fn step_row(&mut self, index: usize, by: i32) -> Outcome {
-        let Content::Rows(rows) = self.content() else { return Outcome::Nothing };
+        if self.cheating {
+            if index == self.read.cheats.len() {
+                return Outcome::Changed(Change::CheatsMaster(!self.read.cheats_master));
+            }
+            return self.switch(index);
+        }
+        let rows = if self.shown() == Section::Details && !self.editing && !self.covering {
+            self.detail_rows_for(true)
+        } else {
+            match self.content() {
+                Content::Rows(rows) => rows,
+                _ => return Outcome::Nothing,
+            }
+        };
         let step = |choices: &[Choice], value: &Option<String>| {
             let at = choices.iter().position(|c| &c.value == value).unwrap_or(0) as i64;
             let n = choices.len() as i64;
@@ -1177,6 +1407,23 @@ impl GamePage {
                 Some(p) => Outcome::Changed(Change::Profile(step(p, &self.read.profile))),
                 None => Outcome::Nothing,
             },
+            Some(FACE) if self.read.execution_faces.len() > 1 => {
+                Outcome::Changed(Change::Edit("execution_face", step(&self.read.execution_faces, &self.read.execution_face)))
+            }
+            Some(DISC) if self.read.disc_count > 1 => {
+                let n = self.read.disc_count as i64;
+                let cur = self.read.active_disc.clamp(1, self.read.disc_count) as i64 - 1;
+                let next = (cur + i64::from(by.signum())).rem_euclid(n) as usize + 1;
+                Outcome::Changed(Change::Edit("active_disc", Some(next.to_string())))
+            }
+            Some(EXCLUDE_SCRAPER) => {
+                let next = if self.read.nomultiscrape { "0" } else { crate::edits::YES };
+                Outcome::Changed(Change::Edit(EXCLUDE_SCRAPER, Some(next.to_owned())))
+            }
+            Some(PKG_IDENTITY) => {
+                let next = if self.read.package_identity.eq_ignore_ascii_case("patched") { "base" } else { "patched" };
+                Outcome::Changed(Change::Edit("package_identity", Some(next.to_owned())))
+            }
             Some(CHEAT) => self.switch(index),
             Some(OVERSCAN) => match &self.read.crop {
                 Some(c) => {
@@ -1630,6 +1877,8 @@ fn detail_sentence(key: &str) -> &'static str {
         COVER => "Which picture stands as this game's cover in the library.",
         FOLDER => "Opens the folder holding this game's file in the file manager.",
         HIDE => "Hides this game from the library without touching its file.",
+        EXCLUDE_SCRAPER => "Skip this game during batch multi-scraper runs.",
+        FILE_IDENTITY => "ROM checksum, file size, verification status, and assigned collections.",
         _ => "",
     }
 }
@@ -1895,11 +2144,7 @@ impl GamePage {
 
     /// The media type of the Media tile at `index` where it can be the game's cover and is not already.
     pub fn media_cover(&self, index: usize) -> Option<String> {
-        let media = self.read.media.get(index).filter(|m| !matches!(m.kind, MediaKind::Taken | MediaKind::Clip | MediaKind::Manual))?;
-        let kind = kind_word(media.kind);
-        let own = CoverChoice::Own(kind.to_owned());
-        let offered = self.read.covers.iter().any(|c| c.choice == own);
-        (offered && self.read.cover_in_use != own).then(|| kind.to_owned())
+        self.cover_kind_of(self.read.media.get(index)?)
     }
 
     /// Raw detail value for one field of Eclipse's Edit Details, falling back to `details`.
@@ -1929,7 +2174,7 @@ impl GamePage {
                 .enumerate()
                 .map(|(row, r)| {
                     let value = if r.key == JOB && r.value == "…" { String::new() } else { r.value };
-                    plain(r.key.to_owned(), r.label, value, false, false, false, false, "", row)
+                    plain(r.key.to_owned(), r.label, value, r.steps, r.opens, false, false, r.sentence, row)
                 })
                 .collect();
         }
@@ -1991,12 +2236,32 @@ impl GamePage {
             return rows;
         }
         let Some(tab) = self.tab_drawn() else { return Vec::new() };
-        let Content::Rows(rows) = self.content() else { return Vec::new() };
+        let rows = if tab == Tab::Details {
+            self.detail_rows_for(true)
+        } else {
+            let Content::Rows(rows) = self.content() else { return Vec::new() };
+            rows
+        };
         match tab {
             Tab::Details => rows
                 .into_iter()
                 .enumerate()
                 .map(|(row, r)| {
+                    if r.key == EXCLUDE_SCRAPER {
+                        return BoardRow {
+                            key: r.key.to_owned(),
+                            label: r.label,
+                            value: r.value,
+                            steps: false,
+                            opens: false,
+                            is_switch: true,
+                            switch_on: self.read.nomultiscrape,
+                            editable: false,
+                            separated: false,
+                            sentence: detail_sentence(r.key),
+                            row,
+                        };
+                    }
                     let value = if (r.key == SCRAPE || r.key == HIDE) && r.value == "…" { String::new() } else { r.value };
                     plain(r.key.to_owned(), r.label, value, r.steps, r.opens, false, false, detail_sentence(r.key), row)
                 })
@@ -2019,15 +2284,35 @@ impl GamePage {
                     plain(r.key.to_owned(), label, value, r.steps, r.opens, false, false, sentence, row)
                 })
                 .collect(),
-            Tab::Cheats => rows
-                .into_iter()
-                .enumerate()
-                .map(|(row, r)| {
+            Tab::Cheats => {
+                let mut out = Vec::new();
+                let rich = !self.read.rom_path.is_empty() || !self.read.cheat_meta.is_empty() || self.read.cheats_master;
+                if rich {
+                    out.push(BoardRow {
+                        key: CHEATS_MASTER.to_owned(),
+                        label: "Master Cheats Switch".to_owned(),
+                        value: crate::cheats::on_words(self.read.cheats_master).to_owned(),
+                        steps: false,
+                        opens: false,
+                        is_switch: true,
+                        switch_on: self.read.cheats_master,
+                        editable: false,
+                        separated: false,
+                        sentence: "Master toggle for all enabled cheats on this game.",
+                        row: self.read.cheats.len(),
+                    });
+                }
+                for (row, r) in rows.into_iter().enumerate() {
                     let on = self.read.cheats.get(row).is_some_and(|c| c.on);
-                    BoardRow {
+                    let meta = self.read.cheat_meta.get(row);
+                    let value = match meta {
+                        Some(m) if !m.codec.is_empty() => format!("{} {BETWEEN} {}", m.codec, r.value),
+                        _ => r.value,
+                    };
+                    out.push(BoardRow {
                         key: format!("{CHEAT}.{row}"),
                         label: r.label,
-                        value: r.value,
+                        value,
                         steps: false,
                         opens: false,
                         is_switch: true,
@@ -2036,9 +2321,23 @@ impl GamePage {
                         separated: false,
                         sentence: CHEATS_SENTENCE,
                         row,
-                    }
-                })
-                .collect(),
+                    });
+                }
+                if rich {
+                    out.push(plain(
+                        CHEATS_SUITE.to_owned(),
+                        "Open Full Cheats Suite".to_owned(),
+                        String::new(),
+                        false,
+                        true,
+                        false,
+                        true,
+                        "Open Tools > Cheats to search memory, import codes, or edit cheat entries.",
+                        self.read.cheats.len() + 1,
+                    ));
+                }
+                out
+            }
             _ => Vec::new(),
         }
     }
@@ -2102,7 +2401,25 @@ impl GamePage {
         let Some(at) = rows.iter().position(|r| r.row == content) else { return (String::new(), String::new()) };
         if self.tab_drawn() == Some(Tab::Cheats) {
             let count = format!("{} {BETWEEN} {}", place(at, rows.len()), crate::cheats::count_words(&self.read.cheats));
-            return (rows[at].sentence.to_owned(), count);
+            let sentence = if let Some(m) = self.read.cheat_meta.get(content) {
+                let mut parts = Vec::new();
+                if !m.codec.is_empty() {
+                    parts.push(m.codec.clone());
+                }
+                if !m.code.is_empty() {
+                    parts.push(m.code.clone());
+                }
+                if !m.effect.is_empty() {
+                    parts.push(m.effect.clone());
+                }
+                if !m.not_with.is_empty() {
+                    parts.push(format!("Not with: {}", m.not_with));
+                }
+                if parts.is_empty() { rows[at].sentence.to_owned() } else { parts.join(&format!(" {BETWEEN} ")) }
+            } else {
+                rows[at].sentence.to_owned()
+            };
+            return (sentence, count);
         }
         (rows[at].sentence.to_owned(), place(at, rows.len()))
     }
@@ -2117,6 +2434,7 @@ impl GamePage {
             Some("engine") if self.read.engine.is_some() => Outcome::Changed(Change::Engine(None)),
             Some("profile") if self.read.profile.is_some() => Outcome::Changed(Change::Profile(None)),
             Some(STANDARD) if self.read.standard.is_some() => Outcome::Changed(Change::Standard(None)),
+            Some(FACE) if self.read.execution_face.is_some() => Outcome::Changed(Change::Edit("execution_face", None)),
             Some(CROP) if self.read.crop.as_ref().is_some_and(|c| c.own.is_some()) => Outcome::Changed(Change::Crop(None)),
             _ => Outcome::Nothing,
         }
@@ -2171,11 +2489,19 @@ impl GamePage {
                     Some(r) if r.opens => Some(Screen::GamePageOpen),
                     _ => None,
                 },
-                Some(Tab::Cheats) => match self.read.cheats.get(content) {
-                    Some(c) if c.on => Some(Screen::GamePageCheatOn),
-                    Some(_) => Some(Screen::GamePageCheatOff),
-                    None => None,
-                },
+                Some(Tab::Cheats) => {
+                    if content == self.read.cheats.len() {
+                        Some(if self.read.cheats_master { Screen::GamePageCheatOn } else { Screen::GamePageCheatOff })
+                    } else if content == self.read.cheats.len() + 1 {
+                        Some(Screen::GamePageOpen)
+                    } else {
+                        match self.read.cheats.get(content) {
+                            Some(c) if c.on => Some(Screen::GamePageCheatOn),
+                            Some(_) => Some(Screen::GamePageCheatOff),
+                            None => None,
+                        }
+                    }
+                }
                 _ => None,
             },
         }

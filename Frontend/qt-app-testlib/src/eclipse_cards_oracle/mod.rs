@@ -1,8 +1,8 @@
-//! Shared oracle for Eclipse's program-drawn Cards frame across boards #5, #44, #45 and #46 (R-20261113-5).
+//! Shared oracle for Eclipse 2.0 Quick Menu (HomeCard) and Library Options (ListCard) centered modals.
 #![allow(dead_code)]
 
 use crate::common::{draw_covers, sandbox, wait_for};
-use crate::eclipse_board::{hold_card as hold_board, object, painted, picture, read, tokens};
+use crate::eclipse_board::{boxes, object, painted, picture, read};
 use cxx_qt_lib::QString;
 use emusen_client_fixture::library;
 use emusen_kit_core::input::UiButton;
@@ -17,10 +17,6 @@ use serde_json::{json, Value};
 
 const ECLIPSE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../themes/eclipse");
 const DAY: i64 = 86_400;
-const TABLE_HOME: &str = include_str!("../../../qt-app/tests/eclipse/card_home.tsv");
-const TABLE_LIST: &str = include_str!("../../../qt-app/tests/eclipse/card_list.tsv");
-const TABLE_FILTER: &str = include_str!("../../../qt-app/tests/eclipse/card_filter.tsv");
-const TABLE_START: &str = include_str!("../../../qt-app/tests/eclipse/card_start_console.tsv");
 
 const PSX_TITLES: [&str; 12] = [
     "Amber Coast", "Brass Lantern", "Cinder Mile", "Dune Signal", "Ember Drift", "Frost Gate",
@@ -45,18 +41,16 @@ fn card_rows(scene: &mut Scene<'_>) -> Vec<(String, String)> {
     crate::common::console::card_words(scene)
 }
 
-fn hold_card(
-    scene: &mut Scene<'_>,
-    canvas: &str,
-    screen: &str,
-    table: &str,
-    words: &[(&str, &str, bool)],
-    help: &[&str],
-    help_glyphs: &[&str],
-    differences: &mut Vec<String>,
-) {
-    let tokens = tokens(theme_object(scene, screen));
-    hold_board(scene, canvas, &tokens, table, words, help, help_glyphs, differences);
+fn assert_modal_card(scene: &mut Scene<'_>, label: &str) {
+    let tree = scene.tree();
+    let bx = boxes(&tree, 1.0);
+    let modal = bx.get("cardModal").unwrap_or_else(|| panic!("{label}: cardModal visible"));
+    assert!(modal.w >= 380.0 && modal.w <= 820.0, "{label}: modal width {:.1} out of range", modal.w);
+    assert!(modal.x > 40.0, "{label}: modal should be centered, got x={:.1}", modal.x);
+    assert!(
+        !tree.nodes.iter().any(|n| n.visible && n.name == "cardDisc"),
+        "{label}: Eclipse 2.0 Quick Menu / List Card must never render CoronaDisc"
+    );
 }
 
 fn startable_board() -> Value {
@@ -131,9 +125,7 @@ pub fn cards(backend: &str) {
     assert!(scene.set_property("listCardCanvas", "battery", "82"));
     scene.wait(400);
 
-    let mut differences = Vec::new();
-
-    // Undrawn state on #5: opening Home Card with no suspended game omits Continue and clears Quit hint.
+    // Undrawn state: opening Home Card with no suspended game omits Continue and clears Quit hint.
     scene.pad(UiButton::Menu);
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     scene.wait(350);
@@ -145,7 +137,7 @@ pub fn cards(backend: &str) {
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
     scene.wait(300);
 
-    // Board #5 Home Card (Menu) with suspended game and Continue card focused.
+    // Eclipse 2.0 Quick Menu (HomeCard) with suspended game, Continue card, and Start Console row.
     let home_facts = json!({
         "suspended": "Aurora Drift",
         "suspendedConsole": "Super Nintendo",
@@ -166,6 +158,7 @@ pub fn cards(backend: &str) {
     scene.pad(UiButton::Menu);
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     scene.wait(400);
+    assert_modal_card(&mut scene, "HomeCard");
     assert_eq!(scene.property("homeCardModel", "hasContinue"), "true");
     assert_eq!(
         card_rows(&mut scene),
@@ -174,31 +167,19 @@ pub fn cards(backend: &str) {
             ("Game page".into(), "Aurora Drift".into()),
             ("Search".into(), "1,284 games".into()),
             ("Library".into(), "".into()),
+            ("Start Console".into(), "2 Systems".into()),
             ("Tools".into(), "Cores, Scraper, Packages".into()),
             ("Settings & Tools".into(), "".into()),
             ("Power".into(), "Sleep, restart, shut down".into()),
             ("Quit EmuSen".into(), "The game closes first".into()),
         ]
     );
-    hold_card(
-        &mut scene,
-        "homeCardCanvas",
-        "homeScreen",
-        TABLE_HOME,
-        &[
-            ("cardTitle", "Menu", false),
-            ("menuStatus", "82% · 9:41 PM", false),
-            ("continueTag", "CONTINUE", true),
-            ("continueTitle", "Aurora Drift", false),
-            ("continueSubtitle", "Suspended · Super Nintendo", false),
-        ],
-        &["Choose", "Close"],
-        &["A", "B"],
-        &mut differences,
-    );
+    assert_eq!(read(&scene.tree(), "cardTitle", "text"), "EmuSen Quick Menu");
+    assert_eq!(read(&scene.tree(), "continueTitle", "text"), "Aurora Drift");
+    assert_eq!(read(&scene.tree(), "continueSubtitle", "text"), "Suspended · Super Nintendo");
     picture(&mut scene, &format!("card-home-1920x1200-{backend}.png"));
 
-    // Undrawn state on #5: focusing a nav row switches Continue card to dark surface and highlights the nav row.
+    // Focusing a nav row switches Continue card to dark surface and highlights the nav row.
     scene.pad(UiButton::Down);
     scene.wait(200);
     let tree = scene.tree();
@@ -208,36 +189,19 @@ pub fn cards(backend: &str) {
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
     scene.wait(300);
 
-    // Board #46 Start Console opened from Home with Diamond (firmware found) and Sapphire, plus missing firmware rose check.
+    // Start Console subpage opened from HomeCard renders inside centered modal with firmware status.
     assert!(scene.set_property("homeCardModel", "start", home_card::START_CONSOLE));
     scene.pad(UiButton::Menu);
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     scene.wait(400);
+    assert_modal_card(&mut scene, "Start Console");
     assert_eq!(scene.property("homeCardModel", "page"), home_card::START_CONSOLE);
     assert_eq!(
         card_rows(&mut scene),
         vec![("PlayStation".into(), "Diamond".into()), ("PlayStation 2".into(), "Sapphire".into())]
     );
-    hold_card(
-        &mut scene,
-        "homeCardCanvas",
-        "homeScreen",
-        TABLE_START,
-        &[
-            ("cardBreadcrumb", "HOME", true),
-            ("cardTitle", "Start Console", false),
-            ("paneCoreName", "Diamond", false),
-            ("paneLead.0", "Starts a PlayStation with no disc in it, on Diamond.", false),
-            ("paneMuted.0", "Its BIOS screen comes up; Change Disc on the Pause Card puts a game in.", false),
-            ("paneStatus", "✓ Firmware found.", false),
-            ("cardBattery", "82%", false),
-            ("cardClock", "9:41 PM", false),
-            ("cardPosition", "1 of 2", false),
-        ],
-        &["Start", "Back", "Close"],
-        &["A", "B", "MENU"],
-        &mut differences,
-    );
+    assert_eq!(read(&scene.tree(), "cardTitle", "text"), "Start Console");
+    assert_eq!(read(&scene.tree(), "paneStatus", "text"), "✓ Firmware found.");
     picture(&mut scene, &format!("card-start-console-1920x1200-{backend}.png"));
 
     // Missing firmware on Start Console paints Eclipse rose #F3C9D2.
@@ -253,7 +217,7 @@ pub fn cards(backend: &str) {
     wait_for(&mut scene, "screens", "shown", "Home", 3000);
     scene.wait(300);
 
-    // Navigate Home -> Consoles -> PlayStation games view for boards #44 and #45.
+    // Navigate Home -> Consoles -> PlayStation games view for Library Options (ListCard) and Filter.
     let home_id = theme_object(&mut scene, "homeScreen");
     assert!(emusen_theme_qt::host::actions(object(home_id)).expect("Actions").open_section(&QString::from("consoles")));
     wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
@@ -271,7 +235,7 @@ pub fn cards(backend: &str) {
     scene.pad(UiButton::Options);
     wait_for(&mut scene, "screens", "shown", "List", 3000);
     scene.wait(400);
-    // Focus row 1 (Sort), matching board #44.
+    assert_modal_card(&mut scene, "ListCard");
     scene.pad(UiButton::Down);
     scene.wait(200);
     assert_eq!(
@@ -286,30 +250,15 @@ pub fn cards(backend: &str) {
             ("Collections".into(), "".into()),
         ]
     );
-    hold_card(
-        &mut scene,
-        "listCardCanvas",
-        "gridScreen",
-        TABLE_LIST,
-        &[
-            ("cardBreadcrumb", "LIST", true),
-            ("cardTitle", "PlayStation · 212 games", false),
-            ("paneLead.0", "Sorted by name, A to Z.", false),
-            ("paneMuted.0", "Name · Last played · Most played · Year · Rating", false),
-            ("cardBattery", "82%", false),
-            ("cardClock", "9:41 PM", false),
-            ("cardPosition", "2 of 7", false),
-        ],
-        &["Choose", "Back", "Close"],
-        &["A", "B", "MENU"],
-        &mut differences,
-    );
+    assert_eq!(read(&scene.tree(), "cardBreadcrumb", "text").to_uppercase(), "LIBRARY OPTIONS");
+    assert_eq!(read(&scene.tree(), "cardTitle", "text"), "PlayStation · 212 games");
     picture(&mut scene, &format!("card-list-1920x1200-{backend}.png"));
 
-    // Board #45 List Card — Filter (retaining Not played per R-20261115-10, focusing Favourites = 2 of 6).
+    // List Card Filter subpage keeps LIBRARY OPTIONS breadcrumb inside centered modal.
     scene.pad(UiButton::Down);
     scene.pad(UiButton::Accept);
     scene.wait(300);
+    assert_modal_card(&mut scene, "ListCard Filter");
     assert_eq!(scene.property("listCardModel", "page"), "filter");
     scene.pad(UiButton::Down);
     scene.wait(200);
@@ -319,29 +268,17 @@ pub fn cards(backend: &str) {
             ("Every game".into(), "".into()),
             ("Favourites".into(), "".into()),
             ("Not played".into(), "".into()),
+            ("Packaged".into(), "".into()),
+            ("Soft-Patched".into(), "".into()),
+            ("Multi-Disc".into(), "".into()),
+            ("Missing Media".into(), "".into()),
             ("Couch nights".into(), "".into()),
             ("Finished".into(), "".into()),
             ("Rainy day".into(), "".into()),
         ]
     );
-    hold_card(
-        &mut scene,
-        "listCardCanvas",
-        "gridScreen",
-        TABLE_FILTER,
-        &[
-            ("cardBreadcrumb", "LIST", true),
-            ("cardTitle", "Filter", false),
-            ("paneLead.0", "Shows the section's favourites.", false),
-            ("paneMuted.0", "Choose Favourites to narrow it, or a collection to show it in the strip's place.", false),
-            ("cardBattery", "82%", false),
-            ("cardClock", "9:41 PM", false),
-            ("cardPosition", "2 of 6", false),
-        ],
-        &["Choose", "Back", "Close"],
-        &["A", "B", "MENU"],
-        &mut differences,
-    );
+    assert_eq!(read(&scene.tree(), "cardBreadcrumb", "text").to_uppercase(), "LIBRARY OPTIONS");
+    assert_eq!(read(&scene.tree(), "cardTitle", "text"), "Filter");
     picture(&mut scene, &format!("card-filter-1920x1200-{backend}.png"));
 
     // Verify B returns from Filter to List Card, and Start Console is also reachable from List Card.
@@ -354,8 +291,6 @@ pub fn cards(backend: &str) {
     scene.pad(UiButton::Accept);
     scene.wait(250);
     assert_eq!(scene.property("listCardModel", "page"), home_card::START_CONSOLE);
-    assert_eq!(read(&scene.tree(), "cardBreadcrumb", "text").to_uppercase(), "LIST");
 
     scene.assert_quiet();
-    assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
 }

@@ -17,29 +17,38 @@ pub const ECLIPSE_UPDATE: &str = "eclipse-update";
 pub const ECLIPSE_INSTALL: &str = "eclipse-install";
 pub const ECLIPSE_REMOVE: &str = "eclipse-remove";
 pub const ECLIPSE_PAGE: &str = "eclipse-page";
+pub const ECLIPSE_VERIFY: &str = "eclipse-verify";
+pub const ECLIPSE_ROLLBACK: &str = "eclipse-rollback";
+pub const ECLIPSE_OPEN_FOLDER: &str = "eclipse-open-folder";
+pub const ECLIPSE_STEP_OPTION: &str = "eclipse-step-option";
+pub const ECLIPSE_RECHECK_FW: &str = "eclipse-recheck-firmware";
+pub const ECLIPSE_OPEN_FW_FOLDER: &str = "eclipse-open-fw-folder";
 
-/// Active filter pill on the `#10` Eclipse Cores board.
+/// Active status filter on the Eclipse Cores workbench.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Filter {
     #[default]
     Ready,
+    Native,
     Updates,
-    Firmware,
     Approval,
+    Firmware,
 }
 
 impl Filter {
     pub fn key(self) -> &'static str {
         match self {
             Filter::Ready => "ready",
+            Filter::Native => "native",
             Filter::Updates => "updates",
-            Filter::Firmware => "firmware",
             Filter::Approval => "approval",
+            Filter::Firmware => "firmware",
         }
     }
 
     pub fn from_key(key: &str) -> Self {
         match key {
+            "native" => Filter::Native,
             "updates" => Filter::Updates,
             "firmware" => Filter::Firmware,
             "approval" => Filter::Approval,
@@ -294,21 +303,7 @@ impl Cores {
     }
 
     fn top_filter_keys(&self) -> Vec<&'static str> {
-        let ready: Vec<&String> = self.order.iter().filter(|c| !self.installed_for(c).is_empty()).collect();
-        let updates = self.rows.iter().filter(|r| r.state == "update").count();
-        let fw = ready.iter().filter(|c| self.installed_for(c).iter().any(|r| self.core_needs_firmware_missing(c, r))).count();
-        let approve = self.rows.iter().filter(|r| r.awaits_approval()).count();
-        let mut keys = vec!["ready"];
-        if updates > 0 {
-            keys.push("updates");
-        }
-        if fw > 0 {
-            keys.push("firmware");
-        }
-        if approve > 0 {
-            keys.push("approval");
-        }
-        keys
+        vec!["ready", "native", "updates", "approval", "firmware"]
     }
 
     fn visible_consoles(&self) -> Vec<String> {
@@ -318,9 +313,10 @@ impl Cores {
         }
         match self.eclipse.filter {
             Filter::Ready => ready,
+            Filter::Native => ready.into_iter().filter(|c| self.installed_for(c).iter().any(|r| r.origin == Origin::Project)).collect(),
             Filter::Updates => ready.into_iter().filter(|c| self.installed_for(c).iter().any(|r| r.state == "update")).collect(),
-            Filter::Firmware => ready.into_iter().filter(|c| self.installed_for(c).iter().any(|r| self.core_needs_firmware_missing(c, r))).collect(),
             Filter::Approval => ready.into_iter().filter(|c| self.installed_for(c).iter().any(|r| r.awaits_approval() || r.trust.as_deref() == Some("needs_refresh"))).collect(),
+            Filter::Firmware => ready.into_iter().filter(|c| self.installed_for(c).iter().any(|r| self.core_needs_firmware_missing(c, r))).collect(),
         }
     }
 
@@ -330,7 +326,7 @@ impl Cores {
         keys
     }
 
-    /// Handles D-pad navigation (`up`, `down`, `left`, `right`, `accept`) and action shortcuts in Eclipse `#10`.
+    /// Handles D-pad navigation (`up`, `down`, `left`, `right`, `accept`) and action shortcuts in the 3-pane Cores workbench.
     pub fn eclipse_navigate(&mut self, dir: &str) -> Effect {
         let top_keys = self.top_filter_keys();
         let top_len = top_keys.len() + 1;
@@ -351,19 +347,17 @@ impl Cores {
             .unwrap_or(0);
 
         match (self.eclipse.focus_zone.as_str(), dir) {
-            ("top", "left") => {
+            ("top", "up") | ("top", "left") => {
                 self.eclipse.focused_top_index = self.eclipse.focused_top_index.saturating_sub(1);
             }
-            ("top", "right") => {
+            ("top", "down") | ("top", "right") => {
                 if self.eclipse.focused_top_index + 1 < top_len {
                     self.eclipse.focused_top_index += 1;
+                } else if !visible.is_empty() {
+                    self.eclipse.focus_zone = "grid".to_owned();
+                    self.eclipse.focused_console = Some(visible[0].clone());
+                    self.eclipse.focused_core = None;
                 }
-            }
-            ("top", "down") if !visible.is_empty() => {
-                let target = self.eclipse.focused_top_index.min(visible.len() - 1).min(2);
-                self.eclipse.focus_zone = "grid".to_owned();
-                self.eclipse.focused_console = Some(visible[target].clone());
-                self.eclipse.focused_core = None;
             }
             ("top", "accept") => {
                 if let Some(&key) = top_keys.get(self.eclipse.focused_top_index) {
@@ -379,41 +373,19 @@ impl Cores {
                 }
             }
             ("grid", "up") => {
-                if grid_idx >= 3 {
-                    self.eclipse.focused_console = Some(visible[grid_idx - 3].clone());
+                if grid_idx > 0 {
+                    self.eclipse.focused_console = Some(visible[grid_idx - 1].clone());
                     self.eclipse.focused_core = None;
                 } else {
                     self.eclipse.focus_zone = "top".to_owned();
-                    self.eclipse.focused_top_index = grid_idx.min(top_keys.len());
+                    self.eclipse.focused_top_index = top_len.saturating_sub(1);
                 }
             }
-            ("grid", "down") if !visible.is_empty() => {
-                let next = if grid_idx + 3 < visible.len() {
-                    Some(grid_idx + 3)
-                } else if grid_idx / 3 < (visible.len() - 1) / 3 {
-                    Some(visible.len() - 1)
-                } else {
-                    None
-                };
-                if let Some(i) = next {
-                    self.eclipse.focused_console = Some(visible[i].clone());
-                    self.eclipse.focused_core = None;
-                }
-            }
-            ("grid", "left") if grid_idx % 3 > 0 => {
-                self.eclipse.focused_console = Some(visible[grid_idx - 1].clone());
+            ("grid", "down") if grid_idx + 1 < visible.len() => {
+                self.eclipse.focused_console = Some(visible[grid_idx + 1].clone());
                 self.eclipse.focused_core = None;
             }
-            ("grid", "right") => {
-                if grid_idx % 3 < 2 && grid_idx + 1 < visible.len() {
-                    self.eclipse.focused_console = Some(visible[grid_idx + 1].clone());
-                    self.eclipse.focused_core = None;
-                } else if !aside_keys.is_empty() {
-                    self.eclipse.focus_zone = "aside".to_owned();
-                    self.eclipse.focused_core = Some(aside_keys[0].clone());
-                }
-            }
-            ("grid", "accept") if !aside_keys.is_empty() => {
+            ("grid", "right") | ("grid", "accept") if !aside_keys.is_empty() => {
                 self.eclipse.focus_zone = "aside".to_owned();
                 self.eclipse.focused_core = Some(aside_keys[0].clone());
             }
@@ -452,7 +424,7 @@ impl Cores {
         Effect::Done
     }
 
-    /// Executes an Eclipse `#10` action immediately (confirmations for Install/Update/Remove/Approve/UpdateAll).
+    /// Executes an Eclipse Cores workbench action immediately (confirmations, inline options, firmware, and folder actions).
     pub fn eclipse_action(&mut self, action: &str, key: Option<&str>) -> Effect {
         let visible = self.visible_consoles();
         let console = self
@@ -463,13 +435,45 @@ impl Cores {
             .cloned()
             .or_else(|| visible.first().cloned())
             .unwrap_or_default();
+        if action == ECLIPSE_RECHECK_FW {
+            self.have_firmware.borrow_mut().clear();
+            self.notice = Some("Firmware checked again.".to_owned());
+            return Effect::Done;
+        }
+        if action == ECLIPSE_OPEN_FW_FOLDER {
+            if let Some(folder) = self.backend.firmware_folder() {
+                return Effect::Host(format!("{OPEN_FOLDER}{folder}"));
+            }
+            return Effect::Done;
+        }
+        if action == ECLIPSE_STEP_OPTION {
+            let Some(opt_key) = key.filter(|k| !k.is_empty()) else { return Effect::Done };
+            let core_key = self.eclipse.focused_core.clone().or_else(|| self.aside_keys_for(&console).into_iter().next());
+            let Some(row) = core_key.as_deref().and_then(|k| self.row(k)).cloned() else { return Effect::Done };
+            let Some(engine) = row.engine.clone() else { return Effect::Done };
+            let target_console = if !console.is_empty() { console } else { row.consoles.first().cloned().unwrap_or_default() };
+            let schema = self.backend.schema(&target_console, &engine);
+            if let Some(found) = schema.iter().find(|s| s.key == opt_key) {
+                let now = self.backend.setting(&target_console, opt_key).or_else(|| found.default.clone()).unwrap_or_default();
+                if let Some(next) = super::options::stepped(found, &now, 1) {
+                    if let Err(e) = self.backend.set_setting(&target_console, opt_key, &next) {
+                        self.notice = Some(format!("{} could not be changed: {e}", found.label));
+                    }
+                }
+            }
+            return Effect::Done;
+        }
         let target_key = key
             .filter(|k| !k.is_empty())
             .map(str::to_owned)
-            .or_else(|| (self.eclipse.focus_zone == "aside").then(|| self.eclipse.focused_core.clone().or_else(|| self.aside_keys_for(&console).into_iter().next())).flatten())
-            .or_else(|| (action == ECLIPSE_PAGE).then(|| self.aside_keys_for(&console).into_iter().next()).flatten());
+            .or_else(|| self.eclipse.focused_core.clone().or_else(|| self.aside_keys_for(&console).into_iter().next()));
         let row = target_key.as_deref().and_then(|k| self.row(k)).cloned();
-        if self.job.is_some() && matches!(action, "primary" | ECLIPSE_UPDATE | ECLIPSE_INSTALL | ECLIPSE_REMOVE | ECLIPSE_PAGE | APPROVE | super::UPDATE_ALL) {
+        if self.job.is_some()
+            && matches!(
+                action,
+                "primary" | ECLIPSE_UPDATE | ECLIPSE_INSTALL | ECLIPSE_REMOVE | ECLIPSE_PAGE | ECLIPSE_VERIFY | ECLIPSE_ROLLBACK | APPROVE | super::UPDATE_ALL
+            )
+        {
             return Effect::Done;
         }
         match (action, row) {
@@ -480,6 +484,9 @@ impl Cores {
                     self.eclipse_action(ECLIPSE_UPDATE, Some(&r.key))
                 } else if r.is_libretro() && r.state == "available" {
                     self.eclipse_action(ECLIPSE_INSTALL, Some(&r.key))
+                } else if r.engine.is_some() && !r.awaits_approval() && !self.is_default_on(&console, &r) {
+                    self.make_default(&r.key, &format!("console:{console}"));
+                    Effect::Done
                 } else {
                     Effect::Page(plain_name(&r), self.eclipse_page(&r))
                 }
@@ -488,6 +495,20 @@ impl Cores {
             (ECLIPSE_INSTALL, Some(r)) if r.is_libretro() && r.state == "available" => Effect::Ask(confirm_single(&r, plan::INSTALL), format!("{ECLIPSE_INSTALL}:{}", r.key)),
             (ECLIPSE_REMOVE, Some(r)) if r.is_libretro() => Effect::Ask(confirm_single(&r, plan::REMOVE), format!("{ECLIPSE_REMOVE}:{}", r.key)),
             (ECLIPSE_PAGE, Some(r)) => Effect::Page(plain_name(&r), self.eclipse_page(&r)),
+            (ECLIPSE_VERIFY, _) => {
+                self.verify();
+                Effect::Done
+            }
+            (ECLIPSE_ROLLBACK, Some(r)) => match self.kept_build(&r) {
+                Some(build) => Effect::Ask(super::roll_back_question(&r, &build), format!("{}:{}", super::ROLL_BACK, r.key)),
+                None => Effect::Done,
+            },
+            (ECLIPSE_OPEN_FOLDER, Some(r)) => {
+                if let Some(dir) = r.library.as_deref().and_then(|l| Path::new(l).parent()).map(|p| p.to_string_lossy().into_owned()).filter(|s| !s.is_empty()) {
+                    return Effect::Host(format!("{OPEN_FOLDER}{dir}"));
+                }
+                Effect::Done
+            }
             (DEFAULT, Some(r)) if r.engine.is_some() && !r.awaits_approval() && !self.is_default_on(&console, &r) => {
                 self.make_default(&r.key, &format!("console:{console}"));
                 Effect::Done
@@ -520,47 +541,225 @@ impl Cores {
         json!({ "visible": false, "text": "", "error": false })
     }
 
-    /// Serialized `#10` Eclipse view JSON consumed declaratively by `CoresEclipse.qml`.
+    fn eclipse_core_inspector(&self, console: &str, row: Option<&Core>) -> Value {
+        let cname = self.consoles.name(console);
+        let fw_folder = self.backend.firmware_folder().unwrap_or_default();
+        let system_id = self
+            .consoles
+            .console_of
+            .iter()
+            .find(|(_, c)| c.as_str() == console)
+            .map(|(s, _)| s.clone())
+            .unwrap_or_default();
+        let fw_files = if !system_id.is_empty() {
+            self.backend.firmware(&system_id).unwrap_or_default()
+        } else if let Some(r) = row {
+            self.firmware_files(r).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let firmware_json: Vec<Value> = fw_files
+            .iter()
+            .map(|f| {
+                let status_label = match f.status.as_str() {
+                    "present" | "found" => "Present",
+                    "open" | "open_replacement" => "Open replacement",
+                    "missing" if f.required => "Missing required",
+                    "missing" => "Optional",
+                    other if !other.is_empty() => other,
+                    _ if f.required => "Missing required",
+                    _ => "Optional",
+                };
+                let ok = matches!(f.status.as_str(), "present" | "found" | "open" | "open_replacement");
+                let missing = !ok && f.required;
+                json!({
+                    "file": f.file,
+                    "label": f.label,
+                    "required": f.required,
+                    "status": status_label,
+                    "ok": ok,
+                    "missing": missing,
+                    "note": f.need,
+                })
+            })
+            .collect();
+
+        let Some(r) = row else {
+            return json!({
+                "hasCore": false,
+                "name": "",
+                "key": "",
+                "trustBadge": "",
+                "trustOk": false,
+                "licenceAuthors": "",
+                "buildCrc": "",
+                "sha256": "",
+                "sandboxPerms": "",
+                "canVerify": false,
+                "hasRollback": false,
+                "rollbackBuild": "",
+                "canRemove": false,
+                "binaryFolder": "",
+                "options": [],
+                "firmware": firmware_json,
+                "firmwareFolder": fw_folder,
+                "firmwareEmptyNote": format!("No BIOS files required for {cname}."),
+            });
+        };
+
+        let info = self.info_of(r);
+        let by = if r.authors.is_empty() { "Authors not listed".to_owned() } else { r.authors.join(", ") };
+        let licence_authors = if r.licence.is_empty() { by } else { format!("{} · {by}", r.licence) };
+        let build = r.build.clone().or_else(|| (!r.version.is_empty()).then(|| r.version.clone())).unwrap_or_else(|| "Built-in".to_owned());
+        let crc = info.and_then(|i| i.get("index_crc32").and_then(Value::as_str)).filter(|c| !c.is_empty());
+        let build_crc = match crc {
+            Some(c) => format!("{build} · CRC32 {c}"),
+            None => build,
+        };
+        let sha_raw = self.hash_of(r).unwrap_or_default();
+        let sha_display = if sha_raw.is_empty() {
+            "Computed after download".to_owned()
+        } else if sha_raw.len() > 24 {
+            format!("{}…{}", &sha_raw[..12], &sha_raw[sha_raw.len() - 12..])
+        } else {
+            sha_raw
+        };
+        let trust_badge = if r.origin == Origin::Project {
+            "Built-in · Verified"
+        } else if !r.installed() {
+            "Available"
+        } else if r.awaits_approval() {
+            "Awaiting Approval"
+        } else {
+            "Approved · Verified"
+        };
+        let trust_ok = r.origin == Origin::Project || (r.installed() && !r.awaits_approval());
+        let sandbox = if r.is_libretro() {
+            "Runs inside EmuSen's isolated libretro broker sandbox."
+        } else {
+            ""
+        };
+        let rollback = self.kept_build(r).unwrap_or_default();
+        let bin_folder = r
+            .library
+            .as_deref()
+            .and_then(|l| Path::new(l).parent())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let options_json: Vec<Value> = if let Some(engine) = r.engine.as_deref() {
+            let schema = self.backend.schema(console, engine);
+            schema
+                .iter()
+                .filter(|s| {
+                    s.shown_with.as_ref().is_none_or(|w| {
+                        let def = schema.iter().find(|o| o.key == w.key).and_then(|o| o.default.clone());
+                        self.backend.setting(console, &w.key).or(def).unwrap_or_default() == w.value
+                    })
+                })
+                .map(|s| {
+                    let now = self.backend.setting(console, &s.key).or_else(|| s.default.clone()).unwrap_or_default();
+                    let display = super::options::shown(s, &now);
+                    let is_switch = s.kind == "switch";
+                    let is_on = matches!(now.to_ascii_lowercase().as_str(), "true" | "1" | "on" | "yes" | "enabled");
+                    let value_pill = if is_switch {
+                        if is_on { "On".to_owned() } else { "Off".to_owned() }
+                    } else {
+                        format!("{display} \u{25C0}\u{25B6}")
+                    };
+                    json!({
+                        "key": s.key,
+                        "label": s.label,
+                        "kind": s.kind,
+                        "isSwitch": is_switch,
+                        "isOn": is_on,
+                        "value": display,
+                        "valuePill": value_pill,
+                        "locked": s.locked,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let core_name = plain_name(r);
+        json!({
+            "hasCore": true,
+            "key": r.key,
+            "name": core_name,
+            "trustBadge": trust_badge,
+            "trustOk": trust_ok,
+            "licenceAuthors": licence_authors,
+            "licenceLine": format!("Licence: {licence_authors}"),
+            "buildCrc": build_crc,
+            "buildLine": format!("Build: {build_crc}"),
+            "sha256": sha_display,
+            "shaLine": format!("SHA-256: {sha_display}"),
+            "optionsHeading": format!("CORE OPTIONS ({core_name})"),
+            "optionsEmptyNote": "Zero custom overrides needed; uses hardware-exact defaults.",
+            "sandboxPerms": sandbox,
+            "canVerify": r.is_libretro() && r.installed(),
+            "hasRollback": r.is_libretro() && r.installed() && !rollback.is_empty(),
+            "rollbackBuild": rollback,
+            "canRemove": r.is_libretro() && r.installed(),
+            "binaryFolder": bin_folder,
+            "options": options_json,
+            "firmware": firmware_json,
+            "firmwareFolder": fw_folder,
+            "firmwareEmptyNote": format!("No BIOS files required for {cname}."),
+        })
+    }
+
+    /// Serialized Eclipse Cores workbench view JSON consumed declaratively by `CoresEclipse.qml`.
     pub fn eclipse_projection(&self) -> Value {
         let current_year = words::current_year();
         let ready_consoles: Vec<&String> = self.order.iter().filter(|c| !self.installed_for(c).is_empty()).collect();
         let remaining_consoles: Vec<&String> = self.order.iter().filter(|c| self.installed_for(c).is_empty()).collect();
         let ready_count = ready_consoles.len();
+        let native_count = ready_consoles.iter().filter(|c| self.installed_for(c).iter().any(|r| r.origin == Origin::Project)).count();
         let remaining_count = remaining_consoles.len();
         let updates_count = self.rows.iter().filter(|r| r.state == "update").count();
         let approve_count = self.rows.iter().filter(|r| r.awaits_approval()).count();
         let firmware_count = ready_consoles.iter().filter(|c| self.installed_for(c).iter().any(|r| self.core_needs_firmware_missing(c, r))).count();
 
-        let mut filters = vec![json!({
-            "key": "ready",
-            "label": counted(ready_count, "console ready", "consoles ready"),
-            "attention": false,
-            "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Ready
-        })];
-        if updates_count > 0 {
-            filters.push(json!({
-                "key": "updates",
-                "label": counted(updates_count, "newer build", "newer builds"),
-                "attention": true,
-                "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Updates
-            }));
-        }
-        if firmware_count > 0 {
-            filters.push(json!({
-                "key": "firmware",
-                "label": if firmware_count == 1 { "1 needs your firmware".to_owned() } else { format!("{firmware_count} need your firmware") },
+        let filters = vec![
+            json!({
+                "key": "ready",
+                "label": format!("All Systems ({ready_count})"),
+                "count": ready_count,
                 "attention": false,
-                "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Firmware
-            }));
-        }
-        if approve_count > 0 {
-            filters.push(json!({
+                "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Ready
+            }),
+            json!({
+                "key": "native",
+                "label": format!("EmuSen Native ({native_count})"),
+                "count": native_count,
+                "attention": false,
+                "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Native
+            }),
+            json!({
+                "key": "updates",
+                "label": if updates_count > 0 { format!("Updates Ready ({updates_count})") } else { "Updates Ready".to_owned() },
+                "count": updates_count,
+                "attention": updates_count > 0,
+                "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Updates
+            }),
+            json!({
                 "key": "approval",
-                "label": format!("{approve_count} to approve"),
-                "attention": true,
+                "label": if approve_count > 0 { format!("Awaiting Approval ({approve_count})") } else { "Awaiting Approval".to_owned() },
+                "count": approve_count,
+                "attention": approve_count > 0,
                 "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Approval
-            }));
-        }
+            }),
+            json!({
+                "key": "firmware",
+                "label": if firmware_count > 0 { format!("BIOS Attention ({firmware_count})") } else { "BIOS Attention".to_owned() },
+                "count": firmware_count,
+                "attention": firmware_count > 0,
+                "active": !self.eclipse.showing_remaining && self.eclipse.filter == Filter::Firmware
+            }),
+        ];
 
         let visible_consoles = self.visible_consoles();
 
@@ -613,19 +812,23 @@ impl Cores {
                             }
                         }
                     };
+                    let cname = self.consoles.name(c);
+                    let primary_name = plain_name(primary);
                     json!({
                         "console": c,
-                        "name": self.consoles.name(c),
+                        "name": cname,
+                        "railTitle": if primary_name.is_empty() { cname.clone() } else { format!("{cname} \u{00B7} {primary_name}") },
                         "makerLine": maker_line,
                         "flag": flag,
                         "flagRose": flag_rose,
                         "planet": self.planet_for(primary),
-                        "coreName": plain_name(primary),
+                        "coreName": primary_name,
                         "coreSubtitle": core_sub,
                         "otherCheckerboard": other_checkerboard,
                         "otherLine": other_line,
                     })
                 } else {
+                    let cname = self.consoles.name(c);
                     let names: Vec<String> = available.iter().take(2).map(|r| r.name.clone()).collect();
                     let sub = if available.is_empty() {
                         "No hosted cores listed".to_owned()
@@ -634,7 +837,8 @@ impl Cores {
                     };
                     json!({
                         "console": c,
-                        "name": self.consoles.name(c),
+                        "name": cname,
+                        "railTitle": format!("{cname} \u{00B7} No core installed"),
                         "makerLine": maker_line,
                         "flag": "",
                         "flagRose": false,
@@ -673,7 +877,8 @@ impl Cores {
             };
             let installed_json: Vec<Value> = installed
                 .iter()
-                .map(|r| {
+                .enumerate()
+                .map(|(idx, r)| {
                     let is_def = self.is_default_on(c, r);
                     let approves = r.awaits_approval();
                     let has_update = r.state == "update";
@@ -710,6 +915,9 @@ impl Cores {
                     json!({
                         "key": r.key,
                         "name": plain_name(r),
+                        "nameObjectName": format!("asideCoreName.{idx}"),
+                        "subObjectName": format!("asideCoreKind.{idx}"),
+                        "sizeObjectName": "",
                         "planet": self.planet_for(r),
                         "subtitle": sub,
                         "badge": badge,
@@ -727,12 +935,16 @@ impl Cores {
                 .collect();
             let available_json: Vec<Value> = available
                 .iter()
-                .map(|r| {
+                .enumerate()
+                .map(|(idx, r)| {
                     let desc = r.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "Hosted core from libretro".to_owned());
                     let size = r.size.filter(|&n| n > 0).map(words::size).unwrap_or_default();
                     json!({
                         "key": r.key,
                         "name": r.name,
+                        "nameObjectName": format!("asideAvailName.{idx}"),
+                        "subObjectName": format!("asideAvailDesc.{idx}"),
+                        "sizeObjectName": format!("asideAvailSize.{idx}"),
                         "description": desc,
                         "size": size,
                     })
@@ -763,6 +975,16 @@ impl Cores {
             } else {
                 "Hosted cores run in an isolated broker process and ask for your approval before their first game.".to_owned()
             };
+            let selected_row = if selected_idx < installed.len() {
+                Some(installed[selected_idx])
+            } else if selected_idx < keys.len() {
+                Some(available[selected_idx - installed.len()])
+            } else {
+                None
+            };
+            let default_core = installed.first().map(|r| plain_name(r)).unwrap_or_else(|| "None".to_owned());
+            let console_planet = installed.first().map(|r| self.planet_for(r)).unwrap_or(-2);
+            let inspector = self.eclipse_core_inspector(c, selected_row);
             let meta = if selected_idx < installed.len() {
                 let r = installed[selected_idx];
                 Some((
@@ -777,17 +999,28 @@ impl Cores {
             } else {
                 None
             };
+            let heading_cores = format!("{cname} Cores");
+            let active_default_line = if eyebrow.is_empty() {
+                format!("Active Default: {default_core}")
+            } else {
+                format!("Active Default: {default_core} \u{00B7} {eyebrow}")
+            };
             (
                 json!({
                     "console": c,
                     "eyebrow": eyebrow,
                     "heading": cname,
+                    "headingCores": heading_cores,
+                    "activeDefaultLine": active_default_line,
+                    "defaultCore": default_core,
+                    "consolePlanet": console_planet,
                     "installedHeading": inst_heading,
                     "installed": installed_json,
                     "availableHeading": avail_heading,
                     "available": available_json,
                     "note": note,
                     "footerSummary": summary,
+                    "inspector": inspector,
                 }),
                 keys,
                 meta,
@@ -798,11 +1031,14 @@ impl Cores {
                     "console": "",
                     "eyebrow": "",
                     "heading": if self.eclipse.showing_remaining { "No remaining consoles" } else { "No consoles match" },
+                    "defaultCore": "",
+                    "consolePlanet": -2,
                     "installed": [],
                     "availableHeading": "",
                     "available": [],
                     "note": "",
                     "footerSummary": "",
+                    "inspector": self.eclipse_core_inspector("", None),
                 }),
                 Vec::new(),
                 None,
@@ -870,6 +1106,31 @@ impl Cores {
             "grid" => 1,
             _ => 2,
         };
+        let labels = json!({
+            "tools": "Tools",
+            "slash": "/",
+            "cores": "Cores",
+            "statusFiltersHeading": "STATUS FILTERS",
+            "updateReadyTag": "Update Ready",
+            "approveBtn": "Approve\u{2026}",
+            "makeDefaultBtn": "Make Default",
+            "updateBtn": "Update",
+            "installBtn": "Install",
+            "detailsHeading": "CORE DETAILS & OPTIONS",
+            "verifyHashBtn": "Verify Hash",
+            "rollbackBtn": "Roll Back\u{2026}",
+            "openFolderBtn": "Open Folder",
+            "firmwareHeading": "FIRMWARE / BIOS",
+            "checkAgainBtn": "Check Again",
+            "installedHeading": "On this machine",
+            "emptyInstalled": "No core installed for this console yet.",
+            "youHavePrefix": "Installed ",
+            "newerPrefix": "Newer ",
+            "updatePill": "Update…",
+            "defaultPill": "Use for console",
+            "removePill": "Remove…",
+            "pagePill": "Core page ›",
+        });
         json!({
             "readyCount": ready_count,
             "remainingCount": remaining_count,
@@ -887,22 +1148,12 @@ impl Cores {
             "asideKeys": aside_keys,
             "aside": aside,
             "updateAllCount": updates_count,
+            "updateAllLabel": format!("Update All ({updates_count})"),
+            "consolesHeading": format!("CONSOLES ({})", cards.len()),
             "footerHelp": footer_help,
             "statusPill": self.status_pill(),
             "actionLines": "toggleView Options\nupdateAll Menu\nuseDefault Screensaver\nremoveCore Search\ncorePage Random\nprevFilter PageUp\nnextFilter PageDown\n",
-            "labels": {
-                "tools": "Tools",
-                "slash": "/",
-                "cores": "Cores",
-                "installedHeading": "On this machine",
-                "emptyInstalled": "No core installed for this console yet.",
-                "youHavePrefix": "Installed ",
-                "newerPrefix": "Newer ",
-                "updatePill": "Update…",
-                "defaultPill": "Use for console",
-                "removePill": "Remove…",
-                "pagePill": "Core page ›",
-            },
+            "labels": labels,
         })
     }
 
@@ -940,6 +1191,14 @@ impl Cores {
             2 => self.eclipse_action(DEFAULT, key),
             3 => self.eclipse_action(ECLIPSE_REMOVE, key),
             4 => self.eclipse_action(ECLIPSE_INSTALL, key),
+            5 => self.eclipse_action(ECLIPSE_VERIFY, key),
+            6 => self.eclipse_action(ECLIPSE_ROLLBACK, key),
+            7 => self.eclipse_action(ECLIPSE_OPEN_FOLDER, key),
+            8 => self.eclipse_action(ECLIPSE_STEP_OPTION, key),
+            9 => self.eclipse_action(ECLIPSE_RECHECK_FW, key),
+            10 => self.eclipse_action(ECLIPSE_OPEN_FW_FOLDER, key),
+            11 => self.eclipse_action(APPROVE, key),
+            12 => self.eclipse_action(super::UPDATE_ALL, None),
             _ => Effect::Done,
         }
     }

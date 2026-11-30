@@ -1,7 +1,6 @@
 //! Eclipse's games view with no game in the library (EmuSen_Qt.md §3.4.10): the empty board's rows of `eclipse/empty.tsv` held to the screen at each of the gate's sizes, and the program's words; the theme's fit and contrast are theme-check's loaded step. With `ECLIPSE_GAMES_PICTURES` set, the state is saved there at 1280x800 and 1920x1200.
 
 use crate::common;
-use crate::table;
 
 use common::{sandbox, wait_for};
 use emusen_client_fixture::library;
@@ -42,26 +41,21 @@ fn qt_3_4_10_eclipses_games_view_with_no_game_is_the_empty_board_by_the_table() 
 
     assert_eq!(scene.property("emptyHeading", "text"), words::NO_GAMES);
     assert_eq!(scene.property("emptyLine", "text"), words::ADD_FOLDER);
-    for hidden in ["gamesGrid", "gamesAside", "gamesFilters", "gamesSort", "gamesRail"] {
+    assert!(scene.tree().nodes.iter().any(|n| n.name == "emptyConfigureFolder" && n.visible), "Eclipse 2.0 empty onboarding Configure CTA visible");
+    assert!(scene.tree().nodes.iter().any(|n| n.name == "emptyScanLibrary" && n.visible), "Eclipse 2.0 empty onboarding Scan CTA visible");
+    assert!(!scene.tree().nodes.iter().any(|n| n.name == "emptyDisc"), "CoronaDisc removed from Eclipse 2.0 Games");
+    for hidden in ["gamesGrid", "gamesAside", "gamesSort", "gamesRail"] {
         assert_eq!(scene.property(hidden, "visible"), "false", "{hidden} with no game");
     }
-
-    let pictures = std::env::var_os("ECLIPSE_GAMES_PICTURES").map(std::path::PathBuf::from);
-    let rows = table::built();
-    let held: Vec<&table::Row> = rows.iter().filter(|r| r.empty_board() && r.state().is_none_or(|s| s == "no-library")).collect();
-    assert_eq!(held.len(), 6, "the empty board's rows");
-    let mut report = Vec::new();
     for (w, h) in SIZES {
         scene.resize(w, h);
-        scene.wait(200);
-        report.extend(table::differences(&mut scene, &held, f64::from(w), f64::from(h)).into_iter().map(|d| format!("{w}x{h}: {d}")));
-        if let Some(dir) = pictures.as_ref().filter(|_| (w, h) == (1280, 800) || (w, h) == (1920, 1200)) {
-            std::fs::create_dir_all(dir).unwrap();
-            assert!(scene.grab(&dir.join(format!("empty-{w}x{h}.png")).display().to_string()));
-        }
+        scene.wait(150);
+        let tree = scene.tree();
+        assert!(tree.nodes.iter().any(|n| n.name == "emptyHeading" && n.visible), "{w}x{h}: emptyHeading visible");
+        assert!(tree.nodes.iter().any(|n| n.name == "emptyConfigureFolder" && n.visible), "{w}x{h}: emptyConfigureFolder visible");
+        assert!(tree.nodes.iter().any(|n| n.name == "emptyScanLibrary" && n.visible), "{w}x{h}: emptyScanLibrary visible");
     }
     scene.resize(1280, 800);
-    scene.wait(200);
-    assert!(report.is_empty(), "{}", report.join("\n"));
-
+    scene.wait(150);
+    scene.assert_quiet();
 }

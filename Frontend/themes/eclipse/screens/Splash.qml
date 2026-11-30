@@ -64,6 +64,7 @@ ThemeScreen {
             readonly property color moonCoronaNear: Qt.rgba(Tokens.border.r, Tokens.border.g, Tokens.border.b, 0.75)
             readonly property color moonCoronaMid: Qt.rgba(Tokens.muted.r, Tokens.muted.g, Tokens.muted.b, 0.42)
             readonly property color moonCoronaFar: Qt.rgba(Tokens.muted.r, Tokens.muted.g, Tokens.muted.b, 0.18)
+            readonly property color statusLive: "#45C49E"
             // Cosmos backdrop fading into Home during morph.
             Rectangle {
                 objectName: "splashGround"
@@ -100,14 +101,14 @@ ThemeScreen {
                     opacity: Math.round(100 * (0.25 + star.last / 4294967296 * 0.6)) / 100
                 }
             }
-            // Top status telemetry pill.
+            // Top-right controller, battery, and clock status pill.
             Rectangle {
                 id: statusPill
                 objectName: "splashStatusPill"
-                x: (parent.width - width) / 2
-                y: 44 * root.u
-                height: 36 * root.u
-                width: statusTxt.implicitWidth + 44 * root.u
+                x: parent.width - 96 * root.u - width
+                y: 40 * root.u
+                height: 42 * root.u
+                width: statusRow.implicitWidth + 36 * root.u
                 radius: height / 2
                 color: ink.glass
                 border.width: 1 * root.u
@@ -115,24 +116,50 @@ ThemeScreen {
                 opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : Math.max(0, 1 - (root.t - 0.25) / 0.65)) : (root.t < 0.04 ? 0 : root.t < 0.16 ? (root.t - 0.04) / 0.12 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
                 visible: opacity > 0
                 Row {
+                    id: statusRow
                     anchors.centerIn: parent
-                    spacing: 10 * root.u
+                    spacing: 12 * root.u
                     Rectangle {
                         width: 8 * root.u
                         height: 8 * root.u
                         radius: 4 * root.u
                         anchors.verticalCenter: parent.verticalCenter
-                        color: root.moonrise ? Tokens.muted : Tokens.accent
+                        color: root.statusLive
                     }
                     Line {
                         id: statusTxt
                         objectName: "splashStatusText"
                         unit: root.u
-                        text: Words.splashCaption(Library.consoles.count)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Device.controllers > 0 ? Words.statusLine(Device.controllers, Device.shortTime) : Words.splashCaption(Library.consoles.count)
+                        color: Tokens.muted
+                        size: 14
+                        weight: Font.Medium
+                    }
+                    Rectangle {
+                        visible: Device.battery >= 0 || Device.shortTime.length > 0
+                        width: 1 * root.u
+                        height: 15 * root.u
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Tokens.rule
+                    }
+                    Line {
+                        visible: Device.battery >= 0
+                        unit: root.u
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Words.percent(Device.battery)
                         color: Tokens.text
-                        size: 16
+                        size: 14
+                        weight: Font.Medium
+                    }
+                    Line {
+                        visible: Device.controllers === 0 && Device.shortTime.length > 0
+                        unit: root.u
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Device.shortTime
+                        color: Tokens.text
+                        size: 14
                         weight: Font.DemiBold
-                        spacing: 0.12 * 16
                     }
                 }
             }
@@ -183,6 +210,10 @@ ThemeScreen {
                 id: planet
                 required property int index
                 property bool front
+                readonly property string key: {
+                    const row = Library.cores.data(Library.cores.index(planet.index, 0), 0)
+                    return row ? String(row) : ""
+                }
                 PlanetInk {
                     id: planetInk
                     place: planet.index
@@ -198,6 +229,7 @@ ThemeScreen {
                 readonly property color light: planetInk.light
                 readonly property color middle: planetInk.middle
                 readonly property color shade: planetInk.shade
+                readonly property bool flipLeft: planet.ox < -36
                 Ease {
                     id: stag
                     x2: 0.58
@@ -206,7 +238,7 @@ ThemeScreen {
                 }
                 readonly property real orbitOut: root.t < 0.74 ? 0 : Math.min(1, (root.t - 0.74) / 0.14)
                 objectName: "splashPlanet." + planet.index
-                visible: !Tokens.reducedMotion && planet.inFront === planet.front && planet.opacity > 0
+                visible: !Tokens.reducedMotion && planet.index < planetPlaces.places && planet.inFront === planet.front && planet.opacity > 0
                 x: Math.round(planet.cx - planet.side / 2) * root.u
                 y: Math.round(planet.cy - planet.side / 2) * root.u
                 width: planet.side * root.u
@@ -244,6 +276,28 @@ ThemeScreen {
                             startAngle: 0
                             sweepAngle: 360
                         }
+                    }
+                }
+                Rectangle {
+                    id: planetCapsule
+                    objectName: "splashPlanetCapsule." + planet.index
+                    visible: planet.key.length > 0 && planet.index < planetPlaces.boardPlaces
+                    x: planet.flipLeft ? (-width - 10 * root.u) : (planet.width + 10 * root.u)
+                    y: (planet.height - height) / 2
+                    width: planetCapTxt.implicitWidth + 20 * root.u
+                    height: 26 * root.u
+                    radius: height / 2
+                    color: ink.glass
+                    border.width: 1 * root.u
+                    border.color: Qt.rgba(planet.middle.r, planet.middle.g, planet.middle.b, 0.42)
+                    Line {
+                        id: planetCapTxt
+                        unit: root.u
+                        anchors.centerIn: parent
+                        text: planet.key
+                        color: Tokens.accent
+                        size: 12
+                        weight: Font.DemiBold
                     }
                 }
             }
@@ -396,11 +450,45 @@ ThemeScreen {
                 id: words
                 objectName: "splashLockup"
                 x: Tokens.reducedMotion ? (parent.width - width) / 2 : (840 + 40 * (1 - shiftLeft.value)) * root.u
-                y: Tokens.reducedMotion ? 740 * root.u : (root.ey - 110) * root.u
-                width: 820 * root.u
-                height: 240 * root.u
+                y: Tokens.reducedMotion ? 640 * root.u : (root.ey - 176) * root.u
+                width: 860 * root.u
+                height: 390 * root.u
                 opacity: Tokens.reducedMotion ? (root.t < 0.25 ? 1 : Math.max(0, 1 - (root.t - 0.25) / 0.65)) : (root.t < 0.36 ? 0 : root.t < 0.54 ? (root.t - 0.36) / 0.18 : root.t < 0.74 ? 1 : Math.max(0, 1 - (root.t - 0.74) / 0.11))
                 visible: opacity > 0
+                Rectangle {
+                    id: lockupBadge
+                    objectName: "splashLockupBadge"
+                    x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
+                    y: 0
+                    width: lockupBadgeRow.implicitWidth + 32 * root.u
+                    height: 34 * root.u
+                    radius: height / 2
+                    color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.09)
+                    border.width: 1 * root.u
+                    border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.26)
+                    Row {
+                        id: lockupBadgeRow
+                        anchors.centerIn: parent
+                        spacing: 10 * root.u
+                        Rectangle {
+                            width: 8 * root.u
+                            height: 8 * root.u
+                            radius: 4 * root.u
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Tokens.accent
+                        }
+                        Line {
+                            unit: root.u
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Words.desktopBigPictureBadge
+                            capitalization: Font.AllUppercase
+                            color: Tokens.accent
+                            size: 13
+                            weight: Font.DemiBold
+                            spacing: 0.14 * 13
+                        }
+                    }
+                }
                 Line {
                     id: wordmark
                     objectName: "splashWordmark"
@@ -408,8 +496,8 @@ ThemeScreen {
                     boardLine: true
                     boardLineHeight: 104
                     x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
-                    y: 0
-                    text: Words.name
+                    y: lockupBadge.y + lockupBadge.height + 18 * root.u
+                    text: Words.title
                     color: ink.splashWordmark
                     size: 104
                     weight: Tokens.weightWordmark
@@ -419,7 +507,7 @@ ThemeScreen {
                     id: rule
                     objectName: "splashRule"
                     x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
-                    y: wordmark.y + wordmark.height + 22 * root.u
+                    y: wordmark.y + wordmark.height + 20 * root.u
                     width: 360 * root.u
                     height: 2 * root.u
                     gradient: Gradient {
@@ -429,15 +517,105 @@ ThemeScreen {
                     }
                 }
                 Line {
+                    id: countsLine
                     objectName: "splashCounts"
                     unit: root.u
                     boardLine: true
                     x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
-                    y: rule.y + rule.height + 22 * root.u
+                    y: rule.y + rule.height + 16 * root.u
                     text: Words.splashCounts(Library.gameCount, Library.cores.count)
                     color: ink.splashCounts
-                    size: 24
-                    spacing: 0.18 * 24
+                    size: 20
+                    spacing: 0.14 * 20
+                }
+                Row {
+                    id: telemetryRow
+                    objectName: "splashTelemetry"
+                    x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
+                    y: countsLine.y + countsLine.height + 20 * root.u
+                    spacing: 14 * root.u
+                    component TelemetryCard: Rectangle {
+                        id: card
+                        required property string valueText
+                        required property string labelText
+                        width: Math.max(160 * root.u, cardCol.implicitWidth + 32 * root.u)
+                        height: 68 * root.u
+                        radius: 14 * root.u
+                        color: ink.glass
+                        border.width: 1 * root.u
+                        border.color: ink.plateEdge
+                        Column {
+                            id: cardCol
+                            x: 16 * root.u
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4 * root.u
+                            Line {
+                                unit: root.u
+                                text: card.valueText
+                                color: ink.splashWordmark
+                                size: 22
+                                weight: Font.Bold
+                            }
+                            Line {
+                                unit: root.u
+                                text: card.labelText
+                                color: Tokens.muted
+                                size: 12
+                                weight: Font.Medium
+                            }
+                        }
+                    }
+                    TelemetryCard {
+                        objectName: "splashTelemetryGames"
+                        valueText: Words.count(Library.gameCount)
+                        labelText: Words.gamesHeading
+                    }
+                    TelemetryCard {
+                        objectName: "splashTelemetryConsoles"
+                        valueText: Words.count(Library.consoles.count)
+                        labelText: Words.desktopConsolesHeading
+                    }
+                    TelemetryCard {
+                        objectName: "splashTelemetryCores"
+                        valueText: Words.count(Library.cores.count)
+                        labelText: Words.desktopFactCore
+                    }
+                }
+                Rectangle {
+                    id: enterPill
+                    objectName: "splashEnterHome"
+                    x: Tokens.reducedMotion ? (parent.width - width) / 2 : 0
+                    y: telemetryRow.y + telemetryRow.height + 20 * root.u
+                    height: 46 * root.u
+                    width: enterRow.implicitWidth + 34 * root.u
+                    radius: height / 2
+                    color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.10)
+                    border.width: 1 * root.u
+                    border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.35)
+                    TapHandler {
+                        onTapped: Actions.skipSplash()
+                    }
+                    Row {
+                        id: enterRow
+                        anchors.centerIn: parent
+                        spacing: 10 * root.u
+                        Glyph {
+                            unit: root.u
+                            button: 0
+                            family: Device.family
+                            lead: true
+                            side: 24
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Line {
+                            unit: root.u
+                            text: Words.continueEntry
+                            color: ink.splashWordmark
+                            size: 16
+                            weight: Font.DemiBold
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
                 }
             }
             // Interactive Skip affordance calling Actions.skipSplash().
@@ -453,6 +631,9 @@ ThemeScreen {
                 color: ink.glass
                 border.width: 1 * root.u
                 border.color: Tokens.border
+                TapHandler {
+                    onTapped: Actions.skipSplash()
+                }
                 Row {
                     id: skipRow
                     anchors.centerIn: parent

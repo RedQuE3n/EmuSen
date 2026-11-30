@@ -36,6 +36,9 @@ Kit.Sheet {
     readonly property bool stageHasPicture: root.session.resumePicture.length > 0 && stageImage.status === Image.Ready
     readonly property bool stageHasCover: !root.stageHasPicture && !root.stageWaitingPicture && root.cover.length > 0 && stageCover.status === Image.Ready
     readonly property bool stageShowTier2: !root.stageHasPicture && !root.stageWaitingPicture && !root.stageHasCover && !root.stageCoverWaiting
+    readonly property var eclipseChoices: root.question.choices.length >= 2
+        ? [root.session.resumeContinueLabel, root.session.resumeFreshLabel, root.session.resumePickSlotLabel, root.session.resumeCancelLabel]
+        : root.question.choices
 
     signal chosen(int index)
     signal pick(int index)
@@ -521,8 +524,8 @@ Kit.Sheet {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 height: contentHeight
-                                model: root.question.choices
-                                spacing: root.desktopMode ? Math.max(8 * root.u, 8 / root.canvasUnit) : 16 * root.u
+                                model: root.eclipseChoices
+                                spacing: root.desktopMode ? Math.max(6 * root.u, 6 / root.canvasUnit) : 12 * root.u
                                 focus: true
                                 keyNavigationWraps: false
                                 interactive: false
@@ -536,7 +539,7 @@ Kit.Sheet {
                                     objectName: "eclipseResumeAnswer." + answer.index
                                     controller: root.controller
                                     width: actionList.width
-                                    height: answer.current ? Math.max(76 * root.u, 48 / root.canvasUnit) : Math.max(70 * root.u, 48 / root.canvasUnit)
+                                    height: answer.current ? Math.max(72 * root.u, 48 / root.canvasUnit) : Math.max(66 * root.u, 48 / root.canvasUnit)
                                     focus: answer.current
                                     Accessible.role: Accessible.Button
                                     Accessible.name: answer.modelData
@@ -593,16 +596,18 @@ Kit.Sheet {
                                     CardGlyph {
                                         id: answerGlyph
                                         objectName: "eclipseResumeAnswerGlyph." + answer.index
-                                        visible: answer.current
+                                        visible: answer.current || answer.index === 3
                                         anchors.left: parent.left
                                         anchors.leftMargin: 16 * root.u
                                         anchors.verticalCenter: parent.verticalCenter
                                         unit: root.u
                                         family: root.padFamily
-                                        button: Kit.Pad.Accept
-                                        side: 46
-                                        lead: true
-                                        leads: true
+                                        button: answer.index === 3 ? Kit.Pad.Back : Kit.Pad.Accept
+                                        side: 44
+                                        lead: answer.current
+                                        leads: answer.current
+                                        ring: Kit.Tokens.muted
+                                        ink: Kit.Tokens.text
                                         leadFill: Kit.Tokens.surface
                                         leadInk: Kit.Tokens.accent
                                     }
@@ -611,12 +616,12 @@ Kit.Sheet {
                                         id: primaryLabel
                                         objectName: "eclipseResumeAnswerLabel." + answer.index
                                         anchors.left: parent.left
-                                        anchors.leftMargin: answer.current ? Math.max(78 * root.u, answerGlyph.width + 28 * root.u) : 26 * root.u
+                                        anchors.leftMargin: answerGlyph.visible ? Math.max(74 * root.u, answerGlyph.width + 26 * root.u) : 26 * root.u
                                         anchors.verticalCenter: parent.verticalCenter
                                         unit: root.u
                                         boardLine: true
                                         text: answer.modelData
-                                        size: answer.current ? Math.max(25, Math.ceil(16 / root.screenPerBoard)) : Math.max(23, Math.ceil(15 / root.screenPerBoard))
+                                        size: answer.current ? Math.max(21, Math.ceil(15 / root.screenPerBoard)) : Math.max(20, Math.ceil(14 / root.screenPerBoard))
                                         weight: answer.current ? Font.DemiBold : Font.Normal
                                         color: answer.current ? Kit.Tokens.overAccent : Kit.Tokens.text
                                     }
@@ -624,17 +629,17 @@ Kit.Sheet {
                                     CardLine {
                                         objectName: "eclipseResumeAnswerSub." + answer.index
                                         anchors.right: parent.right
-                                        anchors.rightMargin: 24 * root.u
+                                        anchors.rightMargin: 22 * root.u
                                         anchors.left: primaryLabel.right
-                                        anchors.leftMargin: 12 * root.u
+                                        anchors.leftMargin: 10 * root.u
                                         anchors.verticalCenter: parent.verticalCenter
                                         horizontalAlignment: Text.AlignRight
                                         elide: Text.ElideRight
                                         unit: root.u
                                         text: answer.index === 0
                                             ? (root.session.resumeWhen.length > 0 ? root.session.resumeWhen : Words.resumeContinueFallbackSub)
-                                            : Words.resumeStartAgainSub
-                                        size: Math.max(16.5, Math.ceil(13 / root.screenPerBoard))
+                                            : (answer.index === 1 ? Words.resumeStartAgainSub : (answer.index === 2 ? root.session.resumePickSlotSub : root.session.resumeCancelSub))
+                                        size: Math.max(15.5, Math.ceil(12.5 / root.screenPerBoard))
                                         weight: Font.Normal
                                         color: answer.current ? ThemeInk.overAccentMuted : ThemeInk.dim
                                     }
@@ -1038,7 +1043,7 @@ Kit.Sheet {
                     anchors.rightMargin: (root.desktopMode ? 28 : 56) * root.u
                     anchors.verticalCenter: parent.verticalCenter
                     unit: root.u
-                    text: Words.positionLine(actionList.currentIndex, root.question.choices.length)
+                    text: Words.positionLine(actionList.currentIndex, root.eclipseChoices.length)
                     size: Math.max(21, Math.ceil(13 / root.screenPerBoard))
                     family: Kit.Tokens.faceCode
                     color: ThemeInk.muted

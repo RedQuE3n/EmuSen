@@ -1,106 +1,365 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
 import EmuSen.Theme
 
-// The header's status at its right: the search, where a board offers it, the machine's battery where it has one, and the clock, on the glass where a board draws it (Main:40-50, EclipseLibrary:32-34, EclipseConsoles:36-39; EmuSen_Qt.md §3.4.8).
+// Right-hand header status pill: optional live scrape badge, Search trigger, pad seat Quick Menu trigger, battery, and clock.
 Item {
     id: root
-    // A board pixel in canvas units, Board.unit.
     required property real unit
     required property var controller
     property bool searchable: true
+    property bool quickMenu: true
     property bool glass: true
-    // The battery's level before the clock, where a board draws it and the machine has a battery (Main:44-47, EclipseConsoles:37).
     property bool battery: false
-    // The battery's picture beside its level, where a board draws one (Main:45).
     property bool batteryPicture: false
     property color glassColor: "transparent"
-    property real tall: 56
-    property real pad: 22
-    property real gap: 22
-    property real size: 22
-    // Scene pixels to a canvas unit, so the search's ring glows at the pixels drawn (EmuSen_Kit.md §7.119).
+    property real tall: 52
+    property real pad: 14
+    property real gap: 14
+    property real size: 18
     property real pixelScale: 1
     readonly property Item search: searchButton
-    // Where Down takes the focus from the search.
     property Item below: null
-    width: clock.x + clock.width + root.pad * root.unit
+    property bool padSearchable: root.below !== null
+    readonly property string selectLabel: selectGlyph.letter.length > 0 ? selectGlyph.letter : selectGlyph.name
+    readonly property string padLabel: {
+        if (Device.controllers <= 0)
+            return Words.desktopNoControllers;
+        const raw = Words.statusLine(Device.controllers, "");
+        const cut = raw.indexOf(Words.between);
+        return cut > 1 ? raw.slice(0, cut - 1) : raw;
+    }
+    readonly property var runningTool: {
+        void scrapeTracker.revision;
+        void Tools.busy;
+        void Tools.count;
+        for (let i = 0; i < scrapeWatch.count; i++) {
+            const row = scrapeWatch.itemAt(i) as ScrapeEntry;
+            if (row && row.running)
+                return row;
+        }
+        return null;
+    }
+    readonly property bool scrapingActive: root.runningTool !== null
+    readonly property string scrapeKey: root.runningTool ? root.runningTool.key : ""
+    readonly property string scrapeName: root.runningTool ? root.runningTool.name : ""
+    readonly property string scrapeBadge: root.runningTool ? root.runningTool.badge : ""
+    width: statusRow.width + (root.glass ? 28 * root.unit : 2 * root.pad * root.unit)
     height: root.tall * root.unit
+    Ink {
+        id: ink
+    }
+    PadGlyph {
+        id: selectGlyph
+        visible: false
+        family: Device.family
+        button: PadGlyph.Options
+    }
+    Item {
+        id: scrapeTracker
+        visible: false
+        property int revision: 0
+        component ScrapeEntry: Item {
+            required property string key
+            required property string name
+            required property string badge
+            required property bool running
+            onRunningChanged: scrapeTracker.revision++
+            onBadgeChanged: scrapeTracker.revision++
+        }
+        Repeater {
+            id: scrapeWatch
+            model: Tools.entries
+            delegate: ScrapeEntry {}
+        }
+    }
     Rectangle {
         objectName: "status"
         anchors.fill: parent
         visible: root.glass
         radius: height / 2
         color: root.glassColor
+        border.width: root.unit
+        border.color: ink.isLight ? Tokens.border : Qt.rgba(1, 1, 1, 0.14)
     }
-    Walkable {
-        id: searchButton
-        objectName: "search"
-        controller: root.controller
-        visible: root.searchable
-        x: root.pad * root.unit
-        y: (root.height - height) / 2
-        width: 44 * root.unit
-        height: width
-        Accessible.name: Words.search
-        onActivated: Actions.search()
-        KeyNavigation.down: root.below
-        FocusRing {
-            anchors.fill: parent
-            radius: width / 2
-            pixelScale: root.pixelScale
-            visible: searchButton.activeFocus
+    Row {
+        id: statusRow
+        x: root.glass ? 10 * root.unit : root.pad * root.unit
+        height: root.height
+        spacing: root.gap * root.unit
+        Rectangle {
+            id: scrapePill
+            objectName: "scrapePill"
+            visible: root.scrapingActive
+            y: (statusRow.height - height) / 2
+            width: scrapeRow.width + 24 * root.unit
+            height: 32 * root.unit
+            radius: height / 2
+            color: scrapeHover.hovered ? Qt.rgba(Tokens.coronaColor.r, Tokens.coronaColor.g, Tokens.coronaColor.b, 0.24) : Qt.rgba(Tokens.coronaColor.r, Tokens.coronaColor.g, Tokens.coronaColor.b, 0.14)
+            border.width: 1.5 * root.unit
+            border.color: Qt.rgba(Tokens.coronaColor.r, Tokens.coronaColor.g, Tokens.coronaColor.b, 0.45)
+            HoverHandler {
+                id: scrapeHover
+                cursorShape: Qt.PointingHandCursor
+            }
+            Row {
+                id: scrapeRow
+                anchors.centerIn: parent
+                spacing: 6 * root.unit
+                Rectangle {
+                    y: (parent.height - height) / 2
+                    width: 7 * root.unit
+                    height: 7 * root.unit
+                    radius: width / 2
+                    color: Tokens.coronaColor
+                }
+                Line {
+                    y: (parent.height - height) / 2
+                    unit: root.unit
+                    text: root.scrapeName
+                    color: Tokens.coronaColor
+                    size: 12
+                    weight: Font.Bold
+                }
+                Line {
+                    visible: root.scrapeBadge.length > 0
+                    y: (parent.height - height) / 2
+                    unit: root.unit
+                    text: Words.between
+                    color: Tokens.coronaColor
+                    size: 12
+                    weight: Font.Bold
+                }
+                Line {
+                    visible: root.scrapeBadge.length > 0
+                    y: (parent.height - height) / 2
+                    unit: root.unit
+                    text: root.scrapeBadge
+                    color: Tokens.coronaColor
+                    size: 12
+                    weight: Font.Bold
+                }
+            }
+            TapHandler {
+                onTapped: {
+                    if (root.scrapeKey.length > 0)
+                        Actions.openPlace(root.scrapeKey);
+                }
+            }
         }
-        Item {
-            id: icon
-            objectName: "searchIcon"
-            // The colour the magnifier is stroked in.
-            readonly property color ink: Tokens.text
-            x: (searchButton.width - width) / 2
-            y: (searchButton.height - height) / 2
-            width: 24 * root.unit
-            height: width
-            Shape {
-                // The board's magnifier in its 24-unit box, a circle of 7 at (11, 11) and a stroke to (21, 21) (Main:42): constants of the design.
-                readonly property real box: 24
-                width: 24
-                height: 24
-                scale: parent.width / 24
-                transformOrigin: Item.TopLeft
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    fillColor: "transparent"
-                    strokeColor: icon.ink
-                    strokeWidth: 2
-                    capStyle: ShapePath.RoundCap
-                    PathAngleArc {
-                        centerX: 11
-                        centerY: 11
-                        radiusX: 7
-                        radiusY: 7
-                        sweepAngle: 360
+        Walkable {
+            id: searchButton
+            objectName: "search"
+            controller: root.controller
+            visible: root.searchable
+            activeFocusOnTab: root.searchable && root.padSearchable
+            y: (statusRow.height - height) / 2
+            width: searchRow.width + 24 * root.unit
+            height: 36 * root.unit
+            Accessible.name: Words.search
+            onActivated: Actions.search()
+            KeyNavigation.down: root.below
+            HoverHandler {
+                id: searchHover
+                cursorShape: Qt.PointingHandCursor
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: height / 2
+                color: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.06) : Qt.rgba(1, 1, 1, 0.06)
+                border.width: root.unit
+                border.color: (searchHover.hovered || searchButton.activeFocus) ? Tokens.coronaColor : (ink.isLight ? Tokens.border : Qt.rgba(1, 1, 1, 0.14))
+            }
+            FocusRing {
+                anchors.fill: parent
+                radius: height / 2
+                pixelScale: root.pixelScale
+                visible: searchButton.activeFocus
+            }
+            Row {
+                id: searchRow
+                anchors.centerIn: parent
+                spacing: 9 * root.unit
+                Item {
+                    id: icon
+                    objectName: "searchIcon"
+                    readonly property color ink: Tokens.text
+                    y: (parent.height - height) / 2
+                    width: 16 * root.unit
+                    height: width
+                    Shape {
+                        readonly property real box: 24
+                        width: 24
+                        height: 24
+                        scale: parent.width / 24
+                        transformOrigin: Item.TopLeft
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: icon.ink
+                            strokeWidth: 2.2
+                            capStyle: ShapePath.RoundCap
+                            PathAngleArc {
+                                centerX: 11
+                                centerY: 11
+                                radiusX: 7
+                                radiusY: 7
+                                sweepAngle: 360
+                            }
+                            PathMove { x: 16.5; y: 16.5 }
+                            PathLine { x: 21; y: 21 }
+                        }
                     }
-                    PathMove {
-                        x: 16.5
-                        y: 16.5
-                    }
-                    PathLine {
-                        x: 21
-                        y: 21
+                }
+                Line {
+                    objectName: "searchLabel"
+                    y: (parent.height - height) / 2
+                    unit: root.unit
+                    text: Words.search
+                    color: Tokens.text
+                    size: 15
+                }
+                Rectangle {
+                    id: searchKbd
+                    objectName: "searchKbd"
+                    visible: root.selectLabel.length > 0
+                    y: (parent.height - height) / 2
+                    width: searchKbdRow.width + 12 * root.unit
+                    height: searchKbdRow.height + 4 * root.unit
+                    radius: 6 * root.unit
+                    color: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.10) : Qt.rgba(1, 1, 1, 0.08)
+                    Row {
+                        id: searchKbdRow
+                        anchors.centerIn: parent
+                        spacing: 4 * root.unit
+                        Line {
+                            unit: root.unit
+                            text: root.selectLabel
+                            color: Tokens.muted
+                            size: 11
+                            weight: Font.Bold
+                        }
+                        Line {
+                            unit: root.unit
+                            text: Words.crumb
+                            color: Tokens.muted
+                            size: 11
+                            weight: Font.Bold
+                        }
                     }
                 }
             }
         }
+        Item {
+            id: padButton
+            objectName: "padPill"
+            visible: root.quickMenu
+            y: (statusRow.height - height) / 2
+            width: padRow.width + 22 * root.unit
+            height: 32 * root.unit
+            Accessible.name: root.padLabel
+            HoverHandler {
+                id: padHover
+                cursorShape: Qt.PointingHandCursor
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: height / 2
+                color: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.06) : Qt.rgba(1, 1, 1, 0.04)
+                border.width: root.unit
+                border.color: padHover.hovered ? Tokens.coronaColor : (ink.isLight ? Tokens.border : Qt.rgba(1, 1, 1, 0.14))
+            }
+            Row {
+                id: padRow
+                anchors.centerIn: parent
+                spacing: 7 * root.unit
+                Rectangle {
+                    objectName: "padDot"
+                    y: (parent.height - height) / 2
+                    width: 8 * root.unit
+                    height: 8 * root.unit
+                    radius: width / 2
+                    color: Device.controllers > 0 ? Tokens.success : Tokens.coronaColor
+                }
+                Item {
+                    id: padIcon
+                    readonly property color strokeInk: padHover.hovered ? Tokens.text : Tokens.muted
+                    y: (parent.height - height) / 2
+                    width: 17 * root.unit
+                    height: 17 * root.unit
+                    Shape {
+                        width: 24
+                        height: 24
+                        scale: parent.width / 24
+                        transformOrigin: Item.TopLeft
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: padIcon.strokeInk
+                            strokeWidth: 1.8
+                            joinStyle: ShapePath.RoundJoin
+                            PathMove { x: 6; y: 8 }
+                            PathLine { x: 18; y: 8 }
+                            PathQuad { x: 21.5; y: 11.5; controlX: 21; controlY: 8 }
+                            PathLine { x: 20.5; y: 16.5 }
+                            PathQuad { x: 17.6; y: 18.3; controlX: 20; controlY: 18.6 }
+                            PathLine { x: 15; y: 16 }
+                            PathLine { x: 9; y: 16 }
+                            PathLine { x: 6.4; y: 18.3 }
+                            PathQuad { x: 3.5; y: 16.5; controlX: 4; controlY: 18.6 }
+                            PathLine { x: 2.5; y: 11.5 }
+                            PathQuad { x: 6; y: 8; controlX: 3; controlY: 8 }
+                        }
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: padIcon.strokeInk
+                            strokeWidth: 1.6
+                            capStyle: ShapePath.RoundCap
+                            PathMove { x: 7.5; y: 10.8 }
+                            PathLine { x: 7.5; y: 13.8 }
+                            PathMove { x: 6; y: 12.3 }
+                            PathLine { x: 9; y: 12.3 }
+                        }
+                        ShapePath {
+                            fillColor: padIcon.strokeInk
+                            strokeColor: "transparent"
+                            PathAngleArc { centerX: 15.6; centerY: 11.4; radiusX: 1; radiusY: 1; sweepAngle: 360 }
+                            PathAngleArc { centerX: 17.8; centerY: 13.2; radiusX: 1; radiusY: 1; sweepAngle: 360 }
+                        }
+                    }
+                }
+                Line {
+                    objectName: "padLabel"
+                    y: (parent.height - height) / 2
+                    unit: root.unit
+                    text: root.padLabel
+                    color: padHover.hovered ? Tokens.text : Tokens.muted
+                    size: 13
+                }
+            }
+            TapHandler {
+                onTapped: Actions.openHomeCard()
+            }
+        }
+        Loader {
+            id: charge
+            active: root.battery && Words.percent(Device.battery).length > 0
+            visible: active
+            y: (statusRow.height - height) / 2
+            sourceComponent: root.batteryPicture ? pictured : level
+        }
+        Line {
+            id: clock
+            objectName: "clock"
+            y: (statusRow.height - height) / 2
+            unit: root.unit
+            text: Device.shortTime
+            color: Tokens.text
+            size: root.size
+            weight: Font.DemiBold
+        }
     }
-    // Made only where a board draws the battery and the machine reports one, so otherwise no element of it is held.
-    Loader {
-        id: charge
-        active: root.battery && Words.percent(Device.battery).length > 0
-        x: root.searchable ? searchButton.x + searchButton.width + root.gap * root.unit : root.pad * root.unit
-        y: (root.height - height) / 2
-        sourceComponent: root.batteryPicture ? pictured : level
-    }
-    // The level alone, as Choose a console's board draws it (EclipseConsoles:37).
     Component {
         id: level
         Line {
@@ -108,10 +367,9 @@ Item {
             unit: root.unit
             text: Words.percent(Device.battery)
             color: Tokens.text
-            size: root.size
+            size: 16
         }
     }
-    // The battery's picture and its level, 8 apart, as Home's board draws them (Main:44-47).
     Component {
         id: pictured
         Item {
@@ -122,37 +380,33 @@ Item {
             Item {
                 id: batteryIcon
                 objectName: "batteryIcon"
-                // The colour the battery is drawn in.
                 readonly property color ink: Tokens.text
                 y: (battery.height - height) / 2
-                width: 30 * root.unit
-                height: 18 * root.unit
+                width: 26 * root.unit
+                height: 16 * root.unit
                 Rectangle {
-                    // The board's body, a rect of 24 by 16 at (1, 1) stroked 2 about its edge, so 26 by 18 with its corner 4 + 1 (Main:45).
                     objectName: "batteryBody"
                     readonly property color ink: batteryIcon.ink
-                    width: 26 * root.unit
-                    height: 18 * root.unit
-                    radius: 5 * root.unit
+                    width: 22 * root.unit
+                    height: 16 * root.unit
+                    radius: 4 * root.unit
                     color: "transparent"
                     border.color: ink
-                    border.width: 2 * root.unit
+                    border.width: 1.8 * root.unit
                 }
                 Rectangle {
-                    // The charge, at most the body's inner 18 less its gaps, in whole board pixels as the board draws 15 for 82 (Main:45).
                     objectName: "batteryCharge"
-                    x: 4 * root.unit
-                    y: 4 * root.unit
-                    width: Math.round(18 * Math.min(Device.battery, 100) / 100) * root.unit
-                    height: 10 * root.unit
+                    x: 3.5 * root.unit
+                    y: 3.5 * root.unit
+                    width: Math.round(15 * Math.min(Device.battery, 100) / 100) * root.unit
+                    height: 9 * root.unit
                     radius: 2 * root.unit
                     color: batteryIcon.ink
                 }
                 Rectangle {
-                    // The terminal, 2.5 by 6 at (27, 6), its corner 1 (Main:45).
                     objectName: "batteryNub"
-                    x: 27 * root.unit
-                    y: 6 * root.unit
+                    x: 23.5 * root.unit
+                    y: 5 * root.unit
                     width: 2.5 * root.unit
                     height: 6 * root.unit
                     radius: 1 * root.unit
@@ -163,23 +417,12 @@ Item {
                 id: batteryLevel
                 objectName: "batteryLevel"
                 unit: root.unit
-                x: batteryIcon.width + 8 * root.unit
+                x: batteryIcon.width + 7 * root.unit
                 y: (battery.height - height) / 2
                 text: Words.percent(Device.battery)
                 color: Tokens.text
-                size: root.size
+                size: 15
             }
         }
-    }
-    Line {
-        id: clock
-        objectName: "clock"
-        unit: root.unit
-        x: charge.item !== null ? charge.x + charge.width + root.gap * root.unit : charge.x
-        y: (root.height - height) / 2
-        text: Device.shortTime
-        color: Tokens.text
-        size: root.size
-        weight: Font.DemiBold
     }
 }

@@ -123,3 +123,24 @@ fn the_launch_model_asks_then_names_the_game_once_answered() {
     wait(&mut scene, "readied", game.to_str().unwrap());
     assert_eq!(scene.property("scene", "asking"), "false");
 }
+
+#[test]
+fn eclipse_v2_launch_marquee_summary_and_defaults() {
+    use emusen_qt_models::launch::{marquee_summary, MarqueeInfo, DEFAULT_MARQUEE_MS};
+    assert_eq!(DEFAULT_MARQUEE_MS, 3000);
+    let info = MarqueeInfo {
+        title: "Crash Bandicoot".into(),
+        system: "PlayStation".into(),
+        planet: 6,
+        core: "Diamond".into(),
+        face: "Cycle".into(),
+        shader: "CRT Royal".into(),
+        slot: "Slot 1".into(),
+        cover: String::new(),
+        logo: String::new(),
+        empty_bios: false,
+    };
+    assert_eq!(marquee_summary(&info), "PlayStation · Diamond Core (Cycle) · CRT Royal · Slot 1");
+    let plain = MarqueeInfo { shader: "Plain".into(), slot: String::new(), face: "Byte".into(), ..info };
+    assert_eq!(marquee_summary(&plain), "PlayStation · Diamond Core (Byte) · Plain");
+}

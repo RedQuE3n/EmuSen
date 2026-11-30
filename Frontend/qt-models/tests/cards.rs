@@ -84,7 +84,9 @@ fn the_list_card_and_the_listing_are_mistress_games_screen() {
     assert_eq!(titles(&by_name, "recent"), ["brass", "Aurora", "cobalt", "2 Tails"], "the recently played keep their order under Name");
     assert_eq!(titles(&Listing { favourites_only: true, ..Listing::default() }, "all"), ["Aurora", "cobalt"]);
     assert_eq!(titles(&Listing { search: " AUR ".into(), ..Listing::default() }, "all"), ["Aurora"]);
-    assert_eq!((step_sort(0, -1), step_sort(4, 1)), (4, 0), "Sort wraps both ways");
+    let last_sort = emusen_qt_models::listing::Sort::ALL.len() - 1;
+    assert_eq!(last_sort, 19, "all 20 Eclipse 2.0 sorts");
+    assert_eq!((step_sort(0, -1), step_sort(last_sort, 1)), (last_sort, 0), "Sort wraps both ways");
     assert_eq!(count_line(1284, 12, true), "12 of 1,284 games");
     assert_eq!(count_line(8, 8, false), "8 games");
     let letters = letter_rows(&shown(&games, "all", &by_name));
@@ -100,7 +102,8 @@ fn the_list_card_and_the_listing_are_mistress_games_screen() {
     assert_eq!(page.rows.iter().map(|r| (r.steps, r.opens)).collect::<Vec<_>>(), [(false, true), (true, false), (false, true), (true, false), (false, false), (false, true)]);
     assert_eq!((page.rows[1].value.as_str(), page.rows[3].value.as_str()), ("Name", "A"));
     assert_eq!(page.rows[0].pane.lines[0], ("Type part of a name; the covers narrow as you type.".to_owned(), "The keyboard docks at the foot of the screen.".to_owned()));
-    assert_eq!(page.rows[1].pane.lines[0].1, "Also: Last played · Most played · Year · Rating");
+    let rest_sorts = emusen_qt_models::listing::Sort::ALL[1..].iter().map(|s| s.words()).collect::<Vec<_>>().join(" · ");
+    assert_eq!(page.rows[1].pane.lines[0].1, format!("Also: {rest_sorts}"));
     let mut startable = f.clone();
     startable["startable"] = json!([{ "console": "PlayStation", "name": "PlayStation", "engine": "Diamond" }]);
     assert_eq!(list.page(list_card::FIRST, &startable).rows[5].label, "Start Console", "offered where a console starts empty, before Collections");
@@ -193,9 +196,9 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
         ],
         ..Facts::default()
     });
-    // Board #5 with suspended game and game in hand: Menu title, Continue card + 7 drawn rows.
+    // Board #5 with suspended game and game in hand: EmuSen Quick Menu title, Continue card + 8 drawn rows.
     let menu = home.page_for(home_card::FIRST, &f, true);
-    assert!(menu.menu && menu.title == "Menu");
+    assert!(menu.menu && menu.title == "EmuSen Quick Menu");
     assert_eq!(menu.continue_card.as_ref().map(|c| (c.title.as_str(), c.subtitle.as_str())), Some(("Chrono Trigger", "Suspended · Super Nintendo")));
     assert_eq!(
         menu.rows.iter().map(|r| (r.label.as_str(), r.value.as_str(), r.icon.as_str())).collect::<Vec<_>>(),
@@ -204,6 +207,7 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
             ("Game page", "Super Metroid", "menu.gamePage"),
             ("Search", "1,284 games", "menu.search"),
             ("Library", "", "menu.library"),
+            ("Start Console", "2 Systems", "menu.tools"),
             ("Tools", "Cores, Scraper, Packages", "menu.tools"),
             ("Settings & Tools", "", "menu.settings"),
             ("Power", "Sleep, restart, shut down", "menu.power"),
@@ -237,7 +241,9 @@ fn eclipse_cards_project_boards_5_44_45_and_46() {
         ]
     });
     let lp = list.page_for(list_card::FIRST, &lf, true);
-    assert_eq!(lp.rows[1].pane.lines[0].1, "Name · Last played · Most played · Year · Rating");
+    let all_sorts = emusen_qt_models::listing::Sort::ALL.iter().map(|s| s.words()).collect::<Vec<_>>().join(" · ");
+    assert_eq!(lp.rows[1].pane.lines[0].1, all_sorts);
+    assert_eq!(lp.rows[1].pane.lines[0].1.split(" · ").count(), emusen_qt_models::listing::Sort::ALL.len());
     assert!(lp.rows[4].section_end && !lp.rows[5].section_end);
     // Board #45 Eclipse Filter attaches detail pane per row and divider before collections.
     let fp = list.page_for(list_card::FILTER, &lf, true);

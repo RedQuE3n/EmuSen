@@ -29,12 +29,16 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qvector.h");
         type QVector_i32 = cxx_qt_lib::QVector<i32>;
+        include!("emusen-qt-models/src/settings_model.cxxqt.h");
+        type SettingsModel = crate::settings_model::qobject::SettingsModel;
     }
 
     /// The card's pages.
     #[qenum(PauseModel)]
     enum PausePage {
         First,
+        SaveSlots,
+        LoadSlots,
         Leave,
         Reel,
         Ask,
@@ -90,6 +94,8 @@ pub mod qobject {
         #[qproperty(QVariant, drawer_labels, cxx_name = "drawerLabels", READ, NOTIFY)]
         #[qproperty(QVariant, rewind_window, cxx_name = "rewindWindow", READ, NOTIFY)]
         #[qproperty(bool, rewind_window_open, cxx_name = "rewindWindowOpen", READ, NOTIFY)]
+        #[qproperty(*mut SettingsModel, settings_model, cxx_name = "settingsModel")]
+        #[qproperty(QString, shaders_tool_key, cxx_name = "shadersToolKey", READ, CONSTANT)]
         type PauseModel = super::PauseModelRust;
     }
 
@@ -176,6 +182,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "commitRewindWindow"]
         fn commit_rewind_window(self: Pin<&mut PauseModel>);
+
+        #[qinvokable]
+        #[cxx_name = "saveRewindToSlot"]
+        fn save_rewind_to_slot(self: Pin<&mut PauseModel>);
+
+        #[qinvokable]
+        #[cxx_name = "openLoadSlots"]
+        fn open_load_slots(self: Pin<&mut PauseModel>);
+
+        #[qinvokable]
+        #[cxx_name = "openShaders"]
+        fn open_shaders(self: Pin<&mut PauseModel>);
 
         /// The card closes and the game is to resume once it is gone.
         #[qsignal]
@@ -264,6 +282,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "cheatAsked"]
         fn cheat_asked(self: Pin<&mut PauseModel>, index: i32, on: bool);
+        #[qsignal]
+        #[cxx_name = "masterCheatsAsked"]
+        fn master_cheats_asked(self: Pin<&mut PauseModel>, on: bool);
         /// The Pause Card's Cheats page asks to open the full Cheats tool.
         #[qsignal]
         #[cxx_name = "cheatsToolAsked"]
@@ -296,6 +317,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "systemDebugAsked"]
         fn system_debug_asked(self: Pin<&mut PauseModel>);
+
+        #[qsignal]
+        #[cxx_name = "shadersAsked"]
+        fn shaders_asked(self: Pin<&mut PauseModel>);
     }
 
     unsafe extern "RustQt" {
@@ -343,9 +368,13 @@ pub struct PauseModelRust {
     cheat_search_frozen: i32,
     cheat_search_active: bool,
     quick_strip: QVariant,
+    quick_strip_json: String,
     drawer_labels: QVariant,
+    drawer_labels_json: String,
     rewind_window: QVariant,
     rewind_window_open: bool,
+    settings_model: *mut qobject::SettingsModel,
+    shaders_tool_key: QString,
     window_reel: Option<RewindWindow>,
     card: Card,
     rows: Vec<pause::Row>,
@@ -357,8 +386,10 @@ impl Default for PauseModelRust {
     fn default() -> Self {
         let card = Card::default();
         let rows = card.rows();
-        let quick_strip = json_to_variant(&card.quick_strip_json().to_string());
-        let drawer_labels = json_to_variant(&card.drawer_labels_json().to_string());
+        let quick_strip_json = card.quick_strip_json().to_string();
+        let quick_strip = json_to_variant(&quick_strip_json);
+        let drawer_labels_json = card.drawer_labels_json().to_string();
+        let drawer_labels = json_to_variant(&drawer_labels_json);
         PauseModelRust {
             page: PausePage::First,
             game: QString::default(),
@@ -381,9 +412,13 @@ impl Default for PauseModelRust {
             cheat_search_frozen: 0,
             cheat_search_active: false,
             quick_strip,
+            quick_strip_json,
             drawer_labels,
+            drawer_labels_json,
             rewind_window: QVariant::default(),
             rewind_window_open: false,
+            settings_model: core::ptr::null_mut(),
+            shaders_tool_key: QString::from("shaders"),
             window_reel: None,
             card,
             rows,
@@ -466,6 +501,8 @@ impl cxx_qt::Initialize for qobject::PauseModel {
 fn shown_page(page: Page) -> PausePage {
     match page {
         Page::First => PausePage::First,
+        Page::SaveSlots => PausePage::SaveSlots,
+        Page::LoadSlots => PausePage::LoadSlots,
         Page::Leave => PausePage::Leave,
         Page::Reel => PausePage::Reel,
         Page::Ask(_) => PausePage::Ask,
@@ -601,6 +638,10 @@ impl qobject::PauseModel {
                 self.as_mut().cheat_asked(index as i32, on);
                 self.shown();
             }
+            Outcome::MasterCheats(on) => {
+                self.as_mut().master_cheats_asked(on);
+                self.shown();
+            }
             Outcome::ManageCheats => self.as_mut().cheats_tool_asked(),
             Outcome::RewindWindow => {
                 self.as_mut().open_rewind_window();
@@ -619,13 +660,15 @@ impl qobject::PauseModel {
 
     /// The card on a page and row it turned to: a page turn changes the rows, the title and the way back, nothing else.
     fn turned(mut self: Pin<&mut Self>) {
+        let at = self.card.current as i32;
         let page = shown_page(self.card.page);
         if self.page != page {
             self.as_mut().rust_mut().page = page;
             self.as_mut().page_changed();
         }
+        self.as_mut().rust_mut().current = at;
         self.as_mut().shown();
-        let at = self.card.current as i32;
+        self.as_mut().rust_mut().card.current = at as usize;
         self.as_mut().rust_mut().current = at;
         // Said on every turn, so a view moves to it even where the number is the same as the page before's.
         self.as_mut().current_changed();
@@ -692,12 +735,34 @@ impl qobject::PauseModel {
             self.as_mut().rust_mut().position_line = position;
             self.as_mut().position_line_changed();
         }
-        let strip = json_to_variant(&self.card.quick_strip_json().to_string());
-        self.as_mut().rust_mut().quick_strip = strip;
-        self.as_mut().quick_strip_changed();
-        let labels = json_to_variant(&self.card.drawer_labels_json().to_string());
-        self.as_mut().rust_mut().drawer_labels = labels;
-        self.as_mut().drawer_labels_changed();
+        let strip_json = self.card.quick_strip_json().to_string();
+        if self.quick_strip_json != strip_json {
+            let strip = json_to_variant(&strip_json);
+            self.as_mut().rust_mut().quick_strip_json = strip_json;
+            self.as_mut().rust_mut().quick_strip = strip;
+            self.as_mut().quick_strip_changed();
+        }
+        let console = self.console.to_string();
+        let labels_json = self.card.drawer_labels_for(&console).to_string();
+        if self.drawer_labels_json != labels_json {
+            let labels = json_to_variant(&labels_json);
+            self.as_mut().rust_mut().drawer_labels_json = labels_json;
+            self.as_mut().rust_mut().drawer_labels = labels;
+            self.as_mut().drawer_labels_changed();
+        }
+    }
+
+    pub fn open_load_slots(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().card.open_load_slots();
+        self.turned();
+    }
+
+    pub fn open_shaders(self: Pin<&mut Self>) {
+        // Safety: settings_model is bound to the window's live SettingsModel in PauseCard.qml.
+        if let Some(settings) = unsafe { self.settings_model.as_mut() }.map(|p| unsafe { Pin::new_unchecked(p) }) {
+            settings.open_shaders_door();
+        }
+        self.shaders_asked();
     }
 
     pub fn step_quick_strip(mut self: Pin<&mut Self>, delta: i32) {
@@ -778,6 +843,18 @@ impl qobject::PauseModel {
             }
             None => self.as_mut().resumed(),
         }
+    }
+
+    pub fn save_rewind_to_slot(mut self: Pin<&mut Self>) {
+        let frame = self.window_reel.as_ref().and_then(RewindWindow::selected_frame);
+        let slot = self.card.first_free_slot();
+        self.as_mut().close_rewind_window();
+        if let Some(f) = frame {
+            self.as_mut().rewind_asked(f);
+        }
+        self.as_mut().slot_chosen(slot);
+        self.as_mut().save_asked(slot);
+        self.as_mut().resumed();
     }
 
     fn publish_rewind_window(mut self: Pin<&mut Self>) {

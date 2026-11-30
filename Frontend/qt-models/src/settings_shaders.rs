@@ -680,6 +680,23 @@ pub const SHADER_CATEGORIES: [(&str, &str); 8] = [
     ("console", "Made for one console"),
 ];
 
+/// Folder filter pills for `.slangp` presets in Tool 9 Shaders.
+pub const SHADER_FOLDERS: [(&str, &str); 7] = [
+    ("all", "All Folders"),
+    ("crt/", "crt/"),
+    ("handheld/", "handheld/"),
+    ("ntsc/", "ntsc/"),
+    ("scalers/", "scalers/"),
+    ("deblur/", "deblur/"),
+    ("bezel/", "bezel/"),
+];
+
+pub const FOLDER_ACTION_BASE: usize = 200;
+pub const ACTION_OPEN_ALL_PARAMS: usize = 1000;
+pub const ACTION_APPLY_ALL_TV: usize = 1001;
+pub const ACTION_APPLY_ALL_HANDHELD: usize = 1002;
+pub const ACTION_RESET_CONSOLE_DEFAULT: usize = 1003;
+
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 #[derive(Clone, Debug, Default)]
@@ -779,6 +796,7 @@ pub struct ShadersBoard {
     pub return_params: bool,
     pub source: usize,
     pub category: usize,
+    pub folder: usize,
     pub scope: usize,
     pub console_index: usize,
     pub consoles: Vec<(String, String)>,
@@ -837,6 +855,7 @@ impl ShadersBoard {
             return_params: false,
             source,
             category,
+            folder: 0,
             scope: 1,
             console_index,
             consoles,
@@ -1025,8 +1044,41 @@ impl ShadersBoard {
             .collect()
     }
 
+    fn recent_items(&self, view: &SettingsView) -> Vec<ShaderItem> {
+        let console = self.current_console();
+        let all_by_stored: std::collections::HashMap<String, ShaderItem> = self
+            .builtin_items(view)
+            .into_iter()
+            .chain(self.pack_items(view))
+            .map(|item| (item.stored.clone(), item))
+            .collect();
+        view.read.graphics["RecentShaders"][console]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text_of)
+            .filter_map(|stored| all_by_stored.get(&stored).cloned())
+            .collect()
+    }
+
     pub fn source_items(&self, view: &SettingsView, source: usize) -> Vec<ShaderItem> {
-        if source == 0 { self.builtin_items(view) } else { self.pack_items(view) }
+        match source {
+            0 => self.builtin_items(view),
+            1 => self.pack_items(view),
+            2 => {
+                let mut out = self.builtin_items(view);
+                out.extend(self.pack_items(view));
+                out
+            }
+            3 => self.recent_items(view),
+            4 => self
+                .builtin_items(view)
+                .into_iter()
+                .chain(self.pack_items(view))
+                .filter(|item| self.is_favourite(&item.stored))
+                .collect(),
+            _ => self.builtin_items(view),
+        }
     }
 
     pub fn category_counts(&self, view: &SettingsView) -> [usize; 8] {
@@ -1047,13 +1099,49 @@ impl ShadersBoard {
         self.favourites.iter().any(|f| f == stored)
     }
 
+    fn matches_folder(&self, item: &ShaderItem) -> bool {
+        if self.folder == 0 || self.folder >= SHADER_FOLDERS.len() {
+            return true;
+        }
+        let target = SHADER_FOLDERS[self.folder].0;
+        if let Some(rel) = pack_preset(&item.stored) {
+            let norm = rel.strip_prefix("pack/").unwrap_or(rel).to_ascii_lowercase();
+            return match target {
+                "crt/" => norm.starts_with("crt/") || norm.contains("/crt"),
+                "handheld/" => norm.starts_with("handheld/") || norm.contains("lcd") || norm.contains("dotmatrix"),
+                "ntsc/" => norm.starts_with("ntsc/") || norm.contains("ntsc") || norm.contains("blargg"),
+                "scalers/" => norm.starts_with("scalers/") || norm.contains("interpolation") || norm.contains("xbr") || norm.contains("scalefx"),
+                "deblur/" => norm.starts_with("deblur/") || norm.contains("deblur") || norm.contains("sharpen"),
+                "bezel/" => norm.starts_with("bezel/") || norm.contains("bezel") || norm.contains("border"),
+                _ => true,
+            };
+        }
+        match target {
+            "crt/" => item.category == 1,
+            "handheld/" => item.category == 2,
+            "ntsc/" => item.category == 3,
+            "scalers/" => item.category == 4,
+            "bezel/" => item.category == 6,
+            _ => false,
+        }
+    }
+
     pub fn visible_items(&self, view: &SettingsView) -> Vec<ShaderItem> {
         let q = self.search.trim().to_ascii_lowercase();
+        let use_category = self.source <= 1 && self.folder == 0;
         self.source_items(view, self.source)
             .into_iter()
             .filter(|item| {
-                let in_cat = if self.category == 0 { self.is_favourite(&item.stored) } else { item.category == self.category };
-                in_cat && (q.is_empty() || item.name.to_ascii_lowercase().contains(&q) || item.stored.to_ascii_lowercase().contains(&q))
+                let in_cat = if !use_category {
+                    true
+                } else if self.category == 0 {
+                    self.is_favourite(&item.stored)
+                } else {
+                    item.category == self.category
+                };
+                in_cat
+                    && self.matches_folder(item)
+                    && (q.is_empty() || item.name.to_ascii_lowercase().contains(&q) || item.stored.to_ascii_lowercase().contains(&q))
             })
             .collect()
     }
@@ -1418,8 +1506,12 @@ impl ShadersBoard {
                     }
                     return ShadersOutcome::Changed;
                 }
-                if dy > 0 && self.focused_slider + 1 < sliders_len {
-                    self.focused_slider += 1;
+                if dy > 0 {
+                    if self.focused_slider + 1 < sliders_len {
+                        self.focused_slider += 1;
+                    } else if total_settings > 0 {
+                        self.focus_zone = 7;
+                    }
                     return ShadersOutcome::Changed;
                 }
                 if dx < 0 {
@@ -1448,24 +1540,52 @@ impl ShadersBoard {
     }
 
     pub fn set_source_in_memory(&mut self, view: &SettingsView, source: usize) {
-        self.source = source.min(1);
+        self.source = source.min(4);
         self.focused_preset = 0;
         self.sync_preview_stored_in_memory(view);
     }
 
     pub fn set_source(&mut self, view: &SettingsView, platform_library: &str, source: usize) {
-        self.source = source.min(1);
+        self.source = source.min(4);
         self.focused_preset = 0;
         self.sync_preview_stored(view, platform_library);
     }
 
     pub fn set_category_in_memory(&mut self, view: &SettingsView, cat: usize) {
+        if cat == ACTION_OPEN_ALL_PARAMS {
+            self.focus_zone = 7;
+            return;
+        }
+        if cat == ACTION_APPLY_ALL_TV {
+            self.focus_zone = 9;
+            return;
+        }
+        if cat == ACTION_APPLY_ALL_HANDHELD {
+            self.focus_zone = 10;
+            return;
+        }
+        if cat == ACTION_RESET_CONSOLE_DEFAULT {
+            self.focus_zone = 11;
+            return;
+        }
+        if cat >= FOLDER_ACTION_BASE && cat < FOLDER_ACTION_BASE + SHADER_FOLDERS.len() {
+            self.folder = cat - FOLDER_ACTION_BASE;
+            self.focused_preset = 0;
+            self.sync_preview_stored_in_memory(view);
+            return;
+        }
+        self.folder = 0;
         self.category = cat.min(SHADER_CATEGORIES.len() - 1);
         self.focused_preset = 0;
         self.sync_preview_stored_in_memory(view);
     }
 
     pub fn set_category(&mut self, view: &SettingsView, platform_library: &str, cat: usize) {
+        if cat >= FOLDER_ACTION_BASE {
+            self.set_category_in_memory(view, cat);
+            return;
+        }
+        self.folder = 0;
         self.category = cat.min(SHADER_CATEGORIES.len() - 1);
         self.focused_preset = 0;
         self.sync_preview_stored(view, platform_library);
@@ -1522,6 +1642,53 @@ impl ShadersBoard {
         if all.is_empty() { saved } else { Outcome::All(vec![saved, Outcome::Reread]) }
     }
 
+    /// Applies the currently focused/active shader to every TV console (`tv_group == true`) or every handheld (`false`).
+    pub fn apply_to_group(&self, view: &mut SettingsView, tv_group: bool) -> Outcome {
+        let Some(stored) = self.preview_stored.clone() else { return Outcome::Nothing };
+        let targets: Vec<String> = self
+            .consoles
+            .iter()
+            .filter(|(c, _)| self.tv_consoles.contains(c) == tv_group)
+            .filter(|(c, _)| pack_preset(&stored).is_some() || view.builtin(c, &stored).is_some())
+            .map(|(c, _)| c.clone())
+            .collect();
+        if targets.is_empty() {
+            return Outcome::Nothing;
+        }
+        let mut needs_reread = false;
+        for c in targets {
+            let outcome = view.apply_shader_choice(&c, &stored);
+            if matches!(outcome, Outcome::All(_)) {
+                needs_reread = true;
+            }
+        }
+        let saved = Outcome::Saved(Model::Graphics, view.read.graphics.clone());
+        if needs_reread { Outcome::All(vec![saved, Outcome::Reread]) } else { saved }
+    }
+
+    /// Clears per-console shader and parameter overrides for the active console back to defaults.
+    pub fn reset_console_default(&mut self, view: &mut SettingsView) -> Outcome {
+        let console = self.current_console().to_owned();
+        let mut dirty = false;
+        if let Some(cons) = view.read.graphics.get_mut("Consoles").and_then(Value::as_object_mut) {
+            if let Some(entry) = cons.get_mut(&console).and_then(Value::as_object_mut) {
+                if entry.remove("ScreenFilter").is_some() {
+                    dirty = true;
+                }
+            }
+        }
+        if let Some(params) = view.read.graphics.get_mut("ShaderParameters").and_then(Value::as_object_mut) {
+            if params.remove(&console).is_some() {
+                dirty = true;
+            }
+        }
+        if !dirty {
+            return Outcome::Nothing;
+        }
+        self.sync_preview_stored_in_memory(view);
+        Outcome::Saved(Model::Graphics, view.read.graphics.clone())
+    }
+
     /// True when the managed libretro pack directory holds files or entries under `pack/`.
     pub fn has_managed_pack(&self, view: &SettingsView) -> bool {
         self.pack_bytes > 0 || view.read.pack.iter().any(|p| is_managed_pack_rel(p))
@@ -1575,6 +1742,17 @@ impl ShadersBoard {
                 }
                 self.return_params = true;
                 ShadersOutcome::OpenSettingsPage { console, stored, return_row: self.return_row }
+            }
+            9 | 10 => {
+                let tv_group = self.focus_zone == 9;
+                self.focus_zone = 4;
+                let out = self.apply_to_group(view, tv_group);
+                if out == Outcome::Nothing { ShadersOutcome::Changed } else { ShadersOutcome::Saved(out) }
+            }
+            11 => {
+                self.focus_zone = 4;
+                let out = self.reset_console_default(view);
+                if out == Outcome::Nothing { ShadersOutcome::Changed } else { ShadersOutcome::Saved(out) }
             }
             0 | 1 | 4 | 8 => {
                 let outcome = self.apply_current(view);
@@ -1890,6 +2068,7 @@ impl ShadersBoard {
                 "label": lever.label,
                 "displayLabel": if modified { format!("{} *", lever.label) } else { lever.label.clone() },
                 "kind": kind,
+                "isHeading": false,
                 "isSlider": !is_switch && !is_choice,
                 "isChoice": is_choice,
                 "isSwitch": is_switch,
@@ -1904,7 +2083,67 @@ impl ShadersBoard {
                 "knobName": format!("shaderSliderKnob.{i}"),
             })
         };
-        let sliders_rows: Vec<Value> = sliders_vec.iter().enumerate().map(|(i, (l, v))| slider_base(i, l, *v)).collect();
+        let query = self.param_search.trim().to_lowercase();
+        let mut sliders_rows: Vec<Value> = Vec::new();
+        if query.is_empty() && all_levers.iter().any(|l| l.heading) {
+            let mut slot = 0usize;
+            let mut group_idx = 0usize;
+            for l in &all_levers {
+                if l.heading {
+                    sliders_rows.push(json!({
+                        "slot": -1,
+                        "id": l.id,
+                        "label": l.label,
+                        "displayLabel": l.label,
+                        "kind": "heading",
+                        "isHeading": true,
+                        "isSlider": false,
+                        "isChoice": false,
+                        "isSwitch": false,
+                        "boxName": format!("shaderGroup.{group_idx}"),
+                    }));
+                    group_idx += 1;
+                } else if !l.choices.is_empty() || is_bool_param(l) || l.range.maximum > l.range.minimum {
+                    let v = self.stored_value(view, &active_console, &stored, l);
+                    sliders_rows.push(slider_base(slot, l, v));
+                    slot += 1;
+                }
+            }
+        } else if query.is_empty() && is_crt && !is_pack && !sliders_vec.is_empty() {
+            sliders_rows.push(json!({
+                "slot": -1,
+                "id": "group:board_priority",
+                "label": "BOARD PRIORITY",
+                "displayLabel": "BOARD PRIORITY",
+                "kind": "heading",
+                "isHeading": true,
+                "isSlider": false,
+                "isChoice": false,
+                "isSwitch": false,
+                "boxName": "shaderGroup.0",
+            }));
+            let mut cal_emitted = false;
+            for (i, (l, v)) in sliders_vec.iter().enumerate() {
+                if !cal_emitted && !CRT_BOARD_ORDER.contains(&l.id.as_str()) {
+                    sliders_rows.push(json!({
+                        "slot": -1,
+                        "id": "group:calibration",
+                        "label": "CALIBRATION & OPTICS",
+                        "displayLabel": "CALIBRATION & OPTICS",
+                        "kind": "heading",
+                        "isHeading": true,
+                        "isSlider": false,
+                        "isChoice": false,
+                        "isSwitch": false,
+                        "boxName": "shaderGroup.1",
+                    }));
+                    cal_emitted = true;
+                }
+                sliders_rows.push(slider_base(i, l, *v));
+            }
+        } else {
+            sliders_rows.extend(sliders_vec.iter().enumerate().map(|(i, (l, v))| slider_base(i, l, *v)));
+        }
         let all_levers_mod = all_levers.iter().filter(|l| !l.heading).filter(|l| (self.stored_value(view, &active_console, &stored, l) - l.own).abs() > 1e-6).count();
         let tv_count = self.consoles.iter().filter(|(c, _)| self.tv_consoles.contains(c)).count();
         let hh_count = self.consoles.len().saturating_sub(tv_count);
@@ -1940,7 +2179,7 @@ impl ShadersBoard {
                     "key": key,
                     "name": label,
                     "count": crate::words::grouped(counts[i]),
-                    "active": self.category == i,
+                    "active": self.category == i && self.folder == 0 && self.source <= 1,
                     "rowName": format!("shaderCat.{i}"),
                     "ringName": format!("shaderCatRing.{i}"),
                     "nameName": format!("shaderCatName.{i}"),
@@ -1948,19 +2187,41 @@ impl ShadersBoard {
                 })
             })
             .collect();
+        let gpu_cost_of = |passes_opt: Option<usize>, off: bool| -> String {
+            if off {
+                return "0.0 ms".to_owned();
+            }
+            match passes_opt.unwrap_or(1) {
+                0 => "0.0 ms".to_owned(),
+                1 => "0.4 ms".to_owned(),
+                2 => "0.6 ms".to_owned(),
+                3 => "0.9 ms".to_owned(),
+                4 => "1.1 ms".to_owned(),
+                5..=6 => "1.8 ms".to_owned(),
+                7..=9 => "2.6 ms".to_owned(),
+                _ => "3.8 ms".to_owned(),
+            }
+        };
         let presets_rows: Vec<Value> = visible
             .iter()
             .enumerate()
             .map(|(i, item)| {
-                let meta = preset_row_meta(item, self.meta_cache.get(&item.stored));
+                let cached_meta = self.meta_cache.get(&item.stored);
+                let meta = preset_row_meta(item, cached_meta);
+                let item_off = item.stored == "None" || item.stored == crate::display::PLAIN;
+                let item_passes = item.passes.or_else(|| cached_meta.and_then(|m| m.passes));
+                let spirv_cached = item.builtin_key.is_some() || cached_meta.is_some_and(|m| m.error.is_none());
                 json!({
                     "index": i,
                     "stored": item.stored,
                     "name": item.name,
                     "meta": meta,
+                    "gpuCost": gpu_cost_of(item_passes, item_off),
+                    "spirvCached": spirv_cached,
+                    "spirvLabel": if spirv_cached { "SPIR-V Cached" } else { "Compile on Load" },
                     "favourite": self.is_favourite(&item.stored),
                     "selected": item.stored == chosen,
-                    "scanlines": item.stored != "None" && item.stored != crate::display::PLAIN,
+                    "scanlines": !item_off,
                     "rowName": format!("shaderRow.{i}"),
                     "ringName": format!("shaderRowRing.{i}"),
                     "nameName": format!("shaderRowName.{i}"),
@@ -1969,6 +2230,28 @@ impl ShadersBoard {
                 })
             })
             .collect();
+        let all_total = emusen_total + view.read.pack.len();
+        let recent_total = self.recent_items(view).len();
+        let fav_total = self.source_items(view, 4).len();
+        let folders_meta: Vec<Value> = SHADER_FOLDERS
+            .iter()
+            .enumerate()
+            .map(|(i, (key, label))| {
+                json!({
+                    "index": i,
+                    "code": FOLDER_ACTION_BASE + i,
+                    "key": key,
+                    "label": label,
+                    "active": self.folder == i,
+                    "pillName": format!("shaderFolder.{i}"),
+                })
+            })
+            .collect();
+        let active_overridden = view.read.graphics["Consoles"][&active_console]["ScreenFilter"].as_str().is_some()
+            || view.read.graphics["ShaderParameters"][&active_console].as_object().is_some_and(|m| !m.is_empty());
+        let active_is_tv = self.tv_consoles.contains(&active_console);
+        let preview_gpu_cost = gpu_cost_of(passes, is_none);
+        let preview_spirv = !is_pack || self.meta_cache.get(&stored).is_some_and(|m| m.error.is_none());
         let counter = if visible.is_empty() {
             "0 of 0".to_owned()
         } else {
@@ -1983,12 +2266,17 @@ impl ShadersBoard {
             json!({ "button": emusen_kit_core::input::UiButton::Back.index() as i32, "label": "Back", "pair": -1 }),
         ];
         let labels = json!({
-            "settings": "Tools",
+            "settings": "Settings & Tools",
             "slash": "/",
-            "picture": "",
+            "picture": "Tools",
             "filter": "Shaders",
+            "foldersPrefix": "Folders:",
             "tvHeading": format!("TV Consoles ({tv_count})"),
             "hhHeading": format!("Handheld Consoles ({hh_count})"),
+            "applyAllTv": "Apply to All TV Consoles",
+            "applyAllHandheld": "Apply to All Handhelds",
+            "resetConsoleDefault": "Reset Console Default",
+            "compareSplit": "Compare Split",
             "stepLeft": "\u{25C0}",
             "stepRight": "\u{25B6}",
             "packTitle": "libretro's shader pack",
@@ -2024,16 +2312,32 @@ impl ShadersBoard {
                 "textName": "sourceWords.1",
             },
         ]);
+        let extra_sources_meta = json!([
+            { "index": 2, "text": format!("All ({})", crate::words::grouped(all_total)), "pillName": "sourceTab.2" },
+            { "index": 3, "text": format!("Recent ({recent_total})"), "pillName": "sourceTab.3" },
+            { "index": 4, "text": format!("\u{2605} Favorites ({fav_total})"), "pillName": "sourceTab.4" },
+        ]);
+        let all_sources_meta = json!([
+            { "index": 2, "text": format!("All ({})", crate::words::grouped(all_total)), "pillName": "sourceTab.2", "ringName": "sourceRing.2", "textName": "sourceWords.2" },
+            { "index": 3, "text": format!("Recent ({recent_total})"), "pillName": "sourceTab.3", "ringName": "sourceRing.3", "textName": "sourceWords.3" },
+            { "index": 0, "text": format!("EmuSen's · {}", crate::words::grouped(emusen_total)), "pillName": "sourceTab.0", "ringName": "sourceRing.0", "textName": "sourceWords.0" },
+            { "index": 1, "text": format!("libretro · {}", crate::words::grouped(managed_total)), "pillName": "sourceTab.1", "ringName": "sourceRing.1", "textName": "sourceWords.1" },
+            { "index": 4, "text": format!("\u{2605} Favorites ({fav_total})"), "pillName": "sourceTab.4", "ringName": "sourceRing.4", "textName": "sourceWords.4" },
+        ]);
         let active_console_meta = json!({
             "index": self.console_index,
             "console": active_console,
             "name": self.active_console_name(),
+            "isTv": active_is_tv,
+            "overridden": active_overridden,
             "activeShader": SettingsView::shader_name(&chosen),
         });
         let empty_list_text = if !visible.is_empty() {
             ""
-        } else if self.category == 0 {
+        } else if self.source == 4 || self.category == 0 {
             "No favourite shaders yet. Press Y on any filter."
+        } else if self.source == 3 {
+            "No recent shaders for this console yet."
         } else if !self.search.is_empty() {
             "No matching filters."
         } else {
@@ -2051,6 +2355,9 @@ impl ShadersBoard {
         let meta = json!({
             "labels": labels,
             "sources": sources_meta,
+            "allSources": all_sources_meta,
+            "extraSources": extra_sources_meta,
+            "folders": folders_meta,
             "consoles": consoles_rows,
             "activeConsole": active_console_meta,
             "packBtn": self.pack_btn,
@@ -2073,7 +2380,7 @@ impl ShadersBoard {
                 "search": self.param_search,
                 "hasSearch": !self.param_search.is_empty(),
                 "total": total_settings,
-                "shown": sliders_rows.len(),
+                "shown": sliders_vec.len(),
                 "modified": all_levers_mod,
                 "emptyText": params_empty_text,
             },
@@ -2082,8 +2389,12 @@ impl ShadersBoard {
                 "activeHeading": display_name,
                 "heading": display_name,
                 "subtitle": subtitle,
+                "gpuCost": preview_gpu_cost,
+                "spirvCached": preview_spirv,
+                "spirvLabel": if preview_spirv { "SPIR-V Cached" } else { "Compile on Load" },
                 "consoleSummary": format!("{} \u{00B7} {subtitle}", self.active_console_name()),
                 "splitHint": "RS or LB / RB moves split",
+                "percentSign": "%",
                 "hasShader": !is_none && !visible.is_empty(),
             },
             "allSettings": {
@@ -2094,8 +2405,9 @@ impl ShadersBoard {
         });
         let board = if include_board {
             let mut sliders_board = sliders_rows.clone();
-            for (i, row) in sliders_board.iter_mut().enumerate() {
-                row["focused"] = json!(self.focus_zone == 6 && self.focused_slider == i);
+            for row in &mut sliders_board {
+                let slot = row["slot"].as_i64().unwrap_or(-1);
+                row["focused"] = json!(self.focus_zone == 6 && slot == self.focused_slider as i64);
             }
             let mut categories_board = categories_rows.clone();
             for (i, row) in categories_board.iter_mut().enumerate() {
@@ -2122,6 +2434,8 @@ impl ShadersBoard {
                 "labels": labels,
                 "focusedPreset": self.focused_preset,
                 "sources": sources_board,
+                "extraSources": extra_sources_meta,
+                "folders": folders_meta,
                 "consoles": consoles_board,
                 "activeConsole": active_console_meta,
                 "categories": categories_board,

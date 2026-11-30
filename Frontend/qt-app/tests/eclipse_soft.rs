@@ -126,3 +126,5 @@ mod eclipse_telemetry;
 mod eclipse_tokens_agnostic;
 #[path = "eclipse_soft/eclipse_tools_t4.rs"]
 mod eclipse_tools_t4;
+#[path = "eclipse_soft/eclipse_v2_gallery.rs"]
+mod eclipse_v2_gallery;

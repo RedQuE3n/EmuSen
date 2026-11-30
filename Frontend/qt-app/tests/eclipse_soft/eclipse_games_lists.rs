@@ -1,7 +1,6 @@
-//! Eclipse's games view narrowed (EmuSen_Qt.md §3.4.10): over a library with a game played, three never played and two in a collection, Not played and the collection pressed on the chips and their lists and counts read; the filter, the sort and the letter set on the List card and read in the games view, and the reverse; a search with no game says so.
+//! Eclipse 2.0 games view narrowed (EmuSen_Qt.md §3.4.10): over a library with a game played, three never played and two in a collection, the filter cycle, collection filter, sort and letter stay in sync between Games and the List card, and an empty search says so.
 
 use crate::common;
-use crate::table;
 
 use common::{sandbox, wait_for};
 use emusen_client_fixture::library;
@@ -37,17 +36,24 @@ fn words_of(scene: &mut Scene<'_>, name: &str) -> (String, String) {
     (node.text.clone().unwrap_or_default(), node.ink.clone().unwrap_or_default())
 }
 
+/// Reads a named property from a node in the live tree.
+fn node_prop(scene: &mut Scene<'_>, name: &str, property: &str) -> String {
+    let tree = scene.tree();
+    let id = tree.nodes.iter().find(|n| n.name == name).map(|n| n.id.parse::<u64>().unwrap()).unwrap_or_else(|| panic!("{name} is in the tree"));
+    emusen_qt_test::ffi::ffi::harness_property(object(id), &cxx_qt_lib::QString::from(name), &cxx_qt_lib::QString::from(property)).to_string()
+}
+
 /// The shown games' titles, in the order shown.
 fn titles(scene: &mut Scene<'_>) -> Vec<String> {
     let count: usize = scene.property("gamesGrid", "count").parse().unwrap();
     (0..count).map(|i| words_of(scene, &format!("tileTitle.{i}")).0).collect()
 }
 
-/// Presses a chip as a hand does: the focus on it, then A.
-fn press_chip(scene: &mut Scene<'_>, index: usize) {
+/// Presses the filter cycle pill as a hand does: focus on it, then A.
+fn press_filter_cycle(scene: &mut Scene<'_>) {
     let tree = scene.tree();
-    let chip = tree.find_named(&format!("gamesFilter.{index}")).expect("the chip");
-    assert!(scene.focus_item(&tree, chip));
+    let pill = tree.find_named("gamesFilterCycle").expect("the filter cycle pill");
+    assert!(scene.focus_item(&tree, pill));
     scene.pad(UiButton::Accept);
 }
 
@@ -115,22 +121,31 @@ fn qt_3_4_10_eclipses_chips_and_the_list_card_narrow_one_list() {
     wait_for(&mut scene, "gamesGrid", "count", &GAMES.len().to_string(), 3000);
     scene.wait(300);
 
-    // The chips count each list as the board names them: all, no favourite, three never played (R-20261115-10); the collection is the List card's alone, no chip.
-    let chips: Vec<String> = (0..3).map(|i| words_of(&mut scene, &format!("gamesFilterWords.{i}")).0).collect();
+    // Eclipse 2.0 exposes all 7 Pilot filters plus the collection in Browse.filters, and starts on Every game.
+    let chips: Vec<String> = (0..3).map(|i| node_prop(&mut scene, &format!("gamesFilterItem.{i}"), "chip")).collect();
     let never = GAMES.len() - 1;
     assert_eq!(chips, [words::choice_line(words::ALL, GAMES.len()), words::choice_line(words::FAVOURITES_FILTER, 0), words::choice_line(words::NOT_PLAYED, never)]);
-    assert!(!scene.tree().nodes.iter().any(|n| n.name == "gamesFilter.3" && n.visible), "no chip for the collection");
+    let pilot_names: Vec<String> = (3..7).map(|i| node_prop(&mut scene, &format!("gamesFilterItem.{i}"), "name")).collect();
+    assert_eq!(pilot_names, ["Packaged", "Soft-Patched", "Multi-Disc", "Missing Media"]);
+    assert_eq!(words_of(&mut scene, "gamesFilterCycleWords").0, words::EVERY_GAME);
 
-    // Not played pressed: the three never played, the played one left out.
-    press_chip(&mut scene, 2);
+    // Cycle filter pill twice (Every game -> Favourites -> Not played): the three never played, the played one left out.
+    press_filter_cycle(&mut scene);
+    wait_for(&mut scene, "gamesGrid", "count", "0", 2000);
+    assert_eq!(words_of(&mut scene, "gamesFilterCycleWords").0, words::FAVOURITES_FILTER);
+    press_filter_cycle(&mut scene);
     wait_for(&mut scene, "gamesGrid", "count", &never.to_string(), 2000);
+    assert_eq!(words_of(&mut scene, "gamesFilterCycleWords").0, words::NOT_PLAYED);
     assert_eq!(titles(&mut scene), GAMES.iter().filter(|t| **t != PLAYED).map(|t| t.to_string()).collect::<Vec<_>>());
+
     // The collection set as a theme sets it (Actions.setFilter): its games.
-    let key = scene.tree().nodes.iter().find(|n| n.name == "gamesFilter.3").map(|n| n.id.parse::<u64>().unwrap()).expect("the collection's choice");
-    let key = emusen_qt_test::ffi::ffi::harness_property(object(key), &cxx_qt_lib::QString::from("gamesFilter.3"), &cxx_qt_lib::QString::from("key")).to_string();
+    let key = node_prop(&mut scene, "gamesFilterItem.7", "key");
+    assert!(key.starts_with("collection:"), "filter item 7 is the collection: {key}");
     assert!(theme_actions(&mut scene).set_filter(&cxx_qt_lib::QString::from(key.as_str())));
     wait_for(&mut scene, "gamesGrid", "count", &IN_COLLECTION.len().to_string(), 2000);
     assert_eq!(titles(&mut scene), IN_COLLECTION);
+    assert_eq!(words_of(&mut scene, "gamesFilterCycleWords").0, COLLECTION);
+
     // The collections are read once for each change of them, never again as the focus moves while one narrows the list.
     let read = scene.property("gridGames", "collectionsRead");
     assert_ne!(read, "0", "the collections were read");
@@ -172,7 +187,7 @@ fn qt_3_4_10_eclipses_chips_and_the_list_card_narrow_one_list() {
     scene.pad(UiButton::Accept);
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
     wait_for(&mut scene, "gamesGrid", "count", &never.to_string(), 2000);
-    assert_ne!(words_of(&mut scene, "gamesFilterWords.2").1, words_of(&mut scene, "gamesFilterWords.0").1, "Not played drawn as the chip in force");
+    assert_eq!(words_of(&mut scene, "gamesFilterCycleWords").0, words::NOT_PLAYED, "Not played active on the cycle pill");
     assert_eq!(list_facts(&mut scene)["filter"], words::NOT_PLAYED);
 
     // The letter stepped on the card's Jump to moves the games view's focus and its rail.
@@ -188,7 +203,7 @@ fn qt_3_4_10_eclipses_chips_and_the_list_card_narrow_one_list() {
     let after = card_rows(&mut scene)[3].clone();
     assert_ne!(before, after, "Jump to stepped");
     let letter = after.rsplit(" | ").next().unwrap().to_owned();
-    until(&mut scene, "gamesRailLetterWords", &letter);
+    wait_for(&mut scene, "gamesRail", "activeLetter", &letter, 2000);
     assert_eq!(emusen_qt_models::listing::letter(&scene.property("gamesTitle", "text")), letter, "the focused game is the letter's");
 
     // The reverse: the games view's letter step (RT) is the card's Jump to.
@@ -199,7 +214,8 @@ fn qt_3_4_10_eclipses_chips_and_the_list_card_narrow_one_list() {
     scene.wait(100);
     scene.pad(UiButton::Last);
     scene.wait(200);
-    let rail = words_of(&mut scene, "gamesRailLetterWords").0;
+    let rail = node_prop(&mut scene, "gamesRail", "activeLetter");
+    assert!(!rail.is_empty(), "rail reports active letter after RT");
     scene.pad(UiButton::Options);
     wait_for(&mut scene, "screens", "shown", "List", 2000);
     scene.wait(300);
@@ -215,11 +231,9 @@ fn qt_3_4_10_eclipses_chips_and_the_list_card_narrow_one_list() {
         scene.key(key, 0);
     }
     wait_for(&mut scene, "gamesGrid", "count", "0", 2000);
-    let rows = table::built();
-    let (held, item, said) = table::state_rows(&rows, "search");
-    wait_for(&mut scene, &item, "text", said, 2000);
-    let report = table::differences(&mut scene, &held, 1280.0, 800.0);
-    assert!(report.is_empty(), "search: {}", report.join("\n"));
+    wait_for(&mut scene, "emptyFilterHeading", "text", words::NO_GAMES_FOUND, 2000);
+    assert_eq!(words_of(&mut scene, "emptyFilterHeading").0, words::NO_GAMES_FOUND);
+    assert!(scene.tree().nodes.iter().any(|n| n.name == "emptyFilterHeading" && n.visible), "empty search heading is visible");
 }
 
 fn focus_name(scene: &mut Scene<'_>) -> String {

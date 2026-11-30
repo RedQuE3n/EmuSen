@@ -5,7 +5,7 @@ import EmuSen.Kit as Kit
 import EmuSen.Models
 import EmuSen.App
 
-// Eclipse Tools hub (#9): blue/magenta corner glows, top nav, "Tools" heading, 3x3 tool cards, footer.
+// Unified Eclipse 2.0 Tools Hub: 2-pane row list with live status badges and right inspector + Quick Actions.
 Kit.NormalizedCanvas {
     id: canvas
     objectName: "toolsCanvas"
@@ -21,8 +21,14 @@ Kit.NormalizedCanvas {
     readonly property real boardHeight: 1200
     readonly property real boardUnit: Kit.CanvasUnits.designHeight / canvas.boardHeight
     readonly property var view: JSON.parse(toolsModel.view)
-    readonly property real gridWidth: canvas.width - 192 * canvas.boardUnit
-    readonly property real cardWidth: (canvas.gridWidth - 2 * 28 * canvas.boardUnit) / 3
+    readonly property var cardsList: canvas.view.cards ?? []
+    readonly property var focusedTool: {
+        const idx = Math.max(0, Math.min(toolsModel.focused, canvas.cardsList.length - 1))
+        return canvas.cardsList.length > 0 ? canvas.cardsList[idx] : null
+    }
+    readonly property real asideWidth: 424 * canvas.boardUnit
+    readonly property real paneGap: 28 * canvas.boardUnit
+    readonly property real listWidth: Math.max(480 * canvas.boardUnit, canvas.width - 192 * canvas.boardUnit - canvas.asideWidth - canvas.paneGap)
 
     visible: canvas.bigScreen && canvas.screens.shown === Screens.Tools
     onVisibleChanged: {
@@ -45,25 +51,13 @@ Kit.NormalizedCanvas {
         target: canvas.library
         enabled: canvas.visible
         function onLoadingChanged() { toolsModel.refresh() }
-    }
-    Connections {
-        target: canvas.library
-        enabled: canvas.visible
         function onToolSummariesChanged() { toolsModel.refresh() }
-    }
-    Connections {
-        target: canvas.library
-        enabled: canvas.visible
         function onMetadataChanged() { toolsModel.refresh() }
     }
     Connections {
         target: canvas.settings
         enabled: canvas.visible
         function onReadyChanged() { toolsModel.refresh() }
-    }
-    Connections {
-        target: canvas.settings
-        enabled: canvas.visible
         function onSaved() { toolsModel.refresh() }
     }
 
@@ -76,15 +70,12 @@ Kit.NormalizedCanvas {
         surfaceDrawn: false
         helpShown: false
         padFamily: canvas.padFamily
-        controller.navigationShown: false
+        controller.navigationShown: true
         controller.actionLines: canvas.view.actionLines ?? ""
 
         Connections {
             target: frame.controller
             function onBackDeclined() { canvas.screens.back() }
-        }
-        Connections {
-            target: frame.controller
             function onActionInvoked(key) { toolsModel.handleAction(key) }
         }
 
@@ -112,6 +103,7 @@ Kit.NormalizedCanvas {
                 anchors.fill: parent
                 unit: canvas.boardUnit
                 pixelScale: canvas.unit
+                accentOverride: ThemeInk.success
             }
 
             EclipseSectionHeader {
@@ -122,209 +114,405 @@ Kit.NormalizedCanvas {
                 onSectionSelected: (key) => canvas.screens.openSection(key)
             }
 
-            Column {
+            // Center-left Tools pane: heading + scrollable live-badge tool rows.
+            Rectangle {
+                id: listPane
+                objectName: "toolsListPane"
                 x: 96 * canvas.boardUnit
-                y: 170 * canvas.boardUnit
-                width: canvas.gridWidth
-                spacing: 8 * canvas.boardUnit
+                y: 164 * canvas.boardUnit
+                width: canvas.listWidth
+                height: canvas.height - 266 * canvas.boardUnit
+                radius: 24 * canvas.boardUnit
+                color: Qt.rgba(12 / 255, 14 / 255, 24 / 255, 0.84)
+                border.width: 1 * canvas.boardUnit
+                border.color: ThemeInk.hairline
 
-                CardLine {
-                    objectName: "toolsHeading"
-                    unit: canvas.boardUnit
-                    boardLine: true
-                    text: canvas.view.title ?? ""
-                    size: 56
-                    weight: Font.DemiBold
-                    spacing: -56 * 0.01
-                    color: Kit.Tokens.text
+                Column {
+                    id: paneHead
+                    x: 28 * canvas.boardUnit
+                    y: 22 * canvas.boardUnit
+                    width: listPane.width - 56 * canvas.boardUnit
+                    spacing: 4 * canvas.boardUnit
+
+                    CardLine {
+                        objectName: "toolsHeading"
+                        unit: canvas.boardUnit
+                        boardLine: true
+                        text: canvas.view.title ?? ""
+                        size: 38
+                        weight: Font.DemiBold
+                        color: Kit.Tokens.text
+                    }
+                    CardLine {
+                        objectName: "toolsSubtitle"
+                        unit: canvas.boardUnit
+                        boardLine: true
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: canvas.view.subtitle ?? ""
+                        size: 17
+                        color: Kit.Tokens.muted
+                    }
                 }
 
-                CardLine {
-                    objectName: "toolsSubtitle"
-                    unit: canvas.boardUnit
-                    boardLine: true
-                    text: canvas.view.subtitle ?? ""
-                    size: 22
-                    weight: Font.Light
-                    color: Kit.Tokens.muted
-                }
-            }
+                Flickable {
+                    id: toolsFlick
+                    x: 20 * canvas.boardUnit
+                    y: paneHead.y + paneHead.height + 16 * canvas.boardUnit
+                    width: listPane.width - 40 * canvas.boardUnit
+                    height: listPane.height - y - 20 * canvas.boardUnit
+                    clip: true
+                    interactive: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    contentWidth: toolsFlick.width
+                    contentHeight: toolsCol.height + 16 * canvas.boardUnit
+                    contentY: {
+                        const rowStep = 84 * canvas.boardUnit
+                        const targetTop = toolsModel.focused * rowStep
+                        const maxScroll = Math.max(0, toolsFlick.contentHeight - toolsFlick.height)
+                        return Math.max(0, Math.min(maxScroll, targetTop - toolsFlick.height / 2 + rowStep / 2))
+                    }
 
-            Flickable {
-                id: toolsFlick
-                x: 80 * canvas.boardUnit
-                y: 280 * canvas.boardUnit
-                width: canvas.gridWidth + 32 * canvas.boardUnit
-                height: 818 * canvas.boardUnit
-                clip: true
-                interactive: true
-                boundsBehavior: Flickable.StopAtBounds
-                contentWidth: toolsFlick.width
-                contentHeight: toolsGrid.height + 24 * canvas.boardUnit
-                contentY: toolsModel.focused >= 9 ? Math.max(0, toolsFlick.contentHeight - toolsFlick.height) : 0
+                    Column {
+                        id: toolsCol
+                        objectName: "toolsGrid"
+                        x: 8 * canvas.boardUnit
+                        y: 8 * canvas.boardUnit
+                        width: toolsFlick.width - 16 * canvas.boardUnit
+                        spacing: 10 * canvas.boardUnit
 
-                Grid {
-                    id: toolsGrid
-                    objectName: "toolsGrid"
-                    x: 16 * canvas.boardUnit
-                    y: 12 * canvas.boardUnit
-                    columns: 3
-                    columnSpacing: 28 * canvas.boardUnit
-                    rowSpacing: 22 * canvas.boardUnit
-
-                    Repeater {
-                        model: canvas.view.cards ?? []
-                    Item {
-                        id: card
-                        required property int index
-                        required property var modelData
-                        readonly property bool focusedCard: toolsModel.focused === card.index
-
-                        objectName: card.modelData.objectName ?? ""
-                        width: canvas.cardWidth
-                        height: 248 * canvas.boardUnit
-
-                        Kit.FocusRing {
-                            objectName: "toolCardRing." + card.index
-                            anchors.fill: parent
-                            visible: card.focusedCard
-                            radius: 26 * canvas.boardUnit
-                            gap: 4 * canvas.boardUnit
-                            thickness: 3 * canvas.boardUnit
-                            glowColor: ThemeInk.glowMid
-                            glowBlur: 46 * canvas.boardUnit
-                            glowSpread: 10 * canvas.boardUnit
-                            pixelScale: canvas.unit
-                        }
-
-                        Rectangle {
-                            objectName: "toolCardBg." + card.index
-                            anchors.fill: parent
-                            radius: 26 * canvas.boardUnit
-                            color: Kit.Tokens.inputSurface
-                            border.width: 1 * canvas.boardUnit
-                            border.color: ThemeInk.hairline
-                        }
-
-                        Item {
-                            anchors.fill: parent
-                            anchors.margins: 26 * canvas.boardUnit
-
+                        Repeater {
+                            model: canvas.cardsList
                             Item {
-                                objectName: "toolIconDisc." + card.index
-                                width: 72 * canvas.boardUnit
-                                height: 72 * canvas.boardUnit
+                                id: card
+                                required property int index
+                                required property var modelData
+                                readonly property bool focusedCard: toolsModel.focused === card.index
+                                readonly property int toneId: card.modelData.badgeToneId ?? 0
+
+                                objectName: card.modelData.objectName ?? ""
+                                width: toolsCol.width
+                                height: 74 * canvas.boardUnit
 
                                 Kit.FocusRing {
+                                    objectName: "toolCardRing." + card.index
                                     anchors.fill: parent
-                                    radius: 36 * canvas.boardUnit
-                                    gap: 0
-                                    thickness: 2 * canvas.boardUnit
-                                    glowColor: ThemeInk.coronaGlowSoft
-                                    glowBlur: 26 * canvas.boardUnit
-                                    glowSpread: 4 * canvas.boardUnit
+                                    visible: card.focusedCard
+                                    radius: 16 * canvas.boardUnit
+                                    gap: 3 * canvas.boardUnit
+                                    thickness: 3 * canvas.boardUnit
+                                    glowColor: ThemeInk.glowMid
+                                    glowBlur: 32 * canvas.boardUnit
+                                    glowSpread: 6 * canvas.boardUnit
                                     pixelScale: canvas.unit
                                 }
 
                                 Rectangle {
-                                    objectName: "toolIconCircle." + card.index
+                                    objectName: "toolCardBg." + card.index
                                     anchors.fill: parent
-                                    radius: 36 * canvas.boardUnit
-                                    color: Kit.Tokens.surface
+                                    radius: 16 * canvas.boardUnit
+                                    color: card.focusedCard ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                    border.width: card.focusedCard ? 0 : 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
                                 }
 
-                                Item {
-                                    anchors.centerIn: parent
-                                    width: 34 * canvas.boardUnit
-                                    height: 34 * canvas.boardUnit
-                                    Shape {
-                                        width: 24
-                                        height: 24
-                                        scale: 34 * canvas.boardUnit / 24
-                                        transformOrigin: Item.TopLeft
-                                        preferredRendererType: Shape.CurveRenderer
-                                        ShapePath {
-                                            fillColor: "transparent"
-                                            strokeColor: Kit.Tokens.coronaColor
-                                            strokeWidth: 1.6
-                                            capStyle: ShapePath.RoundCap
-                                            joinStyle: ShapePath.RoundJoin
-                                            PathSvg { path: card.modelData.icon ?? "" }
+                                Rectangle {
+                                    id: iconBox
+                                    objectName: "toolIconDisc." + card.index
+                                    x: 16 * canvas.boardUnit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 44 * canvas.boardUnit
+                                    height: 44 * canvas.boardUnit
+                                    radius: 12 * canvas.boardUnit
+                                    color: Qt.rgba(1, 1, 1, 0.05)
+                                    border.width: 1 * canvas.boardUnit
+                                    border.color: ThemeInk.hairline
+
+                                    Item {
+                                        anchors.centerIn: parent
+                                        width: 24 * canvas.boardUnit
+                                        height: 24 * canvas.boardUnit
+                                        Shape {
+                                            width: 24
+                                            height: 24
+                                            scale: canvas.boardUnit
+                                            transformOrigin: Item.TopLeft
+                                            preferredRendererType: Shape.CurveRenderer
+                                            ShapePath {
+                                                fillColor: "transparent"
+                                                strokeColor: Kit.Tokens.coronaColor
+                                                strokeWidth: 1.7
+                                                capStyle: ShapePath.RoundCap
+                                                joinStyle: ShapePath.RoundJoin
+                                                PathSvg { path: card.modelData.icon ?? "" }
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            Rectangle {
-                                visible: (card.modelData.badge ?? "").length > 0
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                width: badgeLabel.width + 28 * canvas.boardUnit
-                                height: 34 * canvas.boardUnit
-                                radius: 17 * canvas.boardUnit
-                                color: ThemeInk.rose
+                                Row {
+                                    id: rightCluster
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 18 * canvas.boardUnit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 12 * canvas.boardUnit
 
-                                CardLine {
-                                    id: badgeLabel
-                                    objectName: card.modelData.badgeName ?? ""
-                                    anchors.centerIn: parent
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: card.modelData.badge ?? ""
-                                    size: 16
-                                    weight: Font.Bold
-                                    color: Kit.Tokens.overAccent
-                                }
-                            }
+                                    Rectangle {
+                                        visible: (card.modelData.badge ?? "").length > 0
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: badgeLabel.implicitWidth + 22 * canvas.boardUnit
+                                        height: 30 * canvas.boardUnit
+                                        radius: 15 * canvas.boardUnit
+                                        color: card.toneId === 1 ? ThemeInk.attentionFill : (card.toneId === 2 ? Kit.Tokens.accent : (card.toneId === 3 ? ThemeInk.successFill : (card.toneId === 4 ? ThemeInk.rose : Qt.rgba(1, 1, 1, 0.08))))
 
-                            Column {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                spacing: 8 * canvas.boardUnit
+                                        CardLine {
+                                            id: badgeLabel
+                                            objectName: card.modelData.badgeName ?? ""
+                                            anchors.centerIn: parent
+                                            unit: canvas.boardUnit
+                                            boardLine: true
+                                            text: card.modelData.badge ?? ""
+                                            size: 14
+                                            weight: Font.Bold
+                                            color: card.toneId === 1 ? ThemeInk.attention : ((card.toneId === 2 || card.toneId === 4) ? Kit.Tokens.overAccent : (card.toneId === 3 ? ThemeInk.success : Kit.Tokens.text))
+                                        }
+                                    }
 
-                                CardLine {
-                                    objectName: "toolCardTitle." + card.index
-                                    width: parent.width
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: card.modelData.name ?? ""
-                                    size: 30
-                                    weight: Font.DemiBold
-                                    color: Kit.Tokens.text
-                                    elide: Text.ElideRight
+                                    CardLine {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: canvas.view.chevron ?? ""
+                                        size: 22
+                                        weight: Font.DemiBold
+                                        color: Kit.Tokens.coronaColor
+                                    }
                                 }
 
-                                CardLine {
-                                    objectName: "toolCardLine." + card.index
-                                    width: parent.width
-                                    unit: canvas.boardUnit
-                                    text: card.modelData.line ?? ""
-                                    size: 18
-                                    weight: Font.Normal
-                                    color: ThemeInk.body
-                                    lineHeight: 1.35
-                                    lineHeightMode: Text.ProportionalHeight
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
+                                Column {
+                                    anchors.left: iconBox.right
+                                    anchors.leftMargin: 16 * canvas.boardUnit
+                                    anchors.right: rightCluster.left
+                                    anchors.rightMargin: 14 * canvas.boardUnit
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 3 * canvas.boardUnit
+
+                                    CardLine {
+                                        objectName: "toolCardTitle." + card.index
+                                        width: parent.width
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: card.modelData.name ?? ""
+                                        size: 21
+                                        weight: Font.DemiBold
+                                        color: Kit.Tokens.text
+                                        elide: Text.ElideRight
+                                    }
+
+                                    CardLine {
+                                        objectName: "toolCardLine." + card.index
+                                        width: parent.width
+                                        unit: canvas.boardUnit
+                                        boardLine: true
+                                        text: card.modelData.line ?? ""
+                                        size: 15
+                                        color: Kit.Tokens.muted
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        toolsModel.focused = card.index
+                                        toolsModel.openTool(card.index)
+                                    }
                                 }
                             }
-                        }
-
-                        TapHandler {
-                            onTapped: toolsModel.openTool(card.index)
                         }
                     }
                 }
             }
+
+            // Right inspector aside: focused tool summary, Open CTA, and Quick Actions.
+            Rectangle {
+                id: asidePane
+                objectName: "toolsAsidePane"
+                x: listPane.x + listPane.width + canvas.paneGap
+                y: listPane.y
+                width: canvas.asideWidth
+                height: listPane.height
+                radius: 24 * canvas.boardUnit
+                color: Qt.rgba(12 / 255, 14 / 255, 24 / 255, 0.84)
+                border.width: 1 * canvas.boardUnit
+                border.color: ThemeInk.hairline
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 24 * canvas.boardUnit
+                    spacing: 14 * canvas.boardUnit
+
+                    Rectangle {
+                        readonly property int toneId: canvas.focusedTool?.badgeToneId ?? 0
+                        visible: (canvas.focusedTool?.badge ?? "").length > 0
+                        width: asideBadge.implicitWidth + 24 * canvas.boardUnit
+                        height: 32 * canvas.boardUnit
+                        radius: 16 * canvas.boardUnit
+                        color: toneId === 1 ? ThemeInk.attentionFill : (toneId === 2 ? Kit.Tokens.accent : (toneId === 3 ? ThemeInk.successFill : (toneId === 4 ? ThemeInk.rose : Qt.rgba(1, 1, 1, 0.08))))
+
+                        CardLine {
+                            id: asideBadge
+                            objectName: "toolsAsideBadge"
+                            anchors.centerIn: parent
+                            unit: canvas.boardUnit
+                            boardLine: true
+                            text: canvas.focusedTool?.badge ?? ""
+                            size: 14
+                            weight: Font.Bold
+                            color: parent.toneId === 1 ? ThemeInk.attention : ((parent.toneId === 2 || parent.toneId === 4) ? Kit.Tokens.overAccent : (parent.toneId === 3 ? ThemeInk.success : Kit.Tokens.text))
+                        }
+                    }
+
+                    CardLine {
+                        objectName: "toolsAsideTitle"
+                        width: parent.width
+                        unit: canvas.boardUnit
+                        text: canvas.focusedTool?.name ?? ""
+                        size: 28
+                        weight: Font.DemiBold
+                        color: Kit.Tokens.text
+                        wrapMode: Text.WordWrap
+                    }
+
+                    CardLine {
+                        objectName: "toolsAsideSummary"
+                        width: parent.width
+                        unit: canvas.boardUnit
+                        text: canvas.focusedTool?.line ?? ""
+                        size: 17
+                        color: ThemeInk.body
+                        wrapMode: Text.WordWrap
+                        lineHeight: 1.45
+                        lineHeightMode: Text.ProportionalHeight
+                    }
+
+                    Rectangle {
+                        visible: (canvas.focusedTool?.foot ?? "").length > 0
+                        width: parent.width
+                        height: 44 * canvas.boardUnit
+                        radius: 12 * canvas.boardUnit
+                        color: Kit.Tokens.surfaceRaised
+                        border.width: 1 * canvas.boardUnit
+                        border.color: ThemeInk.hairline
+
+                        CardLine {
+                            objectName: "toolsAsideFoot"
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: 14 * canvas.boardUnit
+                            width: parent.width - 28 * canvas.boardUnit
+                            unit: canvas.boardUnit
+                            boardLine: true
+                            elide: Text.ElideRight
+                            text: canvas.focusedTool?.foot ?? ""
+                            size: 15
+                            color: Kit.Tokens.muted
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "toolsOpenCta"
+                        width: parent.width
+                        height: 50 * canvas.boardUnit
+                        radius: 25 * canvas.boardUnit
+                        color: Kit.Tokens.accent
+
+                        CardLine {
+                            anchors.centerIn: parent
+                            unit: canvas.boardUnit
+                            boardLine: true
+                            text: canvas.focusedTool?.openLabel ?? ""
+                            size: 18
+                            weight: Font.DemiBold
+                            color: Kit.Tokens.overAccent
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: toolsModel.openTool(toolsModel.focused)
+                        }
+                    }
+                }
+
+                Column {
+                    objectName: "toolsQuickActionsPane"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 24 * canvas.boardUnit
+                    spacing: 10 * canvas.boardUnit
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1 * canvas.boardUnit
+                        color: ThemeInk.hairline
+                    }
+
+                    CardLine {
+                        unit: canvas.boardUnit
+                        boardLine: true
+                        text: canvas.view.quickActionsHeading ?? ""
+                        size: 14
+                        weight: Font.Bold
+                        color: Kit.Tokens.muted
+                    }
+
+                    Repeater {
+                        model: canvas.view.quickActions ?? []
+                        Rectangle {
+                            id: qa
+                            required property int index
+                            required property var modelData
+                            objectName: "toolsHubQuickAction." + qa.index
+                            width: parent.width
+                            height: 46 * canvas.boardUnit
+                            radius: 23 * canvas.boardUnit
+                            color: qaHover.hovered ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                            border.width: 1 * canvas.boardUnit
+                            border.color: qaHover.hovered ? Kit.Tokens.accent : ThemeInk.hairline
+
+                            HoverHandler {
+                                id: qaHover
+                                cursorShape: Qt.PointingHandCursor
+                            }
+
+                            CardLine {
+                                anchors.centerIn: parent
+                                unit: canvas.boardUnit
+                                boardLine: true
+                                text: qa.modelData.label ?? ""
+                                size: 16
+                                weight: Font.DemiBold
+                                color: Kit.Tokens.text
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: toolsModel.quickAction(qa.modelData.key ?? "")
+                            }
+                        }
+                    }
+                }
             }
 
             Item {
                 objectName: "toolsFooter"
                 x: 96 * canvas.boardUnit
                 y: canvas.height - 78 * canvas.boardUnit
-                width: canvas.gridWidth
+                width: canvas.width - 192 * canvas.boardUnit
                 height: 38 * canvas.boardUnit
 
                 EclipseBoardHelpBar {

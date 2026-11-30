@@ -255,3 +255,18 @@ fn a_choice_steps_round_and_is_stored_under_the_theme_s_folder_as_the_view_reads
     assert_eq!(themes::mark(&mut rows, &settings, Some(&root)).unwrap().choices[0].value(), "two", "the choices kept");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn splash_pool_and_catalog_metadata_roundtrip_cleanly() {
+    let mut settings = json!({});
+    assert_eq!(themes::splash_pool_of(&settings), "Eclipse");
+    themes::store_splash_pool(&mut settings, "Moonrise");
+    assert_eq!(themes::splash_pool_of(&settings), "Moonrise");
+    assert_eq!(settings[themes::SPLASH_SETTING], "Moonrise");
+    assert!(!themes::CATALOG_ENTRIES.is_empty());
+    let built_ins = [(BUILT_IN[0], REFERENCE_MANIFEST), (BUILT_IN[1], ECLIPSE_MANIFEST)];
+    let listing = themes::listing(&settings, None, &built_ins);
+    assert_eq!(listing.splash_pool, "Moonrise");
+    assert_eq!(listing.rows[0].licence, "EmuSen Built-In");
+    assert_eq!(listing.rows[1].licence, "EmuSen Built-In");
+}

@@ -181,38 +181,46 @@ ThemeScreen {
                 anchors.fill: parent
                 color: Tokens.voidFill
             }
-            CoronaDisc {
-                id: disc
-                objectName: "gameDisc"
+            // Eclipse 2.0 60%-height Fanart backdrop with ambient dark readability vignette.
+            Item {
+                id: fanartBackdrop
+                objectName: "gameFanartBackdrop"
+                readonly property bool backdrop: true
                 visible: !root.inSubpage
-                x: -760 * root.px
-                y: -1500 * root.px
-                width: 2900 * root.px
-                height: 2900 * root.px
-                // The game's first hue at the look's rim's saturation and lightness, its glows at the board's strengths (EclipseGame:22).
-                corona: hues.hues.length > 0 ? Qt.hsla((((hues.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : Tokens.coronaColor
-                rim: 2 * root.px
-                pixelScale: canvas.unit
-                glows: [
-                    CoronaGlow {
-                        blur: 44 * root.px
-                        spread: 8 * root.px
-                        color: Qt.rgba(disc.corona.r, disc.corona.g, disc.corona.b, 0.55)
-                    },
-                    CoronaGlow {
-                        blur: 170 * root.px
-                        spread: 46 * root.px
-                        color: Qt.rgba(disc.corona.r, disc.corona.g, disc.corona.b, 0.25)
+                x: 0
+                y: 0
+                width: root.width
+                height: root.height * 0.60
+                clip: true
+                readonly property string artSource: Page.hero.length > 0 ? Page.hero : Page.picture
+                Image {
+                    id: fanartImage
+                    objectName: "gameFanartImage"
+                    anchors.fill: parent
+                    visible: fanartBackdrop.artSource.length > 0
+                    source: fanartBackdrop.artSource
+                    fillMode: Image.PreserveAspectCrop
+                    opacity: 0.42
+                    asynchronous: true
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        orientation: Gradient.Vertical
+                        GradientStop { position: 0.0; color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.36) }
+                        GradientStop { position: 0.55; color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.68) }
+                        GradientStop { position: 1.0; color: Tokens.surface }
                     }
-                ]
-            }
-            Horizon {
-                visible: !root.inSubpage
-                anchors.fill: parent
-                unit: root.px
-                ground: Tokens.surface
-                line: own.horizon
-                clear: own.horizonClear
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.88) }
+                        GradientStop { position: 0.52; color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.46) }
+                        GradientStop { position: 1.0; color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.24) }
+                    }
+                }
             }
             Frame {
                 id: frame
@@ -338,15 +346,28 @@ ThemeScreen {
                         size: 22
                         weight: Tokens.weightSentence
                     }
-                    // The game's column: its kicker, its name, its line and the board's buttons (EclipseGame:42-53), 22 apart.
+                    // The game's column: console planet + kicker, title lockup, meta line and pills (Eclipse 2.0 hero).
+                    Rectangle {
+                        id: consolePlanet
+                        objectName: "gameConsolePlanet"
+                        visible: !root.inSubpage && Page.kicker.length > 0
+                        x: root.margin
+                        y: 192 * root.px
+                        width: 18 * root.px
+                        height: 18 * root.px
+                        radius: 9 * root.px
+                        color: hues.hues.length > 0 ? Qt.hsla((((hues.hues[0] % 360) + 360) % 360) / 360, 0.72, 0.62, 1) : Tokens.accent
+                        border.width: 2 * root.px
+                        border.color: Qt.rgba(1, 1, 1, 0.45)
+                    }
                     Line {
                         id: kicker
                         objectName: "gameKicker"
                         visible: !root.inSubpage
                         unit: root.px
-                        x: root.margin
+                        x: root.margin + (consolePlanet.visible ? 28 * root.px : 0)
                         y: 190 * root.px
-                        width: 900 * root.px
+                        width: 872 * root.px
                         text: Page.kicker
                         boardLine: true
                         capitalization: Font.AllUppercase
@@ -444,6 +465,28 @@ ThemeScreen {
                                 radius: 16 * root.px
                                 crop: true
                                 pixelScale: canvas.unit
+                            }
+                            // Physical media disc/cart emblem stacked on the lower-right of the box art.
+                            Rectangle {
+                                id: physicalBadge
+                                objectName: "gameHeroPhysicalBadge"
+                                x: parent.width - 42 * root.px
+                                y: parent.height - 42 * root.px
+                                width: 52 * root.px
+                                height: 52 * root.px
+                                radius: 26 * root.px
+                                color: Tokens.surfaceRaised
+                                border.width: 2 * root.px
+                                border.color: consolePlanet.color
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 16 * root.px
+                                    height: 16 * root.px
+                                    radius: 8 * root.px
+                                    color: Tokens.surface
+                                    border.width: 2 * root.px
+                                    border.color: ink.plateEdge
+                                }
                             }
                         }
                         Column {
@@ -579,7 +622,7 @@ ThemeScreen {
                         y: 656 * root.px
                         onChosen: (index) => Actions.pageTab(index)
                     }
-                    // Overview: description and screenshot (EclipseGameOverview:64-67).
+                    // Overview: description + 4 spec cards on left, gameplay preview card on right (Eclipse 2.0).
                     Item {
                         id: overviewBox
                         objectName: "gameOverview"
@@ -587,21 +630,162 @@ ThemeScreen {
                         x: root.margin
                         y: 748 * root.px
                         width: (900 + 64 + 560) * root.px
-                        height: 315 * root.px
+                        height: 340 * root.px
                         onVisibleChanged: if (overviewBox.visible) (pills.itemAt(0) as PillSlot)?.walk?.forceActiveFocus()
                         Line {
+                            id: overviewWords
                             objectName: "gameOverviewWords"
                             unit: root.px
                             width: 900 * root.px
                             text: Page.words
                             color: Page.hasDescription ? ink.help : Tokens.muted
                             wrapMode: Text.WordWrap
-                            maximumLineCount: 10
+                            maximumLineCount: 5
                             elide: Text.ElideRight
                             lineHeightMode: Text.FixedHeight
-                            lineHeight: 1.5 * 24
-                            size: 24
+                            lineHeight: 1.45 * 22
+                            size: 22
                             weight: Tokens.weightSentence
+                        }
+                        Row {
+                            id: overviewSpecs
+                            objectName: "gameOverviewSpecs"
+                            x: 0
+                            y: 198 * root.px
+                            width: 900 * root.px
+                            spacing: 16 * root.px
+                            Rectangle {
+                                objectName: "gameSpecStates"
+                                width: 213 * root.px
+                                height: 92 * root.px
+                                radius: 16 * root.px
+                                color: Tokens.inputSurface
+                                border.width: root.px
+                                border.color: ink.plateEdge
+                                Column {
+                                    x: 16 * root.px
+                                    y: 14 * root.px
+                                    width: parent.width - 32 * root.px
+                                    spacing: 6 * root.px
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Words.desktopSaveStatesLabel
+                                        color: Tokens.muted
+                                        size: 13
+                                        weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Page.stateCount > 0 ? Words.count(Page.stateCount) : Words.desktopNoneLabel
+                                        color: Tokens.textStrong
+                                        size: 22
+                                        weight: Tokens.weightTitle
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                objectName: "gameSpecDiscs"
+                                width: 213 * root.px
+                                height: 92 * root.px
+                                radius: 16 * root.px
+                                color: Tokens.inputSurface
+                                border.width: root.px
+                                border.color: ink.plateEdge
+                                Column {
+                                    x: 16 * root.px
+                                    y: 14 * root.px
+                                    width: parent.width - 32 * root.px
+                                    spacing: 6 * root.px
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Words.bigPictureDiscLabel
+                                        color: Tokens.muted
+                                        size: 13
+                                        weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Words.count(Math.max(1, Page.discCount))
+                                        color: Tokens.textStrong
+                                        size: 22
+                                        weight: Tokens.weightTitle
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                objectName: "gameSpecPatched"
+                                width: 213 * root.px
+                                height: 92 * root.px
+                                radius: 16 * root.px
+                                color: Tokens.inputSurface
+                                border.width: root.px
+                                border.color: Page.patched ? Tokens.accent : ink.plateEdge
+                                Column {
+                                    x: 16 * root.px
+                                    y: 14 * root.px
+                                    width: parent.width - 32 * root.px
+                                    spacing: 6 * root.px
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Words.bigPicturePatchedLabel
+                                        color: Tokens.muted
+                                        size: 13
+                                        weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Page.patched ? Words.desktopInUseLabel : Words.desktopNoneLabel
+                                        color: Page.patched ? Tokens.accent : Tokens.textStrong
+                                        size: 22
+                                        weight: Tokens.weightTitle
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                objectName: "gameSpecMedia"
+                                width: 213 * root.px
+                                height: 92 * root.px
+                                radius: 16 * root.px
+                                color: Tokens.inputSurface
+                                border.width: root.px
+                                border.color: ink.plateEdge
+                                Column {
+                                    x: 16 * root.px
+                                    y: 14 * root.px
+                                    width: parent.width - 32 * root.px
+                                    spacing: 6 * root.px
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Words.desktopDetailsLabel
+                                        color: Tokens.muted
+                                        size: 13
+                                        weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Line {
+                                        unit: root.px
+                                        width: parent.width
+                                        text: Page.mediaTiles.count > 0 ? Words.count(Page.mediaTiles.count) : Words.desktopDash
+                                        color: Tokens.textStrong
+                                        size: 22
+                                        weight: Tokens.weightTitle
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
                         }
                         Item {
                             objectName: "gameOverviewArt"
@@ -626,6 +810,48 @@ ThemeScreen {
                                 crop: true
                                 pixelScale: canvas.unit
                             }
+                            Rectangle {
+                                objectName: "gameOverviewClipDot"
+                                visible: Page.clip.length > 0
+                                x: 16 * root.px
+                                y: 16 * root.px
+                                width: 12 * root.px
+                                height: 12 * root.px
+                                radius: 6 * root.px
+                                color: Tokens.accent
+                            }
+                        }
+                    }
+                    // Patch Save Isolation Active banner shown on States tab for soft-patched packages.
+                    Rectangle {
+                        id: isolationBanner
+                        objectName: "gameStatesIsolationBanner"
+                        visible: !root.inSubpage && Page.tab === Page.States && Page.patched
+                        x: root.margin
+                        y: 710 * root.px
+                        width: isolationWords.implicitWidth + 44 * root.px
+                        height: 32 * root.px
+                        radius: 16 * root.px
+                        color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.16)
+                        border.width: root.px
+                        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.45)
+                        Rectangle {
+                            x: 14 * root.px
+                            y: (parent.height - height) / 2
+                            width: 8 * root.px
+                            height: 8 * root.px
+                            radius: 4 * root.px
+                            color: Tokens.accent
+                        }
+                        Line {
+                            id: isolationWords
+                            unit: root.px
+                            x: 30 * root.px
+                            y: (parent.height - height) / 2
+                            text: Words.line([Words.bigPicturePatchedLabel, Words.desktopSaveStatesLabel])
+                            color: Tokens.textStrong
+                            size: 14
+                            weight: Font.DemiBold
                         }
                     }
                     // The cards at the board's size between the margins, the row following the focus sideways; a card the row has carried past either end is not drawn (R-20261123-33).
@@ -634,7 +860,7 @@ ThemeScreen {
                         objectName: "gameCards"
                         visible: !root.inSubpage && Page.tab === Page.States
                         x: root.margin
-                        y: 748 * root.px
+                        y: (isolationBanner.visible ? 756 : 748) * root.px
                         width: root.width - 2 * root.margin
                         height: 265 * root.px
                         orientation: ListView.Horizontal
@@ -952,6 +1178,19 @@ ThemeScreen {
                                 source: root.inViewer && Page.viewKind === 0 ? Page.viewSource : ""
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
+                            }
+                            // Transparent clip stage (host ThemeHost renders Kit.VideoTile behind viewerScope when viewKind === 1); fallback still if source is empty.
+                            Item {
+                                objectName: "viewerClip"
+                                anchors.fill: parent
+                                visible: Page.viewKind === 1
+                                Image {
+                                    anchors.fill: parent
+                                    visible: Page.viewSource.length === 0 && Page.hero.length > 0
+                                    source: Page.hero
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                }
                             }
                             Loader {
                                 id: viewerManualLoader

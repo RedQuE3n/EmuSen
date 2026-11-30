@@ -436,13 +436,14 @@ Item {
         sourceComponent: Rectangle {
             color: Kit.Tokens.voidFill
             Kit.NormalizedCanvas {
-                anchors.fill: parent
+                id: viewerClipCanvas
+                readonly property real boardUnit: viewerClipCanvas.designHeight / 1200
                 Kit.VideoTile {
                     objectName: "themeViewerClip"
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    y: 34 * parent.unit
-                    height: 990 * parent.unit
+                    y: 34 * viewerClipCanvas.boardUnit
+                    height: 990 * viewerClipCanvas.boardUnit
                     source: themed.pageModel.viewSource
                     still: themed.pageModel.hero
                     playing: true

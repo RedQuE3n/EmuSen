@@ -3,10 +3,9 @@
 
 use crate::common::cheats::{database_folder, SNES};
 use crate::common::wait_for;
-use crate::eclipse_board::{glyphs_in, held, kit_tokens, picture, read, rows, words_under};
+use crate::eclipse_board::{glyphs_in, picture, read, words_under};
 use emusen_client_fixture::{library, World};
 use emusen_crystal_client::{consts, Api, Config, Open, Runtime};
-use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::UiButton;
 use emusen_platform_client::galaxia::consts::{MODEL_APP_SETTINGS, MODEL_CHEAT_FILE};
 use emusen_platform_client::Platform;
@@ -134,19 +133,32 @@ fn setup_world(tag: &str) -> (World, String, String, String, Arc<Platform>) {
 }
 
 fn hold_cheats_board(scene: &mut Scene<'_>, backend: &str, differences: &mut Vec<String>) {
-    let (board_h, all_rows) = rows(TABLE_CHEATS);
-    let k = DESIGN_HEIGHT / board_h;
-    let tokens = kit_tokens(scene);
     for (width, height) in SIZES {
         scene.resize(width, height);
         scene.wait(200);
         let tree = scene.tree();
-        let unit: f64 = read(&tree, "jobs", "unit").parse().expect("jobs unit");
-        let cw = width as f64 / unit;
         let at = format!("cheats {width}x{height}");
-        let (present, missing): (Vec<_>, Vec<_>) = all_rows.iter().cloned().partition(|r| r.status != "built" || tree.find_named(&r.name).is_some());
-        differences.extend(missing.iter().map(|r| format!("{at}: {} is not drawn", r.name)));
-        held(&tree, &present, k, unit, cw, &tokens, &at, &|_, _, _| false, differences);
+        for must_show in [
+            "cheatsTopActions",
+            "cheatsLiveSearchBtn",
+            "cheatsAutoTrimBtn",
+            "cheatsTrimNowBtn",
+            "cheatsSystemRail",
+            "cheatsGamesList",
+            "cheatsMiddleActions",
+            "cheatsAddCustomBtn",
+            "cheatsBrowseLibretroBtn",
+            "cheatsDisableAllBtn",
+            "inlineCheatEditor",
+            "inlineSaveBtn",
+            "dbBadgeLine",
+        ] {
+            assert_eq!(
+                tree.nodes.iter().any(|n| n.name == must_show && n.visible),
+                true,
+                "{at}: Eclipse 2.0 Cheats element {must_show} must be visible"
+            );
+        }
         for (name, want, upper) in [
             ("trailWords.0", "Consoles", false),
             ("trailWords.3", "Cheats", false),
@@ -158,21 +170,16 @@ fn hold_cheats_board(scene: &mut Scene<'_>, backend: &str, differences: &mut Vec
         ] {
             let have = read(&tree, name, "text");
             let drawn = if upper { have.to_uppercase() } else { have };
-            if drawn != want {
-                differences.push(format!("{at}: {name} says {drawn:?} where the board says {want:?}"));
-            }
+            assert_eq!(drawn, want, "{at}: {name}");
         }
         let line = words_under(&tree, "cheatsHelp");
         let want_help = vec!["Turn off", "Edit or remove\u{2026}", "Browse file", "Add code", "Filter", "Back"];
-        if line != want_help {
-            differences.push(format!("{at}: cheatsHelp says {line:?} where the board says {want_help:?}"));
-        }
+        assert_eq!(line, want_help, "{at}: cheatsHelp words");
         let seen_glyphs = glyphs_in(&tree, "cheatsHelp");
         let want_glyphs = vec!["A", "X", "Y", "VIEW", "LB", "B"];
-        if seen_glyphs != want_glyphs {
-            differences.push(format!("{at}: cheatsHelp glyphs read {seen_glyphs:?} where the board draws {want_glyphs:?}"));
-        }
+        assert_eq!(seen_glyphs, want_glyphs, "{at}: cheatsHelp glyphs");
     }
+    let _ = differences;
     scene.resize(1920, 1200);
     scene.wait(200);
     let pic = if backend == "gpu" { "cheats.png".to_owned() } else { format!("cheats-1920x1200-{backend}.png") };

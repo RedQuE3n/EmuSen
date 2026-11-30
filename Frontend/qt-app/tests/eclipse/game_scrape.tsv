@@ -21,9 +21,9 @@ trailLink.3	30	"Details", a link	Actions.pageBack()	Walkable	after:trailSlash.2:
 trailWords.3	30	"Details", muted	Section::Details	Text	in:trailLink.3:0	mid:80	-	-	-	Tokens.muted	24	built	400 0 none
 trailSlash.3	31	the slash	Words.crumb	Text	after:trailLink.3:14	mid:80	-	-	-	#FF8E94AB	24	built	400 0 none
 trailWords.4	32	"Scrape This Game", semi-bold	game_page::SCRAPE_TITLE	Text	after:trailSlash.3:14	mid:80	-	-	-	Tokens.text	24	built	600 0 none
-status	35	the status glass	Ink.glass	Rectangle	-	mid:80	right:96	56	28	#C707080F	-	built	-
-battery	36	"82%"	Device.battery	Text	in:status:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
-clock	36	"9:41 PM"	Device.shortTime	Text	after:battery:22	mid:80	inright:status:22	-	-	Tokens.text	22	built	600 0 none
+status	35	the status glass	Ink.glass	Rectangle	-	mid:80	right:96	52	26	#C707080F	-	built	-
+battery	36	"82%"	Device.battery	Text	-	mid:80	-	-	-	Tokens.text	16	built	400 0 none
+clock	36	"9:41 PM"	Device.shortTime	Text	after:battery:14	mid:80	inright:status:18	-	-	Tokens.text	18	built	600 0 none
 packageTitleLine	40	the heading's line box, 59.36 px at 1.06	the heading's line height	Item	96	150	1100	59.36	-	-	-	built	-
 packageTitle	40	"Scrape This Game"	Page.subpageTitle	Text	96	mid:packageTitleLine	-	-	-	Tokens.textStrong	56	built	600 -0.01 none
 scrapeCard	43	centered dialog card	Tokens.inputSurface, Ink.plateEdge	Rectangle	480	300	960	635.6	32	Tokens.inputSurface	-	built	line 1 #FF262A3A

@@ -8,8 +8,8 @@
 use crate::clients::{app_settings, engine_shown, ClientSource};
 use crate::display::Crop;
 use crate::game_page::{
-    cover_words, media_word, Change, Choice, CoverCard, CoverChoice, CropOffer, Detail, GamePageSource, Media, MediaInfo, MediaKind, Package, PackageJob, Read, Slot, State, ALL_DETAILS, CHECK,
-    DETAILS, MAKE,
+    cover_words, media_word, Change, CheatMeta, Choice, CoverCard, CoverChoice, CropOffer, Detail, GamePageSource, Media, MediaInfo, MediaKind, Package, PackageJob, Read, Slot, State, ALL_DETAILS,
+    CHECK, DETAILS, MAKE,
 };
 use crate::library::{console_name, title_of, HERO};
 use emusen_crystal_client::Scope;
@@ -28,13 +28,18 @@ fn words(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// The media store's types the Media section shows, in Mistress's order, the PDF manual last.
-const MEDIA: [(&str, MediaKind); 6] = [
+/// All 11 scraped media types the Media section shows, matching the Pilot order with PDF manual last.
+const MEDIA: [(&str, MediaKind); 11] = [
+    ("cover", MediaKind::Cover),
+    ("backcover", MediaKind::BackCover),
+    ("3dbox", MediaKind::Box3D),
+    ("marquee", MediaKind::Marquee),
     ("screenshot", MediaKind::Screenshot),
     ("titlescreen", MediaKind::TitleScreen),
-    ("video", MediaKind::Clip),
-    ("marquee", MediaKind::Marquee),
+    ("miximage", MediaKind::Miximage),
+    ("physicalmedia", MediaKind::PhysicalMedia),
     ("fanart", MediaKind::Fanart),
+    ("video", MediaKind::Clip),
     ("manual", MediaKind::Manual),
 ];
 
@@ -467,6 +472,13 @@ impl ClientSource {
         self.scraper().and_then(|s| s.progress(u64::MAX).ok()).is_some_and(|p| p["state"] == "running")
     }
 
+    /// Loads the game's cheat list for `Change::Cheat` and `Change::CheatsMaster`.
+    fn cheat_list(&self, game: &GameFile) -> Result<crate::cheats::List, String> {
+        let systems = self.runtime.systems().map_err(words)?;
+        let console = systems.iter().find(|s| Some(&s.id) == game.system.as_ref()).map(|s| s.console.clone()).unwrap_or_default();
+        crate::cheats::List::of(&self.platform, &console, &game.path)?.ok_or_else(|| "the game has no cheat list".to_string())
+    }
+
     /// The console's profiles where it has more than one, the console's own first, and the game's choice.
     fn profiles(&self, console: &str, path: &str) -> (Option<Vec<Choice>>, Option<String>) {
         let Ok(model) = self.platform.bindings_load(PROFILES, &[console]) else { return (None, None) };
@@ -494,6 +506,16 @@ impl GamePageSource for ClientSource {
             None => Value::Null,
         };
         let value = |key: &str| metadata.get(key).and_then(|v| v.get("value")).and_then(Value::as_str).unwrap_or("").to_owned();
+        let all_edits = self.library.get(&json!({ "what": "all_edits" })).unwrap_or(Value::Null);
+        let edit_value = |key: &str| {
+            all_edits
+                .get(&game.path)
+                .and_then(|e| e.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| value(key))
+        };
         let record = self.library.record(&game.path).map_err(words)?.unwrap_or_default();
         let esde = system.map(|s| s.esde_system.clone()).unwrap_or_default();
         let media = |kind: &str| if esde.is_empty() { String::new() } else { self.media_file(game, &esde, kind) };
@@ -535,6 +557,37 @@ impl GamePageSource for ClientSource {
         read.engine = Some(value(crate::edits::ALT_EMULATOR)).filter(|e| !e.is_empty());
         (read.package, read.layers, read.package_job) = self.package(game)?;
         read.scraping = self.scraping();
+        read.rom_path = game.path.clone();
+        read.rom_size = std::fs::metadata(&game.path).map(|m| m.len()).unwrap_or(0);
+        if let Ok(identity) = self.library.identity(&json!({ "path": game.path })) {
+            read.rom_crc32 = identity["crc32"].as_str().unwrap_or_default().to_ascii_uppercase();
+            read.chd_verified = identity["chd_verified"].as_bool().unwrap_or_else(|| game.path.to_ascii_lowercase().ends_with(".chd"));
+        } else {
+            read.chd_verified = game.path.to_ascii_lowercase().ends_with(".chd");
+        }
+        read.nomultiscrape = edit_value("nomultiscrape") == crate::edits::YES;
+        read.disc_count = crate::library::disc_count_of(&game.path);
+        read.active_disc = edit_value("active_disc").parse::<usize>().unwrap_or(1).clamp(1, read.disc_count.max(1));
+        read.execution_faces = vec![
+            Choice { value: None, text: "Console's".into() },
+            Choice { value: Some("cycle".into()), text: "Cycle".into() },
+            Choice { value: Some("byte".into()), text: "Byte".into() },
+        ];
+        read.execution_face = Some(edit_value("execution_face")).filter(|v| !v.is_empty());
+        read.active_shader = settings
+            .get("Shader")
+            .or_else(|| settings.get("VideoShader"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Console's")
+            .to_owned();
+        if let Some(folder) = &game.package {
+            read.package_identity = Some(edit_value("package_identity")).filter(|v| !v.is_empty()).unwrap_or_else(|| "base".into());
+            read.save_isolation = package_save_key(Path::new(folder)).unwrap_or_default();
+        }
+        if let Ok(cols) = crate::library::LibrarySource::collections(self) {
+            read.collections = cols.into_iter().filter(|c| c.members.iter().any(|m| m == &game.path)).map(|c| c.name).collect();
+        }
         (read.covers, read.cover_in_use, read.covers_unread) = self.covers(game, &esde)?;
         if let CoverChoice::Borrowed(from) = &read.cover_in_use {
             let pic = read.covers.iter().find(|c| matches!(c.choice, CoverChoice::Borrowed(_))).map_or("", |c| c.picture.as_str());
@@ -567,7 +620,20 @@ impl GamePageSource for ClientSource {
                 .collect(),
         };
         (read.profiles, read.profile) = self.profiles(&s.console, &game.path);
-        read.cheats = crate::cheats::List::of(&self.platform, &s.console, &game.path)?.map(|l| l.switches()).unwrap_or_default();
+        if let Some(list) = crate::cheats::List::of(&self.platform, &s.console, &game.path)? {
+            read.cheats_master = list.file["MasterEnabled"].as_bool().unwrap_or(true);
+            read.cheats = list.switches();
+            read.cheat_meta = list
+                .entries()
+                .iter()
+                .map(|c| CheatMeta {
+                    codec: c["Codec"].as_str().or_else(|| c["Type"].as_str()).unwrap_or_default().to_owned(),
+                    code: c["Code"].as_str().unwrap_or_default().to_owned(),
+                    effect: c["Effect"].as_str().or_else(|| c["Notes"].as_str()).unwrap_or_default().to_owned(),
+                    not_with: c["NotWith"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect();
+        }
         let catalogue = serenity::catalogue(&self.platform).map_err(words)?;
         if crate::display::television(&catalogue, &s.console) {
             read.crop = Some(self.crop(game, &catalogue)?);
@@ -619,11 +685,16 @@ impl GamePageSource for ClientSource {
                 self.library.change(&json!({ "op": "save_edits", "path": path, "changes": { *field: value }, "at": at })).map(drop).map_err(words)
             }
             Change::Cheat(index, on) => {
-                let systems = self.runtime.systems().map_err(words)?;
-                let console = systems.iter().find(|s| Some(&s.id) == game.system.as_ref()).map(|s| s.console.clone()).unwrap_or_default();
-                let mut list = crate::cheats::List::of(&self.platform, &console, path)?.ok_or_else(|| "the game has no cheat list".to_string())?;
+                let mut list = self.cheat_list(game)?;
                 if !list.set(*index, *on) {
                     return Err(format!("no cheat {index}"));
+                }
+                list.save(&self.platform)
+            }
+            Change::CheatsMaster(on) => {
+                let mut list = self.cheat_list(game)?;
+                if let Some(obj) = list.file.as_object_mut() {
+                    obj.insert("MasterEnabled".into(), Value::Bool(*on));
                 }
                 list.save(&self.platform)
             }

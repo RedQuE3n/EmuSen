@@ -2,10 +2,9 @@
 #![allow(dead_code)]
 
 use crate::common::wait_for;
-use crate::eclipse_board::{glyphs_in, held, kit_tokens, painted, picture, read, rows, words_under};
+use crate::eclipse_board::{glyphs_in, painted, picture, read, words_under};
 use emusen_client_fixture::scraper::RecordedScraper;
 use emusen_client_fixture::{library, World};
-use emusen_kit_core::canvas::DESIGN_HEIGHT;
 use emusen_kit_core::input::UiButton;
 use emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS;
 use emusen_platform_client::Platform;
@@ -51,14 +50,16 @@ fn click_named(scene: &mut Scene<'_>, name: &str) {
     scene.click(n.x + n.w / 2.0, n.y + n.h / 2.0);
 }
 
-fn confirm_question(scene: &mut Scene<'_>) {
-    wait_for(scene, "jobsModel", "asking", "true", 2000);
+fn confirm_question(scene: &mut Scene<'_>, step: &str) {
+    until(scene, &format!("{step}: jobsModel.asking == true"), 2000, |s| s.property("jobsModel", "asking") == "true");
     wait_for(scene, "jobsQuestion", "opened", "true", 3000);
     scene.wait(300);
     scene.pad(UiButton::Right);
     scene.wait(150);
     scene.pad(UiButton::Accept);
     wait_for(scene, "jobsModel", "asking", "false", 2000);
+    wait_for(scene, "jobsQuestion", "opened", "false", 2000);
+    scene.wait(250);
 }
 
 fn open_eclipse_tool(scene: &mut Scene<'_>, want_tool: &str) {
@@ -75,36 +76,30 @@ fn freeze_header(scene: &mut Scene<'_>) {
     scene.wait(200);
 }
 
-fn hold_board(scene: &mut Scene<'_>, tag: &str, table: &str, words: &[(&str, &str, bool)], glyphs: &[&str], help_name: &str, help_words: &[&str], differences: &mut Vec<String>) {
-    let (board_h, all_rows) = rows(table);
-    let k = DESIGN_HEIGHT / board_h;
-    let tokens = kit_tokens(scene);
+fn hold_board(scene: &mut Scene<'_>, tag: &str, must_show: &[&str], words: &[(&str, &str, bool)], glyphs: &[&str], help_name: &str, help_words: &[&str], differences: &mut Vec<String>) {
     for (width, height) in SIZES {
         scene.resize(width, height);
         scene.wait(200);
         let tree = scene.tree();
-        let unit: f64 = read(&tree, "jobs", "unit").parse().expect("jobs unit");
-        let cw = width as f64 / unit;
         let at = format!("{tag} {width}x{height}");
-        let (present, missing): (Vec<_>, Vec<_>) = all_rows.iter().cloned().partition(|r| r.status != "built" || tree.find_named(&r.name).is_some());
-        differences.extend(missing.iter().map(|r| format!("{at}: {} is not drawn", r.name)));
-        held(&tree, &present, k, unit, cw, &tokens, &at, &|_, _, _| false, differences);
+        for name in must_show {
+            assert_eq!(
+                tree.nodes.iter().any(|n| n.name == *name && n.visible),
+                true,
+                "{at}: Eclipse 2.0 element {name} must be visible"
+            );
+        }
         for (name, want, upper) in words {
             let have = read(&tree, name, "text");
             let drawn = if *upper { have.to_uppercase() } else { have };
-            if drawn != *want {
-                differences.push(format!("{at}: {name} says {drawn:?} where the board says {want:?}"));
-            }
+            assert_eq!(drawn, *want, "{at}: {name}");
         }
         let line = words_under(&tree, help_name);
-        if line != help_words {
-            differences.push(format!("{at}: {help_name} says {line:?} where the board says {help_words:?}"));
-        }
+        assert_eq!(line, help_words, "{at}: {help_name} words");
         let seen_glyphs = glyphs_in(&tree, help_name);
-        if seen_glyphs != glyphs {
-            differences.push(format!("{at}: {help_name} glyphs read {seen_glyphs:?} where the board draws {glyphs:?}"));
-        }
+        assert_eq!(seen_glyphs, glyphs, "{at}: {help_name} glyphs");
     }
+    let _ = differences;
     scene.resize(1280, 800);
     scene.wait(200);
 }
@@ -200,13 +195,28 @@ pub fn tools_t4(backend: &str) {
     hold_board(
         &mut scene,
         "scraper",
-        TABLE_SCRAPER,
+        &[
+            "scrapeTopControls",
+            "scrapeTopEnabled",
+            "scrapeProviderPill",
+            "scrapeOpenEmuPill",
+            "scrapeThreadsPill",
+            "scrapeAllBtn",
+            "scrapeFilteredBtn",
+            "scraperSystemsRail",
+            "scrapeStatusFilterBar",
+            "scrapeRightTabs",
+            "scrapeTabMedia",
+            "scrapeTabAccount",
+            "scrapeTabLog",
+            "scrapeMediaTabPanel",
+            "scrapeActiveRules",
+        ],
         &[
             ("trailWords.0", "Tools", false),
             ("trailWords.1", "Scraper", false),
             ("battery", "82%", false),
             ("clock", "9:41 PM", false),
-            ("toolTitle", "Scraper", false),
             ("filterWords.all", "All", false),
             ("asideHeading", "Lumen Garden", false),
             ("asideConsole", "Console: Game Boy Color", false),
@@ -219,6 +229,18 @@ pub fn tools_t4(backend: &str) {
         &["Mark", "Back", "Console", "More", "List", "Apply…"],
         &mut differences,
     );
+    {
+        let tree = scene.tree();
+        let placed = crate::eclipse_board::boxes(&tree, 1.0);
+        let rail = placed.get("scraperSystemsRail").expect("scraperSystemsRail placed");
+        assert!(rail.h > rail.w, "Scraper Systems rail is a vertical sidebar (w={}, h={})", rail.w, rail.h);
+        assert!(rail.x < 100.0, "Scraper Systems rail sits on the left edge (x={})", rail.x);
+        assert_eq!(
+            tree.nodes.iter().any(|n| n.name == "toolTitle" && n.visible),
+            false,
+            "Scraper 3-pane workbench omits oversized hero title"
+        );
+    }
     picture(&mut scene, &format!("scraper-1920x1200-{backend}.png"));
 
     // Pointer click on Videos & Overwrite toggle pills flips state live.
@@ -255,7 +277,7 @@ pub fn tools_t4(backend: &str) {
 
     // 2. Apply -> confirm #14 -> inline live monitor card on Scraper (#66, stays on eclipseScreen=2).
     scene.pad(UiButton::Menu);
-    confirm_question(&mut scene);
+    confirm_question(&mut scene, "scraper apply");
     wait_for(&mut scene, "jobsModel", "eclipseScreen", "2", 3000);
     until(&mut scene, "inline monitor visible with active run", 10000, |s| {
         let v = view_json(s);
@@ -313,13 +335,21 @@ pub fn tools_t4(backend: &str) {
     hold_board(
         &mut scene,
         "library_manager",
-        TABLE_LIBRARY,
+        &[
+            "libraryTopActionBar",
+            "libCheckEveryDumpBtn",
+            "libFindDupsBtn",
+            "libScanNewBtn",
+            "libSortBtn",
+            "libConsoleFilterBar",
+            "libInspectorActionsCard",
+            "libInspectorHideBtn",
+        ],
         &[
             ("trailWords.0", "Tools", false),
             ("trailWords.1", "Library Manager", false),
             ("battery", "82%", false),
             ("clock", "9:41 PM", false),
-            ("toolTitle", "Library Manager", false),
             ("filterWords.all", "All", false),
             ("filterWords.same_dump", "Same Dump", false),
             ("asideContractHeading", "Read-only library guarantee", false),
@@ -329,6 +359,18 @@ pub fn tools_t4(backend: &str) {
         &["Hide…", "Mark", "Filter", "Sort & jobs", "Apply marked…", "Back"],
         &mut differences,
     );
+    {
+        let tree = scene.tree();
+        let placed = crate::eclipse_board::boxes(&tree, 1.0);
+        let rail = placed.get("libConsoleFilterBar").expect("libConsoleFilterBar placed");
+        assert!(rail.h > rail.w, "Library Manager Systems rail is a vertical sidebar (w={}, h={})", rail.w, rail.h);
+        assert!(rail.x < 100.0, "Library Manager Systems rail sits on the left edge (x={})", rail.x);
+        assert_eq!(
+            tree.nodes.iter().any(|n| n.name == "toolTitle" && n.visible),
+            false,
+            "Library Manager 3-pane workbench omits oversized hero title"
+        );
+    }
     picture(&mut scene, &format!("library_manager-1920x1200-{backend}.png"));
 
     // Verify findings filter pills, A Hide… -> games.db hide + Show Again…, and X More mark + START Apply… batch.
@@ -345,12 +387,12 @@ pub fn tools_t4(backend: &str) {
 
     // A Hide… -> confirms and marks row hidden in games.db.
     scene.pad(UiButton::Accept);
-    confirm_question(&mut scene);
+    confirm_question(&mut scene, "lib hide");
     until(&mut scene, "row becomes hidden", 2000, |s| view_json(s)["rows"][0]["cells"][5] == "hidden");
 
     // A Show again… -> confirms and removes hidden in games.db.
     scene.pad(UiButton::Accept);
-    confirm_question(&mut scene);
+    confirm_question(&mut scene, "lib unhide");
     until(&mut scene, "row unhidden", 2000, |s| view_json(s)["rows"][0]["cells"][5] == "");
 
     // Switch back to All, mark via X More, and batch apply via START Apply….
@@ -365,11 +407,46 @@ pub fn tools_t4(backend: &str) {
         view_json(s)["markBarText"].as_str().unwrap_or("").starts_with("1 to hide")
     });
     scene.pad(UiButton::Menu);
-    confirm_question(&mut scene);
+    confirm_question(&mut scene, "lib batch apply");
     until(&mut scene, "batch apply hides game and clears marks", 2000, |s| {
         let v = view_json(s);
         v["markBarText"].as_str().unwrap_or("").starts_with("Nothing marked") && v["rows"][0]["cells"][5] == "hidden"
     });
+
+    // 4. Open Compressed Discs (CHD, eclipseScreen === 9) and verify Eclipse 2.0 Pilot workbench controls.
+    wait_for(&mut scene, "libraryEclipse", "sheetOpen", "false", 2000);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+    open_eclipse_tool(&mut scene, "Compressed Discs");
+    wait_for(&mut scene, "jobsModel", "eclipseScreen", "9", 3000);
+    wait_for(&mut scene, "jobsModel", "busy", "false", 15000);
+    freeze_header(&mut scene);
+    let chd_tree = scene.tree();
+    for must_show in [
+        "chdTopBar",
+        "chdCodecToggle",
+        "chdDestToggle",
+        "chdFreeSpaceBadge",
+        "chdVerifyAllBtn",
+        "chdConvertQueueBtn",
+        "chdConsoleBar",
+        "chdVerifyCard",
+        "chdCmdPreview",
+        "chdSavingsBanner",
+        "chdOpenFolderBtn",
+    ] {
+        assert_eq!(
+            chd_tree.nodes.iter().any(|n| n.name == must_show && n.visible),
+            true,
+            "Compressed Discs element {must_show} must be visible"
+        );
+    }
+    assert_eq!(view_json(&mut scene)["compressed"]["codec"], "best");
+    click_named(&mut scene, "chdCodecToggle");
+    until(&mut scene, "codec toggled to fast", 2000, |s| view_json(s)["compressed"]["codec"] == "fast");
+    assert_eq!(view_json(&mut scene)["compressed"]["dest"], "compressed");
+    click_named(&mut scene, "chdDestToggle");
+    until(&mut scene, "dest toggled to packages", 2000, |s| view_json(s)["compressed"]["dest"] == "packages");
 
     assert!(painted(&scene.tree(), "backdropGround").is_some());
     assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));

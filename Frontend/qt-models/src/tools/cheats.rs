@@ -577,6 +577,16 @@ impl Source for Cheats {
             24 => "browseModeAll",
             25 => "browseNextTarget",
             26 => "browseStartTyping",
+            27 => super::cheats_eclipse::ACT_LIVE_SEARCH,
+            28 => super::cheats_eclipse::ACT_AUTO_TRIM,
+            29 => super::cheats_eclipse::ACT_TRIM_DB,
+            30 => super::cheats_eclipse::ACT_DISABLE_ALL,
+            31 => super::cheats_eclipse::ACT_SELECT_SYSTEM,
+            32 => super::cheats_eclipse::ACT_SELECT_GAME,
+            33 => super::cheats_eclipse::ACT_INLINE_SAVE,
+            34 => super::cheats_eclipse::ACT_INLINE_DUP,
+            35 => super::cheats_eclipse::ACT_REMOVE_ROW,
+            36 => super::cheats_eclipse::ACT_EDIT_ROW,
             _ => return super::Effect::Done,
         };
         self.eclipse_act(action, key)

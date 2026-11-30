@@ -22,11 +22,12 @@ MenuCard {
     signal rewindWindowAsked()
     signal cheatSearchAsked()
     signal systemDebugAsked()
+    signal shadersAsked()
     // Quit Game answered Yes, and Quit EmuSen.
     signal quitGame()
     signal quitAll()
     eclipse: root.eclipseMode
-    pauseDrawer: root.eclipseMode && pause.page === PauseModel.First
+    pauseDrawer: root.eclipseMode
     quickStrip: pause.quickStrip
     drawerLabels: pause.drawerLabels
     scrimColor: root.eclipseMode ? Qt.alpha(Kit.Tokens.scrim, 0.58) : Kit.Tokens.scrim
@@ -83,10 +84,13 @@ MenuCard {
         controllers: root.settings ? root.settings.cardControllers : ""
         onControllersAsked: (index, by) => root.settings?.cardAct(index, by)
         onCheatAsked: (index, on) => root.session.switchCheat(index, on)
+        onMasterCheatsAsked: (on) => root.session.setMasterCheats(on)
         onCheatsToolAsked: root.cheatsToolAsked()
         onRewindWindowAsked: root.rewindWindowAsked()
         onCheatSearchAsked: root.cheatSearchAsked()
         onSystemDebugAsked: root.systemDebugAsked()
+        settingsModel: root.settings
+        onShadersAsked: root.shadersAsked()
         // Game Options ▸ Display and Sound: Settings' rows for the running console; a display setting stored redraws the paused picture.
         settings: root.settings ? root.settings.cardSettings : ""
         onSettingsPageAsked: (page, system) => root.settings?.cardOpen(page, system)

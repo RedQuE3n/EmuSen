@@ -24,7 +24,10 @@ Item {
     readonly property alias session: session
     readonly property alias picture: picture
     readonly property bool ownsPad: session.running && !session.paused && root.inFront
+    readonly property bool eclipseMode: Kit.Tokens.coronaRim > 0
+    property bool guidePillDismissed: false
     signal menu()
+    signal rewindAsked()
     // The hotkeys whose actions are the window's: Exit to Library, Fullscreen, and Big Picture face toggle.
     signal exitAsked()
     signal fullScreenAsked()
@@ -108,11 +111,147 @@ Item {
         }
     }
 
-    // The status line over the game in front: the messages at the bottom left, the frame rate while it runs at the bottom
-    // right, on a black bar where Status bar is on; in design units, as the notices are.
+    // The status line over the game in front: Eclipse 2.0 top pills or reference bottom bar.
     Kit.NormalizedCanvas {
         id: lines
         readonly property bool showing: root.inFront && session.running
+        readonly property real hudUnit: Kit.CanvasUnits.designHeight / 1200
+
+        // Eclipse 2.0 top-left FPS / speed / core pill.
+        Rectangle {
+            id: playFpsPill
+            objectName: "playFpsPill"
+            visible: root.eclipseMode && lines.showing && root.showFps && !session.paused
+            x: 32 * lines.hudUnit
+            y: 24 * lines.hudUnit
+            height: 34 * lines.hudUnit
+            width: eclipseFpsText.implicitWidth + 28 * lines.hudUnit
+            radius: 17 * lines.hudUnit
+            color: Qt.rgba(7 / 255, 8 / 255, 15 / 255, 0.84)
+            border.width: 1 * lines.hudUnit
+            border.color: Qt.rgba(69 / 255, 196 / 255, 158 / 255, 0.45)
+            Text {
+                id: eclipseFpsText
+                objectName: "playFpsText"
+                anchors.centerIn: parent
+                text: session.hudFpsPill
+                color: Kit.Tokens.success
+                font.family: Kit.Tokens.faceCode
+                font.pixelSize: Math.max(10, Math.round(13 * lines.hudUnit))
+                font.weight: Font.Bold
+            }
+        }
+
+        // Eclipse 2.0 top-right Guide chord + Rewind + Pause Menu pills.
+        Row {
+            id: playHudTopRight
+            objectName: "playHudTopRight"
+            visible: root.eclipseMode && lines.showing && !session.paused
+            anchors.top: parent.top
+            anchors.topMargin: 24 * lines.hudUnit
+            anchors.right: parent.right
+            anchors.rightMargin: 32 * lines.hudUnit
+            spacing: 10 * lines.hudUnit
+            Rectangle {
+                id: guidePill
+                objectName: "playGuidePill"
+                visible: root.guideChords && !root.guidePillDismissed
+                height: 32 * lines.hudUnit
+                width: guidePillText.implicitWidth + 24 * lines.hudUnit
+                radius: 16 * lines.hudUnit
+                color: Qt.rgba(7 / 255, 8 / 255, 15 / 255, 0.82)
+                border.width: 1 * lines.hudUnit
+                border.color: Qt.rgba(1, 1, 1, 0.16)
+                Text {
+                    id: guidePillText
+                    anchors.centerIn: parent
+                    text: session.hudGuidePill
+                    color: Kit.Tokens.muted
+                    font.family: Kit.Tokens.faceText
+                    font.pixelSize: Math.max(9, Math.round(12 * lines.hudUnit))
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.guidePillDismissed = true
+                }
+            }
+            Rectangle {
+                id: rewindPill
+                objectName: "playRewindPill"
+                height: 32 * lines.hudUnit
+                width: rewindPillText.implicitWidth + 24 * lines.hudUnit
+                radius: 16 * lines.hudUnit
+                color: Qt.rgba(17 / 255, 19 / 255, 28 / 255, 0.88)
+                border.width: 1 * lines.hudUnit
+                border.color: Qt.rgba(1, 1, 1, 0.18)
+                Text {
+                    id: rewindPillText
+                    anchors.centerIn: parent
+                    text: session.hudRewindPill
+                    color: Kit.Tokens.textStrong
+                    font.family: Kit.Tokens.faceText
+                    font.pixelSize: Math.max(9, Math.round(12 * lines.hudUnit))
+                    font.weight: Font.DemiBold
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        session.requestRewindWindow()
+                        root.rewindAsked()
+                    }
+                }
+            }
+            Rectangle {
+                id: pausePill
+                objectName: "playPausePill"
+                height: 32 * lines.hudUnit
+                width: pausePillText.implicitWidth + 24 * lines.hudUnit
+                radius: 16 * lines.hudUnit
+                color: Kit.Tokens.accent
+                Text {
+                    id: pausePillText
+                    anchors.centerIn: parent
+                    text: session.hudPausePill
+                    color: Kit.Tokens.overAccent
+                    font.family: Kit.Tokens.faceText
+                    font.pixelSize: Math.max(9, Math.round(12 * lines.hudUnit))
+                    font.weight: Font.Bold
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.menu()
+                }
+            }
+        }
+
+        // Eclipse 2.0 bottom-left status pill.
+        Rectangle {
+            objectName: "playStatusPill"
+            visible: root.eclipseMode && lines.showing && root.showStatusText && session.status.length > 0
+            x: 32 * lines.hudUnit
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 24 * lines.hudUnit
+            height: 34 * lines.hudUnit
+            width: Math.min(parent.width - 64 * lines.hudUnit, eclipseStatusText.implicitWidth + 32 * lines.hudUnit)
+            radius: 17 * lines.hudUnit
+            color: Qt.rgba(7 / 255, 8 / 255, 15 / 255, 0.82)
+            border.width: 1 * lines.hudUnit
+            border.color: Qt.rgba(1, 1, 1, 0.14)
+            Text {
+                id: eclipseStatusText
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 16 * lines.hudUnit
+                anchors.rightMargin: 16 * lines.hudUnit
+                text: session.status
+                elide: Text.ElideRight
+                color: "#F4F1EC"
+                font.family: Kit.Tokens.faceText
+                font.pixelSize: Math.max(10, Math.round(13.5 * lines.hudUnit))
+            }
+        }
+
         Rectangle {
             objectName: "statusBar"
             anchors.left: parent.left
@@ -121,7 +260,7 @@ Item {
             height: Kit.Tokens.fontCaption + 2 * Kit.Tokens.base * 2
             color: "#000000"
             opacity: 0.6
-            visible: root.showStatusBar && (statusLine.visible || fpsLine.visible)
+            visible: !root.eclipseMode && root.showStatusBar && (statusLine.visible || fpsLine.visible)
         }
         Text {
             id: statusLine
@@ -135,7 +274,7 @@ Item {
             elide: Text.ElideRight
             color: "#ffffff"
             font.pixelSize: Kit.Tokens.fontCaption
-            visible: lines.showing && root.showStatusText && text.length > 0
+            visible: !root.eclipseMode && lines.showing && root.showStatusText && text.length > 0
         }
         Text {
             id: fpsLine
@@ -147,7 +286,7 @@ Item {
             text: session.fpsWords
             color: "#ffffff"
             font.pixelSize: Kit.Tokens.fontCaption
-            visible: lines.showing && root.showFps && !session.paused
+            visible: !root.eclipseMode && lines.showing && root.showFps && !session.paused
         }
     }
 }

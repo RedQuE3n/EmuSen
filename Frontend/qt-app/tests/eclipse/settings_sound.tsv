@@ -7,9 +7,12 @@ name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 settingsBackdrop	42	the dimmed landscape backdrop	EclipseLandscape	EclipseLandscape	0	0	right:0	1200	-	-	-	built	-
 valleyGlow	42	the page's glow tint	EclipseLandscape valley glow, SettingsInk.pageGlow	Rectangle	0	260	right:0	420	-	-	-	built	-
 mark	95	the crescent mark, 34	Marks.crescent, Eclipse's Brand part unnamed	Item	96	mid:80	34	34	-	Tokens.accent	-	built	-
-settingsTitle	96	"Settings", 20 px after the mark	Library.places' name for the settings place (qt-models/src/words.rs HOME_PLACES)	Text	after:mark:20	mid:80	-	-	-	Tokens.text	34	built	600 0 none
-battery	98	"82%"	Device.battery as Words.percent gives it, Eclipse's Status part	Text	before:clock:22	mid:80	-	-	-	Tokens.text	22	built	400 0 none
-clock	98	"9:41 PM"	Device.shortTime, Eclipse's Status part	Text	-	mid:80	right:96	-	-	Tokens.text	22	built	600 0 none
+wordmark	46	"EmuSen", 14 px after the mark	Words.name, Eclipse's Brand part	Text	after:mark:14	mid:80	-	-	-	Tokens.text	24	built	600 0.02 none
+nav	97	4-tab global nav, 46 px after Brand	Nav	Nav	after:settingsBrand:46	mid:80	-	-	-	-	-	built	-
+settingsStatus	105	right-hand glass status pill	Status	Status	-	mid:80	right:96	52	-	-	-	built	-
+battery	380	"82%" with battery icon	Device.battery, Eclipse's Status part	Item	-	mid:80	before:clock:14	-	-	-	-	built	-
+batteryLevel	421	"82%"	Words.percent(Device.battery)	Text	after:batteryIcon:7	mid:80	-	-	-	Tokens.text	15	built	400 0 none
+clock	357	"9:41 PM"	Device.shortTime, Eclipse's Status part	Text	-	mid:80	inright:settingsStatus:18	-	-	Tokens.text	18	built	600 0 none
 section.0	103	section link 0, 300 by 66 at a corner of 16	Settings.sections, SettingsNav	Rectangle	72	170	300	66	16	#00000000	-	built	-
 sectionWords.0	105	its words, 20 + 28 + 16 px in	the section's name, Settings.sections	Text	in:section.0:64	mid:section.0	-	-	-	#FFD8DBE6	23	built	400 0 none
 sectionIcon.0	104	its icon, 28 px, stroked 1.7 in the words' colour, 20 px in (G:7-14)	SettingsInk.sectionIcons by Settings.sectionKeys (1.11)	Item	in:section.0:20	mid:section.0	28	28	-	#FFD8DBE6	-	built	-
@@ -72,7 +75,10 @@ asideMeterValue	168	"70%", 84 px, 600, spaced -0.02 em, its box 105, the column 
 asideMeterCaption	169	"the game's volume", 20 px, 4 px under it, its box 25	Settings.caption, Volume's pane (qt-models/data/settings_screen.json)	Text	-	-	-	-	-	Tokens.muted	20	built	400 0 none
 asideHeading	177	the focused row's name, "Volume", 22 under the ring	Settings.aboutHeading	Text	in:settingsAside:0	below:asideMeter:22	-	-	-	Tokens.text	26	built	600 0 none
 asideSentence	177	the paragraph, 20 px light, line height 1.5	Settings.sentence, Volume's pane	Text	in:settingsAside:0	below:asideHeading:22	-	60	-	#FFC9CDDB	20	built	300 0 none
-asideMuted.0	177	the small line, 18 px, line height 1.5, R-20261123-12's words for the board's	Settings.muted, Volume's pane	Text	in:settingsAside:0	below:asideSentence:22	424	-	-	Tokens.muted	18	built	400 0 none
+asideLine.0	286	audio pipeline line 0	Settings.boardLines[0]	Text	in:settingsAside:0	below:asideSentence:22	424	-	-	#FFC9CDDB	20	built	300 0 none
+asideLine.3	286	audio pipeline line 3	Settings.boardLines[3]	Text	in:settingsAside:0	below:asideLine.2:22	424	-	-	#FFC9CDDB	20	built	300 0 none
+asideMuted.0	177	the small line, 18 px, line height 1.5, R-20261123-12's words for the board's	Settings.muted, Volume's pane	Text	in:settingsAside:0	below:asideLine.3:22	424	-	-	Tokens.muted	18	built	400 0 none
+soundTestCueBtn	325	Play Test Cue trigger button, 424 by 52, corner 26	Settings.inlinePills[0]	Rectangle	in:settingsAside:0	below:asideMuted.0:22	424	52	26	#FF11131C	-	built	line 2 #FFF6E7D8
 help	114	the help line's entries, 34 px apart, its middle 40 + 19 px over the foot	Help.entries(Settings.help, {settings: true, defaultable}) (1.11), Eclipse's HelpLine	HelpBar	96	mid:1141	-	-	-	#FFD8DBE6	21	built	400 0 none
 ownGlyph-Change	24	"◀ ▶" in a 2 px box, 30 px inside, corner 8, padding 10, the words 15 px (G:19)	Eclipse's Glyph through the kit's HelpBar, drawing the pair as one key (drawsPair)	-	in:help:0	mid:help	-	34	-	-	-	built	word 15 400 8 10
 helpWords-Change	24	"Change", 10 px after its key	the entry's label, help.rs settings_named, Eclipse's HelpLine	Text	after:ownGlyph-Change:10	mid:help	-	-	-	#FFD8DBE6	21	built	400 0 none

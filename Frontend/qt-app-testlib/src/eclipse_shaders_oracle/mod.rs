@@ -205,8 +205,10 @@ pub fn oracle_software() {
                 differences.push(format!("{at_size}: help glyphs {glyphs:?}"));
             }
             for (name, want) in [
-                ("crumbSettings", "Tools"),
+                ("crumbSettings", "Settings & Tools"),
+                ("crumbPicture", "Tools"),
                 ("crumbScreenFilter", "Shaders"),
+                ("shaderFoldersLabel", "Folders:"),
                 ("battery", "82%"),
                 ("clock", "9:41 PM"),
                 ("previewBeforeWords", "No filter"),
@@ -230,6 +232,8 @@ pub fn oracle_software() {
         scene.resize(1920, 1200);
         scene.wait(250);
         assert!(differences.is_empty(), "{}", differences.join("\n"));
+        assert!(shown(scene, "shadersLimbBackdrop"), "dimmed EclipseLimbBackdrop visible");
+        assert!(shown(scene, "sourceTab.2") && shown(scene, "sourceTab.3") && shown(scene, "sourceTab.4"), "all 5 source pills visible in middle column");
 
         // Y toggles favourite and updates Favourites category count 0 -> 1.
         assert_eq!(read(&scene.tree(), "shaderCatCount.0", "text"), "0");

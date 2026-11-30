@@ -29,6 +29,12 @@ const GAMES: usize = 120;
 const FAVOURITES: usize = 30;
 /// The collection of one game, the fewest a list holds.
 const COLLECTION: &str = "One";
+/// A second console's one game, so LB and RB step between two systems' glows.
+const OTHER: (&str, &str) = ("GB", "Zephyr Pulse.gb");
+/// Super Nintendo's key.
+const SNES: &str = "snes";
+/// Super Nintendo's core, Venus, and its planet's colour, which Game Selection's sky glows in (PlanetInk, eclipse-kit PLANETS.venus).
+const VENUS_GLOW: &str = "#e8b34b";
 
 /// The games' titles: the covers' three, then names under every letter but A, a long one among them that wraps on its tile.
 fn titles() -> Vec<String> {
@@ -370,7 +376,9 @@ fn set_filter(scene: &mut Scene<'_>, key: &str, count: usize) {
 fn with_games_view(world_name: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad)) {
     let titles = titles();
     let files: Vec<String> = titles.iter().map(|t| format!("{t}.sfc")).collect();
-    let world = sandbox(world_name, &files.iter().map(|f| ("SNES", f.as_str())).collect::<Vec<_>>());
+    let mut shelved: Vec<(&str, &str)> = files.iter().map(|f| ("SNES", f.as_str())).collect();
+    shelved.push(OTHER);
+    let world = sandbox(world_name, &shelved);
     let path = |title: &str| world.root.join("Roms/SNES").join(format!("{title}.sfc")).to_str().unwrap().to_owned();
     let games = records();
     games.change(&json!({ "op": "started", "path": path(PLAYED), "at": "2026-11-13T10:00:00Z" })).unwrap();
@@ -433,10 +441,19 @@ fn with_games_view(world_name: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &Virtu
     press(&mut scene, &sdl, &pad, PadControl::South);
     wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
     let places: usize = scene.property("library", "places").parse().unwrap();
-    let tree = scene.tree();
-    assert!(scene.focus_item(&tree, tree.find_named(&format!("tile.{places}")).expect("Super Nintendo on Choose a console")));
-    press(&mut scene, &sdl, &pad, PadControl::South);
-    wait_for(&mut scene, "screens", "shown", "Grid", 2000);
+    // Super Nintendo on Choose a console, after Game Boy where Game Boy shelves first.
+    for tile in places..places + 2 {
+        let tree = scene.tree();
+        assert!(scene.focus_item(&tree, tree.find_named(&format!("tile.{tile}")).expect("a console on Choose a console")));
+        press(&mut scene, &sdl, &pad, PadControl::South);
+        wait_for(&mut scene, "screens", "shown", "Grid", 2000);
+        if scene.property("screens", "key") == SNES {
+            break;
+        }
+        press(&mut scene, &sdl, &pad, PadControl::East);
+        wait_for(&mut scene, "screens", "shown", "Consoles", 2000);
+    }
+    assert_eq!(scene.property("screens", "key"), SNES, "Super Nintendo's games are open");
     assert!(scene.set_property("program", "theme", &themes::built_in_folder("eclipse")));
     wait_for(&mut scene, "host.theme", "ready", "true", 5000);
     let warnings = scene.property("host.theme", "warnings");
@@ -574,6 +591,29 @@ pub fn controls_and_navigation() {
         stepped_from(scene, &here, true);
         scene.click(sx + sw * 0.25, sy);
         stepped_from(scene, &here, false);
+
+        // RB walks to Game Boy's games and the sky, moon and cover glow in its colour; LB walks back to Venus's gold.
+        let glow_here = glow(scene);
+        assert_eq!(glow_here, VENUS_GLOW, "Super Nintendo's sky glows in its core Venus's gold, not its cover's hue");
+        let mut steps = 0;
+        let mut at = here.clone();
+        loop {
+            press(scene, sdl, pad, PadControl::RightShoulder);
+            stepped_from(scene, &at, true);
+            at = scene.property("screens", "key");
+            steps += 1;
+            if glow_turns(scene, &glow_here) {
+                break;
+            }
+            assert!(steps < 4, "RB reaches another system's glow within 3 steps (at {at}, glow {})", glow(scene));
+        }
+        for _ in 0..steps {
+            let from = scene.property("screens", "key");
+            press(scene, sdl, pad, PadControl::LeftShoulder);
+            stepped_from(scene, &from, true);
+        }
+        stepped_from(scene, &here, false);
+        glows_in(scene, &glow_here, true);
         wait_for(scene, "gamesGrid", "count", &GAMES.to_string(), 3000);
         scene.wait(200);
         {
@@ -590,6 +630,33 @@ pub fn controls_and_navigation() {
         press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Home", 2000);
     });
+}
+
+/// The colour Game Selection's sky, moon and cover glow in: the system's.
+fn glow(scene: &mut Scene<'_>) -> String {
+    crate::eclipse_board::read(&scene.tree(), "gamesBackdrop", "accentColor").to_lowercase()
+}
+
+/// Whether the system's glow turns from `from` within a second.
+fn glow_turns(scene: &mut Scene<'_>, from: &str) -> bool {
+    for _ in 0..20 {
+        if glow(scene) != from {
+            return true;
+        }
+        scene.wait(50);
+    }
+    false
+}
+
+/// Waits until the system's glow is `want` (`same`), or another colour: a step of console changes the glow live.
+fn glows_in(scene: &mut Scene<'_>, want: &str, same: bool) {
+    for _ in 0..60 {
+        if (glow(scene) == want) == same {
+            return;
+        }
+        scene.wait(50);
+    }
+    panic!("the glow in section {}: {} (want {want}, same {same})", scene.property("screens", "key"), glow(scene));
 }
 
 /// Waits until the section shown is another than `from` (`away`), or `from` again.

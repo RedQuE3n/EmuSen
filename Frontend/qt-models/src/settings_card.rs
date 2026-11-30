@@ -114,15 +114,17 @@ impl SettingsView {
         let Some(page) = self.card.page else { return CardRows::default() };
         let focus = self.card.focus;
         self.in_card(|view| {
-            let rows = view.rows();
-            let rows = view
-                .card_shown()
-                .into_iter()
-                .filter_map(|i| {
-                    let row = rows.get(i)?;
-                    let pane = view.pane(i);
+            // The page's entries read once: a shader pack lists thousands of rows.
+            let entries = view.entries();
+            let own = view.pages.len() == view.card.depth;
+            let rows = entries
+                .iter()
+                .filter(|e| !own || e["pause"] == true)
+                .map(|e| {
+                    let row = view.row(e);
+                    let pane = view.pane_of(Some(e.clone()));
                     let sentence = std::iter::once(pane.sentence).chain(pane.lines).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
-                    Some(GameRow {
+                    GameRow {
                         key: row.id.clone(),
                         label: row.label.clone(),
                         value: row.value.clone(),
@@ -132,7 +134,7 @@ impl SettingsView {
                         sentence,
                         muted: pane.muted.join(" "),
                         ..GameRow::default()
-                    })
+                    }
                 })
                 .collect();
             let title = if view.pages.len() > view.card.depth { view.pages.last().map(|(_, l, _)| l.clone()).unwrap_or_default() } else { String::new() };

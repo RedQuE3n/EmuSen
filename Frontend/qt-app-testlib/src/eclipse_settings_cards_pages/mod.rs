@@ -73,10 +73,10 @@ fn with_cards(tag: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad)) {
     }
     assert_eq!(scene.property("theme", "settings"), "true", "Eclipse draws Settings");
     for _ in 0..3 {
-        press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+        press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
         settle(&mut scene);
     }
-    assert_eq!(at(&mut scene).1, "consoles", "RB reaches Consoles");
+    assert_eq!(at(&mut scene).1, "consoles", "RT reaches Consoles");
     press(&mut scene, &sdl, &pad, PadControl::South);
     settle(&mut scene);
     assert_eq!(at(&mut scene).1, "console:PlayStation");

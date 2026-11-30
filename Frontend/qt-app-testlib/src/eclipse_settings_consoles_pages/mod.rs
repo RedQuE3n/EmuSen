@@ -90,10 +90,10 @@ fn with_consoles(tag: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad)) {
     }
     assert_eq!(scene.property("theme", "settings"), "true", "Eclipse draws Settings");
     for _ in 0..3 {
-        press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+        press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
         settle(&mut scene);
     }
-    assert_eq!(at(&mut scene).1, "consoles", "RB reaches Consoles");
+    assert_eq!(at(&mut scene).1, "consoles", "RT reaches Consoles");
     f(&mut scene, &sdl, &pad);
 }
 
@@ -177,7 +177,7 @@ pub fn consoles(backend: &str) {
                 differences.push(format!("{at_size}: missing consolesFilterPills or consoleConfigureBtn"));
             }
             let (help, _) = help_line(scene);
-            let want_help = ["Open the console", "Jump a letter", "Only consoles with games", "Back", "Section", "Home"];
+            let want_help = ["Open the console", "Only consoles with games", "Back", "Section", "Home"];
             if help != want_help {
                 differences.push(format!("{at_size}: help is {help:?} where board wants {want_help:?}"));
             }
@@ -215,21 +215,32 @@ pub fn consoles(backend: &str) {
             differences.push(format!("unsupported console moved to {:?}", at(scene)));
         }
 
-        // LT/RT letter jump steps distinct starting letters and wraps.
-        let before_letter = read(&scene.tree(), "consoleName.12", "text");
+        // RT/LT steps Settings sections (Consoles -> Library -> Consoles), and LB/RB steps global top tabs.
         press(scene, sdl, pad, PadControl::RightTrigger);
         settle(scene);
-        let after_rt = at(scene).0;
-        let rt_name = read(&scene.tree(), &format!("consoleName.{after_rt}"), "text");
-        if rt_name.chars().next() == before_letter.chars().next() {
-            differences.push(format!("RT stayed on same initial: {before_letter} -> {rt_name}"));
+        if at(scene).1 != "library" {
+            differences.push(format!("RT from Consoles went to {:?}", at(scene)));
         }
         press(scene, sdl, pad, PadControl::LeftTrigger);
         settle(scene);
-        let after_lt = at(scene).0;
-        let lt_name = read(&scene.tree(), &format!("consoleName.{after_lt}"), "text");
-        if lt_name.chars().next() != before_letter.chars().next() {
-            differences.push(format!("LT did not return to initial: {rt_name} -> {lt_name}"));
+        if at(scene).1 != "consoles" {
+            differences.push(format!("LT from Library went to {:?}", at(scene)));
+        }
+        press(scene, sdl, pad, PadControl::LeftShoulder);
+        wait_for(scene, "screens", "shown", "Collections", 2000);
+        settle(scene);
+        press(scene, sdl, pad, PadControl::RightShoulder);
+        wait_for(scene, "screens", "shown", "Settings", 2000);
+        settle(scene);
+        for _ in 0..7 {
+            if at(scene).1 == "consoles" {
+                break;
+            }
+            press(scene, sdl, pad, PadControl::RightTrigger);
+            settle(scene);
+        }
+        if at(scene).1 != "consoles" {
+            differences.push(format!("returning to Consoles landed on {:?}", at(scene)));
         }
 
         // Y toggles "Only consoles with games" <-> "All consoles" and leaving Consoles resets it.
@@ -240,12 +251,12 @@ pub fn consoles(backend: &str) {
             differences.push(format!("filtered subtitle is {:?}", read(&tree, "consolesSubtitle", "text")));
         }
         let (filtered_help, _) = help_line(scene);
-        if filtered_help.get(2).map(String::as_str) != Some("All consoles") {
+        if filtered_help.get(1).map(String::as_str) != Some("All consoles") {
             differences.push(format!("filtered help is {filtered_help:?}"));
         }
-        press(scene, sdl, pad, PadControl::RightShoulder);
+        press(scene, sdl, pad, PadControl::RightTrigger);
         settle(scene);
-        press(scene, sdl, pad, PadControl::LeftShoulder);
+        press(scene, sdl, pad, PadControl::LeftTrigger);
         settle(scene);
         if read(&scene.tree(), "consolesSubtitle", "text") != "14 consoles. Each one's core, firmware, memory cards and picture." {
             differences.push("leaving Consoles did not reset Y filter".to_owned());

@@ -174,7 +174,7 @@ fn contrasting_light_theme_reskins_program_eclipse_screens() {
     wait_for(&mut scene, "theme", "settings", "true", 5000);
     scene.wait(150);
     for _ in 0..6 {
-        scene.pad(UiButton::PageDown);
+        scene.pad(UiButton::Last);
         scene.wait(80);
     }
     for _ in 0..12 {

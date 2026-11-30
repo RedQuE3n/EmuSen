@@ -117,10 +117,7 @@ consoleChevron.11	55	›, 22 px, muted	Chevron	Chevron	-	mid:console.11	inright:
 help	63	the help line's entries, 34 px apart, middle at 1141	Help.entries(Settings.help, {settings: true, consoles: true, filtered, filterable})	HelpBar	96	mid:1141	-	-	-	#FFD8DBE6	21	built	400 0 none
 ownGlyph-Open the console	65	A, filled, 34 px	Eclipse's Glyph	-	in:help:0	mid:help	34	34	-	-	-	built	glyph 17 700
 helpWords-Open the console	65	"Open the console", 10 px after its key	Eclipse's HelpLine	Text	after:ownGlyph-Open the console:10	mid:help	-	-	-	#FFD8DBE6	21	built	400 0 none
-ownGlyph-Jump a letter	66	LT in a 2 px box, 30 px inside	Eclipse's Glyph	-	after:helpWords-Open the console:34	mid:help	-	34	-	-	-	built	word 15 400 8 10
-ownGlyph2-Jump a letter	66	RT, 10 px after LT	Eclipse's Glyph	-	after:ownGlyph-Jump a letter:10	mid:help	-	34	-	-	-	built	word 15 400 8 10
-helpWords-Jump a letter	66	"Jump a letter", 10 px after RT	Eclipse's HelpLine	Text	after:ownGlyph2-Jump a letter:10	mid:help	-	-	-	#FFD8DBE6	21	built	400 0 none
-ownGlyph-Only consoles with games	67	Y in a 2 px ring, 34 px inside	Eclipse's Glyph	-	after:helpWords-Jump a letter:34	mid:help	38	38	-	-	-	built	glyph 16 400
+ownGlyph-Only consoles with games	67	Y in a 2 px ring, 34 px inside	Eclipse's Glyph	-	after:helpWords-Open the console:34	mid:help	38	38	-	-	-	built	glyph 16 400
 helpWords-Only consoles with games	67	"Only consoles with games"	Eclipse's HelpLine	Text	after:ownGlyph-Only consoles with games:10	mid:help	-	-	-	#FFD8DBE6	21	built	400 0 none
 ownGlyph-Back	68	B in a 2 px ring, 34 px inside	Eclipse's Glyph	-	after:helpWords-Only consoles with games:34	mid:help	38	38	-	-	-	built	glyph 16 400
 helpWords-Back	68	"Back"	Eclipse's HelpLine	Text	after:ownGlyph-Back:10	mid:help	-	-	-	#FFD8DBE6	21	built	400 0 none

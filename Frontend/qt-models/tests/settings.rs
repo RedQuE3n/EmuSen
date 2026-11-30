@@ -415,7 +415,7 @@ fn qt_3_4_11_the_program_s_settings_bar_is_unchanged_and_eclipse_s_is_the_board_
     let named: Vec<(UiButton, &str)> = help::settings_named(help::entries(Screen::Settings).to_vec()).iter().map(|e| (e.0, e.1)).collect();
     assert_eq!(
         named,
-        [(UiButton::Left, "Change"), (UiButton::Accept, "Choose or open"), (UiButton::Screensaver, "Back to the default"), (UiButton::Back, "Back"), (UiButton::PageUp, "Section"), (UiButton::Menu, "Home")]
+        [(UiButton::Left, "Change"), (UiButton::Accept, "Choose or open"), (UiButton::Screensaver, "Back to the default"), (UiButton::Back, "Back"), (UiButton::First, "Section"), (UiButton::Menu, "Home")]
     );
     assert!(help::settings_named(help::entries(Screen::SettingsPage).to_vec()).contains(&help::TO_DEFAULT));
     assert!(!help::settings_named(help::entries(Screen::SettingsChoices).to_vec()).contains(&help::TO_DEFAULT), "no X where nothing steps");

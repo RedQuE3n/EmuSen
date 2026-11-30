@@ -334,10 +334,10 @@ pub fn with_settings(f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad)) {
 /// Display at the board's state, held to its table, its words, its rows by pad and pointer, its sections and B.
 fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str) {
 
-    // RB to Display, Down to Crop overscan: the board's state.
-    press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+    // RT to Display, Down to Crop overscan: the board's state.
+    press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
     settle(&mut scene);
-    assert_eq!(at(&mut scene), (0, "display".to_owned()), "RB steps to Display");
+    assert_eq!(at(&mut scene), (0, "display".to_owned()), "RT steps to Display");
     press(&mut scene, &sdl, &pad, PadControl::Down);
     settle(&mut scene);
     assert_eq!(at(&mut scene), (1, "display".to_owned()), "Down focuses Crop overscan");
@@ -576,11 +576,11 @@ fn display(mut scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, backend: &str
         );
     }
 
-    // The sections: RB and LB, and a click on Sound and on Display.
-    press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+    // The sections: RT and LT, and a click on Sound and on Display.
+    press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
     settle(&mut scene);
     let sound = at(&mut scene).1;
-    press(&mut scene, &sdl, &pad, PadControl::LeftShoulder);
+    press(&mut scene, &sdl, &pad, PadControl::LeftTrigger);
     settle(&mut scene);
     let display = at(&mut scene).1;
     let (x, y) = centre(&mut scene, "section.2");

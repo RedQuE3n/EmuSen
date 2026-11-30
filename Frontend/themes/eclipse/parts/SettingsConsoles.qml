@@ -156,7 +156,6 @@ FocusScope {
                 Keys.onRightPressed: (event) => event.accepted = card.colOf === 0 && card.index + 1 < Settings.count ? Actions.settingsFocus(card.index + 1) : false
                 Keys.onUpPressed: (event) => event.accepted = card.index >= 2 ? Actions.settingsFocus(card.index - 2) : false
                 Keys.onDownPressed: (event) => event.accepted = card.index + 2 < Settings.count ? Actions.settingsFocus(card.index + 2) : (card.colOf === 1 && card.index + 1 < Settings.count ? Actions.settingsFocus(card.index + 1) : false)
-                Keys.onPressed: (event) => event.accepted = (event.key === Qt.Key_PageUp && Actions.settingsSection((Settings.section - 1 + Settings.sections.length) % Settings.sections.length)) || (event.key === Qt.Key_PageDown && Actions.settingsSection((Settings.section + 1) % Settings.sections.length))
                 Rectangle {
                     objectName: "consoleFill." + card.index
                     anchors.fill: parent

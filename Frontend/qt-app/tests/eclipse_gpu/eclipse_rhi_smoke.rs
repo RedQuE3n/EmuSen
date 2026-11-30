@@ -114,7 +114,7 @@ fn qt_3_4_eclipse_rhi_smoke_renders_all_screens_and_overlays_on_vulkan() {
     wait_for(&mut scene, "screens", "shown", "Settings", 3000);
     check_rhi(&mut scene, "Settings", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);
     for _ in 0..6 {
-        scene.pad(UiButton::PageDown);
+        scene.pad(UiButton::Last);
         scene.wait(80);
     }
     check_rhi(&mut scene, "Settings-s6", Some("settingsCanvas"), &["settingsBackdrop"], &[(1400.0, 500.0)]);

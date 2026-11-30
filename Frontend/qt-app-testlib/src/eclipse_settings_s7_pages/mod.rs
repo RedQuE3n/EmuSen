@@ -284,7 +284,7 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
 
         // Verify Settings -> Consoles -> Super Nintendo omits shader rows (R-20261128-9), and Library omits scraper rows (R-20261128-8).
         for _ in 0..3 {
-            press(scene, sdl, pad, PadControl::RightShoulder);
+            press(scene, sdl, pad, PadControl::RightTrigger);
             settle(scene);
         }
         assert_eq!(at(scene).1, "consoles");
@@ -296,10 +296,10 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         press(scene, sdl, pad, PadControl::East);
         settle(scene);
 
-        // Tools section (RB x3 from Consoles): open Tools -> Scraper and verify consolidated config + 2-step login prompt (#66).
+        // Tools section (RT x3 from Consoles): open Tools -> Scraper and verify consolidated config + 2-step login prompt (#66).
         seed_queued_scrape(platform, roms);
         for _ in 0..3 {
-            press(scene, sdl, pad, PadControl::RightShoulder);
+            press(scene, sdl, pad, PadControl::RightTrigger);
             settle(scene);
         }
         assert_eq!(at(scene).1, "tools");
@@ -323,7 +323,7 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         scene.run_pad_clock();
         settle(scene);
         for _ in 0..2 {
-            press(scene, sdl, pad, PadControl::LeftShoulder);
+            press(scene, sdl, pad, PadControl::LeftTrigger);
             settle(scene);
         }
         assert_eq!(at(scene).1, "library");
@@ -507,7 +507,7 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     until(&mut scene, "Eclipse Home focused", |s| !focused(s).is_empty());
     open_eclipse_settings(&mut scene, &sdl, &pad);
     for _ in 0..4 {
-        press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+        press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
         settle(&mut scene);
     }
     assert_eq!(at(&mut scene).1, "library");
@@ -527,7 +527,7 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     press(&mut scene, &sdl, &pad, PadControl::East);
     settle(&mut scene);
     for _ in 0..2 {
-        press(&mut scene, &sdl, &pad, PadControl::RightShoulder);
+        press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
         settle(&mut scene);
     }
     assert_eq!(at(&mut scene).1, "tools");
@@ -559,7 +559,7 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     scene.run_pad_clock();
     settle(&mut scene);
     for _ in 0..2 {
-        press(&mut scene, &sdl, &pad, PadControl::LeftShoulder);
+        press(&mut scene, &sdl, &pad, PadControl::LeftTrigger);
         settle(&mut scene);
     }
 

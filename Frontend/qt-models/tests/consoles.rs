@@ -552,8 +552,12 @@ fn qt_3_4_11_eclipse_consoles_console_core_and_firmware_boards() {
     assert!(view.consoles_with_games());
     assert_eq!(view.rows().len(), 2);
     assert_eq!(board(&view, 0).2.consoles_subtitle, "2 consoles. Each one's core, firmware, memory cards and picture.");
-    assert_eq!(help::consoles_settings_named(false)[2].1, "Only consoles with games");
-    assert_eq!(help::consoles_settings_named(true)[2].1, "All consoles");
+    assert_eq!(help::consoles_settings_named(false)[1].1, "Only consoles with games");
+    assert_eq!(help::consoles_settings_named(true)[1].1, "All consoles");
+    assert_eq!(
+        help::consoles_settings_named(false)[3],
+        (emusen_kit_core::input::UiButton::First, "Section", Some(help::SETTINGS_SECTION_BACK))
+    );
     let consoles_section = view.section;
     view.choose_section(1);
     assert!(!view.consoles_with_games(), "leaving Consoles resets the filter");

@@ -393,8 +393,8 @@ pub fn s6(backend: &str) {
         assert_eq!(at(scene), (7, "controllers".to_owned()), "B returns to Controllers Hotkeys row");
 
         // Board #56: Sound -> Output (Living room television focused -> 2 of 3, ● In use).
-        press(scene, sdl, pad, PadControl::RightShoulder);
-        press(scene, sdl, pad, PadControl::RightShoulder);
+        press(scene, sdl, pad, PadControl::RightTrigger);
+        press(scene, sdl, pad, PadControl::RightTrigger);
         settle(scene);
         assert_eq!(at(scene).1, "sound");
         for _ in 0..3 {

@@ -184,7 +184,11 @@ FocusScope {
             readonly property var paramsMeta: root.model?.params ?? null
             readonly property var preview: root.model?.preview ?? null
             readonly property real splitRatio: canvas.settings.shadersSplit
-            readonly property real splitPx: root.splitRatio * 830 * root.px
+            // The right column reaches the screen's margin at any shape; the preview keeps the board's 830 by 450.
+            readonly property real asideX: 994 * root.px
+            readonly property real asideWidth: Math.max(830 * root.px, root.width - 96 * root.px - root.asideX)
+            readonly property real previewHeight: root.asideWidth * 450 / 830
+            readonly property real splitPx: root.splitRatio * root.asideWidth
             readonly property bool hasFiltered: !canvas.settings.shadersComparing && (root.preview?.hasShader === true)
             readonly property bool confirmOpen: canvas.settings.shadersConfirmOpen
             readonly property int focusedPresetIdx: canvas.settings.shadersFocusedPreset
@@ -921,58 +925,79 @@ FocusScope {
                 color: Kit.Tokens.inputSurface
                 border.width: 1 * root.px
                 border.color: ThemeInk.hairline
-                Flickable {
+                Kit.EdgeFade {
                     anchors.fill: parent
                     anchors.margins: 5 * root.px
-                    contentWidth: sourceRow.width
-                    contentHeight: height
-                    clip: contentWidth > width
-                    boundsBehavior: Flickable.StopAtBounds
-                    Row {
-                        id: sourceRow
-                        spacing: 5 * root.px
-                        Repeater {
-                            model: root.model?.allSources ?? []
-                            Rectangle {
-                                id: srcTab
-                                required property var modelData
-                                readonly property int srcIdx: srcTab.modelData.index ?? -1
-                                readonly property bool isActive: canvas.settings.shadersSourceIdx === srcTab.srcIdx
-                                readonly property bool isFocused: canvas.settings.shadersFocusZone === 0 && canvas.settings.shadersSourceIdx === srcTab.srcIdx
-                                objectName: srcTab.modelData.pillName ?? ""
-                                width: srcWords.width + 16 * root.px
-                                height: 36 * root.px
-                                radius: 18 * root.px
-                                color: srcTab.isActive ? Kit.Tokens.accent : "transparent"
-                                Kit.FocusRing {
-                                    objectName: srcTab.modelData.ringName ?? ""
-                                    visible: srcTab.isFocused
-                                    anchors.fill: parent
+                    length: 28 * root.px
+                    fadeLeft: sourceStrip.contentX > 1
+                    fadeRight: sourceStrip.contentX < sourceStrip.contentWidth - sourceStrip.width - 1
+                    Flickable {
+                    id: sourceStrip
+                    anchors.fill: parent
+                    // The row follows its chosen pill, kept in the middle where the row is longer than its place.
+                    property real shownX: 0
+                    contentX: Math.max(0, Math.min(Math.max(0, sourceStrip.contentWidth - sourceStrip.width), sourceStrip.shownX - sourceStrip.width / 2))
+                    Behavior on contentX {
+                        enabled: !Kit.Tokens.reducedMotion
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
+                        contentWidth: sourceRow.width
+                        contentHeight: height
+                        clip: contentWidth > width
+                        boundsBehavior: Flickable.StopAtBounds
+                        Row {
+                            id: sourceRow
+                            spacing: 5 * root.px
+                            Repeater {
+                                model: root.model?.allSources ?? []
+                                Rectangle {
+                                    id: srcTab
+                                    required property var modelData
+                                    readonly property int srcIdx: srcTab.modelData.index ?? -1
+                                    readonly property bool isActive: canvas.settings.shadersSourceIdx === srcTab.srcIdx
+                                    readonly property bool isFocused: canvas.settings.shadersFocusZone === 0 && canvas.settings.shadersSourceIdx === srcTab.srcIdx
+                                    objectName: srcTab.modelData.pillName ?? ""
+                                    Binding {
+                                        target: sourceStrip
+                                        property: "shownX"
+                                        value: srcTab.x + srcTab.width / 2
+                                        when: srcTab.isActive
+                                        restoreMode: Binding.RestoreNone
+                                    }
+                                    width: srcWords.width + 16 * root.px
+                                    height: 36 * root.px
                                     radius: 18 * root.px
-                                    gap: 2 * root.px
-                                    thickness: 2.5 * root.px
-                                    bandRadius: 22 * root.px
-                                    glowColor: Kit.Tokens.glowColor
-                                    glowBlur: 24 * root.px
-                                    glowSpread: 5 * root.px
-                                    pixelScale: canvas.unit
-                                }
-                                CardLine {
-                                    id: srcWords
-                                    objectName: srcTab.modelData.textName ?? ""
-                                    x: (srcTab.width - srcWords.width) / 2
-                                    y: (srcTab.height - srcWords.height) / 2
-                                    unit: root.px
-                                    boardLine: true
-                                    size: 12
-                                    weight: srcTab.isActive ? Font.DemiBold : Font.Normal
-                                    color: srcTab.isActive ? Kit.Tokens.overAccent : ThemeInk.body
-                                    text: srcTab.modelData.text ?? ""
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: canvas.settings.shadersSource(srcTab.srcIdx)
+                                    color: srcTab.isActive ? Kit.Tokens.accent : "transparent"
+                                    Kit.FocusRing {
+                                        objectName: srcTab.modelData.ringName ?? ""
+                                        visible: srcTab.isFocused
+                                        anchors.fill: parent
+                                        radius: 18 * root.px
+                                        gap: 2 * root.px
+                                        thickness: 2.5 * root.px
+                                        bandRadius: 22 * root.px
+                                        glowColor: Kit.Tokens.glowColor
+                                        glowBlur: 24 * root.px
+                                        glowSpread: 5 * root.px
+                                        pixelScale: canvas.unit
+                                    }
+                                    CardLine {
+                                        id: srcWords
+                                        objectName: srcTab.modelData.textName ?? ""
+                                        x: (srcTab.width - srcWords.width) / 2
+                                        y: (srcTab.height - srcWords.height) / 2
+                                        unit: root.px
+                                        boardLine: true
+                                        size: 12
+                                        weight: srcTab.isActive ? Font.DemiBold : Font.Normal
+                                        color: srcTab.isActive ? Kit.Tokens.overAccent : ThemeInk.body
+                                        text: srcTab.modelData.text ?? ""
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: canvas.settings.shadersSource(srcTab.srcIdx)
+                                    }
                                 }
                             }
                         }
@@ -980,58 +1005,91 @@ FocusScope {
                 }
             }
             // Middle column top: Folders filter row directly below the 5 source pills (x 504, y 184, w 462, h 34).
-            Flickable {
-                id: folderStrip
-                objectName: "shaderFolderStrip"
+            Kit.EdgeFade {
                 x: 504 * root.px
                 y: 184 * root.px
                 width: 462 * root.px
                 height: 34 * root.px
-                contentWidth: folderRowWrap.width
-                contentHeight: height
-                clip: contentWidth > width
-                boundsBehavior: Flickable.StopAtBounds
-                Row {
-                    id: folderRowWrap
-                    spacing: 6 * root.px
-                    CardLine {
-                        objectName: "shaderFoldersLabel"
-                        anchors.verticalCenter: parent.verticalCenter
-                        unit: root.px
-                        boardLine: true
-                        size: 13
-                        weight: Font.Medium
-                        color: Kit.Tokens.muted
-                        text: root.labels?.foldersPrefix ?? ""
-                    }
-                    Repeater {
-                        model: root.model?.folders ?? []
-                        Rectangle {
-                            id: fldPill
-                            required property var modelData
-                            readonly property bool isActive: fldPill.modelData.active === true
-                            objectName: fldPill.modelData.pillName ?? ""
-                            width: fldTxt.width + 18 * root.px
-                            height: 30 * root.px
-                            radius: 15 * root.px
-                            color: fldPill.isActive ? Kit.Tokens.accent : Kit.Tokens.inputSurface
-                            border.width: fldPill.isActive ? 0 : 1 * root.px
-                            border.color: ThemeInk.hairline
-                            CardLine {
-                                id: fldTxt
-                                anchors.centerIn: parent
-                                unit: root.px
-                                boardLine: true
-                                size: 12
-                                family: Kit.Tokens.faceCode
-                                weight: fldPill.isActive ? Font.Bold : Font.Normal
-                                color: fldPill.isActive ? Kit.Tokens.overAccent : ThemeInk.body
-                                text: fldPill.modelData.label ?? ""
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: canvas.settings.shadersCategory(fldPill.modelData.code ?? 200)
+                length: 28 * root.px
+                fadeLeft: folderStrip.contentX > 1
+                fadeRight: folderStrip.contentX < folderStrip.contentWidth - folderStrip.width - 1
+                Flickable {
+                anchors.fill: parent
+                // The row follows its chosen pill, kept in the middle where the row is longer than its place.
+                property real shownX: 0
+                contentX: Math.max(0, Math.min(Math.max(0, folderStrip.contentWidth - folderStrip.width), folderStrip.shownX - folderStrip.width / 2))
+                Behavior on contentX {
+                    enabled: !Kit.Tokens.reducedMotion
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
+                    id: folderStrip
+                    objectName: "shaderFolderStrip"
+                    contentWidth: folderRowWrap.width
+                    contentHeight: height
+                    clip: contentWidth > width
+                    boundsBehavior: Flickable.StopAtBounds
+                    Row {
+                        id: folderRowWrap
+                        spacing: 6 * root.px
+                        CardLine {
+                            objectName: "shaderFoldersLabel"
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.px
+                            boardLine: true
+                            size: 13
+                            weight: Font.Medium
+                            color: Kit.Tokens.muted
+                            text: root.labels?.foldersPrefix ?? ""
+                        }
+                        Repeater {
+                            model: root.model?.folders ?? []
+                            Rectangle {
+                                id: fldPill
+                                required property var modelData
+                                readonly property bool isActive: fldPill.modelData.active === true
+                                readonly property bool isFocused: canvas.settings.shadersFocusZone === 12 && fldPill.isActive
+                                objectName: fldPill.modelData.pillName ?? ""
+                                Binding {
+                                    target: folderStrip
+                                    property: "shownX"
+                                    value: fldPill.x + fldPill.width / 2
+                                    when: fldPill.isActive
+                                    restoreMode: Binding.RestoreNone
+                                }
+                                Kit.FocusRing {
+                                    objectName: fldPill.modelData.ringName ?? ""
+                                    visible: fldPill.isFocused
+                                    anchors.fill: parent
+                                    radius: 15 * root.px
+                                    gap: 2 * root.px
+                                    thickness: 2 * root.px
+                                    glowColor: Kit.Tokens.glowColor
+                                    glowBlur: 24 * root.px
+                                    glowSpread: 4 * root.px
+                                    pixelScale: canvas.unit
+                                }
+                                width: fldTxt.width + 18 * root.px
+                                height: 30 * root.px
+                                radius: 15 * root.px
+                                color: fldPill.isActive ? Kit.Tokens.accent : Kit.Tokens.inputSurface
+                                border.width: fldPill.isActive ? 0 : 1 * root.px
+                                border.color: ThemeInk.hairline
+                                CardLine {
+                                    id: fldTxt
+                                    anchors.centerIn: parent
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 12
+                                    family: Kit.Tokens.faceCode
+                                    weight: fldPill.isActive ? Font.Bold : Font.Normal
+                                    color: fldPill.isActive ? Kit.Tokens.overAccent : ThemeInk.body
+                                    text: fldPill.modelData.label ?? ""
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: canvas.settings.shadersCategory(fldPill.modelData.code ?? 200)
+                                }
                             }
                         }
                     }
@@ -1104,307 +1162,334 @@ FocusScope {
                 }
             }
             // Middle column: category filter strip (x 504, y 278, w 462, h 38).
-            Flickable {
-                id: categoryStrip
-                objectName: "categoryList"
+            Kit.EdgeFade {
                 x: 504 * root.px
                 y: 278 * root.px
                 width: 462 * root.px
                 height: 38 * root.px
-                contentWidth: catRowWrap.width
-                contentHeight: height
-                clip: contentWidth > width
-                boundsBehavior: Flickable.StopAtBounds
-                Row {
-                    id: catRowWrap
-                    spacing: 8 * root.px
-                    Repeater {
-                        model: catsModel
-                        Rectangle {
-                            id: catRow
-                            required property int index
-                            required property var model
-                            readonly property var itemData: catRow.model.item
-                            readonly property bool isActive: catRow.itemData.active === true
-                            readonly property bool isFocused: canvas.settings.shadersFocusZone === 8 && canvas.settings.shadersCategoryIdx === catRow.index
-                            objectName: catRow.itemData.rowName ?? ""
-                            width: catName.width + catCount.width + 36 * root.px
-                            height: 36 * root.px
-                            radius: 18 * root.px
-                            color: catRow.isActive ? Kit.Tokens.accent : (catRow.isFocused ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface)
-                            border.width: catRow.isActive ? 0 : 1 * root.px
-                            border.color: ThemeInk.hairline
-                            Kit.FocusRing {
-                                objectName: catRow.itemData.ringName ?? ""
-                                visible: catRow.isFocused
-                                anchors.fill: parent
+                length: 28 * root.px
+                fadeLeft: categoryStrip.contentX > 1
+                fadeRight: categoryStrip.contentX < categoryStrip.contentWidth - categoryStrip.width - 1
+                Flickable {
+                anchors.fill: parent
+                // The row follows its chosen pill, kept in the middle where the row is longer than its place.
+                property real shownX: 0
+                contentX: Math.max(0, Math.min(Math.max(0, categoryStrip.contentWidth - categoryStrip.width), categoryStrip.shownX - categoryStrip.width / 2))
+                Behavior on contentX {
+                    enabled: !Kit.Tokens.reducedMotion
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
+                    id: categoryStrip
+                    objectName: "categoryList"
+                    contentWidth: catRowWrap.width
+                    contentHeight: height
+                    clip: contentWidth > width
+                    boundsBehavior: Flickable.StopAtBounds
+                    Row {
+                        id: catRowWrap
+                        spacing: 8 * root.px
+                        Repeater {
+                            model: catsModel
+                            Rectangle {
+                                id: catRow
+                                required property int index
+                                required property var model
+                                readonly property var itemData: catRow.model.item
+                                readonly property bool isActive: catRow.itemData.active === true
+                                readonly property bool isFocused: canvas.settings.shadersFocusZone === 8 && canvas.settings.shadersCategoryIdx === catRow.index
+                                objectName: catRow.itemData.rowName ?? ""
+                                Binding {
+                                    target: categoryStrip
+                                    property: "shownX"
+                                    value: catRow.x + catRow.width / 2
+                                    when: canvas.settings.shadersCategoryIdx === catRow.index
+                                    restoreMode: Binding.RestoreNone
+                                }
+                                width: catName.width + catCount.width + 36 * root.px
+                                height: 36 * root.px
                                 radius: 18 * root.px
-                                gap: 2 * root.px
-                                thickness: 2 * root.px
-                                glowColor: Kit.Tokens.glowColor
-                                glowBlur: 24 * root.px
-                                glowSpread: 4 * root.px
-                                pixelScale: canvas.unit
-                            }
-                            CardLine {
-                                id: catName
-                                objectName: catRow.itemData.nameName ?? ""
-                                x: 14 * root.px
-                                y: (catRow.height - catName.height) / 2
-                                unit: root.px
-                                boardLine: true
-                                size: 15
-                                weight: catRow.isActive ? Font.DemiBold : Font.Normal
-                                color: catRow.isActive ? Kit.Tokens.overAccent : ThemeInk.body
-                                text: catRow.itemData.name ?? ""
-                            }
-                            CardLine {
-                                id: catCount
-                                objectName: catRow.itemData.countName ?? ""
-                                x: catName.x + catName.width + 8 * root.px
-                                y: (catRow.height - catCount.height) / 2
-                                unit: root.px
-                                boardLine: true
-                                size: 13
-                                weight: Font.Normal
-                                family: Kit.Tokens.faceCode
-                                color: catRow.isActive ? Kit.Tokens.overAccent : Kit.Tokens.muted
-                                text: catRow.itemData.count ?? ""
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: canvas.settings.shadersCategory(catRow.itemData.index ?? catRow.index)
+                                color: catRow.isActive ? Kit.Tokens.accent : (catRow.isFocused ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface)
+                                border.width: catRow.isActive ? 0 : 1 * root.px
+                                border.color: ThemeInk.hairline
+                                Kit.FocusRing {
+                                    objectName: catRow.itemData.ringName ?? ""
+                                    visible: catRow.isFocused
+                                    anchors.fill: parent
+                                    radius: 18 * root.px
+                                    gap: 2 * root.px
+                                    thickness: 2 * root.px
+                                    glowColor: Kit.Tokens.glowColor
+                                    glowBlur: 24 * root.px
+                                    glowSpread: 4 * root.px
+                                    pixelScale: canvas.unit
+                                }
+                                CardLine {
+                                    id: catName
+                                    objectName: catRow.itemData.nameName ?? ""
+                                    x: 14 * root.px
+                                    y: (catRow.height - catName.height) / 2
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 15
+                                    weight: catRow.isActive ? Font.DemiBold : Font.Normal
+                                    color: catRow.isActive ? Kit.Tokens.overAccent : ThemeInk.body
+                                    text: catRow.itemData.name ?? ""
+                                }
+                                CardLine {
+                                    id: catCount
+                                    objectName: catRow.itemData.countName ?? ""
+                                    x: catName.x + catName.width + 8 * root.px
+                                    y: (catRow.height - catCount.height) / 2
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 13
+                                    weight: Font.Normal
+                                    family: Kit.Tokens.faceCode
+                                    color: catRow.isActive ? Kit.Tokens.overAccent : Kit.Tokens.muted
+                                    text: catRow.itemData.count ?? ""
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: canvas.settings.shadersCategory(catRow.itemData.index ?? catRow.index)
+                                }
                             }
                         }
                     }
                 }
             }
             // Middle column: preset list (x 504, y 324, w 462, row h 88, gap 8).
-            ListView {
-                id: presetFlick
-                objectName: "presetList"
+            // Rows past the list's eight fade out in the ring's room, clear of the hints.
+            Kit.EdgeFade {
                 x: 504 * root.px - root.reach
                 y: 324 * root.px - root.reach
                 width: 462 * root.px + 2 * root.reach
                 height: 764 * root.px + 2 * root.reach
-                topMargin: root.reach
-                bottomMargin: root.reach
-                spacing: 8 * root.px
-                clip: true
-                reuseItems: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: presetFlick.contentHeight + 2 * root.reach > presetFlick.height
-                model: presetsModel
-                contentY: Math.max(0, Math.min(Math.max(0, presetFlick.contentHeight + 2 * root.reach - presetFlick.height), (root.focusedPresetIdx - 6) * 96 * root.px)) - root.reach
-                Behavior on contentY {
-                    enabled: !Kit.Tokens.reducedMotion
-                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
-                }
-                delegate: Item {
-                    id: presetSlot
-                    required property int index
-                    required property var model
-                    readonly property var itemData: presetSlot.model.item
-                    width: presetFlick.width
-                    height: 88 * root.px
-                    Rectangle {
-                        id: presetRow
-                        readonly property bool isFocused: canvas.settings.shadersFocusZone === 4 && canvas.settings.shadersFocusedPreset === presetSlot.index
-                        readonly property bool isSelected: presetSlot.itemData.selected === true
-                        readonly property bool isFav: presetSlot.itemData.favourite === true
-                        readonly property bool drawScan: presetSlot.itemData.scanlines === true
-                        objectName: presetSlot.itemData.rowName ?? ""
-                        x: root.reach
-                        y: 0
-                        width: 462 * root.px
+                length: root.reach
+                fadeTop: !presetFlick.atYBeginning
+                fadeBottom: !presetFlick.atYEnd
+                ListView {
+                anchors.fill: parent
+                    id: presetFlick
+                    objectName: "presetList"
+                    topMargin: root.reach
+                    bottomMargin: root.reach
+                    spacing: 8 * root.px
+                    clip: true
+                    reuseItems: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: presetFlick.contentHeight + 2 * root.reach > presetFlick.height
+                    model: presetsModel
+                    contentY: Math.max(0, Math.min(Math.max(0, presetFlick.contentHeight + 2 * root.reach - presetFlick.height), (root.focusedPresetIdx - 6) * 96 * root.px)) - root.reach
+                    Behavior on contentY {
+                        enabled: !Kit.Tokens.reducedMotion
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
+                    delegate: Item {
+                        id: presetSlot
+                        required property int index
+                        required property var model
+                        readonly property var itemData: presetSlot.model.item
+                        width: presetFlick.width
                         height: 88 * root.px
-                        radius: 16 * root.px
-                        color: presetRow.isFocused ? Kit.Tokens.surfaceRaised : "transparent"
-                        border.width: (!presetRow.isFocused && presetRow.isSelected) ? 1 * root.px : 0
-                        border.color: ThemeInk.pillBorder
-                        Kit.FocusRing {
-                            objectName: presetSlot.itemData.ringName ?? ""
-                            visible: presetRow.isFocused
-                            anchors.fill: parent
-                            radius: 16 * root.px
-                            gap: 3 * root.px
-                            thickness: 3 * root.px
-                            bandRadius: 22 * root.px
-                            glowColor: Kit.Tokens.glowColor
-                            glowBlur: 34 * root.px
-                            glowSpread: 8 * root.px
-                            pixelScale: canvas.unit
-                        }
                         Rectangle {
-                            id: swatchBox
-                            x: 14 * root.px
-                            y: 13 * root.px
-                            width: 84 * root.px
-                            height: 62 * root.px
-                            radius: 8 * root.px
-                            color: Kit.Tokens.inputSurface
-                            clip: true
-                            Rectangle {
-                                x: 52 * root.px
-                                y: 8 * root.px
-                                width: 18 * root.px
-                                height: 18 * root.px
-                                color: Kit.Tokens.accent
+                            id: presetRow
+                            readonly property bool isFocused: canvas.settings.shadersFocusZone === 4 && canvas.settings.shadersFocusedPreset === presetSlot.index
+                            readonly property bool isSelected: presetSlot.itemData.selected === true
+                            readonly property bool isFav: presetSlot.itemData.favourite === true
+                            readonly property bool drawScan: presetSlot.itemData.scanlines === true
+                            objectName: presetSlot.itemData.rowName ?? ""
+                            x: root.reach
+                            y: 0
+                            width: 462 * root.px
+                            height: 88 * root.px
+                            radius: 16 * root.px
+                            color: presetRow.isFocused ? Kit.Tokens.surfaceRaised : "transparent"
+                            border.width: (!presetRow.isFocused && presetRow.isSelected) ? 1 * root.px : 0
+                            border.color: ThemeInk.pillBorder
+                            Kit.FocusRing {
+                                objectName: presetSlot.itemData.ringName ?? ""
+                                visible: presetRow.isFocused
+                                anchors.fill: parent
+                                radius: 16 * root.px
+                                gap: 3 * root.px
+                                thickness: 3 * root.px
+                                bandRadius: 22 * root.px
+                                glowColor: Kit.Tokens.glowColor
+                                glowBlur: 34 * root.px
+                                glowSpread: 8 * root.px
+                                pixelScale: canvas.unit
                             }
                             Rectangle {
-                                x: 0
-                                y: 38 * root.px
-                                width: swatchBox.width
-                                height: 24 * root.px
-                                color: Kit.Tokens.success
-                            }
-                            Repeater {
-                                model: presetRow.drawScan ? 10 : 0
+                                id: swatchBox
+                                x: 14 * root.px
+                                y: 13 * root.px
+                                width: 84 * root.px
+                                height: 62 * root.px
+                                radius: 8 * root.px
+                                color: Kit.Tokens.inputSurface
+                                clip: true
                                 Rectangle {
-                                    id: scanBar
-                                    required property int index
+                                    x: 52 * root.px
+                                    y: 8 * root.px
+                                    width: 18 * root.px
+                                    height: 18 * root.px
+                                    color: Kit.Tokens.accent
+                                }
+                                Rectangle {
                                     x: 0
-                                    y: scanBar.index * 6 * root.px
+                                    y: 38 * root.px
                                     width: swatchBox.width
-                                    height: 2 * root.px
-                                    color: ThemeInk.shadowSoft
+                                    height: 24 * root.px
+                                    color: Kit.Tokens.success
+                                }
+                                Repeater {
+                                    model: presetRow.drawScan ? 10 : 0
+                                    Rectangle {
+                                        id: scanBar
+                                        required property int index
+                                        x: 0
+                                        y: scanBar.index * 6 * root.px
+                                        width: swatchBox.width
+                                        height: 2 * root.px
+                                        color: ThemeInk.shadowSoft
+                                    }
                                 }
                             }
-                        }
-                        CardLine {
-                            id: pName
-                            objectName: presetSlot.itemData.nameName ?? ""
-                            x: 114 * root.px
-                            y: 18.5 * root.px
-                            width: (presetRow.isFav ? 292 : 326) * root.px
-                            unit: root.px
-                            boardLine: true
-                            size: 21
-                            weight: Font.DemiBold
-                            color: Kit.Tokens.text
-                            elide: Text.ElideRight
-                            text: presetSlot.itemData.name ?? ""
-                        }
-                        CardLine {
-                            id: pMeta
-                            objectName: presetSlot.itemData.metaName ?? ""
-                            x: 114 * root.px
-                            y: 48.5 * root.px
-                            width: Math.max(60 * root.px, pBadges.x - pMeta.x - 10 * root.px)
-                            unit: root.px
-                            boardLine: true
-                            size: 16
-                            weight: Font.Normal
-                            color: Kit.Tokens.muted
-                            elide: Text.ElideRight
-                            text: presetSlot.itemData.meta ?? ""
-                        }
-                        Row {
-                            id: pBadges
-                            anchors.right: parent.right
-                            anchors.rightMargin: 46 * root.px
-                            y: 49 * root.px
-                            spacing: 6 * root.px
                             CardLine {
-                                objectName: "shaderRowCost." + presetSlot.index
-                                anchors.verticalCenter: parent.verticalCenter
+                                id: pName
+                                objectName: presetSlot.itemData.nameName ?? ""
+                                x: 114 * root.px
+                                y: 18.5 * root.px
+                                width: (presetRow.isFav ? 292 : 326) * root.px
                                 unit: root.px
                                 boardLine: true
-                                size: 12
-                                family: Kit.Tokens.faceCode
-                                color: ThemeInk.dim
-                                text: presetSlot.itemData.gpuCost ?? ""
+                                size: 21
+                                weight: Font.DemiBold
+                                color: Kit.Tokens.text
+                                elide: Text.ElideRight
+                                text: presetSlot.itemData.name ?? ""
                             }
-                            Rectangle {
-                                objectName: "shaderRowSpirv." + presetSlot.index
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: spirvTxt.width + 12 * root.px
-                                height: 20 * root.px
-                                radius: 10 * root.px
-                                color: presetSlot.itemData.spirvCached === true ? ThemeInk.successFill : ThemeInk.glassPill
-                                border.width: 1 * root.px
-                                border.color: presetSlot.itemData.spirvCached === true ? ThemeInk.success : ThemeInk.hairline
+                            CardLine {
+                                id: pMeta
+                                objectName: presetSlot.itemData.metaName ?? ""
+                                x: 114 * root.px
+                                y: 48.5 * root.px
+                                width: Math.max(60 * root.px, pBadges.x - pMeta.x - 10 * root.px)
+                                unit: root.px
+                                boardLine: true
+                                size: 16
+                                weight: Font.Normal
+                                color: Kit.Tokens.muted
+                                elide: Text.ElideRight
+                                text: presetSlot.itemData.meta ?? ""
+                            }
+                            Row {
+                                id: pBadges
+                                anchors.right: parent.right
+                                anchors.rightMargin: 46 * root.px
+                                y: 49 * root.px
+                                spacing: 6 * root.px
                                 CardLine {
-                                    id: spirvTxt
-                                    anchors.centerIn: parent
+                                    objectName: "shaderRowCost." + presetSlot.index
+                                    anchors.verticalCenter: parent.verticalCenter
                                     unit: root.px
                                     boardLine: true
-                                    size: 10
-                                    weight: Font.Bold
-                                    color: presetSlot.itemData.spirvCached === true ? ThemeInk.success : Kit.Tokens.muted
-                                    text: presetSlot.itemData.spirvLabel ?? ""
+                                    size: 12
+                                    family: Kit.Tokens.faceCode
+                                    color: ThemeInk.dim
+                                    text: presetSlot.itemData.gpuCost ?? ""
                                 }
-                            }
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: canvas.settings.shadersFocusPreset(presetSlot.itemData.index ?? presetSlot.index, true)
-                        }
-                        Item {
-                            id: starBtn
-                            objectName: presetSlot.itemData.starName ?? ""
-                            visible: presetRow.isFav || presetRow.isFocused
-                            x: 422 * root.px
-                            y: 32 * root.px
-                            width: 24 * root.px
-                            height: 24 * root.px
-                            Shape {
-                                id: starShape
-                                readonly property real box: 24
-                                width: starShape.box
-                                height: starShape.box
-                                scale: (24 * root.px) / starShape.box
-                                transformOrigin: Item.TopLeft
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    fillColor: presetRow.isFav ? ThemeInk.rose : "transparent"
-                                    strokeColor: presetRow.isFav ? ThemeInk.rose : ThemeInk.pillBorder
-                                    strokeWidth: 1.4
-                                    joinStyle: ShapePath.RoundJoin
-                                    startX: 12; startY: 3
-                                    PathLine { x: 14.6; y: 8.6 }
-                                    PathLine { x: 20.6; y: 9.3 }
-                                    PathLine { x: 16.1; y: 13.4 }
-                                    PathLine { x: 17.4; y: 19.4 }
-                                    PathLine { x: 12; y: 16.4 }
-                                    PathLine { x: 6.6; y: 19.4 }
-                                    PathLine { x: 7.9; y: 13.4 }
-                                    PathLine { x: 3.4; y: 9.3 }
-                                    PathLine { x: 9.4; y: 8.6 }
-                                    PathLine { x: 12; y: 3 }
+                                Rectangle {
+                                    objectName: "shaderRowSpirv." + presetSlot.index
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: spirvTxt.width + 12 * root.px
+                                    height: 20 * root.px
+                                    radius: 10 * root.px
+                                    color: presetSlot.itemData.spirvCached === true ? ThemeInk.successFill : ThemeInk.glassPill
+                                    border.width: 1 * root.px
+                                    border.color: presetSlot.itemData.spirvCached === true ? ThemeInk.success : ThemeInk.hairline
+                                    CardLine {
+                                        id: spirvTxt
+                                        anchors.centerIn: parent
+                                        unit: root.px
+                                        boardLine: true
+                                        size: 10
+                                        weight: Font.Bold
+                                        color: presetSlot.itemData.spirvCached === true ? ThemeInk.success : Kit.Tokens.muted
+                                        text: presetSlot.itemData.spirvLabel ?? ""
+                                    }
                                 }
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: canvas.settings.shadersToggleFavourite(presetSlot.itemData.index ?? presetSlot.index)
+                                onClicked: canvas.settings.shadersFocusPreset(presetSlot.itemData.index ?? presetSlot.index, true)
+                            }
+                            Item {
+                                id: starBtn
+                                objectName: presetSlot.itemData.starName ?? ""
+                                visible: presetRow.isFav || presetRow.isFocused
+                                x: 422 * root.px
+                                y: 32 * root.px
+                                width: 24 * root.px
+                                height: 24 * root.px
+                                Shape {
+                                    id: starShape
+                                    readonly property real box: 24
+                                    width: starShape.box
+                                    height: starShape.box
+                                    scale: (24 * root.px) / starShape.box
+                                    transformOrigin: Item.TopLeft
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        fillColor: presetRow.isFav ? ThemeInk.rose : "transparent"
+                                        strokeColor: presetRow.isFav ? ThemeInk.rose : ThemeInk.pillBorder
+                                        strokeWidth: 1.4
+                                        joinStyle: ShapePath.RoundJoin
+                                        startX: 12; startY: 3
+                                        PathLine { x: 14.6; y: 8.6 }
+                                        PathLine { x: 20.6; y: 9.3 }
+                                        PathLine { x: 16.1; y: 13.4 }
+                                        PathLine { x: 17.4; y: 19.4 }
+                                        PathLine { x: 12; y: 16.4 }
+                                        PathLine { x: 6.6; y: 19.4 }
+                                        PathLine { x: 7.9; y: 13.4 }
+                                        PathLine { x: 3.4; y: 9.3 }
+                                        PathLine { x: 9.4; y: 8.6 }
+                                        PathLine { x: 12; y: 3 }
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: canvas.settings.shadersToggleFavourite(presetSlot.itemData.index ?? presetSlot.index)
+                                }
                             }
                         }
                     }
-                }
-                CardLine {
-                    objectName: "presetEmptyText"
-                    visible: presetsModel.count === 0
-                    x: root.reach + 16 * root.px
-                    y: root.reach + 24 * root.px
-                    width: 430 * root.px
-                    unit: root.px
-                    boardLine: true
-                    size: 18
-                    weight: Font.Normal
-                    color: Kit.Tokens.muted
-                    wrapMode: Text.WordWrap
-                    text: root.model?.emptyListText ?? ""
+                    CardLine {
+                        objectName: "presetEmptyText"
+                        visible: presetsModel.count === 0
+                        x: root.reach + 16 * root.px
+                        y: root.reach + 24 * root.px
+                        width: 430 * root.px
+                        unit: root.px
+                        boardLine: true
+                        size: 18
+                        weight: Font.Normal
+                        color: Kit.Tokens.muted
+                        wrapMode: Text.WordWrap
+                        text: root.model?.emptyListText ?? ""
+                    }
                 }
             }
             // Right column header: active console & preset summary (x 994, y 130, w 830, h 40).
             Item {
                 objectName: "shadersConsoleBanner"
-                x: 994 * root.px
+                x: root.asideX
                 y: 130 * root.px
-                width: 830 * root.px
+                width: root.asideWidth
                 height: 40 * root.px
                 CardLine {
                     id: headingLine
@@ -1425,7 +1510,7 @@ FocusScope {
                     objectName: "presetSubtitle"
                     x: parent.width - subtitleLine.width
                     y: (parent.height - subtitleLine.height) / 2
-                    width: 430 * root.px
+                    width: parent.width - 400 * root.px
                     unit: root.px
                     boardLine: true
                     size: 16
@@ -1440,10 +1525,10 @@ FocusScope {
             Item {
                 id: previewBox
                 objectName: "previewBox"
-                x: 994 * root.px
+                x: root.asideX
                 y: 180 * root.px
-                width: 830 * root.px
-                height: 450 * root.px
+                width: root.asideWidth
+                height: root.previewHeight
                 Kit.Glow {
                     objectName: "previewGlow"
                     anchors.fill: parent
@@ -1657,12 +1742,12 @@ FocusScope {
                         text: root.preview?.splitHint ?? ""
                     }
                 }
-                // GPU ms + SPIR-V Cached badge centered at top of preview stage.
+                // GPU ms + SPIR-V Cached badge under the filter's name, clear of the split line.
                 Rectangle {
                     id: previewSpirvBadge
                     objectName: "previewSpirvPill"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: 16 * root.px
+                    x: previewBox.width - 16 * root.px - previewSpirvBadge.width
+                    y: afterBadge.y + afterBadge.height + 8 * root.px
                     width: previewSpirvRow.implicitWidth + 24 * root.px
                     height: 34 * root.px
                     radius: 17 * root.px
@@ -1774,10 +1859,10 @@ FocusScope {
             Item {
                 id: asideArea
                 objectName: "shadersAside"
-                x: 994 * root.px
-                y: 646 * root.px
-                width: 830 * root.px
-                height: 444 * root.px
+                x: root.asideX
+                y: previewBox.y + previewBox.height + 16 * root.px
+                width: root.asideWidth
+                height: 1090 * root.px - asideArea.y
                 Item {
                     id: paramToolbar
                     objectName: "paramToolbar"
@@ -1893,250 +1978,256 @@ FocusScope {
                         }
                     }
                 }
-                ListView {
-                    id: slidersList
-                    objectName: "slidersRow"
-                    visible: slidersModel.count > 0
+                Kit.EdgeFade {
                     x: 0
                     y: 56 * root.px
                     width: asideArea.width
                     height: asideArea.height - 56 * root.px
-                    spacing: 8 * root.px
-                    clip: true
-                    reuseItems: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    readonly property int targetFocusIdx: canvas.settings.shadersFocusZone === 6 ? canvas.settings.shadersFocusedSlider : -1
-                    model: slidersModel
-                    Binding {
-                        target: slidersList
-                        property: "currentIndex"
-                        value: slidersList.targetFocusIdx
-                    }
-                    onCurrentIndexChanged: if (slidersList.currentIndex >= 0) slidersList.positionViewAtIndex(slidersList.currentIndex, ListView.Contain)
-                    delegate: Item {
-                        id: slCol
-                        required property int index
-                        required property var model
-                        readonly property var itemData: slCol.model.item
-                        readonly property bool isHeading: slCol.itemData.isHeading === true
-                        readonly property bool isSlider: slCol.itemData.isSlider === true
-                        readonly property bool isChoice: slCol.itemData.isChoice === true
-                        readonly property bool isSwitch: slCol.itemData.isSwitch === true
-                        readonly property int itemSlot: slCol.itemData.slot ?? slCol.index
-                        readonly property bool isFocused: !slCol.isHeading && canvas.settings.shadersFocusZone === 6 && canvas.settings.shadersFocusedSlider === slCol.itemSlot
-                        readonly property real fillNorm: slCol.itemData.ratio ?? 0
-                        objectName: slCol.itemData.boxName ?? ""
-                        width: slidersList.width
-                        height: slCol.isHeading ? 28 * root.px : (slCol.isSlider ? 54 * root.px : 46 * root.px)
-                        CardLine {
-                            visible: slCol.isHeading
-                            x: 4 * root.px
-                            y: 6 * root.px
-                            width: slCol.width - 8 * root.px
-                            unit: root.px
-                            boardLine: true
-                            size: 12
-                            weight: Font.Bold
-                            spacing: 1.4
-                            capitalization: Font.AllUppercase
-                            color: Kit.Tokens.coronaColor
-                            text: slCol.itemData.label ?? ""
+                    length: 28 * root.px
+                    fadeTop: !slidersList.atYBeginning
+                    fadeBottom: !slidersList.atYEnd
+                    ListView {
+                    anchors.fill: parent
+                        id: slidersList
+                        objectName: "slidersRow"
+                        visible: slidersModel.count > 0
+                        spacing: 8 * root.px
+                        clip: true
+                        reuseItems: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        readonly property int targetFocusIdx: canvas.settings.shadersFocusZone === 6 ? canvas.settings.shadersFocusedSlider : -1
+                        model: slidersModel
+                        Binding {
+                            target: slidersList
+                            property: "currentIndex"
+                            value: slidersList.targetFocusIdx
                         }
-                        Kit.FocusRing {
-                            objectName: slCol.itemData.ringName ?? ""
-                            visible: slCol.isFocused
-                            anchors.fill: slBox
-                            radius: 12 * root.px
-                            gap: 2 * root.px
-                            thickness: 2 * root.px
-                            glowColor: Kit.Tokens.glowColor
-                            glowBlur: 24 * root.px
-                            glowSpread: 5 * root.px
-                            pixelScale: canvas.unit
-                        }
-                        Rectangle {
-                            id: slBox
-                            visible: !slCol.isHeading
-                            anchors.fill: parent
-                            radius: 12 * root.px
-                            color: slCol.isFocused ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
-                            border.width: 1 * root.px
-                            border.color: ThemeInk.hairline
-                        }
-                        CardLine {
-                            id: slLabel
-                            visible: !slCol.isHeading
-                            objectName: slCol.itemData.labelName ?? ""
-                            x: 16 * root.px
-                            y: slCol.isSlider ? 6 * root.px : (slCol.height - slLabel.height) / 2
-                            width: slCol.isSlider ? (slCol.width - slVal.width - 42 * root.px) : (slCol.width - 260 * root.px)
-                            unit: root.px
-                            boardLine: true
-                            size: 16
-                            weight: Font.DemiBold
-                            color: Kit.Tokens.text
-                            elide: Text.ElideRight
-                            text: slCol.itemData.displayLabel ?? slCol.itemData.label ?? ""
-                        }
-                        CardLine {
-                            id: slVal
-                            objectName: slCol.itemData.valName ?? ""
-                            visible: !slCol.isHeading && !slCol.isChoice
-                            x: slCol.isSlider ? (slCol.width - slVal.width - 16 * root.px) : (slCol.width - slVal.width - 68 * root.px)
-                            y: slCol.isSlider ? 6 * root.px : (slCol.height - slVal.height) / 2
-                            unit: root.px
-                            boardLine: true
-                            size: 15
-                            weight: Font.Normal
-                            family: Kit.Tokens.faceCode
-                            color: slCol.itemData.modified === true ? Kit.Tokens.coronaColor : ThemeInk.body
-                            text: slCol.itemData.value ?? ""
-                        }
-                        Row {
-                            visible: !slCol.isHeading && slCol.isChoice
-                            anchors.right: parent.right
-                            anchors.rightMargin: 16 * root.px
-                            y: (slCol.height - height) / 2
-                            spacing: 12 * root.px
+                        onCurrentIndexChanged: if (slidersList.currentIndex >= 0) slidersList.positionViewAtIndex(slidersList.currentIndex, ListView.Contain)
+                        delegate: Item {
+                            id: slCol
+                            required property int index
+                            required property var model
+                            readonly property var itemData: slCol.model.item
+                            readonly property bool isHeading: slCol.itemData.isHeading === true
+                            readonly property bool isSlider: slCol.itemData.isSlider === true
+                            readonly property bool isChoice: slCol.itemData.isChoice === true
+                            readonly property bool isSwitch: slCol.itemData.isSwitch === true
+                            readonly property int itemSlot: slCol.itemData.slot ?? slCol.index
+                            readonly property bool isFocused: !slCol.isHeading && canvas.settings.shadersFocusZone === 6 && canvas.settings.shadersFocusedSlider === slCol.itemSlot
+                            readonly property real fillNorm: slCol.itemData.ratio ?? 0
+                            objectName: slCol.itemData.boxName ?? ""
+                            width: slidersList.width
+                            height: slCol.isHeading ? 28 * root.px : (slCol.isSlider ? 54 * root.px : 46 * root.px)
                             CardLine {
+                                visible: slCol.isHeading
+                                x: 4 * root.px
+                                y: 6 * root.px
+                                width: slCol.width - 8 * root.px
                                 unit: root.px
                                 boardLine: true
-                                size: 15
-                                weight: Font.DemiBold
-                                color: Kit.Tokens.accent
-                                text: root.labels?.stepLeft ?? ""
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: canvas.settings.shadersStepSlider(slCol.itemSlot, -1)
-                                }
+                                size: 12
+                                weight: Font.Bold
+                                spacing: 1.4
+                                capitalization: Font.AllUppercase
+                                color: Kit.Tokens.coronaColor
+                                text: slCol.itemData.label ?? ""
                             }
-                            CardLine {
-                                unit: root.px
-                                boardLine: true
-                                size: 15
-                                weight: Font.DemiBold
-                                color: slCol.itemData.modified === true ? Kit.Tokens.coronaColor : Kit.Tokens.text
-                                text: slCol.itemData.value ?? ""
-                            }
-                            CardLine {
-                                unit: root.px
-                                boardLine: true
-                                size: 15
-                                weight: Font.DemiBold
-                                color: Kit.Tokens.accent
-                                text: root.labels?.stepRight ?? ""
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: canvas.settings.shadersStepSlider(slCol.itemSlot, 1)
-                                }
-                            }
-                        }
-                        Rectangle {
-                            id: slTrack
-                            visible: !slCol.isHeading && slCol.isSlider
-                            x: 16 * root.px
-                            y: 34 * root.px
-                            width: slCol.width - 32 * root.px
-                            height: 6 * root.px
-                            radius: 3 * root.px
-                            color: ThemeInk.track
-                            Rectangle {
-                                x: 0
-                                y: 0
-                                width: slTrack.width * slCol.fillNorm
-                                height: slTrack.height
-                                radius: 3 * root.px
-                                color: Kit.Tokens.accent
-                            }
-                            Rectangle {
-                                objectName: slCol.itemData.knobName ?? ""
-                                x: slTrack.width * slCol.fillNorm - 9 * root.px
-                                y: -6 * root.px
-                                width: 18 * root.px
-                                height: 18 * root.px
-                                radius: 9 * root.px
-                                color: Kit.Tokens.surface
-                                border.width: 2.5 * root.px
-                                border.color: Kit.Tokens.accent
-                            }
-                        }
-                        Rectangle {
-                            visible: !slCol.isHeading && slCol.isSwitch
-                            x: slCol.width - 56 * root.px
-                            y: (slCol.height - height) / 2
-                            width: 40 * root.px
-                            height: 22 * root.px
-                            radius: 11 * root.px
-                            color: slCol.itemData.on === true ? Kit.Tokens.accent : ThemeInk.track
-                            Rectangle {
-                                x: slCol.itemData.on === true ? 20 * root.px : 2 * root.px
-                                y: 2 * root.px
-                                width: 18 * root.px
-                                height: 18 * root.px
-                                radius: 9 * root.px
-                                color: Kit.Tokens.overAccent
-                            }
-                        }
-                        MouseArea {
-                            id: sliderMouse
-                            visible: !slCol.isHeading && !slCol.isChoice
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onPressed: (mouse) => {
-                                if (slCol.isSlider) canvas.settings.shadersSlideSlider(slCol.itemSlot, (mouse.x - 16 * root.px) / slTrack.width)
-                                else canvas.settings.shadersStepSlider(slCol.itemSlot, 1)
-                            }
-                            onPositionChanged: (mouse) => {
-                                if (sliderMouse.pressed && slCol.isSlider) canvas.settings.shadersSlideSlider(slCol.itemSlot, (mouse.x - 16 * root.px) / slTrack.width)
-                            }
-                        }
-                    }
-                    footer: Item {
-                        width: slidersList.width
-                        height: root.model?.allSettings?.visible === true ? 54 * root.px : 0
-                        Rectangle {
-                            id: allParamsBtn
-                            objectName: "allParamsButton"
-                            visible: root.model?.allSettings?.visible === true
-                            readonly property bool isFocused: canvas.settings.shadersFocusZone === 7
-                            x: 0
-                            y: 10 * root.px
-                            width: parent.width
-                            height: 42 * root.px
-                            radius: 12 * root.px
-                            color: allParamsBtn.isFocused ? Kit.Tokens.accent : Kit.Tokens.surfaceRaised
-                            border.width: 1 * root.px
-                            border.color: allParamsBtn.isFocused ? Kit.Tokens.accent : ThemeInk.pillBorder
                             Kit.FocusRing {
-                                objectName: "allParamsRing"
-                                visible: allParamsBtn.isFocused
-                                anchors.fill: parent
+                                objectName: slCol.itemData.ringName ?? ""
+                                visible: slCol.isFocused
+                                anchors.fill: slBox
                                 radius: 12 * root.px
                                 gap: 2 * root.px
                                 thickness: 2 * root.px
                                 glowColor: Kit.Tokens.glowColor
                                 glowBlur: 24 * root.px
-                                glowSpread: 4 * root.px
+                                glowSpread: 5 * root.px
                                 pixelScale: canvas.unit
                             }
+                            Rectangle {
+                                id: slBox
+                                visible: !slCol.isHeading
+                                anchors.fill: parent
+                                radius: 12 * root.px
+                                color: slCol.isFocused ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
+                                border.width: 1 * root.px
+                                border.color: ThemeInk.hairline
+                            }
                             CardLine {
-                                objectName: "allParamsLabel"
-                                anchors.centerIn: parent
+                                id: slLabel
+                                visible: !slCol.isHeading
+                                objectName: slCol.itemData.labelName ?? ""
+                                x: 16 * root.px
+                                y: slCol.isSlider ? 6 * root.px : (slCol.height - slLabel.height) / 2
+                                width: slCol.isSlider ? (slCol.width - slVal.width - 42 * root.px) : (slCol.width - 260 * root.px)
+                                unit: root.px
+                                boardLine: true
+                                size: 16
+                                weight: Font.DemiBold
+                                color: Kit.Tokens.text
+                                elide: Text.ElideRight
+                                text: slCol.itemData.displayLabel ?? slCol.itemData.label ?? ""
+                            }
+                            CardLine {
+                                id: slVal
+                                objectName: slCol.itemData.valName ?? ""
+                                visible: !slCol.isHeading && !slCol.isChoice
+                                x: slCol.isSlider ? (slCol.width - slVal.width - 16 * root.px) : (slCol.width - slVal.width - 68 * root.px)
+                                y: slCol.isSlider ? 6 * root.px : (slCol.height - slVal.height) / 2
                                 unit: root.px
                                 boardLine: true
                                 size: 15
-                                weight: Font.DemiBold
-                                color: allParamsBtn.isFocused ? Kit.Tokens.overAccent : Kit.Tokens.coronaColor
-                                text: root.model?.allSettings?.text ?? ""
+                                weight: Font.Normal
+                                family: Kit.Tokens.faceCode
+                                color: slCol.itemData.modified === true ? Kit.Tokens.coronaColor : ThemeInk.body
+                                text: slCol.itemData.value ?? ""
+                            }
+                            Row {
+                                visible: !slCol.isHeading && slCol.isChoice
+                                anchors.right: parent.right
+                                anchors.rightMargin: 16 * root.px
+                                y: (slCol.height - height) / 2
+                                spacing: 12 * root.px
+                                CardLine {
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 15
+                                    weight: Font.DemiBold
+                                    color: Kit.Tokens.accent
+                                    text: root.labels?.stepLeft ?? ""
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: canvas.settings.shadersStepSlider(slCol.itemSlot, -1)
+                                    }
+                                }
+                                CardLine {
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 15
+                                    weight: Font.DemiBold
+                                    color: slCol.itemData.modified === true ? Kit.Tokens.coronaColor : Kit.Tokens.text
+                                    text: slCol.itemData.value ?? ""
+                                }
+                                CardLine {
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 15
+                                    weight: Font.DemiBold
+                                    color: Kit.Tokens.accent
+                                    text: root.labels?.stepRight ?? ""
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: canvas.settings.shadersStepSlider(slCol.itemSlot, 1)
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                id: slTrack
+                                visible: !slCol.isHeading && slCol.isSlider
+                                x: 16 * root.px
+                                y: 34 * root.px
+                                width: slCol.width - 32 * root.px
+                                height: 6 * root.px
+                                radius: 3 * root.px
+                                color: ThemeInk.track
+                                Rectangle {
+                                    x: 0
+                                    y: 0
+                                    width: slTrack.width * slCol.fillNorm
+                                    height: slTrack.height
+                                    radius: 3 * root.px
+                                    color: Kit.Tokens.accent
+                                }
+                                Rectangle {
+                                    objectName: slCol.itemData.knobName ?? ""
+                                    x: slTrack.width * slCol.fillNorm - 9 * root.px
+                                    y: -6 * root.px
+                                    width: 18 * root.px
+                                    height: 18 * root.px
+                                    radius: 9 * root.px
+                                    color: Kit.Tokens.surface
+                                    border.width: 2.5 * root.px
+                                    border.color: Kit.Tokens.accent
+                                }
+                            }
+                            Rectangle {
+                                visible: !slCol.isHeading && slCol.isSwitch
+                                x: slCol.width - 56 * root.px
+                                y: (slCol.height - height) / 2
+                                width: 40 * root.px
+                                height: 22 * root.px
+                                radius: 11 * root.px
+                                color: slCol.itemData.on === true ? Kit.Tokens.accent : ThemeInk.track
+                                Rectangle {
+                                    x: slCol.itemData.on === true ? 20 * root.px : 2 * root.px
+                                    y: 2 * root.px
+                                    width: 18 * root.px
+                                    height: 18 * root.px
+                                    radius: 9 * root.px
+                                    color: Kit.Tokens.overAccent
+                                }
                             }
                             MouseArea {
+                                id: sliderMouse
+                                visible: !slCol.isHeading && !slCol.isChoice
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    canvas.settings.shadersCategory(1000)
-                                    canvas.settings.shadersKeyNav(4)
+                                onPressed: (mouse) => {
+                                    if (slCol.isSlider) canvas.settings.shadersSlideSlider(slCol.itemSlot, (mouse.x - 16 * root.px) / slTrack.width)
+                                    else canvas.settings.shadersStepSlider(slCol.itemSlot, 1)
+                                }
+                                onPositionChanged: (mouse) => {
+                                    if (sliderMouse.pressed && slCol.isSlider) canvas.settings.shadersSlideSlider(slCol.itemSlot, (mouse.x - 16 * root.px) / slTrack.width)
+                                }
+                            }
+                        }
+                        footer: Item {
+                            width: slidersList.width
+                            height: root.model?.allSettings?.visible === true ? 54 * root.px : 0
+                            Rectangle {
+                                id: allParamsBtn
+                                objectName: "allParamsButton"
+                                visible: root.model?.allSettings?.visible === true
+                                readonly property bool isFocused: canvas.settings.shadersFocusZone === 7
+                                x: 0
+                                y: 10 * root.px
+                                width: parent.width
+                                height: 42 * root.px
+                                radius: 12 * root.px
+                                color: allParamsBtn.isFocused ? Kit.Tokens.accent : Kit.Tokens.surfaceRaised
+                                border.width: 1 * root.px
+                                border.color: allParamsBtn.isFocused ? Kit.Tokens.accent : ThemeInk.pillBorder
+                                Kit.FocusRing {
+                                    objectName: "allParamsRing"
+                                    visible: allParamsBtn.isFocused
+                                    anchors.fill: parent
+                                    radius: 12 * root.px
+                                    gap: 2 * root.px
+                                    thickness: 2 * root.px
+                                    glowColor: Kit.Tokens.glowColor
+                                    glowBlur: 24 * root.px
+                                    glowSpread: 4 * root.px
+                                    pixelScale: canvas.unit
+                                }
+                                CardLine {
+                                    objectName: "allParamsLabel"
+                                    anchors.centerIn: parent
+                                    unit: root.px
+                                    boardLine: true
+                                    size: 15
+                                    weight: Font.DemiBold
+                                    color: allParamsBtn.isFocused ? Kit.Tokens.overAccent : Kit.Tokens.coronaColor
+                                    text: root.model?.allSettings?.text ?? ""
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        canvas.settings.shadersCategory(1000)
+                                        canvas.settings.shadersKeyNav(4)
+                                    }
                                 }
                             }
                         }

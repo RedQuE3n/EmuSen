@@ -252,10 +252,15 @@ impl Crop {
     }
 }
 
+/// Values as Serenity's filter calls take them: an object of each id's 32 bits.
+pub fn bits_json(values: &BTreeMap<String, f32>) -> Value {
+    Value::Object(values.iter().map(|(id, v)| (id.clone(), json!(v.to_bits()))).collect())
+}
+
 impl Display {
     /// The values the preset is written with, as `emusen_serenity_filter_write` takes them; none for the defaults.
     pub fn chosen_json(&self) -> Option<Value> {
-        (!self.chosen.is_empty()).then(|| Value::Object(self.chosen.iter().map(|(id, v)| (id.clone(), json!(v.to_bits()))).collect()))
+        (!self.chosen.is_empty()).then(|| bits_json(&self.chosen))
     }
 
     /// The uniforms the chain is given over its preset's: a pack preset's values chosen, or the crop, for a filter

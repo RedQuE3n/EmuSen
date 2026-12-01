@@ -691,6 +691,10 @@ pub const SHADER_FOLDERS: [(&str, &str); 7] = [
     ("bezel/", "bezel/"),
 ];
 
+/// The last source tab's index: All, Recent, EmuSen's, libretro, Favorites.
+pub const LAST_SOURCE: usize = 4;
+/// The focus zone of the folder pills, between the source tabs and the search box.
+pub const ZONE_FOLDERS: usize = 12;
 pub const FOLDER_ACTION_BASE: usize = 200;
 pub const ACTION_OPEN_ALL_PARAMS: usize = 1000;
 pub const ACTION_APPLY_ALL_TV: usize = 1001;
@@ -1335,18 +1339,44 @@ impl ShadersBoard {
             0 => {
                 if dx < 0 {
                     if self.source > 0 {
-                        self.set_source_in_memory(view, 0);
+                        self.set_source_in_memory(view, self.source - 1);
                     } else {
                         self.focus_zone = 1;
                     }
                     return ShadersOutcome::Changed;
                 }
                 if dx > 0 {
-                    if self.source == 0 {
-                        self.set_source_in_memory(view, 1);
+                    if self.source < LAST_SOURCE {
+                        self.set_source_in_memory(view, self.source + 1);
                     } else {
                         self.focus_zone = 5;
                     }
+                    return ShadersOutcome::Changed;
+                }
+                if dy > 0 {
+                    self.focus_zone = ZONE_FOLDERS;
+                    return ShadersOutcome::Changed;
+                }
+            }
+            ZONE_FOLDERS => {
+                if dx < 0 {
+                    if self.folder > 0 {
+                        self.set_category_in_memory(view, FOLDER_ACTION_BASE + self.folder - 1);
+                    } else {
+                        self.focus_zone = 1;
+                    }
+                    return ShadersOutcome::Changed;
+                }
+                if dx > 0 {
+                    if self.folder + 1 < SHADER_FOLDERS.len() {
+                        self.set_category_in_memory(view, FOLDER_ACTION_BASE + self.folder + 1);
+                    } else {
+                        self.focus_zone = 5;
+                    }
+                    return ShadersOutcome::Changed;
+                }
+                if dy < 0 {
+                    self.focus_zone = 0;
                     return ShadersOutcome::Changed;
                 }
                 if dy > 0 {
@@ -1409,7 +1439,7 @@ impl ShadersBoard {
                     return ShadersOutcome::Changed;
                 }
                 if dy < 0 {
-                    self.focus_zone = 0;
+                    self.focus_zone = ZONE_FOLDERS;
                     return ShadersOutcome::Changed;
                 }
                 if dy > 0 {
@@ -1540,13 +1570,13 @@ impl ShadersBoard {
     }
 
     pub fn set_source_in_memory(&mut self, view: &SettingsView, source: usize) {
-        self.source = source.min(4);
+        self.source = source.min(LAST_SOURCE);
         self.focused_preset = 0;
         self.sync_preview_stored_in_memory(view);
     }
 
     pub fn set_source(&mut self, view: &SettingsView, platform_library: &str, source: usize) {
-        self.source = source.min(4);
+        self.source = source.min(LAST_SOURCE);
         self.focused_preset = 0;
         self.sync_preview_stored(view, platform_library);
     }
@@ -1754,7 +1784,7 @@ impl ShadersBoard {
                 let out = self.reset_console_default(view);
                 if out == Outcome::Nothing { ShadersOutcome::Changed } else { ShadersOutcome::Saved(out) }
             }
-            0 | 1 | 4 | 8 => {
+            0 | 1 | 4 | 8 | ZONE_FOLDERS => {
                 let outcome = self.apply_current(view);
                 if outcome == Outcome::Nothing { ShadersOutcome::None } else { ShadersOutcome::Saved(outcome) }
             }
@@ -2243,6 +2273,7 @@ impl ShadersBoard {
                     "key": key,
                     "label": label,
                     "active": self.folder == i,
+                    "ringName": format!("shaderFolderRing.{i}"),
                     "pillName": format!("shaderFolder.{i}"),
                 })
             })

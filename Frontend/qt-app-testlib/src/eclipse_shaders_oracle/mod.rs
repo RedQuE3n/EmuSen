@@ -225,6 +225,16 @@ pub fn oracle_software() {
             }
             let div_x: f64 = read(&tree, "previewDivider", "x").parse().unwrap_or(0.0);
             let box_w: f64 = read(&tree, "previewBox", "width").parse().unwrap_or(0.0);
+            // The preview keeps the board's 830 by 450 at any width, and the parameters end at the board's 1090.
+            let number = |name: &str, property: &str| read(&tree, name, property).parse::<f64>().unwrap_or(f64::NAN);
+            let box_h = number("previewBox", "height");
+            if !same(box_h, box_w * 450.0 / 830.0) || (width * 10 == height * 16 && !same(box_w, 830.0 * k)) {
+                differences.push(format!("{at_size}: preview {box_w} by {box_h}, not the board's 830 by 450 scaled to the column"));
+            }
+            let aside_bottom = number("shadersAside", "y") + number("shadersAside", "height");
+            if !same(aside_bottom, 1090.0 * k) {
+                differences.push(format!("{at_size}: parameters end at {aside_bottom}, not {}", 1090.0 * k));
+            }
             if !same(div_x, box_w / 2.0 - 2.0 * k) {
                 differences.push(format!("{at_size}: divider not centered at 0.5 (div_x={div_x}, box_w={box_w})"));
             }
@@ -273,11 +283,14 @@ pub fn oracle_software() {
         until(scene, "up reaches category tabs", |s| read(&s.tree(), "shaderCatRing.1", "visible") == "true");
         press(scene, sdl, pad, PadControl::Up);
         press(scene, sdl, pad, PadControl::Up);
+        until(scene, "up reaches the folder pills", |s| read(&s.tree(), "shaderFolderRing.0", "visible") == "true");
+        press(scene, sdl, pad, PadControl::Up);
         until(scene, "up reaches source tab", |s| read(&s.tree(), "sourceRing.1", "visible") == "true");
         press(scene, sdl, pad, PadControl::Left);
         until(scene, "left toggles source tab", |s| read(&s.tree(), "sourceRing.0", "visible") == "true");
         press(scene, sdl, pad, PadControl::Right);
         until(scene, "right restores pack source", |s| read(&s.tree(), "sourceRing.1", "visible") == "true");
+        press(scene, sdl, pad, PadControl::Down);
         press(scene, sdl, pad, PadControl::Down);
         press(scene, sdl, pad, PadControl::Down);
         press(scene, sdl, pad, PadControl::Down);

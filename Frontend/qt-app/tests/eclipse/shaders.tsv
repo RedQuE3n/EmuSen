@@ -2,6 +2,7 @@
 # board_height: 1200
 # Measured in Chrome after document.fonts.ready with Sora (Eclipse-Handoff/tmp/t2-boards/shaders.json).
 # Rulings applied: R-20261125-10 (no unmeasured ms numbers or 2.9 ms badge), R-20261125-14 (local pack card without Newer pack / Get it), R-20261125-15 (scope pill omits This game).
+# The right column reaches 96 from the right edge at any shape; the preview keeps 830 by 450 and the parameters fill to 1090 (held in the oracle).
 name	line	element	program	part	x	y	w	h	radius	colour	size	status	type
 backdropGround	17	the ground, #07080F	ShadersEclipse Kit.Backdrop ground	Rectangle	0	0	right:0	1200	-	Tokens.surface	-	built	-
 shadersMark	21	the crescent mark, 34 px	ShadersEclipse crescent Shape	Shape	96	mid:72	34	34	-	Tokens.accent	-	built	-
@@ -40,13 +41,13 @@ shaderCatCount.1	40	Category 1 count	ShadersEclipse category count	CardLine	afte
 shaderRow.0	60	First preset row focused	ShadersEclipse preset row	Rectangle	504	324	462	88	16	Tokens.surfaceRaised	-	built	-
 shaderRowName.0	67	First preset name, 21 px semibold	ShadersEclipse preset name	CardLine	in:shaderRow.0:114	top:shaderRow.0:18.5	-	-	-	Tokens.text	21	built	600 0 none
 shaderRowMeta.0	68	First preset metadata, 16 px	ShadersEclipse preset meta	CardLine	in:shaderRow.0:114	top:shaderRow.0:48.5	-	-	-	Tokens.muted	16	built	400 0 none
-shadersConsoleBanner	77	Active console and shader header	ShadersEclipse console banner	Item	994	130	830	40	-	-	-	built	-
+shadersConsoleBanner	77	Active console and shader header	ShadersEclipse console banner	Item	994	130	right:96	40	-	-	-	built	-
 presetHeading	77	Active preset heading, 28 px semibold	ShadersEclipse preset heading	CardLine	in:shadersConsoleBanner:0	mid:shadersConsoleBanner	390	-	-	Tokens.text	28	built	600 0 none
-presetSubtitle	77	Console shader summary subtitle, 16 px	ShadersEclipse preset sub	CardLine	inright:shadersConsoleBanner:0	mid:shadersConsoleBanner	430	-	-	#FFD7D8DE	16	built	400 0 none
-previewBox	83	830x450 live preview frame	ShadersEclipse preview box	Item	994	180	830	450	-	-	-	built	-
-previewGlow	83	Outer blue preview glow	ShadersEclipse Kit.Glow	Glow	in:previewBox:0	top:previewBox:0	830	450	20	#38F0B4C4	-	built	glow 70 12 0 0
-previewRim	83	2 px cream preview rim, r=22	ShadersEclipse preview rim	Rectangle	in:previewBox:-2	top:previewBox:-2	834	454	22	#00000000	-	built	line 2 #8CF6E7D8
-previewDivider	91	Vertical 4 px divider line	ShadersEclipse preview divider	Rectangle	-	top:previewBox:0	4	450	-	Tokens.accent	-	built	-
+presetSubtitle	77	Console shader summary subtitle, 16 px	ShadersEclipse preset sub	CardLine	inright:shadersConsoleBanner:0	mid:shadersConsoleBanner	in:shadersConsoleBanner:400	-	-	#FFD7D8DE	16	built	400 0 none
+previewBox	83	830x450 live preview frame	ShadersEclipse preview box	Item	994	180	right:96	-	-	-	-	built	-
+previewGlow	83	Outer blue preview glow	ShadersEclipse Kit.Glow	Glow	in:previewBox:0	top:previewBox:0	inright:previewBox:0	foot:previewBox	20	#38F0B4C4	-	built	glow 70 12 0 0
+previewRim	83	2 px cream preview rim, r=22	ShadersEclipse preview rim	Rectangle	in:previewBox:-2	top:previewBox:-2	inright:previewBox:-2	up:previewBox:-2	22	#00000000	-	built	line 2 #8CF6E7D8
+previewDivider	91	Vertical 4 px divider line	ShadersEclipse preview divider	Rectangle	-	top:previewBox:0	4	foot:previewBox	-	Tokens.accent	-	built	-
 previewHandle	92	Circular 60 px split drag handle	ShadersEclipse preview handle	Rectangle	-	mid:previewBox	60	60	30	Tokens.surface	-	built	line 2 #FFF6E7D8
 previewBeforePill	95	"No filter" badge	ShadersEclipse before pill	Rectangle	in:previewBox:16	top:previewBox:16	fit:previewBeforeWords:14	38	19	#D107080F	-	built	-
 previewBeforeWords	95	"No filter", 17 px	ShadersEclipse before text	CardLine	-	mid:previewBeforePill	-	-	-	Tokens.text	17	built	400 0 none
@@ -54,13 +55,13 @@ previewAfterPill	96	Active filter badge	ShadersEclipse after pill	Rectangle	-	to
 previewAfterWords	96	Filter name, 17 px semibold	ShadersEclipse after text	CardLine	-	mid:previewAfterPill	-	-	-	Tokens.overAccent	17	built	600 0 none
 previewScrubPill	97	"RS or LB / RB moves split" badge	ShadersEclipse scrub pill	Rectangle	-	-	inright:previewBox:16	34	17	#D107080F	-	built	line 1 #615E647B
 previewScrubWords	97	"RS or LB / RB moves split", 14 px	ShadersEclipse scrub text	CardLine	-	mid:previewScrubPill	-	-	-	Tokens.muted	14	built	400 0 none
-shadersAside	102	Inline parameters container	ShadersEclipse aside	Item	994	646	830	444	-	-	-	built	-
-paramSearchBar	108	Parameter filter bar pill	ShadersEclipse param search	Rectangle	994	646	450	44	22	Tokens.inputSurface	-	built	line 1 #615E647B
-paramResetButton	110	Reset parameters action pill	ShadersEclipse param reset	Rectangle	inright:shadersAside:0	646	fit:paramResetLabel:16	44	22	Tokens.surfaceRaised	-	built	line 1.5 #D95E647B
+shadersAside	102	Inline parameters container	ShadersEclipse aside	Item	994	below:previewBox:16	right:96	-	-	-	-	built	-
+paramSearchBar	108	Parameter filter bar pill	ShadersEclipse param search	Rectangle	994	top:shadersAside:0	450	44	22	Tokens.inputSurface	-	built	line 1 #615E647B
+paramResetButton	110	Reset parameters action pill	ShadersEclipse param reset	Rectangle	inright:shadersAside:0	top:shadersAside:0	fit:paramResetLabel:16	44	22	Tokens.surfaceRaised	-	built	line 1.5 #D95E647B
 paramResetLabel	110	Reset parameters label, 15 px	ShadersEclipse param reset text	CardLine	in:paramResetButton:16	mid:paramResetButton	-	-	-	Tokens.text	15	built	600 0 none
-slidersRow	112	Dynamic parameter list	ShadersEclipse parameters list	ListView	994	702	830	388	-	-	-	built	-
-shaderSlider.0	114	First inline parameter box	ShadersEclipse slider 0	Item	994	702	830	54	-	-	-	built	-
-shaderSlider.1	114	Second inline parameter box	ShadersEclipse slider 1	Item	994	below:shaderSlider.0:8	830	54	-	-	-	built	-
+slidersRow	112	Dynamic parameter list	ShadersEclipse parameters list	ListView	994	top:shadersAside:56	inright:shadersAside:0	foot:shadersAside	-	-	-	built	-
+shaderSlider.0	114	First inline parameter box	ShadersEclipse slider 0	Item	994	top:shadersAside:56	inright:shadersAside:0	54	-	-	-	built	-
+shaderSlider.1	114	Second inline parameter box	ShadersEclipse slider 1	Item	994	below:shaderSlider.0:8	inright:shadersAside:0	54	-	-	-	built	-
 help	124	Footer help bar, mid 1147, gap 22, 19 px	ShadersEclipse Kit.HelpBar	HelpBar	96	mid:1147	-	-	-	#FFD7D8DE	19	built	400 0 none
 ownGlyph-Use shader	125	A filled 32 px	ShadersEclipse ShaderHelpGlyph	-	in:help:0	mid:help	32	32	-	-	-	built	glyph 16 700
 helpWords-Use shader	125	"Use shader", 9 px after A	ShadersEclipse help label	CardLine	after:ownGlyph-Use shader:9	mid:help	-	-	-	#FFD7D8DE	19	built	400 0 none

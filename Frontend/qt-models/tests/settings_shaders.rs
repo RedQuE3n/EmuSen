@@ -644,6 +644,45 @@ fn pack_zip_zone2_nav_and_accept_outcomes() {
 }
 
 #[test]
+fn the_pad_reaches_every_source_tab_and_folder_pill_and_the_rows_in_the_order_drawn() {
+    use emusen_qt_models::settings_shaders::{ShadersBoard, LAST_SOURCE, SHADER_FOLDERS, ZONE_FOLDERS};
+
+    let v = view(json!({}));
+    let mut board = ShadersBoard::open_immediate(&v, 0);
+    board.focus_zone = 0;
+    board.set_source_in_memory(&v, 0);
+    for tab in 1..=LAST_SOURCE {
+        board.nav_in_memory(&v, 1, 0);
+        assert_eq!((board.focus_zone, board.source), (0, tab), "right steps to tab {tab}");
+    }
+    board.nav_in_memory(&v, 1, 0);
+    assert_eq!(board.focus_zone, 5, "right of the last tab leaves the row");
+    board.focus_zone = 0;
+    board.nav_in_memory(&v, -1, 0);
+    assert_eq!((board.focus_zone, board.source), (0, LAST_SOURCE - 1), "left steps back one tab");
+
+    board.nav_in_memory(&v, 0, 1);
+    assert_eq!((board.focus_zone, board.folder), (ZONE_FOLDERS, 0), "down from the tabs is the folders");
+    for folder in 1..SHADER_FOLDERS.len() {
+        board.nav_in_memory(&v, 1, 0);
+        assert_eq!((board.focus_zone, board.folder), (ZONE_FOLDERS, folder), "right steps to folder {folder}");
+    }
+    board.nav_in_memory(&v, 1, 0);
+    assert_eq!(board.focus_zone, 5, "right of the last folder leaves the row");
+    board.focus_zone = ZONE_FOLDERS;
+    board.nav_in_memory(&v, 0, 1);
+    assert_eq!(board.focus_zone, 3, "down from the folders is the search box");
+    board.nav_in_memory(&v, 0, -1);
+    assert_eq!(board.focus_zone, ZONE_FOLDERS, "up from the search box is the folders");
+    board.nav_in_memory(&v, 0, -1);
+    assert_eq!(board.focus_zone, 0, "up from the folders is the tabs");
+    board.focus_zone = ZONE_FOLDERS;
+    board.set_category_in_memory(&v, emusen_qt_models::settings_shaders::FOLDER_ACTION_BASE);
+    board.nav_in_memory(&v, -1, 0);
+    assert_eq!(board.focus_zone, 1, "left of the first folder is the console list");
+}
+
+#[test]
 fn settings_model_downloads_extracts_cancels_and_reports_shader_pack_errors() {
     use emusen_client_fixture::{library, World};
     use emusen_platform_client::galaxia::consts::DIR_SHADERS;

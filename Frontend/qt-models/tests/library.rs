@@ -574,12 +574,15 @@ fn resolve_console_art_follows_directory_priority_and_pack_manifest_filters_unsa
     std::fs::write(artwork.join("snes.jpg"), b"artwork").unwrap();
     std::fs::write(media.join("snes.png"), b"media").unwrap();
     std::fs::write(themes.join("gb.webp"), b"themes").unwrap();
+    std::fs::write(media.join("all.png"), b"all-media").unwrap();
+    std::fs::write(themes.join("all.webp"), b"all-themes").unwrap();
     let systems = vec![system("nes", "NES", 0.0, "Moon"), system("snes", "SNES", 0.0, "Venus"), system("gb", "GB", 0.0, "Mercury"), system("n64", "N64", 0.0, "Mars")];
     let resolved = emusen_qt_models::clients::resolve_console_art(&systems, &[custom.clone(), artwork.clone(), media.clone(), themes.clone()]);
     assert_eq!(resolved, vec![
         ("nes".into(), custom.join("nes.png").to_string_lossy().into_owned()),
         ("snes".into(), artwork.join("snes.jpg").to_string_lossy().into_owned()),
         ("gb".into(), themes.join("gb.webp").to_string_lossy().into_owned()),
+        ("all".into(), media.join("all.png").to_string_lossy().into_owned()),
     ]);
     let manifest = serde_json::json!({
         "consoles": {
@@ -613,5 +616,13 @@ fn local_pack_version_distinguishes_incomplete_v1_and_v2_packs() {
     });
     std::fs::write(root.join("manifest.json"), v2_manifest.to_string()).unwrap();
     assert_eq!(local_pack_version(&root), Some(2), "complete v2 pack returns Some(2)");
+    let v3_manifest = serde_json::json!({
+        "version": 3,
+        "consoles": { "all": { "file": "all.png" }, "nes": { "file": "nes.png" }, "snes": { "file": "snes.png" } }
+    });
+    std::fs::write(root.join("manifest.json"), v3_manifest.to_string()).unwrap();
+    assert_eq!(local_pack_version(&root), None, "incomplete v3 pack missing all.png returns None");
+    std::fs::write(root.join("all.png"), b"png").unwrap();
+    assert_eq!(local_pack_version(&root), Some(3), "complete v3 pack returns Some(3)");
     let _ = std::fs::remove_dir_all(&root);
 }

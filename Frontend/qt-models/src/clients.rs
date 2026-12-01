@@ -451,6 +451,17 @@ pub fn resolve_console_art(systems: &[SystemRow], dirs: &[std::path::PathBuf]) -
             }
         }
     }
+    if !out.iter().any(|(id, _)| id == crate::library::ALL) {
+        'found_all: for dir in dirs {
+            for ext in ["png", "jpg", "webp"] {
+                let candidate = dir.join(format!("{}.{ext}", crate::library::ALL));
+                if candidate.is_file() {
+                    out.push((crate::library::ALL.to_owned(), candidate.to_string_lossy().into_owned()));
+                    break 'found_all;
+                }
+            }
+        }
+    }
     out
 }
 

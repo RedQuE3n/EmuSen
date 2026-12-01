@@ -152,6 +152,7 @@ fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryV
     let platform = Platform::load(library()).unwrap();
     let media = platform.directory(DIR_MEDIA).unwrap().expect("the media folder");
     std::fs::create_dir_all(media.join("consoles")).unwrap();
+    std::fs::write(media.join("consoles").join("all.png"), TINY_PNG).unwrap();
     std::fs::write(media.join("consoles").join("nes.png"), TINY_PNG).unwrap();
     std::fs::create_dir_all(media.join("snes").join("screenshots")).unwrap();
     std::fs::write(media.join("snes").join("screenshots").join("snes game 0.png"), TINY_PNG).unwrap();
@@ -174,6 +175,7 @@ fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryV
     let mut view = LibraryView::empty();
     view.apply(refresh(&source));
     assert!(view.problem.is_empty(), "{}", view.problem);
+    assert!(view.rows.rows().iter().find(|r| r.key == "all").expect("all shelf").art.ends_with("/consoles/all.png"));
     // Eclipse shows the All chip in maker order first: every console a core runs, each maker's together.
     let model = consoles_listed(&view, Show::All, Order::Maker, &[])
         .iter()
@@ -334,6 +336,9 @@ pub fn oracle(backend: &str) {
     assert!(shown(&tree, "batteryIcon").is_none(), "Console Selection's board draws no picture of the battery");
     go_to(&mut scene, &sdl, &pad, nes_idx);
     let art_tree = scene.tree();
+    assert!(shown(&art_tree, "allGamesSliceArt").is_some(), "curated all shelf art renders allGamesSliceArt");
+    let all_source = crate::eclipse_board::read(&art_tree, "allGamesSliceArt", "source");
+    assert!(all_source.starts_with("file://") && all_source.ends_with("/consoles/all.png"), "allGamesSliceArt source: {all_source:?}");
     assert!(shown(&art_tree, &format!("plateArt.{nes_idx}")).is_some(), "curated console slice art renders plateArt.{nes_idx}");
     let nes_source = crate::eclipse_board::read(&art_tree, &format!("plateArt.{nes_idx}"), "source");
     assert!(nes_source.starts_with("file://") && nes_source.ends_with("/consoles/nes.png"), "plateArt.{nes_idx} source: {nes_source:?}");

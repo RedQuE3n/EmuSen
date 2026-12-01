@@ -108,7 +108,7 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
     assert_eq!(scene.property("scene", "secondPlace"), "Scraper", "the row changed in place");
     {
         let library = host::library(within(window)).unwrap();
-        for (list, roles) in [("consoles", 21), ("places", 7), ("shelves", 4), ("recent", 24), ("shelf", 24), ("favourites", 24), ("collections", 4), ("sections", 2)] {
+        for (list, roles) in [("consoles", 21), ("places", 7), ("shelves", 5), ("recent", 24), ("shelf", 24), ("favourites", 24), ("collections", 4), ("sections", 2)] {
             assert_eq!(library.list(list).map(|l| l.roles().len()), Some(roles), "{list}'s roles");
         }
         assert_eq!(library.list("sections").map(|l| l.rows().to_vec()), Some(emusen_theme_qt::view::sections()), "the sections from their owner");
@@ -273,7 +273,7 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
     bells.as_mut().strike(-1);
     assert_eq!(*struck.lock().unwrap(), [("ladder", 13), ("strike", 4)], "silence with no striker, then rung i rings; no rung below 0");
 
-    // Host URL filter rewrites cover/hero URLs across recent, shelf, favourites, gamesOf, firstOf and search.
+    // Host URL filter rewrites cover/hero/art URLs across shelves, recent, shelf, favourites, gamesOf, firstOf and search.
     let mut filtered_view = read.view.clone();
     if let Some(g) = filtered_view.catalog.games.first() {
         let path = g.path.clone();
@@ -283,12 +283,25 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
         filtered_view.catalog.favourites = vec![path.clone()];
         filtered_view.catalog.played = vec![(path, 1_700_000_000)];
     }
+    let mut shelf_rows = filtered_view.rows.rows().to_vec();
+    if let Some(all_row) = shelf_rows.iter_mut().find(|r| r.kind == Some(emusen_qt_models::library::Kind::Place) && r.key == "all") {
+        all_row.art = "/tmp/pkg/all.png".into();
+    }
+    filtered_view.rows.replace(shelf_rows);
     let mut lib = host::library(within(window)).unwrap();
     lib.as_mut().set_url_filter(Some(std::rc::Rc::new(|u| {
-        if u.contains("/pkg/hero.png") { "image://thumb/91".into() } else { "image://thumb/90".into() }
+        if u.contains("/pkg/hero.png") {
+            "image://thumb/91".into()
+        } else if u.contains("/pkg/all.png") {
+            "image://thumb/92".into()
+        } else {
+            "image://thumb/90".into()
+        }
     })));
     lib.as_mut().show(&filtered_view, common::HOME_LINES);
     lib.as_mut().show_suspended("");
+    let shelves = lib.list("shelves").unwrap().rows();
+    assert_eq!(shelves.first().and_then(|r| r.get(4)), Some(&emusen_theme_qt::view::Cell::Text("image://thumb/92".into())), "shelves must apply host url_filter");
     let has_thumb = |rows: &[emusen_theme_qt::view::Row]| {
         rows.first().is_some_and(|r| r[2] == emusen_theme_qt::view::Cell::Text("image://thumb/90".into()) && r[15] == emusen_theme_qt::view::Cell::Text("image://thumb/91".into()))
     };

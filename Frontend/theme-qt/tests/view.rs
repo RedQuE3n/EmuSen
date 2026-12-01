@@ -46,7 +46,7 @@ fn qt_3_2_each_list_has_the_api_s_roles_and_no_other() {
         ]
     );
     assert_eq!(view::PLACE_ROLES, ["key", "name", "kind", "line", "attention", "count", "available"]);
-    assert_eq!(view::SHELF_ROLES, ["key", "name", "line", "count"]);
+    assert_eq!(view::SHELF_ROLES, ["key", "name", "line", "count", "art"]);
     assert_eq!(
         view::GAME_ROLES,
         [
@@ -187,4 +187,35 @@ fn qt_3_2_console_art_role_encodes_file_url_and_url_filter_rewrites_col_20() {
     view::map_console_urls(&mut rows, &|u| if u.contains("/consoles/") { format!("filtered:{u}") } else { String::new() });
     assert_eq!(text(&rows[0][20]), "filtered:file:///tmp/media/consoles/nes.png");
     assert_eq!(text(&rows[1][20]), "");
+}
+
+#[test]
+fn qt_3_2_shelf_art_role_encodes_file_url_and_url_filter_rewrites_col_4() {
+    let mut v = emusen_qt_models::library::LibraryView::empty();
+    let all_row = emusen_qt_models::library::LibraryRow {
+        kind: Some(emusen_qt_models::library::Kind::Place),
+        key: "all".into(),
+        name: "All Games".into(),
+        status: "2 games".into(),
+        count: 2,
+        art: "/tmp/media/consoles/all.png".into(),
+        ..Default::default()
+    };
+    let fav_row = emusen_qt_models::library::LibraryRow {
+        kind: Some(emusen_qt_models::library::Kind::Place),
+        key: "favourites".into(),
+        name: "Favourites".into(),
+        count: 0,
+        art: String::new(),
+        ..Default::default()
+    };
+    v.rows.replace(vec![all_row, fav_row]);
+    let mut rows = view::shelves(&v);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.len() == view::SHELF_ROLES.len()));
+    assert_eq!(text(&rows[0][4]), "file:///tmp/media/consoles/all.png");
+    assert_eq!(text(&rows[1][4]), "");
+    view::map_shelf_urls(&mut rows, &|u| if u.contains("/consoles/") { format!("filtered:{u}") } else { String::new() });
+    assert_eq!(text(&rows[0][4]), "filtered:file:///tmp/media/consoles/all.png");
+    assert_eq!(text(&rows[1][4]), "");
 }

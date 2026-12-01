@@ -32,6 +32,7 @@ ThemeScreen {
             readonly property var listing: Library.consolesBy(root.show, root.order, [])
             readonly property bool showAllCard: root.show === 0 && root.listing.count > 0
             property string allShelfKey
+            property string allShelfArt
             property Item shown: null
             property Item lastPlate: null
             property Item firstChip: null
@@ -80,9 +81,13 @@ ThemeScreen {
                 Repeater {
                     id: shelvesWatch
                     model: Library.shelves
-                    onItemAdded: (index, item) => root.allShelfKey = index === 0 ? item.key : root.allShelfKey
                     Item {
+                        id: shelfRow
+                        required property int index
                         required property string key
+                        required property string art
+                        Binding { when: shelfRow.index === 0; target: root; property: "allShelfKey"; value: shelfRow.key }
+                        Binding { when: shelfRow.index === 0; target: root; property: "allShelfArt"; value: shelfRow.art }
                     }
                 }
             }
@@ -372,8 +377,22 @@ ThemeScreen {
                                             border.width: 1 * root.px
                                             border.color: root.cardEdge
                                         }
+                                        RoundPicture {
+                                            id: allGamesSliceArt
+                                            objectName: "allGamesSliceArt"
+                                            visible: root.allShelfArt.length > 0
+                                            readonly property bool backdrop: true
+                                            x: 0
+                                            y: 0
+                                            width: allCard.width
+                                            height: root.artHeight
+                                            radius: root.radius
+                                            crop: true
+                                            pixelScale: canvas.unit
+                                            source: root.allShelfArt
+                                        }
                                         Repeater {
-                                            model: root.allShelfKey.length > 0 ? Library.firstOf(root.allShelfKey, 4) : null
+                                            model: root.allShelfArt.length === 0 && root.allShelfKey.length > 0 ? Library.firstOf(root.allShelfKey, 4) : null
                                             RoundPicture {
                                                 id: slice
                                                 required property int index

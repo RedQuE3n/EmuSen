@@ -966,7 +966,7 @@ impl qobject::LibraryModel {
         }
     }
 
-    /// Spawns a one-shot background download for curated console art when opted in and below pack version 2.
+    /// Spawns a one-shot background download for curated console art when opted in and below pack version 3.
     fn maybe_fetch_packs(mut self: Pin<&mut Self>) {
         if !self.fetch_packs || self.packs_fetched {
             return;
@@ -977,7 +977,7 @@ impl qobject::LibraryModel {
             return;
         };
         let target_dir = media_dir.join("consoles");
-        if local_pack_version(&target_dir).is_some_and(|v| v >= 2) {
+        if local_pack_version(&target_dir).is_some_and(|v| v >= 3) {
             return;
         }
         let platform = client.platform.clone();

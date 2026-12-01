@@ -564,6 +564,12 @@ fn place_rows(catalog: &Catalog) -> Vec<LibraryRow> {
             facts: words::games(count),
             count,
             status,
+            art: catalog
+                .console_art
+                .iter()
+                .find(|(id, p)| id == &key && !p.is_empty())
+                .map(|(_, p)| p.clone())
+                .unwrap_or_default(),
             ..LibraryRow::default()
         })
         .collect()

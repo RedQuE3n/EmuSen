@@ -48,7 +48,7 @@ pub const CONSOLE_ROLES: [&str; 21] = [
 /// `Library.places`: Home's destinations in Home's order.
 pub const PLACE_ROLES: [&str; 7] = ["key", "name", "kind", "line", "attention", "count", "available"];
 /// `Library.shelves`: the library's three places, All, Favourites and Recent, which `gamesOf` also takes.
-pub const SHELF_ROLES: [&str; 4] = ["key", "name", "line", "count"];
+pub const SHELF_ROLES: [&str; 5] = ["key", "name", "line", "count", "art"];
 /// `Library.gamesOf`, `recent`, `favourites` and `search`: one game a row.
 pub const GAME_ROLES: [&str; 24] = [
     "key",
@@ -267,13 +267,13 @@ pub fn places(view: &LibraryView, lines: &[(String, bool)], declined: &[String])
         .collect()
 }
 
-/// The library's three places, each with its line and count.
+/// The library's three places, each with its line, count, and art.
 pub fn shelves(view: &LibraryView) -> Vec<Row> {
     view.rows
         .rows()
         .iter()
         .filter(|r| r.kind == Some(Kind::Place))
-        .map(|r| vec![text(&r.key), text(&r.name), text(&r.status), Cell::Whole(r.count as i32)])
+        .map(|r| vec![text(&r.key), text(&r.name), text(&r.status), Cell::Whole(r.count as i32), Cell::Text(cover_url(&r.art))])
         .collect()
 }
 
@@ -324,6 +324,17 @@ pub fn games(view: &LibraryView, list: &[GameRow], now: i64) -> Vec<Row> {
 pub fn map_console_urls(rows: &mut [Row], map: &dyn Fn(String) -> String) {
     for row in rows {
         if let Some(Cell::Text(url)) = row.get_mut(20) {
+            if !url.is_empty() {
+                *url = map(std::mem::take(url));
+            }
+        }
+    }
+}
+
+/// Rewrites `art` (col 4) URLs across `SHELF_ROLES` rows with `map`.
+pub fn map_shelf_urls(rows: &mut [Row], map: &dyn Fn(String) -> String) {
+    for row in rows {
+        if let Some(Cell::Text(url)) = row.get_mut(4) {
             if !url.is_empty() {
                 *url = map(std::mem::take(url));
             }

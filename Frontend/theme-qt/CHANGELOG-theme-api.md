@@ -6,6 +6,7 @@ never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 ## 1.27, an addition: `CONSOLE_ROLES` `art`, `EdgeFade.pixelScale`, and `Marks` core symbol helpers (2026-12-01)
 
 - **`CONSOLE_ROLES` `art`** (tail-appended at index 20): curated console slice artwork file URL (falling back to a gameplay screenshot, never box cover art), filtered through `ThemeHost`'s sandbox `url_filter` for `Library.consoles` and `Library.consolesBy` (`EmuSen_Qt.md` §3.2, R-20261201-4, R-20261201-5).
+- **`SHELF_ROLES` `art`** (tail-appended at index 4): curated shelf slice artwork file URL (such as `all.png` for `All Games`), filtered through `ThemeHost`'s sandbox `url_filter` for `Library.shelves` (`EmuSen_Qt.md` §3.2, R-20261201-9).
 - **`EdgeFade.pixelScale`**: forwarded from `EmuSen.Kit` `1.15` so faded containers inside `NormalizedCanvas` render at full output resolution on RHI backends (`EmuSen_Kit.md` §7.35, R-20261201-5).
 - **`Marks.ofCore(name, libretro)`** and **`Marks.colorOf(name, libretro)`**: read-only core family symbol and accent colour lookups backed by `kit-core`'s `planet_mark` (`EmuSen_Qt.md` §3.2, R-20261201-8).
 - The module is 1.27 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.27.*`.

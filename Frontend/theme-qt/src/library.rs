@@ -179,6 +179,13 @@ fn fill_consoles(list: *mut ThemeRows, mut rows: Vec<Row>, filter: Option<&dyn F
     fill(list, rows);
 }
 
+fn fill_shelves(list: *mut ThemeRows, mut rows: Vec<Row>, filter: Option<&dyn Fn(String) -> String>) {
+    if let Some(map) = filter {
+        view::map_shelf_urls(&mut rows, map);
+    }
+    fill(list, rows);
+}
+
 impl cxx_qt::Initialize for qobject::ThemeLibrary {
     fn initialize(mut self: Pin<&mut Self>) {
         let consoles = self.as_mut().made(&view::CONSOLE_ROLES);
@@ -295,7 +302,7 @@ impl qobject::ThemeLibrary {
         }
         let lines = view::lines_of(home_lines);
         fill(self.places, view::places(view, &lines, &self.declined));
-        fill(self.shelves, view::shelves(view));
+        fill_shelves(self.shelves, view::shelves(view), filter);
         fill_games(self.recent, view::games_of(view, RECENT, now), filter);
         fill_games(self.shelf, view::shelf(view, &self.suspended, now), filter);
         fill_games(self.favourites, view::games_of(view, FAVOURITES, now), filter);

@@ -362,6 +362,11 @@ impl ShaderPreview {
     }
 }
 
+/// The preview's values as the filter write takes them; none for a filter with no settings.
+fn chosen_of(target: &PreviewTarget) -> Option<serde_json::Value> {
+    (!target.values.is_empty()).then(|| crate::display::bits_json(&target.values))
+}
+
 fn resolve_preset_on(platform: Option<&Platform>, presets_dir: Option<&std::path::Path>, target: &PreviewTarget) -> Result<(Vec<u8>, Vec<(String, f32)>), String> {
     let Some(platform) = platform else {
         return Ok((Vec::new(), Vec::new()));
@@ -378,7 +383,7 @@ fn resolve_preset_on(platform: Option<&Platform>, presets_dir: Option<&std::path
     let root = presets_dir
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::env::temp_dir().join(format!("emusen-shader-preview-{}", std::process::id())));
-    let chosen = serde_json::to_value(&target.values).ok();
+    let chosen = chosen_of(target);
     let key = if target.stored == "None" || target.stored.is_empty() { PLAIN } else { target.stored.as_str() };
     let preset = serenity::filter_preset(platform, key, target.console.as_deref(), chosen.as_ref(), &root.to_string_lossy()).map_err(|e| e.to_string())?;
     Ok((preset, uniforms))
@@ -387,6 +392,14 @@ fn resolve_preset_on(platform: Option<&Platform>, presets_dir: Option<&std::path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_s_values_cross_as_each_id_s_32_bits() {
+        let values = BTreeMap::from([("mask".to_owned(), -8.0f32), ("glow".to_owned(), 0.031f32)]);
+        let target = PreviewTarget { stored: "CRT".into(), console: Some("NES".into()), values };
+        assert_eq!(chosen_of(&target), Some(serde_json::json!({"glow": 0.031f32.to_bits(), "mask": (-8.0f32).to_bits()})));
+        assert_eq!(chosen_of(&PreviewTarget { stored: "CRT".into(), console: None, values: BTreeMap::new() }), None);
+    }
 
     #[test]
     fn synthetic_card_dimensions_and_palette() {

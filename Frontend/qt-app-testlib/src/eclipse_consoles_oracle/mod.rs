@@ -398,6 +398,11 @@ pub fn oracle(backend: &str) {
             assert!(name == c.display_name || name == c.name, "{size}: plate.{k}'s name {name:?} is {:?} or, past two lines, {:?}", c.display_name, c.name);
             let line = if c.count > 0 { words::games(c.count) } else { words::NO_GAMES_LINE.to_owned() };
             assert_eq!(said(&format!("plateLine.{k}")), line, "{size}: plate.{k}'s line");
+            if !c.engine_name.is_empty() {
+                assert_eq!(said(&format!("plateCoreWords.{k}")), c.engine_name, "{size}: plate.{k}'s core name");
+                assert_eq!(crate::eclipse_board::read(&tree, &format!("plateCoreWords.{k}"), "truncated"), "false", "{size}: plate.{k}'s core name is not truncated");
+                assert!(shown(&tree, &format!("plateCoreSymbol.{k}")).is_some(), "{size}: plate.{k}'s core symbol is shown");
+            }
             assert_eq!(said("consoleFocusName"), c.name, "{size}: the focused console named at the sub-header's right");
             if c.key == "psx" {
                 assert!(!c.screen.is_empty() && c.screen == words::screen("Television"), "the PlayStation's screen: {:?}", c.screen);

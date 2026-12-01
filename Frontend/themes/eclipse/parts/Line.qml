@@ -44,9 +44,9 @@ Item {
         // The Line's name, so a reader and the tests find the words themselves by it.
         objectName: root.objectName
         // Its own width/height where the box matches its words', which division by the measure can leave a ULP short and trigger elide.
-        width: root.width === root.implicitWidth ? words.implicitWidth : root.width / root.unit
+        width: Math.abs(root.width - root.implicitWidth) < 1e-4 ? words.implicitWidth : root.width / root.unit
         y: root.boardLine ? (root.boardBaseline - words.baselineOffset) * root.unit : 0
-        height: root.boardLine || root.height === root.implicitHeight ? words.implicitHeight : root.height / root.unit
+        height: root.boardLine || Math.abs(root.height - root.implicitHeight) < 1e-4 ? words.implicitHeight : root.height / root.unit
         scale: root.unit
         transformOrigin: Item.TopLeft
         font.family: Tokens.faceText

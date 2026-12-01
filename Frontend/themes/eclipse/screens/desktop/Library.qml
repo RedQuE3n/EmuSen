@@ -102,6 +102,15 @@ ThemeScreen {
                                         font.pixelSize: Math.max(11, Math.round(12 * root.px))
                                         font.weight: Tokens.weightSentence
                                     }
+
+                                    CoreSymbol {
+                                        name: Workspace.activeCore
+                                        libretro: Workspace.activePlanet === -1
+                                        unit: root.px
+                                        side: 12
+                                        fallbackInk: ink.text
+                                        cut: ink.surfaceRaised
+                                    }
                                 }
                             }
 

@@ -364,6 +364,15 @@ Item {
                                 font.pixelSize: Math.max(11, Math.round(12 * root.px))
                                 font.weight: Kit.Tokens.weightSentence
                             }
+
+                            CoreSymbol {
+                                name: root.consoles.activeCore ?? ""
+                                libretro: (root.consoles.activePlanet ?? -2) === -1
+                                unit: root.px
+                                side: 12
+                                fallbackInk: ThemeInk.text
+                                cut: ThemeInk.surfaceRaised
+                            }
                         }
                     }
 
@@ -1038,6 +1047,14 @@ Item {
                                 color: ThemeInk.textStrong
                                 font.family: Kit.Tokens.faceInterface
                                 font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                            }
+                            CoreSymbol {
+                                name: root.inspector.coreLine ?? ""
+                                libretro: (root.inspector.planet ?? -2) === -1
+                                unit: root.px
+                                side: 12
+                                fallbackInk: ThemeInk.textStrong
+                                cut: ThemeInk.surface
                             }
                         }
 

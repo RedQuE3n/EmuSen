@@ -36,7 +36,7 @@ Item {
     Text {
         id: words
         objectName: root.objectName
-        width: root.width === root.implicitWidth ? words.implicitWidth : root.width / root.unit
+        width: Math.abs(root.width - root.implicitWidth) < 1e-4 ? words.implicitWidth : root.width / root.unit
         y: root.boardLine ? (root.boardBaseline - words.baselineOffset) * root.unit : 0
         height: root.boardLine ? words.implicitHeight : root.height / root.unit
         scale: root.unit

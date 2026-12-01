@@ -635,7 +635,8 @@ ThemeScreen {
                                             visible: plate.engineName.length > 0
                                             anchors.verticalCenter: parent.verticalCenter
                                             readonly property real symW: pCoreSym.visible ? pCoreSym.width + 5 * root.px : 0
-                                            width: Math.min(parent.width - pLine.width - 12 * root.px, pCoreTxt.implicitWidth + pCorePill.symW + 20 * root.px)
+                                            readonly property real maxCoreW: Math.max(0, parent.width - pLine.width - 32 * root.px - pCorePill.symW)
+                                            width: pCoreTxt.width + pCorePill.symW + 20 * root.px
                                             height: 26 * root.px
                                             radius: height / 2
                                             color: plate.libretro ? ink.glass : root.successBg
@@ -647,8 +648,9 @@ ThemeScreen {
                                                 spacing: 5 * root.px
                                                 Line {
                                                     id: pCoreTxt
+                                                    objectName: "plateCoreWords." + plate.index
                                                     unit: root.px
-                                                    width: Math.max(0, Math.min(implicitWidth, pCorePill.width - 20 * root.px - pCorePill.symW))
+                                                    width: Math.min(implicitWidth, pCorePill.maxCoreW)
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     elide: Text.ElideRight
                                                     text: plate.engineName

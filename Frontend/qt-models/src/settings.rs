@@ -1121,7 +1121,7 @@ impl SettingsView {
         self.entries().iter().map(|e| self.row(e)).collect()
     }
 
-    fn row(&self, entry: &Value) -> Row {
+    pub(crate) fn row(&self, entry: &Value) -> Row {
         if let Some(row) = self.controller_row(entry) {
             return row;
         }
@@ -1285,7 +1285,11 @@ impl SettingsView {
 
     /// The pane of a row shown, by its index.
     pub fn pane(&self, index: usize) -> Pane {
-        let entry = self.entries().get(index).cloned();
+        self.pane_of(self.entries().get(index).cloned())
+    }
+
+    /// The pane of a row by its entry, for a caller that holds the page's entries already.
+    pub(crate) fn pane_of(&self, entry: Option<Value>) -> Pane {
         if let Some(pane) = self.controller_pane(entry.as_ref()) {
             return pane;
         }

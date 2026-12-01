@@ -957,3 +957,27 @@ fn shaders_board_eclipse_v2_sources_folders_bulk_apply_reset_and_headings() {
     board.set_category_in_memory(&v, ACTION_OPEN_ALL_PARAMS);
     assert!(matches!(board.accept(&mut v, ""), ShadersOutcome::OpenSettingsPage { .. }));
 }
+
+#[test]
+fn a_large_shader_pack_is_listed_in_one_pass_on_the_card_and_in_settings() {
+    let mut v = view(json!({"Consoles": {"NES": {"ScreenFilter": "CRT"}}}));
+    v.read.pack = (0..3000).map(|i| format!("folder{:02}/sub{}/preset_{i}.slangp", i % 40, i % 7)).collect();
+    v.card_open(CardPage::Display, "NES");
+    let shader = v.card_rows().rows.iter().position(|r| r.key == "shader").expect("the card's Shader row");
+    assert_eq!(v.card_settings_act(shader, 0), Outcome::Opened);
+    let began = std::time::Instant::now();
+    let rows = v.card_rows();
+    let card = began.elapsed();
+    assert!(rows.rows.len() > 3000, "{} rows", rows.rows.len());
+    assert!(card < std::time::Duration::from_secs(3), "the card's shader list took {card:?} for {} rows", rows.rows.len());
+
+    // Settings' own page: the rows once, and a pane for each of a screenful of them, as the list's delegates ask.
+    assert_eq!(v.open_shader_consoles(false), Outcome::Opened);
+    assert_eq!(v.choose(0), Outcome::Opened);
+    let began = std::time::Instant::now();
+    let count = v.rows().len();
+    let panes = (count - 24..count).filter(|&i| !v.pane(i).sentence.is_empty()).count();
+    let settings = began.elapsed();
+    assert!(count > 3000 && panes > 0, "{count} rows, {panes} panes");
+    assert!(settings < std::time::Duration::from_secs(3), "Settings' shader list took {settings:?}");
+}

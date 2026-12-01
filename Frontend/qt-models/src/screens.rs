@@ -267,8 +267,8 @@ pub fn tool_back(themed: bool, opened_over: Option<Shown>, shown: Shown, ask: &A
         (Some(Shown::Page), Shown::Tool, Ask::Back) => Some(Shown::Page),
         (Some(Shown::Pause), Shown::Tool | Shown::Debug, Ask::Back) => Some(Shown::Pause),
         (Some(Shown::HomeCard), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => Some(library_of(themed)),
-        // A tool the quick menu opened over a library screen returns to that screen.
-        (Some(origin @ (Shown::Consoles | Shown::Grid | Shown::Search | Shown::SearchGrid | Shown::Collections)), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => {
+        // A tool the quick menu opened over a library screen, an ES-DE theme's among them, returns to that screen.
+        (Some(origin @ (Shown::Consoles | Shown::Grid | Shown::Search | Shown::SearchGrid | Shown::Collections | Shown::Esde)), Shown::Cores | Shown::Themes | Shown::Tool | Shown::Debug, Ask::Back) => {
             Some(origin)
         }
         (Some(origin), Shown::Debug, Ask::Back) => Some(origin),
@@ -1410,5 +1410,8 @@ mod tests {
         assert_eq!(step_for_face(false, true, false, Shown::Home, &Ask::DesktopTool("debug".into())), Some((Shown::Debug, None)));
         assert_eq!(tool_back(false, Some(Shown::Tools), Shown::Debug, &Ask::Back), Some(Shown::Tools));
         assert_eq!(tool_back(false, Some(Shown::Home), Shown::Debug, &Ask::Back), Some(Shown::Home));
+        for tool in [Shown::Cores, Shown::Themes, Shown::Tool, Shown::Debug] {
+            assert_eq!(tool_back(true, Some(Shown::Esde), tool, &Ask::Back), Some(Shown::Esde), "{tool:?} back to the ES-DE theme");
+        }
     }
 }

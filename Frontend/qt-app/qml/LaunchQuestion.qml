@@ -186,6 +186,17 @@ Kit.NormalizedCanvas {
                         color: ThemeInk.muted
                         text: launchCanvas.launch.marqueeSummary
                     }
+
+                    CoreSymbol {
+                        objectName: "launchMarqueeCoreSymbol"
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: launchCanvas.launch.marqueeCore
+                        libretro: launchCanvas.launch.marqueePlanet === -1
+                        unit: launchCanvas.px
+                        side: 16
+                        fallbackInk: ThemeInk.muted
+                        cut: ThemeInk.voidFill
+                    }
                 }
             }
 

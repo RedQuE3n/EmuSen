@@ -36,16 +36,32 @@ Rectangle {
         y: (root.height - height) / 2
         width: root.width - x - 28 * root.unit
         spacing: 6 * root.unit
-        Line {
-            objectName: "asideCoreName"
-            unit: root.unit
-            boardLine: true
+        Row {
             width: parent.width
-            text: Settings.cardTitle
-            color: Tokens.text
-            elide: Text.ElideRight
-            size: 30
-            weight: Tokens.weightTitle
+            spacing: 8 * root.unit
+            Line {
+                objectName: "asideCoreName"
+                unit: root.unit
+                boardLine: true
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width - (asideCoreSym.visible ? asideCoreSym.width + parent.spacing : 0))
+                text: Settings.cardTitle
+                color: Tokens.text
+                elide: Text.ElideRight
+                size: 30
+                weight: Tokens.weightTitle
+            }
+            CoreSymbol {
+                id: asideCoreSym
+                objectName: "asideCoreSymbol"
+                anchors.verticalCenter: parent.verticalCenter
+                name: Settings.cardTitle
+                libretro: Settings.cardPlanet === -1
+                unit: root.unit
+                side: 22
+                fallbackInk: Tokens.text
+                cut: own.facesGround
+            }
         }
         Line {
             objectName: "asideCoreSub"

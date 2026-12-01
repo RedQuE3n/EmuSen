@@ -633,20 +633,35 @@ ThemeScreen {
                                 objectName: "gamesEngine"
                                 visible: root.sectionEngine.length > 0
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: sectionEngineWords.implicitWidth + 18 * root.px
+                                width: sectionEngineRow.implicitWidth + 18 * root.px
                                 height: 26 * root.px
                                 radius: height / 2
                                 color: Qt.rgba(root.sectionSystemGlow.r, root.sectionSystemGlow.g, root.sectionSystemGlow.b, 0.18)
                                 border.width: 1 * root.px
                                 border.color: Qt.rgba(root.sectionSystemGlow.r, root.sectionSystemGlow.g, root.sectionSystemGlow.b, 0.50)
-                                Line {
-                                    id: sectionEngineWords
-                                    unit: root.px
+                                Row {
+                                    id: sectionEngineRow
                                     anchors.centerIn: parent
-                                    text: root.sectionEngine
-                                    color: root.sectionCoreInk
-                                    size: 12
-                                    weight: Font.Bold
+                                    spacing: 5 * root.px
+                                    Line {
+                                        id: sectionEngineWords
+                                        unit: root.px
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.sectionEngine
+                                        color: root.sectionCoreInk
+                                        size: 12
+                                        weight: Font.Bold
+                                    }
+                                    CoreSymbol {
+                                        objectName: "gamesEngineSymbol"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: root.sectionEngine
+                                        libretro: root.sectionLibretro
+                                        unit: root.px
+                                        side: 13
+                                        fallbackInk: root.sectionCoreInk
+                                        cut: Tokens.surface
+                                    }
                                 }
                             }
                             Walkable {
@@ -1297,20 +1312,35 @@ ThemeScreen {
                                 visible: root.gameEngine.length > 0
                                 x: parent.width - width - 20 * root.px
                                 y: titleWords.y + (titleWords.height - height) / 2
-                                width: coverCoreWords.implicitWidth + 18 * root.px
+                                width: coverCoreRow.implicitWidth + 18 * root.px
                                 height: 24 * root.px
                                 radius: height / 2
                                 color: Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.16)
                                 border.width: 1 * root.px
                                 border.color: Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.50)
-                                Line {
-                                    id: coverCoreWords
-                                    unit: root.px
+                                Row {
+                                    id: coverCoreRow
                                     anchors.centerIn: parent
-                                    text: root.gameEngine
-                                    color: root.gameCoreInk
-                                    size: 12
-                                    weight: Font.Bold
+                                    spacing: 5 * root.px
+                                    Line {
+                                        id: coverCoreWords
+                                        unit: root.px
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.gameEngine
+                                        color: root.gameCoreInk
+                                        size: 12
+                                        weight: Font.Bold
+                                    }
+                                    CoreSymbol {
+                                        objectName: "gamesCoverCoreSymbol"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: root.gameEngine
+                                        libretro: root.gameLibretro
+                                        unit: root.px
+                                        side: 13
+                                        fallbackInk: root.gameCoreInk
+                                        cut: Tokens.surface
+                                    }
                                 }
                             }
                             Row {
@@ -1604,6 +1634,8 @@ ThemeScreen {
                                 required property string val
                                 property bool lead: false
                                 property bool starred: false
+                                property string coreName: ""
+                                property bool coreLibretro: false
                                 objectName: "gamesFact." + sc.factIndex
                                 width: previewSpecs.cellW
                                 height: 80 * root.px
@@ -1613,9 +1645,36 @@ ThemeScreen {
                                 border.color: sc.lead ? Qt.rgba(root.gameSystemGlow.r, root.gameSystemGlow.g, root.gameSystemGlow.b, 0.40) : root.tileEdge
                                 Star { visible: sc.starred; unit: root.px; side: 14; x: 16 * root.px; y: 16 * root.px; ink: Tokens.muted }
                                 Line { objectName: "gamesFactLabel." + sc.factIndex; unit: root.px; x: 16 * root.px; y: 14 * root.px; width: parent.width - 32 * root.px; elide: Text.ElideRight; text: sc.lbl; color: Tokens.muted; size: 13; weight: Font.Medium }
-                                Line { objectName: "gamesFactValue." + sc.factIndex; unit: root.px; x: 16 * root.px; y: 40 * root.px; width: parent.width - 32 * root.px; elide: Text.ElideRight; text: sc.val.length > 0 ? sc.val : Words.desktopDash; color: Tokens.textStrong; size: 20; weight: Font.DemiBold }
+                                Row {
+                                    x: 16 * root.px
+                                    y: 40 * root.px
+                                    width: parent.width - 32 * root.px
+                                    spacing: 6 * root.px
+                                    Line {
+                                        objectName: "gamesFactValue." + sc.factIndex
+                                        unit: root.px
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Math.min(implicitWidth, parent.width - (valSym.visible ? valSym.width + parent.spacing : 0))
+                                        elide: Text.ElideRight
+                                        text: sc.val.length > 0 ? sc.val : Words.desktopDash
+                                        color: Tokens.textStrong
+                                        size: 20
+                                        weight: Font.DemiBold
+                                    }
+                                    CoreSymbol {
+                                        id: valSym
+                                        objectName: "gamesFactSymbol." + sc.factIndex
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: sc.coreName
+                                        libretro: sc.coreLibretro
+                                        unit: root.px
+                                        side: 18
+                                        fallbackInk: Tokens.textStrong
+                                        cut: Tokens.surfaceRaised
+                                    }
+                                }
                             }
-                            SpecCell { factIndex: 0; lead: true; lbl: Words.desktopFactCore; val: root.gameEngine.length > 0 ? root.gameEngine : (root.focusedCell ? root.focusedCell.consoleName : "") }
+                            SpecCell { factIndex: 0; lead: true; lbl: Words.desktopFactCore; val: root.gameEngine.length > 0 ? root.gameEngine : (root.focusedCell ? root.focusedCell.consoleName : ""); coreName: root.gameEngine; coreLibretro: root.gameLibretro }
                             SpecCell { factIndex: 1; lbl: Words.desktopTableColumns[3]; val: root.focusedYear }
                             SpecCell { factIndex: 4; lbl: Words.desktopFactPlayers; val: root.factsHere ? Browse.players : "" }
                             SpecCell { factIndex: 3; readonly property bool timed: root.factsHere && Browse.timePlayed.length > 0; lbl: !timed && root.focusedCell && root.focusedCell.lastPlayedWords.length > 0 ? Words.desktopFactLastPlayed : Words.desktopFactPlayed; val: timed ? Browse.timePlayed : (root.focusedCell ? root.focusedCell.lastPlayedWords : "") }

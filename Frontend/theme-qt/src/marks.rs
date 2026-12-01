@@ -28,6 +28,14 @@ pub mod qobject {
         /// A shelf's icon by its key, or an engine's mark by a console's `engineMark`; empty for none.
         #[qinvokable]
         fn path(self: &ThemeMarks, name: &QString) -> QString;
+        /// Resolves a core's family symbol key from its name and libretro flag.
+        #[qinvokable]
+        #[cxx_name = "ofCore"]
+        fn of_core(self: &ThemeMarks, name: &QString, libretro: bool) -> QString;
+        /// Returns the signature accent hex colour for a native core family symbol, or empty.
+        #[qinvokable]
+        #[cxx_name = "colorOf"]
+        fn color_of(self: &ThemeMarks, name: &QString, libretro: bool) -> QString;
     }
 }
 
@@ -56,5 +64,11 @@ impl Default for ThemeMarksRust {
 impl qobject::ThemeMarks {
     pub fn path(&self, name: &QString) -> QString {
         QString::from(marks::path(&name.to_string()))
+    }
+    pub fn of_core(&self, name: &QString, libretro: bool) -> QString {
+        QString::from(emusen_kit_core::planet_mark::of(&name.to_string(), libretro, "").as_str())
+    }
+    pub fn color_of(&self, name: &QString, libretro: bool) -> QString {
+        QString::from(emusen_kit_core::planet_mark::color_of(&name.to_string(), libretro))
     }
 }

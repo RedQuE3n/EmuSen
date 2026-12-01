@@ -533,13 +533,24 @@ Item {
                                 }
 
                                 Text {
-                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.round(74 * root.px)
                                     text: tRow.modelData.core ?? ""
                                     elide: Text.ElideRight
                                     color: ThemeInk.text
                                     font.family: Kit.Tokens.faceInterface
                                     font.pixelSize: Math.max(11, Math.round(12 * root.px))
                                 }
+
+                                CoreSymbol {
+                                    name: tRow.modelData.core ?? ""
+                                    libretro: (tRow.modelData.planet ?? -2) === -1
+                                    unit: root.px
+                                    side: 12
+                                    fallbackInk: ThemeInk.text
+                                    cut: ThemeInk.surfaceRaised
+                                }
+
+                                Item { Layout.fillWidth: true }
                             }
 
                             Text {

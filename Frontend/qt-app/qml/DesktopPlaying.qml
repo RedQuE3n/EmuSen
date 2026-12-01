@@ -124,6 +124,14 @@ Item {
                         font.family: Kit.Tokens.faceInterface
                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
                     }
+                    CoreSymbol {
+                        name: root.playing.core ?? ""
+                        libretro: (root.playing.planet ?? -2) === -1
+                        unit: root.px
+                        side: 12
+                        fallbackInk: ThemeInk.text
+                        cut: ThemeInk.surfaceRaised
+                    }
                     Text {
                         visible: (root.playing.fpsWords ?? "").length > 0
                         text: root.playing.fpsWords ?? ""

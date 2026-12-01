@@ -700,6 +700,15 @@ FocusScope {
                                             weight: Font.DemiBold
                                             color: Kit.Tokens.textStrong
                                         }
+                                        CoreSymbol {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            name: coreRow.item.name ?? ""
+                                            libretro: coreRow.item.libretro === true
+                                            unit: root.unit
+                                            side: 15
+                                            fallbackInk: Kit.Tokens.textStrong
+                                            cut: Kit.Tokens.surfaceRaised
+                                        }
                                         Rectangle {
                                             visible: coreRow.kind === 2 && (coreRow.item.badge ?? "").length > 0
                                             anchors.verticalCenter: parent.verticalCenter
@@ -874,16 +883,32 @@ FocusScope {
                             anchors.margins: 11 * root.unit
                             spacing: 7 * root.unit
 
-                            CardLine {
-                                objectName: "inspectorCoreName"
+                            Row {
                                 width: parent.width
-                                unit: root.unit
-                                boardLine: true
-                                text: root.inspector?.name ?? ""
-                                size: 17
-                                weight: Font.Bold
-                                color: Kit.Tokens.textStrong
-                                elide: Text.ElideRight
+                                spacing: 6 * root.unit
+                                CardLine {
+                                    objectName: "inspectorCoreName"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.min(implicitWidth, parent.width - (inspCoreSym.visible ? inspCoreSym.width + parent.spacing : 0))
+                                    unit: root.unit
+                                    boardLine: true
+                                    text: root.inspector?.name ?? ""
+                                    size: 17
+                                    weight: Font.Bold
+                                    color: Kit.Tokens.textStrong
+                                    elide: Text.ElideRight
+                                }
+                                CoreSymbol {
+                                    id: inspCoreSym
+                                    objectName: "inspectorCoreSymbol"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: root.inspector?.name ?? ""
+                                    libretro: root.inspector?.libretro === true
+                                    unit: root.unit
+                                    side: 15
+                                    fallbackInk: Kit.Tokens.textStrong
+                                    cut: Kit.Tokens.surfaceRaised
+                                }
                             }
                             CardLine {
                                 width: parent.width

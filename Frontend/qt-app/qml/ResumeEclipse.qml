@@ -367,7 +367,7 @@ Kit.Sheet {
                                 CardLine {
                                     objectName: "eclipseResumeEyebrowCore"
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.max(0, eyebrowRow.width - eyebrowLeft.width - (root.session.resumePlanet >= -1 ? 28 * root.u : 0) - 16 * root.u)
+                                    width: Math.min(implicitWidth, Math.max(0, eyebrowRow.width - eyebrowLeft.width - (root.session.resumePlanet >= -1 ? 28 * root.u : 0) - (eyebrowCoreSym.visible ? eyebrowCoreSym.width + 8 * root.u : 0) - 16 * root.u))
                                     visible: text.length > 0
                                     unit: root.u
                                     text: Words.resumeEyebrowCore(root.session.resumeCore)
@@ -377,6 +377,18 @@ Kit.Sheet {
                                     capitalization: Font.AllUppercase
                                     color: ThemeInk.rose
                                     elide: Text.ElideRight
+                                }
+
+                                CoreSymbol {
+                                    id: eyebrowCoreSym
+                                    objectName: "eclipseResumeCoreSymbol"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: root.session.resumeCore
+                                    libretro: root.session.resumePlanet === -1
+                                    unit: root.u
+                                    side: 15
+                                    fallbackInk: ThemeInk.rose
+                                    cut: ThemeInk.surface
                                 }
                             }
 

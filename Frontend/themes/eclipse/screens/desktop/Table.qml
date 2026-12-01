@@ -464,13 +464,23 @@ ThemeScreen {
                                             }
 
                                             Text {
-                                                Layout.fillWidth: true
+                                                Layout.maximumWidth: Math.round(74 * root.px)
                                                 text: tRow.core
                                                 elide: Text.ElideRight
                                                 color: ink.text
                                                 font.family: Tokens.faceInterface
                                                 font.pixelSize: Math.max(11, Math.round(12 * root.px))
                                             }
+
+                                            CoreSymbol {
+                                                name: tRow.core
+                                                unit: root.px
+                                                side: 12
+                                                fallbackInk: ink.text
+                                                cut: ink.surfaceRaised
+                                            }
+
+                                            Item { Layout.fillWidth: true }
                                         }
 
                                         Text {

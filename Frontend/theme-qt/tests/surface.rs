@@ -354,7 +354,7 @@ fn qt_3_2_the_registry_holds_the_api_and_nothing_more() {
               "kind", "emptyWords", "filters", "filter", "sort", "sortAscending", "sortLine", "letters", "letter", "genreFilter", "genres", "factsKey", "year", "genre", "players", "description", "timePlayed", "states"],
             &[],
         ),
-        ("Marks", &["heart", "sparkle", "crescent", "attention", "badge", "alien"], &["path"]),
+        ("Marks", &["heart", "sparkle", "crescent", "attention", "badge", "alien"], &["path", "ofCore", "colorOf"]),
         (
             "Settings",
             &["sections", "section", "trail", "page", "rows", "focused", "count", "help", "sentence", "lines", "muted", "tones", "preview", "caption", "meter", "samples", "sampleScales", "sectionKeys",

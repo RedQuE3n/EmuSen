@@ -634,23 +634,39 @@ ThemeScreen {
                                             objectName: "plateCore." + plate.index
                                             visible: plate.engineName.length > 0
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: Math.min(parent.width - pLine.width - 12 * root.px, pCoreTxt.implicitWidth + 20 * root.px)
+                                            readonly property real symW: pCoreSym.visible ? pCoreSym.width + 5 * root.px : 0
+                                            width: Math.min(parent.width - pLine.width - 12 * root.px, pCoreTxt.implicitWidth + pCorePill.symW + 20 * root.px)
                                             height: 26 * root.px
                                             radius: height / 2
                                             color: plate.libretro ? ink.glass : root.successBg
                                             border.width: 1 * root.px
                                             border.color: plate.libretro ? root.cardEdge : root.successInk
-                                            Line {
-                                                id: pCoreTxt
-                                                unit: root.px
+                                            Row {
                                                 x: 10 * root.px
-                                                width: Math.min(implicitWidth, parent.width - 20 * root.px)
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                elide: Text.ElideRight
-                                                text: plate.engineName
-                                                color: plate.libretro ? Tokens.accent : root.successInk
-                                                size: 12
-                                                weight: Font.Bold
+                                                spacing: 5 * root.px
+                                                Line {
+                                                    id: pCoreTxt
+                                                    unit: root.px
+                                                    width: Math.max(0, Math.min(implicitWidth, pCorePill.width - 20 * root.px - pCorePill.symW))
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    elide: Text.ElideRight
+                                                    text: plate.engineName
+                                                    color: plate.libretro ? Tokens.accent : root.successInk
+                                                    size: 12
+                                                    weight: Font.Bold
+                                                }
+                                                CoreSymbol {
+                                                    id: pCoreSym
+                                                    objectName: "plateCoreSymbol." + plate.index
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    name: plate.engineName
+                                                    libretro: plate.libretro
+                                                    unit: root.px
+                                                    side: 13
+                                                    fallbackInk: plate.libretro ? Tokens.accent : root.successInk
+                                                    cut: root.cardGround
+                                                }
                                             }
                                         }
                                         Line {

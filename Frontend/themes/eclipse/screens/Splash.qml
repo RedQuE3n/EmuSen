@@ -284,20 +284,34 @@ ThemeScreen {
                     visible: planet.key.length > 0 && planet.index < planetPlaces.boardPlaces
                     x: planet.flipLeft ? (-width - 10 * root.u) : (planet.width + 10 * root.u)
                     y: (planet.height - height) / 2
-                    width: planetCapTxt.implicitWidth + 20 * root.u
+                    width: planetCapRow.implicitWidth + 20 * root.u
                     height: 26 * root.u
                     radius: height / 2
                     color: ink.glass
                     border.width: 1 * root.u
                     border.color: Qt.rgba(planet.middle.r, planet.middle.g, planet.middle.b, 0.42)
-                    Line {
-                        id: planetCapTxt
-                        unit: root.u
+                    Row {
+                        id: planetCapRow
                         anchors.centerIn: parent
-                        text: planet.key
-                        color: Tokens.accent
-                        size: 12
-                        weight: Font.DemiBold
+                        spacing: 5 * root.u
+                        Line {
+                            id: planetCapTxt
+                            unit: root.u
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: planet.key
+                            color: Tokens.accent
+                            size: 12
+                            weight: Font.DemiBold
+                        }
+                        CoreSymbol {
+                            objectName: "splashPlanetSymbol." + planet.index
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: planet.key
+                            unit: root.u
+                            side: 13
+                            fallbackInk: Tokens.accent
+                            cut: Tokens.surface
+                        }
                     }
                 }
             }

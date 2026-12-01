@@ -40,6 +40,7 @@ fn main() {
     if let Some(mut engine) = engine.as_mut() {
         let mut initial = start::initial(&start);
         initial.insert(QString::from("splashMoonrise"), QVariant::from(&start::splash_moonrise_for(&library)));
+        initial.insert(QString::from("fetchPacks"), QVariant::from(&true));
         #[cfg(feature = "gate-pad")]
         if let Some(id) = &gate_pad {
             initial.insert(QString::from("onlyPads"), QVariant::from(&QString::from(id)));

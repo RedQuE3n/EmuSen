@@ -172,6 +172,13 @@ fn fill_games(list: *mut ThemeRows, mut rows: Vec<Row>, filter: Option<&dyn Fn(S
     fill(list, rows);
 }
 
+fn fill_consoles(list: *mut ThemeRows, mut rows: Vec<Row>, filter: Option<&dyn Fn(String) -> String>) {
+    if let Some(map) = filter {
+        view::map_console_urls(&mut rows, map);
+    }
+    fill(list, rows);
+}
+
 impl cxx_qt::Initialize for qobject::ThemeLibrary {
     fn initialize(mut self: Pin<&mut Self>) {
         let consoles = self.as_mut().made(&view::CONSOLE_ROLES);
@@ -279,7 +286,7 @@ impl qobject::ThemeLibrary {
         let now = words::now();
         let filter_rc = self.url_filter.clone();
         let filter = filter_rc.as_deref();
-        fill(self.consoles, view::consoles(view));
+        fill_consoles(self.consoles, view::consoles(view), filter);
         fill(self.cores, view::cores(view));
         let games = view::game_count(view);
         if self.game_count != games {
@@ -302,7 +309,7 @@ impl qobject::ThemeLibrary {
         }
         fill_games(self.found, view::search(view, &self.words, now), filter);
         for ((show, order, short), list) in &self.listed {
-            fill(*list, view::consoles_listed(view, SHOWS[*show], ORDERS[*order], short));
+            fill_consoles(*list, view::consoles_listed(view, SHOWS[*show], ORDERS[*order], short), filter);
         }
         // The own look reads the rows, the systems and the catalog alone; the lists' texts and the ES-DE state are not copied (EmuSen_Qt.md §4.15).
         self.as_mut().rust_mut().view = LibraryView { rows: view.rows.clone(), cored: view.cored.clone(), systems: view.systems.clone(), catalog: view.catalog.clone(), ..LibraryView::default() };
@@ -375,8 +382,9 @@ impl qobject::ThemeLibrary {
         if let Some(list) = self.listed.get(&key) {
             return *list;
         }
+        let filter = self.url_filter.clone();
         let list = self.as_mut().made(&view::CONSOLE_ROLES);
-        fill(list, view::consoles_listed(&self.view, SHOWS[key.0], ORDERS[key.1], &key.2));
+        fill_consoles(list, view::consoles_listed(&self.view, SHOWS[key.0], ORDERS[key.1], &key.2), filter.as_deref());
         self.as_mut().rust_mut().listed.insert(key, list);
         list
     }

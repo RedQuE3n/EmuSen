@@ -10,7 +10,7 @@ use crate::library::{
 };
 use emusen_crystal_client::shapes::{CoreRow, SystemRow};
 use emusen_crystal_client::{Runtime, Scope};
-use emusen_platform_client::galaxia::consts::{DIR_COMPRESSED, DIR_MEDIA, DIR_PACKAGES, FILE_GAMES, FILE_SETTINGS, MODEL_APP_SETTINGS};
+use emusen_platform_client::galaxia::consts::{DIR_ARTWORK, DIR_COMPRESSED, DIR_MEDIA, DIR_PACKAGES, DIR_THEMES, FILE_GAMES, FILE_SETTINGS, MODEL_APP_SETTINGS};
 use emusen_platform_client::library::{GameFile, Library, ScanRequest};
 use emusen_platform_client::scrape::{ScrapeService, ScraperConfig};
 use emusen_platform_client::{Lent, Platform};
@@ -399,6 +399,28 @@ impl LibrarySource for ClientSource {
         Ok(index)
     }
 
+    fn console_art(&self, systems: &[SystemRow]) -> Result<Vec<(String, String)>, String> {
+        let settings = app_settings(&self.platform).unwrap_or(Value::Null);
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        let mut push_dir = |path: std::path::PathBuf| {
+            if !dirs.contains(&path) {
+                dirs.push(path);
+            }
+        };
+        if let Some(dir) = settings.get("ArtworkDirectory").and_then(Value::as_str).filter(|d| !d.trim().is_empty()) {
+            push_dir(std::path::PathBuf::from(dir).join("consoles"));
+        }
+        for key in [DIR_ARTWORK, DIR_MEDIA] {
+            if let Some(dir) = self.platform.directory(key).map_err(words)? {
+                push_dir(dir.join("consoles"));
+            }
+        }
+        if let Some(dir) = self.platform.directory(DIR_THEMES).map_err(words)? {
+            push_dir(dir.join("eclipse-console-art"));
+        }
+        Ok(resolve_console_art(systems, &dirs))
+    }
+
     fn engines(&self, systems: &[SystemRow]) -> Result<Vec<(String, Engine)>, String> {
         let cores = self.runtime.cores().map_err(words)?;
         let mut out = Vec::new();
@@ -410,6 +432,26 @@ impl LibrarySource for ClientSource {
         }
         Ok(out)
     }
+}
+
+/// Resolves curated console slice art across priority-ordered directories, checking png, jpg, and webp.
+pub fn resolve_console_art(systems: &[SystemRow], dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for s in systems {
+        if s.id.is_empty() || s.id.contains('/') || s.id.contains('\\') || s.id == "." || s.id == ".." {
+            continue;
+        }
+        'found: for dir in dirs {
+            for ext in ["png", "jpg", "webp"] {
+                let candidate = dir.join(format!("{}.{ext}", s.id));
+                if candidate.is_file() {
+                    out.push((s.id.clone(), candidate.to_string_lossy().into_owned()));
+                    break 'found;
+                }
+            }
+        }
+    }
+    out
 }
 
 fn format_rating(rating: f32) -> String {

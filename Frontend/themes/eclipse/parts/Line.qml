@@ -53,5 +53,6 @@ Item {
         font.pixelSize: root.size
         font.weight: root.weight
         font.letterSpacing: root.spacing
+        renderTypeQuality: Text.VeryHighRenderTypeQuality
     }
 }

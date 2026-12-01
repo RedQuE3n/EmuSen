@@ -3,6 +3,12 @@
 The theme API is the QML module `EmuSen.Theme` and the `theme.json` schema (EmuSen_Qt.md §3.2–§3.4). A minor adds and
 never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 
+## 1.27, an addition: `CONSOLE_ROLES` `art` and `EdgeFade.pixelScale` (2026-12-01)
+
+- **`CONSOLE_ROLES` `art`** (tail-appended at index 20): curated console slice artwork file URL (falling back to a gameplay screenshot, never box cover art), filtered through `ThemeHost`'s sandbox `url_filter` for `Library.consoles` and `Library.consolesBy` (`EmuSen_Qt.md` §3.2, R-20261201-4, R-20261201-5).
+- **`EdgeFade.pixelScale`**: forwarded from `EmuSen.Kit` `1.15` so faded containers inside `NormalizedCanvas` render at full output resolution on RHI backends (`EmuSen_Kit.md` §7.35, R-20261201-5).
+- The module is 1.27 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.27.*`.
+
 ## 1.26, an addition: `Tokens.tone` for dual-tone light variants (2026-11-29)
 
 - **`Tokens.tone`**: active appearance tone string (`"night"`, `"dawn"`, or `"dusk"`, mirrored read-only from `EmuSen.Kit` `1.14` `Tokens.tone`) so dual-tone themes select sky and terrain tones cleanly across Big Picture and Desktop Mode (`EmuSen_Qt.md` §3.2).

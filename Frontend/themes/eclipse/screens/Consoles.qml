@@ -279,11 +279,13 @@ ThemeScreen {
                     // Panoramic shelf: All Games first, then one monolith card per console.
                     EdgeFade {
                         id: shelf
+                        objectName: "consolesShelf"
                         x: root.margin
                         y: root.shelfTop
                         width: root.width - 2 * root.margin
                         height: root.plateHeight
                         length: 56 * root.px
+                        pixelScale: canvas.unit
                         fadeLeft: plates.fadeLeft
                         fadeRight: plates.fadeRight
                         ListView {
@@ -491,6 +493,7 @@ ThemeScreen {
                                 required property bool libretro
                                 required property string screen
                                 required property bool startsEmpty
+                                required property string art
                                 required property int group
                                 required property int groupIndex
                                 required property int groupSize
@@ -529,23 +532,19 @@ ThemeScreen {
                                     x: (plate.width - width) / 2
                                     y: (root.artHeight - height) / 2
                                 }
-                                Repeater {
-                                    model: plate.count > 0 ? Library.firstOf(plate.key, 1) : null
-                                    RoundPicture {
-                                        id: art
-                                        required property string cover
-                                        required property string hero
-                                        objectName: "plateArt." + plate.index
-                                        readonly property bool backdrop: true
-                                        x: 0
-                                        y: 0
-                                        width: plate.width
-                                        height: root.artHeight
-                                        radius: root.radius
-                                        crop: true
-                                        pixelScale: canvas.unit
-                                        source: art.cover.length > 0 ? art.cover : art.hero
-                                    }
+                                RoundPicture {
+                                    id: plateArt
+                                    objectName: "plateArt." + plate.index
+                                    visible: plate.art.length > 0
+                                    readonly property bool backdrop: true
+                                    x: 0
+                                    y: 0
+                                    width: plate.width
+                                    height: root.artHeight
+                                    radius: root.radius
+                                    crop: true
+                                    pixelScale: canvas.unit
+                                    source: plate.art
                                 }
                                 Rectangle {
                                     x: 0

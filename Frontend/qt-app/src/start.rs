@@ -2,7 +2,7 @@
 //! start, as plain values handed to the window's root as its initial properties (EmuSen_Qt.md §1.2.1: no static carries them).
 
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
-use emusen_platform_client::galaxia::consts::{DIR_MEDIA, DIR_SCREENSHOTS, DIR_THEMES};
+use emusen_platform_client::galaxia::consts::{DIR_ARTWORK, DIR_MEDIA, DIR_SCREENSHOTS, DIR_THEMES};
 use emusen_qt_models::play::Windowed;
 use emusen_qt_models::settings_source::ClientSettings;
 use emusen_qt_models::{esde_shelves, themes};
@@ -136,11 +136,11 @@ fn dedup_stores(stores: Vec<String>) -> Vec<String> {
     unique
 }
 
-/// Base stores (`DIR_MEDIA`, `DIR_SCREENSHOTS`, `DIR_THEMES`) merged with configured artwork stores, deduplicated.
+/// Base stores (`DIR_MEDIA`, `DIR_ARTWORK`, `DIR_SCREENSHOTS`, `DIR_THEMES`) merged with configured artwork stores, deduplicated.
 pub fn all_cover_stores(platform: Option<&Platform>, settings: &Value) -> Vec<String> {
     let media = platform.and_then(|p| p.directory(DIR_MEDIA).ok().flatten());
     let mut stores = cover_stores_from(media.as_deref(), settings);
-    for key in [DIR_SCREENSHOTS, DIR_THEMES] {
+    for key in [DIR_ARTWORK, DIR_SCREENSHOTS, DIR_THEMES] {
         if let Some(dir) = platform.and_then(|p| p.directory(key).ok().flatten()) {
             stores.push(dir.to_string_lossy().into_owned());
         }

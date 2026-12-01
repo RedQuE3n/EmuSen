@@ -266,6 +266,7 @@ EdgeFade
     property bool fadeLeft
     property bool fadeRight
     property real length
+    property real pixelScale
     default property alias content
     readonly property bool fading
     readonly property bool software

@@ -5,6 +5,10 @@ writes it, is committed under `Testing/qmltypes/` and compared on every build. U
 addition, a change or a removal, bumps the minor (R-20261111-107, R-20261111-108); each entry names what changed and the
 section of `EmuSen_Kit.md` that records it.
 
+## 1.15: pixelScale on EdgeFade (2026-12-01)
+
+- **`EdgeFade.pixelScale`**: canvas-to-scene scale multiplier (default `1`) sizing `layer.textureSize` by `root.pixelScale * Screen.devicePixelRatio` on non-software backends so scaled `NormalizedCanvas` subtrees keep crisp text inside faded layers while software `EdgeMask` keeps `Qt.size(0, 0)` (`EmuSen_Kit.md` §7.35, R-20261201-5).
+
 ## 1.14: appearance tone on Tokens (2026-11-29)
 
 - **`Tokens.tone`**: active appearance tone (`"night"`, `"dawn"`, or `"dusk"`, defaulting to `"night"`) alongside `Tokens.variant` so dual-tone light themes follow the player's Dawn/Dusk choice (`EmuSen_Kit.md` §7.2).

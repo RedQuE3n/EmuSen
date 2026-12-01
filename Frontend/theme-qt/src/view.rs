@@ -22,7 +22,7 @@ pub enum Cell {
 pub type Row = Vec<Cell>;
 
 /// `Library.consoles`: each console with games, in the shelves' order.
-pub const CONSOLE_ROLES: [&str; 20] = [
+pub const CONSOLE_ROLES: [&str; 21] = [
     "key",
     "name",
     "displayName",
@@ -43,6 +43,7 @@ pub const CONSOLE_ROLES: [&str; 20] = [
     "glow",
     "screen",
     "startsEmpty",
+    "art",
 ];
 /// `Library.places`: Home's destinations in Home's order.
 pub const PLACE_ROLES: [&str; 7] = ["key", "name", "kind", "line", "attention", "count", "available"];
@@ -222,6 +223,7 @@ fn console_cells(shown: &[&LibraryRow]) -> Vec<Row> {
                 Cell::Text(glow_of(r.hue)),
                 text(&r.screen),
                 Cell::Flag(r.starts_empty),
+                Cell::Text(cover_url(&r.art)),
             ]
         })
         .collect()
@@ -316,6 +318,17 @@ pub fn games(view: &LibraryView, list: &[GameRow], now: i64) -> Vec<Row> {
     let shapes: HashMap<&str, f64> = view.systems.iter().map(|s| (s.id.as_str(), library::cover_shape(Some(s)))).collect();
     let meta: HashMap<&str, &std::collections::BTreeMap<String, String>> = view.catalog.metadata.iter().map(|(p, m)| (p.as_str(), m)).collect();
     list.iter().map(|g| game(g, &shapes, meta.get(g.path.as_str()).copied(), now)).collect()
+}
+
+/// Rewrites `art` (col 20) URLs across `CONSOLE_ROLES` rows with `map`.
+pub fn map_console_urls(rows: &mut [Row], map: &dyn Fn(String) -> String) {
+    for row in rows {
+        if let Some(Cell::Text(url)) = row.get_mut(20) {
+            if !url.is_empty() {
+                *url = map(std::mem::take(url));
+            }
+        }
+    }
 }
 
 /// Rewrites `cover` (col 2), `hero` (col 15), `box3d` (col 21), and `miximage` (col 22) URLs across `GAME_ROLES` rows with `map`.

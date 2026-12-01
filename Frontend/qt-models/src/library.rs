@@ -120,6 +120,10 @@ pub trait LibrarySource: Send + Sync {
     fn states(&self, _game: &GameFile) -> Result<Vec<crate::game_page::State>, String> {
         Ok(Vec::new())
     }
+    /// Curated console slice artwork paths keyed by system id; empty where none is installed.
+    fn console_art(&self, _systems: &[SystemRow]) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
     /// Full records table snapshot (`{ path: record }`) to avoid repeated C-ABI queries in one refresh.
     fn records_table(&self) -> Result<Option<serde_json::Value>, String> {
         Ok(None)
@@ -242,6 +246,8 @@ pub struct LibraryRow {
     pub screen: String,
     /// Whether the console boots with no game inserted (disk/BIOS/cartridge-less boot).
     pub starts_empty: bool,
+    /// Curated console slice artwork path or gameplay screenshot fallback; empty where none exists.
+    pub art: String,
     /// The row's first games as GameModel reads them, the covers Choose a console fans; empty until a refresh.
     pub fan: String,
 }
@@ -324,6 +330,8 @@ pub struct Catalog {
     pub last_cheats: usize,
     /// Each console's screen kind, by its catalog console (`LibrarySource::screens`).
     pub screens: Vec<(String, String)>,
+    /// Curated console slice artwork paths (and unplayed screenshot fallbacks), by system id.
+    pub console_art: Vec<(String, String)>,
 }
 
 /// One game as the screens show it: its title from its file name, its console, its console's hue, its cover and its facts.
@@ -565,6 +573,7 @@ fn place_rows(catalog: &Catalog) -> Vec<LibraryRow> {
 pub fn console_rows(systems: &[SystemRow], catalog: &Catalog, engines: &[(String, Engine)]) -> Vec<LibraryRow> {
     let played: HashMap<&str, i64> = catalog.played.iter().map(|(p, at)| (p.as_str(), *at)).collect();
     let favourites: HashSet<&str> = catalog.favourites.iter().map(String::as_str).collect();
+    let heroes: HashMap<&str, &str> = catalog.heroes.iter().filter(|(_, p)| !p.is_empty()).map(|(k, p)| (k.as_str(), p.as_str())).collect();
     let mut out = Vec::with_capacity(systems.len());
     for s in systems {
         let games = || catalog.games.iter().filter(|g| g.system.as_deref() == Some(s.id.as_str()));
@@ -572,6 +581,13 @@ pub fn console_rows(systems: &[SystemRow], catalog: &Catalog, engines: &[(String
         let engine = engines.iter().find(|(id, _)| id == &s.id).map(|(_, e)| e.clone()).unwrap_or_default();
         let mark = if engine.name.is_empty() { String::new() } else { engine_mark(&engine.name, engine.libretro, &s.look.body) };
         let runs_on = if engine.name.is_empty() { String::new() } else { words::runs_on(&engine.name, engine.libretro) };
+        let art = catalog
+            .console_art
+            .iter()
+            .find(|(id, p)| id == &s.id && !p.is_empty())
+            .map(|(_, p)| p.clone())
+            .or_else(|| games().find_map(|g| heroes.get(g.path.as_str()).map(|p| (*p).to_owned())))
+            .unwrap_or_default();
         out.push(LibraryRow {
             kind: Some(Kind::Console),
             key: s.id.clone(),
@@ -594,6 +610,7 @@ pub fn console_rows(systems: &[SystemRow], catalog: &Catalog, engines: &[(String
             world: world_line_of(s),
             screen: catalog.screens.iter().find(|(c, _)| c == &s.console).map(|(_, kind)| words::screen(kind).to_owned()).unwrap_or_default(),
             starts_empty: s.starts_empty,
+            art,
             fan: String::new(),
         });
     }
@@ -705,6 +722,9 @@ impl LibrarySource for FirstLook<'_> {
     fn folder_links(&self) -> Result<Vec<(String, String)>, String> {
         self.0.folder_links()
     }
+    fn console_art(&self, systems: &[SystemRow]) -> Result<Vec<(String, String)>, String> {
+        self.0.console_art(systems)
+    }
     fn records_table(&self) -> Result<Option<serde_json::Value>, String> {
         self.0.records_table()
     }
@@ -813,7 +833,35 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
         _ => 0,
     };
     let screens = source.screens()?;
-    let catalog = Catalog { games, favourites, recent, covers, heroes, boxes_3d, miximages, states_counts, played, settings, plays, metadata, firmware, names, collections, last_cheats, screens };
+    let mut console_art = source.console_art(&systems)?;
+    let hero_by_path: HashMap<&str, &str> = heroes.iter().filter(|(_, p)| !p.is_empty()).map(|(k, p)| (k.as_str(), p.as_str())).collect();
+    let mut probe_games = Vec::new();
+    let mut probe_systems = Vec::new();
+    for s in &systems {
+        if console_art.iter().any(|(id, p)| id == &s.id && !p.is_empty()) {
+            continue;
+        }
+        let mut sys_games = games.iter().filter(|g| g.system.as_deref() == Some(s.id.as_str())).peekable();
+        if sys_games.peek().is_none() || sys_games.clone().any(|g| hero_by_path.contains_key(g.path.as_str())) {
+            continue;
+        }
+        probe_systems.push(s.id.clone());
+        probe_games.extend(sys_games.take(4).cloned());
+    }
+    if !probe_games.is_empty() {
+        let shots = source.media(&systems, &probe_games, &["screenshot", "fanart", "titlescreen"])?;
+        let shot_by_path: HashMap<&str, &str> = shots.iter().filter(|(_, p)| !p.is_empty()).map(|(k, p)| (k.as_str(), p.as_str())).collect();
+        for sys_id in probe_systems {
+            if let Some(path) = probe_games
+                .iter()
+                .filter(|g| g.system.as_deref() == Some(sys_id.as_str()))
+                .find_map(|g| shot_by_path.get(g.path.as_str()).copied())
+            {
+                console_art.push((sys_id, path.to_owned()));
+            }
+        }
+    }
+    let catalog = Catalog { games, favourites, recent, covers, heroes, boxes_3d, miximages, states_counts, played, settings, plays, metadata, firmware, names, collections, last_cheats, screens, console_art };
     let shelves = source.shelves()?;
     let mut shelved: Vec<SystemRow> = systems.clone();
     shelved.sort_by_key(|s| shelves.iter().position(|id| id == &s.id).unwrap_or(usize::MAX));

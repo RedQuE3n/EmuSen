@@ -966,21 +966,18 @@ impl qobject::LibraryModel {
         }
     }
 
-    /// Spawns a one-shot background download for curated console art when opted in and not yet cached.
+    /// Spawns a one-shot background download for curated console art when opted in and below pack version 2.
     fn maybe_fetch_packs(mut self: Pin<&mut Self>) {
         if !self.fetch_packs || self.packs_fetched {
             return;
         }
         let Some(client) = self.client.clone() else { return };
         self.as_mut().rust_mut().packs_fetched = true;
-        if std::env::var("EMUSEN_OFFLINE").ok().as_deref() == Some("1") {
-            return;
-        }
         let Ok(Some(media_dir)) = client.platform.directory(emusen_platform_client::galaxia::consts::DIR_MEDIA) else {
             return;
         };
         let target_dir = media_dir.join("consoles");
-        if target_dir.join("manifest.json").is_file() {
+        if local_pack_version(&target_dir).is_some_and(|v| v >= 2) {
             return;
         }
         let platform = client.platform.clone();
@@ -1113,6 +1110,17 @@ pub fn parse_console_art_pack_files(manifest: &serde_json::Value) -> Vec<String>
     files
 }
 
+/// Returns the installed console art pack version if manifest.json and every listed image exist on disk.
+pub fn local_pack_version(target_dir: &std::path::Path) -> Option<u64> {
+    let bytes = std::fs::read(target_dir.join("manifest.json")).ok()?;
+    let manifest = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+    let files = parse_console_art_pack_files(&manifest);
+    if files.is_empty() || !files.iter().all(|f| target_dir.join(f).is_file()) {
+        return None;
+    }
+    manifest.get("version").and_then(|v| v.as_u64()).or(Some(1))
+}
+
 fn download_pack_bytes(platform: &Arc<emusen_platform_client::Platform>, url: &str, timeout_ms: u64) -> Option<Vec<u8>> {
     use emusen_platform_client::net::{Download, State};
     let download = Download::start(platform, &serde_json::json!({ "url": url, "timeout_ms": timeout_ms })).ok()?;
@@ -1132,7 +1140,7 @@ fn write_file_atomic(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     std::fs::rename(&part, dest)
 }
 
-/// Downloads missing curated console slice artwork into `target_dir`, returning true if any image was written.
+/// Downloads or upgrades curated console slice artwork into `target_dir`, returning true if any image was written.
 fn fetch_console_art_pack(platform: &Arc<emusen_platform_client::Platform>, target_dir: &std::path::Path) -> bool {
     let manifest_url = format!("{CONSOLE_ART_PACK_BASE}/manifest.json");
     let Some(manifest_bytes) = download_pack_bytes(platform, &manifest_url, 15_000) else {
@@ -1145,11 +1153,13 @@ fn fetch_console_art_pack(platform: &Arc<emusen_platform_client::Platform>, targ
     if files.is_empty() || std::fs::create_dir_all(target_dir).is_err() {
         return false;
     }
+    let remote_version = manifest.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+    let skip_existing = local_pack_version(target_dir).is_some_and(|v| v >= remote_version);
     let mut downloaded_any = false;
     let mut all_present = true;
     for file in &files {
         let dest = target_dir.join(file);
-        if dest.is_file() {
+        if skip_existing && dest.is_file() {
             continue;
         }
         let url = format!("{CONSOLE_ART_PACK_BASE}/{file}");

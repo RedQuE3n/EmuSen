@@ -591,3 +591,27 @@ fn resolve_console_art_follows_directory_priority_and_pack_manifest_filters_unsa
     assert_eq!(emusen_qt_models::library_model::parse_console_art_pack_files(&manifest), vec!["nes.png".to_owned()]);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn local_pack_version_distinguishes_incomplete_v1_and_v2_packs() {
+    use emusen_qt_models::library_model::local_pack_version;
+    let root = std::env::temp_dir().join(format!("emusen-pack-ver-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    assert_eq!(local_pack_version(&root), None, "missing manifest returns None");
+    let v1_manifest = serde_json::json!({
+        "consoles": { "nes": { "file": "nes.png" }, "snes": { "file": "snes.png" } }
+    });
+    std::fs::write(root.join("manifest.json"), v1_manifest.to_string()).unwrap();
+    std::fs::write(root.join("nes.png"), b"png").unwrap();
+    assert_eq!(local_pack_version(&root), None, "incomplete pack missing snes.png returns None");
+    std::fs::write(root.join("snes.png"), b"png").unwrap();
+    assert_eq!(local_pack_version(&root), Some(1), "complete pack without version field defaults to v1");
+    let v2_manifest = serde_json::json!({
+        "version": 2,
+        "consoles": { "nes": { "file": "nes.png" }, "snes": { "file": "snes.png" } }
+    });
+    std::fs::write(root.join("manifest.json"), v2_manifest.to_string()).unwrap();
+    assert_eq!(local_pack_version(&root), Some(2), "complete v2 pack returns Some(2)");
+    let _ = std::fs::remove_dir_all(&root);
+}

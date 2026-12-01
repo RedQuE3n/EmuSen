@@ -416,6 +416,14 @@ Rectangle {
                             font.family: Tokens.faceInterface
                             font.pixelSize: Math.max(11, Math.round(12 * root.px))
                         }
+                        CoreSymbol {
+                            name: Workspace.inspectorCore
+                            libretro: Workspace.inspectorLibretro
+                            unit: root.px
+                            side: 12
+                            fallbackInk: ink.textStrong
+                            cut: ink.surfaceRaised
+                        }
                     }
 
                     RowLayout {

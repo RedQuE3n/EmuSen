@@ -929,6 +929,7 @@ FocusScope {
                     anchors.fill: parent
                     anchors.margins: 5 * root.px
                     length: 28 * root.px
+                    pixelScale: canvas.unit
                     fadeLeft: sourceStrip.contentX > 1
                     fadeRight: sourceStrip.contentX < sourceStrip.contentWidth - sourceStrip.width - 1
                     Flickable {
@@ -1011,6 +1012,7 @@ FocusScope {
                 width: 462 * root.px
                 height: 34 * root.px
                 length: 28 * root.px
+                pixelScale: canvas.unit
                 fadeLeft: folderStrip.contentX > 1
                 fadeRight: folderStrip.contentX < folderStrip.contentWidth - folderStrip.width - 1
                 Flickable {
@@ -1168,6 +1170,7 @@ FocusScope {
                 width: 462 * root.px
                 height: 38 * root.px
                 length: 28 * root.px
+                pixelScale: canvas.unit
                 fadeLeft: categoryStrip.contentX > 1
                 fadeRight: categoryStrip.contentX < categoryStrip.contentWidth - categoryStrip.width - 1
                 Flickable {
@@ -1266,6 +1269,7 @@ FocusScope {
                 width: 462 * root.px + 2 * root.reach
                 height: 764 * root.px + 2 * root.reach
                 length: root.reach
+                pixelScale: canvas.unit
                 fadeTop: !presetFlick.atYBeginning
                 fadeBottom: !presetFlick.atYEnd
                 ListView {
@@ -1984,6 +1988,7 @@ FocusScope {
                     width: asideArea.width
                     height: asideArea.height - 56 * root.px
                     length: 28 * root.px
+                    pixelScale: canvas.unit
                     fadeTop: !slidersList.atYBeginning
                     fadeBottom: !slidersList.atYEnd
                     ListView {

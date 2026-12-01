@@ -10,7 +10,7 @@ Kit.Frame {
     // Roles `words` and `tone`.
     property alias facts: factRepeater.model
     // The rows, any list model; each column's `key` names the role its cell reads.
-    property alias rows: list.model
+    property alias rows: rowsHolder.value
     // Roles `key`, `fill` (a weight, or 0 for the words' width), `least`, `trailing` (aligned right), `toneKey` (the role holding the cell's tone) and `shortKey` (the role of a column that gives way: a row's words where its whole ones do not fit, EmuSen_Kit.md §7.106).
     property var columns
     // The role a reader hears for a row.
@@ -46,6 +46,10 @@ Kit.Frame {
         id: places
         width: root.width
         height: root.height
+    }
+    QtObject {
+        id: rowsHolder
+        property var value: null
     }
     Kit.ColumnFit {
         id: fit
@@ -143,6 +147,7 @@ Kit.Frame {
                 ListView {
                     id: list
                     objectName: "toolRows"
+                    model: root.rows
                     anchors.fill: parent
                     clip: true
                     focus: true

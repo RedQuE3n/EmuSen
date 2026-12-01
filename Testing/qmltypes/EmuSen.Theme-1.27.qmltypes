@@ -1397,6 +1397,22 @@ Module {
             lineNumber: 37
             Parameter { name: "name"; type: "QString" }
         }
+        Method {
+            name: "ofCore"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 38
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "libretro"; type: "bool" }
+        }
+        Method {
+            name: "colorOf"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 39
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "libretro"; type: "bool" }
+        }
     }
     Component {
         file: "page.cxxqt.h"

@@ -19,6 +19,8 @@ struct Fake {
     engines: Vec<(String, Engine)>,
     /// The media store's files, by path and type.
     media: Vec<(String, String, String)>,
+    /// Curated console slice art paths, by system id.
+    console_art: Vec<(String, String)>,
     /// The games hidden in games.db, and the player's settings.
     hidden: Vec<String>,
     settings: serde_json::Value,
@@ -62,6 +64,9 @@ impl LibrarySource for Fake {
     }
     fn collections(&self) -> Result<Vec<emusen_qt_models::gamelists::Collection>, String> {
         Ok(self.collections.clone())
+    }
+    fn console_art(&self, _: &[SystemRow]) -> Result<Vec<(String, String)>, String> {
+        Ok(self.console_art.clone())
     }
 }
 
@@ -526,4 +531,87 @@ fn console_starts_empty_and_hidden_custom_collections_govern_pinned_state() {
     assert!(gb.starts_empty);
     assert!(read.catalog.collections[0].pinned);
     assert!(!read.catalog.collections[1].pinned);
+}
+
+#[test]
+fn console_art_prefers_curated_slice_then_gameplay_screenshot_and_never_box_cover() {
+    let mut source = fake();
+    source.systems.push(system("psx", "PlayStation", 220.0, "Diamond"));
+    *source.games.lock().unwrap() = games(&[("nes", 2), ("snes", 2), ("gb", 1), ("psx", 2)]);
+    source.recent = vec!["/roms/nes/0".into(), "/roms/gb/0".into()];
+    source.console_art = vec![("nes".into(), "/media/consoles/nes.png".into())];
+    source.media = vec![
+        ("/roms/nes/0".into(), "screenshot".into(), "/media/nes/screenshots/0.png".into()),
+        ("/roms/snes/0".into(), "cover".into(), "/media/snes/covers/0.png".into()),
+        ("/roms/snes/1".into(), "screenshot".into(), "/media/snes/screenshots/1.png".into()),
+        ("/roms/gb/0".into(), "fanart".into(), "/media/gb/fanart/0.png".into()),
+        ("/roms/psx/0".into(), "cover".into(), "/media/psx/covers/0.png".into()),
+        ("/roms/psx/1".into(), "cover".into(), "/media/psx/covers/1.png".into()),
+    ];
+    let read = refresh(&source).unwrap();
+    let art_of = |key: &str| read.rows.iter().find(|r| r.key == key).expect(key).art.as_str();
+    assert_eq!(art_of("nes"), "/media/consoles/nes.png", "curated slice art wins over screenshot");
+    assert_eq!(art_of("snes"), "/media/snes/screenshots/1.png", "unplayed console falls back to gameplay screenshot, skipping cover");
+    assert_eq!(art_of("gb"), "/media/gb/fanart/0.png", "played console falls back to hero art");
+    assert_eq!(art_of("psx"), "", "cover-only console never falls back to box cover art");
+    let snes_games = games_of("snes", &read.systems, &read.catalog);
+    assert!(snes_games.iter().all(|g| g.hero.is_empty()), "unplayed games keep hero empty");
+}
+
+#[test]
+fn resolve_console_art_follows_directory_priority_and_pack_manifest_filters_unsafe_paths() {
+    let root = std::env::temp_dir().join(format!("emusen-console-art-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let custom = root.join("custom").join("consoles");
+    let artwork = root.join("artwork").join("consoles");
+    let media = root.join("media").join("consoles");
+    let themes = root.join("themes").join("eclipse-console-art");
+    for d in [&custom, &artwork, &media, &themes] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(custom.join("nes.png"), b"custom").unwrap();
+    std::fs::write(media.join("nes.png"), b"media").unwrap();
+    std::fs::write(artwork.join("snes.jpg"), b"artwork").unwrap();
+    std::fs::write(media.join("snes.png"), b"media").unwrap();
+    std::fs::write(themes.join("gb.webp"), b"themes").unwrap();
+    let systems = vec![system("nes", "NES", 0.0, "Moon"), system("snes", "SNES", 0.0, "Venus"), system("gb", "GB", 0.0, "Mercury"), system("n64", "N64", 0.0, "Mars")];
+    let resolved = emusen_qt_models::clients::resolve_console_art(&systems, &[custom.clone(), artwork.clone(), media.clone(), themes.clone()]);
+    assert_eq!(resolved, vec![
+        ("nes".into(), custom.join("nes.png").to_string_lossy().into_owned()),
+        ("snes".into(), artwork.join("snes.jpg").to_string_lossy().into_owned()),
+        ("gb".into(), themes.join("gb.webp").to_string_lossy().into_owned()),
+    ]);
+    let manifest = serde_json::json!({
+        "consoles": {
+            "nes": { "file": "nes.png" },
+            "bad": { "file": "../escape.png" },
+            "sub": { "file": "a/b.png" }
+        }
+    });
+    assert_eq!(emusen_qt_models::library_model::parse_console_art_pack_files(&manifest), vec!["nes.png".to_owned()]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn local_pack_version_distinguishes_incomplete_v1_and_v2_packs() {
+    use emusen_qt_models::library_model::local_pack_version;
+    let root = std::env::temp_dir().join(format!("emusen-pack-ver-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    assert_eq!(local_pack_version(&root), None, "missing manifest returns None");
+    let v1_manifest = serde_json::json!({
+        "consoles": { "nes": { "file": "nes.png" }, "snes": { "file": "snes.png" } }
+    });
+    std::fs::write(root.join("manifest.json"), v1_manifest.to_string()).unwrap();
+    std::fs::write(root.join("nes.png"), b"png").unwrap();
+    assert_eq!(local_pack_version(&root), None, "incomplete pack missing snes.png returns None");
+    std::fs::write(root.join("snes.png"), b"png").unwrap();
+    assert_eq!(local_pack_version(&root), Some(1), "complete pack without version field defaults to v1");
+    let v2_manifest = serde_json::json!({
+        "version": 2,
+        "consoles": { "nes": { "file": "nes.png" }, "snes": { "file": "snes.png" } }
+    });
+    std::fs::write(root.join("manifest.json"), v2_manifest.to_string()).unwrap();
+    assert_eq!(local_pack_version(&root), Some(2), "complete v2 pack returns Some(2)");
+    let _ = std::fs::remove_dir_all(&root);
 }

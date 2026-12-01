@@ -1,0 +1,52 @@
+module EmuSen.Kit
+optional plugin EmuSen_Kit
+classname EmuSen_Kit_plugin
+typeinfo plugin.qmltypes
+depends QtQuick
+depends QtQuick.Shapes
+depends QtMultimedia
+depends QtQuick.Pdf
+prefer :/qt/qml/EmuSen/Kit/
+Walkable 1.15 qml/Walkable.qml
+Body 1.15 qml/Body.qml
+Sky 1.15 qml/Sky.qml
+Moonrise 1.15 qml/Moonrise.qml
+Frame 1.15 qml/Frame.qml
+Card 1.15 qml/Card.qml
+Sheet 1.15 qml/Sheet.qml
+Question 1.15 qml/Question.qml
+HelpBar 1.15 qml/HelpBar.qml
+MenuPanel 1.15 qml/MenuPanel.qml
+MenuRow 1.15 qml/MenuRow.qml
+WholeRow 1.15 qml/WholeRow.qml
+Carousel 1.15 qml/Carousel.qml
+NormalizedCanvas 1.15 qml/NormalizedCanvas.qml
+PadGlyph 1.15 qml/PadGlyph.qml
+Scene 1.15 qml/Scene.qml
+Keyboard 1.15 qml/Keyboard.qml
+NoticeLayer 1.15 qml/NoticeLayer.qml
+RoundPicture 1.15 qml/RoundPicture.qml
+CoverTile 1.15 qml/CoverTile.qml
+OrbitSlot 1.15 qml/OrbitSlot.qml
+EdgeFade 1.15 qml/EdgeFade.qml
+SettingsFrame 1.15 qml/SettingsFrame.qml
+ChoiceRow 1.15 qml/ChoiceRow.qml
+SliderRow 1.15 qml/SliderRow.qml
+SectionStrip 1.15 qml/SectionStrip.qml
+ToolScreen 1.15 qml/ToolScreen.qml
+PageFrame 1.15 qml/PageFrame.qml
+ToneText 1.15 qml/ToneText.qml
+ActionButton 1.15 qml/ActionButton.qml
+VideoTile 1.15 qml/VideoTile.qml
+VideoClip 1.15 qml/VideoClip.qml
+RaisedShadow 1.15 qml/RaisedShadow.qml
+ControllerDrawing 1.15 qml/ControllerDrawing.qml
+PdfPage 1.15 qml/PdfPage.qml
+Glow 1.15 qml/Glow.qml
+FocusRing 1.15 qml/FocusRing.qml
+PlanetMark 1.15 qml/PlanetMark.qml
+CoronaGlow 1.15 qml/CoronaGlow.qml
+CoronaDisc 1.15 qml/CoronaDisc.qml
+BackdropField 1.15 qml/BackdropField.qml
+Backdrop 1.15 qml/Backdrop.qml
+GaussianBlur 1.15 qml/GaussianBlur.qml

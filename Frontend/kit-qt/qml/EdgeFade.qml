@@ -11,6 +11,8 @@ Item {
     property bool fadeRight
     // How far each fade reaches in.
     property real length: Kit.Tokens.base * 7
+    // Canvas units to scene pixels, so the layer renders at full output resolution.
+    property real pixelScale: 1
     default property alias content: held.data
     readonly property bool fading: root.fadeTop || root.fadeBottom || root.fadeLeft || root.fadeRight
     // The software backend draws no shader effect; there the EdgeMask inside the layer fades it.
@@ -18,6 +20,7 @@ Item {
     // On at once, off only once the event queue is clear: Qt deletes a layer when it goes off, under a geometry change still telling it (EmuSen_Kit.md §7.35).
     layer.enabled: root.fading || held.layered
     layer.effect: root.software ? null : ramps
+    layer.textureSize: !root.software && (root.fading || held.layered) ? Qt.size(Math.max(1, Math.ceil(root.width * root.pixelScale * Screen.devicePixelRatio)), Math.max(1, Math.ceil(root.height * root.pixelScale * Screen.devicePixelRatio))) : Qt.size(0, 0)
     Item {
         id: held
         anchors.fill: parent

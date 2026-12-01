@@ -29,6 +29,12 @@ pub mod qobject {
         /// A mark's path in the box by its name, a console row's `engineMark`; empty for libretro's and for none.
         #[qinvokable]
         fn path(self: &PlanetMarks, mark: &QString) -> QString;
+        /// Resolves a core's family symbol key from its name and libretro flag.
+        #[qinvokable]
+        fn of_core(self: &PlanetMarks, name: &QString, libretro: bool) -> QString;
+        /// Returns the signature accent hex colour for a native core family symbol, or empty.
+        #[qinvokable]
+        fn color_of(self: &PlanetMarks, name: &QString, libretro: bool) -> QString;
     }
 }
 
@@ -57,5 +63,11 @@ impl Default for PlanetMarksRust {
 impl qobject::PlanetMarks {
     pub fn path(&self, mark: &QString) -> QString {
         QString::from(planet_mark::path(&mark.to_string()))
+    }
+    pub fn of_core(&self, name: &QString, libretro: bool) -> QString {
+        QString::from(planet_mark::of(&name.to_string(), libretro, "").as_str())
+    }
+    pub fn color_of(&self, name: &QString, libretro: bool) -> QString {
+        QString::from(planet_mark::color_of(&name.to_string(), libretro))
     }
 }

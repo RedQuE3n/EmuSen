@@ -166,6 +166,7 @@ Window {
     property bool esdeChosen: false
     property bool navigationSounds: true
     property bool splashMoonrise: false
+    property bool fetchPacks: false
     readonly property Esde.View esdeView: esdeLoader.item as Esde.View
     readonly property bool esdeWanted: program.esdeChosen || library.themed
     // A theme that failed to load, or loaded with nothing to show, gives way to the own look.
@@ -398,6 +399,7 @@ Window {
             id: library
             objectName: "library"
             platformLibrary: program.platformLibrary
+            fetchPacks: program.fetchPacks
             // The grid's Year and Rating sort by the scraper's facts, read for the own look only while one of them is chosen.
             byFacts: games.byFacts || chosenTheme.active || (!program.bigScreen && desktopShell.active)
         }

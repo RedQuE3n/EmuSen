@@ -279,11 +279,13 @@ ThemeScreen {
                     // Panoramic shelf: All Games first, then one monolith card per console.
                     EdgeFade {
                         id: shelf
+                        objectName: "consolesShelf"
                         x: root.margin
                         y: root.shelfTop
                         width: root.width - 2 * root.margin
                         height: root.plateHeight
                         length: 56 * root.px
+                        pixelScale: canvas.unit
                         fadeLeft: plates.fadeLeft
                         fadeRight: plates.fadeRight
                         ListView {
@@ -491,6 +493,7 @@ ThemeScreen {
                                 required property bool libretro
                                 required property string screen
                                 required property bool startsEmpty
+                                required property string art
                                 required property int group
                                 required property int groupIndex
                                 required property int groupSize
@@ -529,23 +532,19 @@ ThemeScreen {
                                     x: (plate.width - width) / 2
                                     y: (root.artHeight - height) / 2
                                 }
-                                Repeater {
-                                    model: plate.count > 0 ? Library.firstOf(plate.key, 1) : null
-                                    RoundPicture {
-                                        id: art
-                                        required property string cover
-                                        required property string hero
-                                        objectName: "plateArt." + plate.index
-                                        readonly property bool backdrop: true
-                                        x: 0
-                                        y: 0
-                                        width: plate.width
-                                        height: root.artHeight
-                                        radius: root.radius
-                                        crop: true
-                                        pixelScale: canvas.unit
-                                        source: art.cover.length > 0 ? art.cover : art.hero
-                                    }
+                                RoundPicture {
+                                    id: plateArt
+                                    objectName: "plateArt." + plate.index
+                                    visible: plate.art.length > 0
+                                    readonly property bool backdrop: true
+                                    x: 0
+                                    y: 0
+                                    width: plate.width
+                                    height: root.artHeight
+                                    radius: root.radius
+                                    crop: true
+                                    pixelScale: canvas.unit
+                                    source: plate.art
                                 }
                                 Rectangle {
                                     x: 0
@@ -635,23 +634,41 @@ ThemeScreen {
                                             objectName: "plateCore." + plate.index
                                             visible: plate.engineName.length > 0
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: Math.min(parent.width - pLine.width - 12 * root.px, pCoreTxt.implicitWidth + 20 * root.px)
+                                            readonly property real symW: pCoreSym.visible ? pCoreSym.width + 5 * root.px : 0
+                                            readonly property real maxCoreW: Math.max(0, parent.width - pLine.width - 32 * root.px - pCorePill.symW)
+                                            width: pCoreTxt.width + pCorePill.symW + 20 * root.px
                                             height: 26 * root.px
                                             radius: height / 2
                                             color: plate.libretro ? ink.glass : root.successBg
                                             border.width: 1 * root.px
                                             border.color: plate.libretro ? root.cardEdge : root.successInk
-                                            Line {
-                                                id: pCoreTxt
-                                                unit: root.px
+                                            Row {
                                                 x: 10 * root.px
-                                                width: Math.min(implicitWidth, parent.width - 20 * root.px)
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                elide: Text.ElideRight
-                                                text: plate.engineName
-                                                color: plate.libretro ? Tokens.accent : root.successInk
-                                                size: 12
-                                                weight: Font.Bold
+                                                spacing: 5 * root.px
+                                                Line {
+                                                    id: pCoreTxt
+                                                    objectName: "plateCoreWords." + plate.index
+                                                    unit: root.px
+                                                    width: Math.min(implicitWidth, pCorePill.maxCoreW)
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    elide: Text.ElideRight
+                                                    text: plate.engineName
+                                                    color: plate.libretro ? Tokens.accent : root.successInk
+                                                    size: 12
+                                                    weight: Font.Bold
+                                                }
+                                                CoreSymbol {
+                                                    id: pCoreSym
+                                                    objectName: "plateCoreSymbol." + plate.index
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    name: plate.engineName
+                                                    libretro: plate.libretro
+                                                    unit: root.px
+                                                    side: 13
+                                                    fallbackInk: plate.libretro ? Tokens.accent : root.successInk
+                                                    cut: root.cardGround
+                                                }
                                             }
                                         }
                                         Line {

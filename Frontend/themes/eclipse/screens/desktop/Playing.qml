@@ -136,6 +136,14 @@ ThemeScreen {
                             font.pixelSize: Math.max(10, Math.round(11 * root.px))
                         }
 
+                        CoreSymbol {
+                            name: Session.core
+                            unit: root.px
+                            side: 12
+                            fallbackInk: ink.text
+                            cut: ink.surfaceRaised
+                        }
+
                         Text {
                             visible: Session.fpsWords.length > 0
                             text: Session.fpsWords

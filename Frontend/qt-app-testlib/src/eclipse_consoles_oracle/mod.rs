@@ -6,7 +6,7 @@ use emusen_client_fixture::{library, World};
 use emusen_crystal_client::Config;
 use emusen_kit_core::input::PadControl;
 use emusen_kit_core::tokens::Colour;
-use emusen_platform_client::galaxia::consts::{FILE_GAMES, MODEL_APP_SETTINGS};
+use emusen_platform_client::galaxia::consts::{DIR_MEDIA, FILE_GAMES, MODEL_APP_SETTINGS};
 use emusen_platform_client::library::Library;
 use emusen_platform_client::{Lent, Platform};
 use emusen_qt::MAIN_URL;
@@ -20,6 +20,15 @@ use emusen_qt_test::virtual_pad::{Sdl, VirtualPad};
 use emusen_qt_test::Scene;
 use emusen_theme_qt::view::{consoles_listed, Cell, CONSOLE_ROLES};
 use serde_json::json;
+
+/// Minimal 1x1 RGBA PNG for synthetic console art and screenshot fixtures.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
 
 /// The card that stands first on the shelf, before the consoles.
 const ALL_GAMES: &str = "allGamesPlate";
@@ -56,6 +65,10 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
         if (scale - unit).abs() > 1e-9 {
             differences.push(format!("{at}: consolesBackdrop.pixelScale={scale} != unit={unit}"));
         }
+        let shelf_scale = crate::eclipse_board::read(&tree, "consolesShelf", "pixelScale").parse::<f64>().unwrap_or(f64::NAN);
+        if (shelf_scale - unit).abs() > 1e-9 {
+            differences.push(format!("{at}: consolesShelf.pixelScale={shelf_scale} != unit={unit}"));
+        }
         // All Games and the first console side by side, one card and a gap apart, the same box.
         let (all, first) = (shown(&tree, ALL_GAMES).map(edges), shown(&tree, "plate.0").map(edges));
         if let (Some(a), Some(p)) = (all, first) {
@@ -86,6 +99,7 @@ struct Console {
     engine_name: String,
     engine_kind: String,
     screen: String,
+    art: String,
     group: usize,
     group_index: usize,
 }
@@ -134,8 +148,15 @@ fn written(world: &World) -> Vec<String> {
 }
 
 /// The library written, the fixture's PlayStation core approved, its plays recorded; the consoles `Library.consoles` gives.
-fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryView) {
+fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryView, std::path::PathBuf) {
     let platform = Platform::load(library()).unwrap();
+    let media = platform.directory(DIR_MEDIA).unwrap().expect("the media folder");
+    std::fs::create_dir_all(media.join("consoles")).unwrap();
+    std::fs::write(media.join("consoles").join("nes.png"), TINY_PNG).unwrap();
+    std::fs::create_dir_all(media.join("snes").join("screenshots")).unwrap();
+    std::fs::write(media.join("snes").join("screenshots").join("snes game 0.png"), TINY_PNG).unwrap();
+    std::fs::create_dir_all(media.join("gb").join("covers")).unwrap();
+    std::fs::write(media.join("gb").join("covers").join("gb game 0.png"), TINY_PNG).unwrap();
     let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
     settings["RomDirectory"] = json!(world.root.join("Roms").to_string_lossy());
     platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
@@ -168,11 +189,12 @@ fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryV
             engine_name: text(r, "engineName"),
             engine_kind: text(r, "engineKind"),
             screen: text(r, "screen"),
+            art: text(r, "art"),
             group: whole(r, "group") as usize,
             group_index: whole(r, "groupIndex") as usize,
         })
         .collect();
-    (model, view)
+    (model, view, media)
 }
 
 /// The card focused as a place on the shelf: All Games, plate `k`, or none.
@@ -243,8 +265,14 @@ fn hue_holds(tree: &Tree, c: &Console, size: &str) {
 pub fn oracle(backend: &str) {
     let world = World::new("qt-app-eclipse-consoles");
     let cores = world.dir("lib");
-    let (model, view) = library_of(&world, &cores);
+    let (model, view, media) = library_of(&world, &cores);
     assert!(model.iter().any(|c| c.key == "psx") && model.len() > 5, "the consoles a core runs, the PlayStation among them: {model:?}");
+    let nes_idx = model.iter().position(|c| c.key == "nes").expect("nes in consoles model");
+    assert!(model[nes_idx].art.starts_with("file://") && model[nes_idx].art.ends_with("/consoles/nes.png"), "nes curated art: {:?}", model[nes_idx].art);
+    let snes_idx = model.iter().position(|c| c.key == "snes").expect("snes in consoles model");
+    assert!(model[snes_idx].art.starts_with("file://") && model[snes_idx].art.ends_with("/snes/screenshots/snes game 0.png"), "snes screenshot fallback: {:?}", model[snes_idx].art);
+    let gb_idx = model.iter().position(|c| c.key == "gb").expect("gb in consoles model");
+    assert!(model[gb_idx].art.is_empty(), "gb cover-only console must never fall back to box cover: {:?}", model[gb_idx].art);
     let colours: Vec<&str> = model.iter().map(|c| c.glow.as_str()).collect();
 
     let sdl = Sdl::open();
@@ -252,6 +280,7 @@ pub fn oracle(backend: &str) {
     let mut harness = emusen_qt_test::Harness::new();
     let mut scene = harness.load(MAIN_URL, 1280, 800);
     assert!(scene.set_property("program", "splash", "false"));
+    assert!(scene.set_property("program", "coverStores", media.to_str().unwrap()));
     assert!(scene.set_property("program", "onlyPads", &pad.id.to_string()));
     assert!(scene.set_property("library", "cores", cores.to_str().unwrap()));
     // The machine's battery at the board's 82%, discharging, in the world's made-up power_supply tree (EclipseConsoles:37).
@@ -303,6 +332,18 @@ pub fn oracle(backend: &str) {
     }
     assert_eq!(shown(&tree, "battery").and_then(|n| n.text.clone()).as_deref(), Some("82%"), "the battery's level as the board draws it");
     assert!(shown(&tree, "batteryIcon").is_none(), "Console Selection's board draws no picture of the battery");
+    go_to(&mut scene, &sdl, &pad, nes_idx);
+    let art_tree = scene.tree();
+    assert!(shown(&art_tree, &format!("plateArt.{nes_idx}")).is_some(), "curated console slice art renders plateArt.{nes_idx}");
+    let nes_source = crate::eclipse_board::read(&art_tree, &format!("plateArt.{nes_idx}"), "source");
+    assert!(nes_source.starts_with("file://") && nes_source.ends_with("/consoles/nes.png"), "plateArt.{nes_idx} source: {nes_source:?}");
+    go_to(&mut scene, &sdl, &pad, snes_idx);
+    let snes_tree = scene.tree();
+    assert!(shown(&snes_tree, &format!("plateArt.{snes_idx}")).is_some(), "gameplay screenshot fallback renders plateArt.{snes_idx}");
+    go_to(&mut scene, &sdl, &pad, gb_idx);
+    let gb_tree = scene.tree();
+    assert!(shown(&gb_tree, &format!("plateArt.{gb_idx}")).is_none(), "cover-only console keeps plateArt.{gb_idx} hidden");
+    go_to(&mut scene, &sdl, &pad, 0);
     board_held(&mut scene, &model[0]);
     pictures(&mut scene, backend, "eleven");
 
@@ -357,6 +398,11 @@ pub fn oracle(backend: &str) {
             assert!(name == c.display_name || name == c.name, "{size}: plate.{k}'s name {name:?} is {:?} or, past two lines, {:?}", c.display_name, c.name);
             let line = if c.count > 0 { words::games(c.count) } else { words::NO_GAMES_LINE.to_owned() };
             assert_eq!(said(&format!("plateLine.{k}")), line, "{size}: plate.{k}'s line");
+            if !c.engine_name.is_empty() {
+                assert_eq!(said(&format!("plateCoreWords.{k}")), c.engine_name, "{size}: plate.{k}'s core name");
+                assert_eq!(crate::eclipse_board::read(&tree, &format!("plateCoreWords.{k}"), "truncated"), "false", "{size}: plate.{k}'s core name is not truncated");
+                assert!(shown(&tree, &format!("plateCoreSymbol.{k}")).is_some(), "{size}: plate.{k}'s core symbol is shown");
+            }
             assert_eq!(said("consoleFocusName"), c.name, "{size}: the focused console named at the sub-header's right");
             if c.key == "psx" {
                 assert!(!c.screen.is_empty() && c.screen == words::screen("Television"), "the PlayStation's screen: {:?}", c.screen);

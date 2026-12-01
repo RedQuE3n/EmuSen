@@ -41,7 +41,8 @@ fn qt_3_2_each_list_has_the_api_s_roles_and_no_other() {
             "played",
             "glow",
             "screen",
-            "startsEmpty"
+            "startsEmpty",
+            "art"
         ]
     );
     assert_eq!(view::PLACE_ROLES, ["key", "name", "kind", "line", "attention", "count", "available"]);
@@ -157,4 +158,33 @@ fn qt_3_2_a_console_s_group_is_its_maker_s_in_order_of_first_appearance() {
     places.sort_unstable();
     assert_eq!(places, (0..8).collect::<Vec<_>>(), "start + index places each console once in maker order");
     assert!(view::maker_groups(&[]).is_empty());
+}
+
+#[test]
+fn qt_3_2_console_art_role_encodes_file_url_and_url_filter_rewrites_col_20() {
+    let mut v = emusen_qt_models::library::LibraryView::empty();
+    let row = emusen_qt_models::library::LibraryRow {
+        kind: Some(emusen_qt_models::library::Kind::Console),
+        key: "nes".into(),
+        name: "NES".into(),
+        count: 1,
+        art: "/tmp/media/consoles/nes.png".into(),
+        ..Default::default()
+    };
+    let empty_row = emusen_qt_models::library::LibraryRow {
+        kind: Some(emusen_qt_models::library::Kind::Console),
+        key: "gb".into(),
+        name: "GB".into(),
+        count: 1,
+        art: String::new(),
+        ..Default::default()
+    };
+    v.rows.replace(vec![row, empty_row]);
+    let mut rows = view::consoles(&v);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(text(&rows[0][20]), "file:///tmp/media/consoles/nes.png");
+    assert_eq!(text(&rows[1][20]), "");
+    view::map_console_urls(&mut rows, &|u| if u.contains("/consoles/") { format!("filtered:{u}") } else { String::new() });
+    assert_eq!(text(&rows[0][20]), "filtered:file:///tmp/media/consoles/nes.png");
+    assert_eq!(text(&rows[1][20]), "");
 }

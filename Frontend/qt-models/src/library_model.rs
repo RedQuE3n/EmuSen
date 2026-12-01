@@ -94,6 +94,8 @@ pub mod qobject {
         /// The theme's system folders, one a line, which the painter sets once the theme is read: a custom collection
         /// the theme styles is then a system of its own.
         #[qproperty(QString, esde_theme_folders, cxx_name = "esdeThemeFolders")]
+        /// Opt-in flag set by the application binary to download missing curated console art packs in the background.
+        #[qproperty(bool, fetch_packs, cxx_name = "fetchPacks")]
         type LibraryModel = super::LibraryModelRust;
     }
 
@@ -305,6 +307,8 @@ pub struct LibraryModelRust {
     esde_media: QString,
     esde_presence: QString,
     esde_theme_folders: QString,
+    fetch_packs: bool,
+    packs_fetched: bool,
     view: LibraryView,
     source: Option<Arc<dyn LibrarySource>>,
     client: Option<Arc<ClientSource>>,
@@ -341,6 +345,8 @@ impl Default for LibraryModelRust {
             esde_media: QString::from("{}"),
             esde_presence: QString::from("{}"),
             esde_theme_folders: QString::default(),
+            fetch_packs: false,
+            packs_fetched: false,
             view: LibraryView::empty(),
             source: None,
             client: None,
@@ -355,6 +361,7 @@ impl cxx_qt::Initialize for qobject::LibraryModel {
     fn initialize(mut self: Pin<&mut Self>) {
         self.as_mut().publish();
         self.as_mut().on_platform_library_changed(|model| model.connect()).release();
+        self.as_mut().on_fetch_packs_changed(|model| model.maybe_fetch_packs()).release();
         self.as_mut().on_tool_summaries_changed(|model| model.publish()).release();
         self.as_mut().on_dark_changed(|model| model.publish()).release();
         self.as_mut()
@@ -953,9 +960,33 @@ impl qobject::LibraryModel {
         self.as_mut().announce_esde(changed);
         self.as_mut().show_loading(false);
         self.as_mut().publish();
+        self.as_mut().maybe_fetch_packs();
         if rows_change {
             self.metadata_changed();
         }
+    }
+
+    /// Spawns a one-shot background download for curated console art when opted in and below pack version 2.
+    fn maybe_fetch_packs(mut self: Pin<&mut Self>) {
+        if !self.fetch_packs || self.packs_fetched {
+            return;
+        }
+        let Some(client) = self.client.clone() else { return };
+        self.as_mut().rust_mut().packs_fetched = true;
+        let Ok(Some(media_dir)) = client.platform.directory(emusen_platform_client::galaxia::consts::DIR_MEDIA) else {
+            return;
+        };
+        let target_dir = media_dir.join("consoles");
+        if local_pack_version(&target_dir).is_some_and(|v| v >= 2) {
+            return;
+        }
+        let platform = client.platform.clone();
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            if fetch_console_art_pack(&platform, &target_dir) {
+                let _ = qt.queue(|model| model.refresh());
+            }
+        });
     }
 
     /// The ES-DE view's texts that changed and whether it is shown, announced after a refresh and never on a step, since
@@ -1059,6 +1090,93 @@ impl qobject::LibraryModel {
             self.problem_changed();
         }
     }
+}
+
+/// Base URL for the curated Eclipse console slice artwork pack.
+const CONSOLE_ART_PACK_BASE: &str = "https://raw.githubusercontent.com/RedQuE3n/emusen-themes/main/packs/eclipse-console-art";
+
+/// Extracts safe relative filenames from a console art pack manifest JSON.
+pub fn parse_console_art_pack_files(manifest: &serde_json::Value) -> Vec<String> {
+    let Some(consoles) = manifest.get("consoles").and_then(serde_json::Value::as_object) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for (id, entry) in consoles {
+        let name = entry.get("file").and_then(serde_json::Value::as_str).map(str::to_owned).unwrap_or_else(|| format!("{id}.png"));
+        if !name.is_empty() && !name.contains('/') && !name.contains('\\') && name != "." && name != ".." {
+            files.push(name);
+        }
+    }
+    files
+}
+
+/// Returns the installed console art pack version if manifest.json and every listed image exist on disk.
+pub fn local_pack_version(target_dir: &std::path::Path) -> Option<u64> {
+    let bytes = std::fs::read(target_dir.join("manifest.json")).ok()?;
+    let manifest = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+    let files = parse_console_art_pack_files(&manifest);
+    if files.is_empty() || !files.iter().all(|f| target_dir.join(f).is_file()) {
+        return None;
+    }
+    manifest.get("version").and_then(|v| v.as_u64()).or(Some(1))
+}
+
+fn download_pack_bytes(platform: &Arc<emusen_platform_client::Platform>, url: &str, timeout_ms: u64) -> Option<Vec<u8>> {
+    use emusen_platform_client::net::{Download, State};
+    let download = Download::start(platform, &serde_json::json!({ "url": url, "timeout_ms": timeout_ms })).ok()?;
+    let mut state = download.wait(1000);
+    while state == State::Running {
+        state = download.wait(1000);
+    }
+    if state != State::Done {
+        return None;
+    }
+    download.body().ok().flatten().filter(|b| !b.is_empty())
+}
+
+fn write_file_atomic(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let part = std::path::PathBuf::from(format!("{}.part", dest.display()));
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, dest)
+}
+
+/// Downloads or upgrades curated console slice artwork into `target_dir`, returning true if any image was written.
+fn fetch_console_art_pack(platform: &Arc<emusen_platform_client::Platform>, target_dir: &std::path::Path) -> bool {
+    let manifest_url = format!("{CONSOLE_ART_PACK_BASE}/manifest.json");
+    let Some(manifest_bytes) = download_pack_bytes(platform, &manifest_url, 15_000) else {
+        return false;
+    };
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&manifest_bytes) else {
+        return false;
+    };
+    let files = parse_console_art_pack_files(&manifest);
+    if files.is_empty() || std::fs::create_dir_all(target_dir).is_err() {
+        return false;
+    }
+    let remote_version = manifest.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+    let skip_existing = local_pack_version(target_dir).is_some_and(|v| v >= remote_version);
+    let mut downloaded_any = false;
+    let mut all_present = true;
+    for file in &files {
+        let dest = target_dir.join(file);
+        if skip_existing && dest.is_file() {
+            continue;
+        }
+        let url = format!("{CONSOLE_ART_PACK_BASE}/{file}");
+        if let Some(bytes) = download_pack_bytes(platform, &url, 20_000) {
+            if write_file_atomic(&dest, &bytes).is_ok() {
+                downloaded_any = true;
+            } else {
+                all_present = false;
+            }
+        } else {
+            all_present = false;
+        }
+    }
+    if all_present {
+        let _ = write_file_atomic(&target_dir.join("manifest.json"), &manifest_bytes);
+    }
+    downloaded_any
 }
 
 /// A refresh's ES-DE texts as QStrings, made on the thread that read them.

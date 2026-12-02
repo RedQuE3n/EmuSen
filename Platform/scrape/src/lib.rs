@@ -385,7 +385,7 @@ impl ScraperInner {
     /// The store's one layout step, taken once the settings name the ROM folder that names each game's folder.
     fn put_in_folders(&self) -> Result<usize, Error> {
         let settings = self.settings();
-        if settings.roms.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        if settings.sources_alone || settings.roms.as_deref().is_none_or(|r| r.trim().is_empty()) {
             return Ok(0);
         }
         let store = self.store();
@@ -398,7 +398,9 @@ impl ScraperInner {
     }
 
     pub(crate) fn apply_settings(&self, r: &Value) -> Result<(), Error> {
-        let merged = Settings::merge(self.settings(), r)?;
+        let current = self.settings();
+        let mut merged = Settings::merge(current.clone(), r)?;
+        merged.sources_alone = current.sources_alone;
         let art = artwork::Index::scan(merged.art.as_deref(), &consoles::cores(&merged.cores));
         *self.settings.write().unwrap_or_else(|p| p.into_inner()) = merged;
         *self.art.write().unwrap_or_else(|p| p.into_inner()) = art;

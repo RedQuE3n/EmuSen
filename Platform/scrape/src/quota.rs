@@ -201,7 +201,7 @@ impl Manager {
     fn stop_for_the_day(inner: &mut Inner, store: &Store, until: i64, why: &str) -> Result<(), Error> {
         inner.day.stopped_until = Some(until);
         inner.day.stop_reason = Some(why.to_string());
-        store.save_day(&inner.day)
+        if store.is_read_only() { Ok(()) } else { store.save_day(&inner.day) }
     }
 
     /// What the quota allows at this moment, without waiting: the gate, until when, and why.
@@ -298,7 +298,9 @@ impl Manager {
         d.ko = quota.requests_ko_today.unwrap_or(d.ko);
         d.max_per_day = quota.max_requests_per_day.or(d.max_per_day);
         d.max_ko_per_day = quota.max_requests_ko_per_day.or(d.max_ko_per_day);
-        store.save_day(&inner.day)?;
+        if !store.is_read_only() {
+            store.save_day(&inner.day)?;
+        }
         inner.from_server = true;
         Ok(true)
     }

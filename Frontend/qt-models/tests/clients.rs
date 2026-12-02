@@ -274,3 +274,76 @@ fn lookup_found_matches_exact_sibling_chd_and_relocated_folders_without_guessing
     assert!(lookup_found(&index, "/mnt/c/psx/Ambiguous (USA).chd").is_none());
     assert!(lookup_found(&index, "/roms/psx/Other Game (USA).chd").is_none());
 }
+
+#[test]
+fn cold_boot_client_source_loads_scraped_metadata_without_opening_store() {
+    use emusen_client_fixture::scraper::RecordedScraper;
+    use emusen_platform_client::galaxia::consts::DIR_MEDIA;
+    use emusen_qt_models::library::{facts_of, games_of, GameFacts, LibrarySource};
+
+    let world = World::new("models-clients-cold-metadata");
+    let roms = world.dir("Roms");
+    let rom = world.dir("Roms/SNES").join("ColdBoot.sfc");
+    std::fs::write(&rom, vec![0x42u8; 512 * 1024]).unwrap();
+    let rom_path = rom.to_str().unwrap().to_owned();
+
+    let path = library().to_str().unwrap();
+    let platform = Platform::load(path).unwrap();
+    let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
+    settings["RomDirectory"] = serde_json::json!(roms.to_str().unwrap());
+    settings["OpenEmuFallback"] = serde_json::json!(false);
+    platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
+    RecordedScraper::developer(&world.root.join("Config"));
+    let none = Config { development: false, cores: Some(Vec::new()), player_cores: Some(Vec::new()) };
+
+    // Seed `<DIR_MEDIA>/media.db` with a recorded scrape run, then drop the handle and server completely.
+    {
+        let server = RecordedScraper::start();
+        let seed = ClientSource::open(path, &none).unwrap();
+        let games = seed.games().unwrap();
+        assert_eq!(games.len(), 1);
+        let test: serde_json::Value = serde_json::from_str(&server.test).unwrap();
+        assert_eq!(emusen_qt_models::scrape_run::start(&seed, &games, true, Some(&test)).unwrap(), 1);
+        let mut last_state = String::new();
+        emusen_qt_models::scrape_run::follow(&seed, |p| {
+            if let Some(s) = p["state"].as_str() {
+                last_state = s.to_owned();
+            }
+        })
+        .unwrap();
+        assert_eq!(last_state, "done");
+    }
+
+    assert!(platform.directory(DIR_MEDIA).unwrap().unwrap().join("media.db").is_file(), "media.db must exist on disk");
+    assert!(platform.scrape_service().unwrap().get(&serde_json::json!({ "what": "kinds" })).is_err(), "previous scraper handle must be closed");
+
+    // Cold-boot ClientSource opens with `sources_alone: true` and never calls `scrape_open_store`.
+    let cold = ClientSource::open(path, &none).unwrap();
+    let read = refresh(&cold).unwrap();
+    let meta = read.catalog.metadata.iter().find(|(p, _)| p == &rom_path).map(|(_, m)| m).expect("catalog.metadata contains the scraped game");
+    assert_eq!(meta.get("releasedate").map(String::as_str), Some("1991-08-23"));
+    assert_eq!(meta.get("genre").map(String::as_str), Some("Racing"));
+    assert_eq!(meta.get("players").map(String::as_str), Some("1-2"));
+    assert_eq!(meta.get("description").map(String::as_str), Some("A game."));
+
+    let rows = games_of("all", &read.systems, &read.catalog);
+    let row = rows.iter().find(|r| r.path == rom_path).expect("GameRow present on cold boot");
+    assert_eq!(row.year, "1991");
+    assert_eq!(row.genre, "Racing");
+    assert_eq!(row.players, "1-2");
+
+    let game = read.catalog.games.iter().find(|g| g.path == rom_path).unwrap();
+    let facts = facts_of(&cold, game, 0).unwrap();
+    assert_eq!(
+        facts,
+        GameFacts {
+            path: rom_path,
+            year: "1991".into(),
+            genre: "Racing".into(),
+            players: "1 to 2 players".into(),
+            description: "A game.".into(),
+            time_played: String::new(),
+            states: 0,
+        }
+    );
+}

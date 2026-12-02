@@ -8,7 +8,7 @@ use core::pin::Pin;
 use cxx_qt::casting::Upcast;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList};
-use emusen_qt_models::console_list::{Order, ORDERS, SHOWS};
+use emusen_qt_models::console_list::{Order, OrderV2, ORDERS, ORDERS_V2, SHOWS, SHOWS_V2};
 use cxx_qt_lib::QList;
 use emusen_qt_models::library::{LibraryView, FAVOURITES, RECENT};
 use emusen_qt_models::words;
@@ -78,6 +78,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "consolesBy"]
         fn consoles_by(self: Pin<&mut ThemeLibrary>, show: i32, order: i32, shortened: &QStringList) -> *mut ThemeRows;
+        /// Consoles filtered by Eclipse 2.0 chips and sorted flat globally (1.29).
+        #[qinvokable]
+        #[cxx_name = "consolesV2By"]
+        fn consoles_v2_by(self: Pin<&mut ThemeLibrary>, show: i32, order: i32, shortened: &QStringList) -> *mut ThemeRows;
 
         /// The hues of a game's art (its hero, else its cover), most prominent first, at most `most`, in degrees; none
         /// while they are read off the GUI thread (`artHuesRead` moves when they are) and for art with no colour or none.
@@ -116,6 +120,7 @@ pub struct ThemeLibraryRust {
     games: HashMap<String, *mut ThemeRows>,
     firsts: HashMap<(String, usize), *mut ThemeRows>,
     listed: HashMap<(usize, usize, Vec<String>), *mut ThemeRows>,
+    listed_v2: HashMap<(usize, usize, Vec<String>), *mut ThemeRows>,
     found: *mut ThemeRows,
     words: String,
     view: LibraryView,
@@ -170,6 +175,7 @@ impl Default for ThemeLibraryRust {
             games: HashMap::new(),
             firsts: HashMap::new(),
             listed: HashMap::new(),
+            listed_v2: HashMap::new(),
             found: none,
             words: String::new(),
             view: LibraryView::empty(),
@@ -211,6 +217,17 @@ fn fill_shelves(list: *mut ThemeRows, mut rows: Vec<Row>, filter: Option<&dyn Fn
         view::map_shelf_urls(&mut rows, map);
     }
     fill(list, rows);
+}
+
+/// Only name-order sorts depend on shortened plate keys; other orders share one cache slot.
+fn normalize_shortened(by_name: bool, shortened: &QStringList) -> Vec<String> {
+    if !by_name {
+        return Vec::new();
+    }
+    let mut short: Vec<String> = QList::<QString>::from(shortened).iter().map(|k| k.to_string()).collect();
+    short.sort();
+    short.dedup();
+    short
 }
 
 impl cxx_qt::Initialize for qobject::ThemeLibrary {
@@ -401,6 +418,9 @@ impl qobject::ThemeLibrary {
         for ((show, order, short), list) in &self.listed {
             fill_consoles(*list, view::consoles_listed(view, SHOWS[*show], ORDERS[*order], short), filter);
         }
+        for ((show, order, short), list) in &self.listed_v2 {
+            fill_consoles(*list, view::consoles_v2_listed(view, SHOWS_V2[*show], ORDERS_V2[*order], short), filter);
+        }
         // The own look reads the rows, the systems and the catalog alone; the lists' texts and the ES-DE state are not copied (EmuSen_Qt.md §4.15).
         self.as_mut().rust_mut().view = LibraryView { rows: view.rows.clone(), cored: view.cored.clone(), systems: view.systems.clone(), catalog: view.catalog.clone(), ..LibraryView::default() };
         self.as_mut().rust_mut().lines = lines;
@@ -467,11 +487,7 @@ impl qobject::ThemeLibrary {
 
     pub fn consoles_by(mut self: Pin<&mut Self>, show: i32, order: i32, shortened: &QStringList) -> *mut ThemeRows {
         let (show, order) = (show.clamp(0, SHOWS.len() as i32 - 1) as usize, order.clamp(0, ORDERS.len() as i32 - 1) as usize);
-        // Only the order by name reads the plates' names, so every other order is one list whatever the plates show.
-        let mut short: Vec<String> = if ORDERS[order] == Order::Name { QList::<QString>::from(shortened).iter().map(|k| k.to_string()).collect() } else { Vec::new() };
-        short.sort();
-        short.dedup();
-        let key = (show, order, short);
+        let key = (show, order, normalize_shortened(ORDERS[order] == Order::Name, shortened));
         if let Some(list) = self.listed.get(&key) {
             return *list;
         }
@@ -479,6 +495,19 @@ impl qobject::ThemeLibrary {
         let list = self.as_mut().made(&view::CONSOLE_ROLES);
         fill_consoles(list, view::consoles_listed(&self.view, SHOWS[key.0], ORDERS[key.1], &key.2), filter.as_deref());
         self.as_mut().rust_mut().listed.insert(key, list);
+        list
+    }
+
+    pub fn consoles_v2_by(mut self: Pin<&mut Self>, show: i32, order: i32, shortened: &QStringList) -> *mut ThemeRows {
+        let (show, order) = (show.clamp(0, SHOWS_V2.len() as i32 - 1) as usize, order.clamp(0, ORDERS_V2.len() as i32 - 1) as usize);
+        let key = (show, order, normalize_shortened(ORDERS_V2[order] == OrderV2::Name, shortened));
+        if let Some(list) = self.listed_v2.get(&key) {
+            return *list;
+        }
+        let filter = self.url_filter.clone();
+        let list = self.as_mut().made(&view::CONSOLE_ROLES);
+        fill_consoles(list, view::consoles_v2_listed(&self.view, SHOWS_V2[key.0], ORDERS_V2[key.1], &key.2), filter.as_deref());
+        self.as_mut().rust_mut().listed_v2.insert(key, list);
         list
     }
 

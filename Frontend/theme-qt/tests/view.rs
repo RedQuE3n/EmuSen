@@ -42,7 +42,9 @@ fn qt_3_2_each_list_has_the_api_s_roles_and_no_other() {
             "glow",
             "screen",
             "startsEmpty",
-            "art"
+            "art",
+            "shortName",
+            "missingBios"
         ]
     );
     assert_eq!(view::PLACE_ROLES, ["key", "name", "kind", "line", "attention", "count", "available"]);
@@ -195,6 +197,50 @@ fn qt_3_2_console_art_role_encodes_file_url_and_url_filter_rewrites_col_20() {
     view::map_console_urls(&mut rows, &|u| if u.contains("/consoles/") { format!("filtered:{u}") } else { String::new() });
     assert_eq!(text(&rows[0][20]), "filtered:file:///tmp/media/consoles/nes.png");
     assert_eq!(text(&rows[1][20]), "");
+}
+
+#[test]
+fn qt_3_2_consoles_v2_listed_exposes_short_name_missing_bios_and_flat_order() {
+    use emusen_qt_models::console_list::{OrderV2, ShowV2};
+    let mut v = emusen_qt_models::library::LibraryView::empty();
+    let tv = emusen_qt_models::words::screen("Television");
+    let lcd = emusen_qt_models::words::screen("Lcd");
+    v.cored = vec![
+        emusen_qt_models::library::LibraryRow {
+            kind: Some(emusen_qt_models::library::Kind::Console),
+            key: "psx".into(),
+            name: "PlayStation".into(),
+            full_name: "PlayStation".into(),
+            maker: "Sony".into(),
+            year: 1994,
+            count: 37,
+            screen: tv.into(),
+            starts_empty: true,
+            short_name: "PS1".into(),
+            missing_bios: true,
+            ..Default::default()
+        },
+        emusen_qt_models::library::LibraryRow {
+            kind: Some(emusen_qt_models::library::Kind::Console),
+            key: "gb".into(),
+            name: "Game Boy".into(),
+            full_name: "Game Boy".into(),
+            maker: "Nintendo".into(),
+            year: 1989,
+            count: 1929,
+            screen: lcd.into(),
+            short_name: "GB".into(),
+            ..Default::default()
+        },
+    ];
+    let rows = view::consoles_v2_listed(&v, ShowV2::Every, OrderV2::Count, &[]);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.len() == view::CONSOLE_ROLES.len()));
+    assert_eq!((text(&rows[0][0]), text(&rows[0][21]), &rows[0][22]), ("gb", "GB", &Cell::Flag(false)));
+    assert_eq!((text(&rows[1][0]), text(&rows[1][21]), &rows[1][22]), ("psx", "PS1", &Cell::Flag(true)));
+    let bios = view::consoles_v2_listed(&v, ShowV2::Bios, OrderV2::Count, &[]);
+    assert_eq!(bios.len(), 1);
+    assert_eq!(text(&bios[0][0]), "psx");
 }
 
 #[test]

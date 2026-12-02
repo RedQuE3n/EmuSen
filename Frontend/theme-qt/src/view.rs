@@ -1,7 +1,7 @@
 //! What a theme sees of the library, as plain rows (EmuSen_Qt.md §3.2): each list's roles written once here and its rows
 //! curated from emusen-qt-models' view, a cell for each role in the role's order. No Qt.
 
-use emusen_qt_models::console_list::{self, Order, Show};
+use emusen_qt_models::console_list::{self, Order, OrderV2, Show, ShowV2};
 use emusen_qt_models::library::{self, GameRow, Kind, LibraryRow, LibraryView};
 use emusen_qt_models::listing::{self, Listing};
 use emusen_qt_models::game_model::cover_url;
@@ -22,7 +22,7 @@ pub enum Cell {
 pub type Row = Vec<Cell>;
 
 /// `Library.consoles`: each console with games, in the shelves' order.
-pub const CONSOLE_ROLES: [&str; 21] = [
+pub const CONSOLE_ROLES: [&str; 23] = [
     "key",
     "name",
     "displayName",
@@ -44,6 +44,8 @@ pub const CONSOLE_ROLES: [&str; 21] = [
     "screen",
     "startsEmpty",
     "art",
+    "shortName",
+    "missingBios",
 ];
 /// `Library.places`: Home's destinations in Home's order.
 pub const PLACE_ROLES: [&str; 7] = ["key", "name", "kind", "line", "attention", "count", "available"];
@@ -203,6 +205,11 @@ pub fn consoles_listed(view: &LibraryView, show: Show, order: Order, short: &[St
     console_cells(&console_list::listed(&view.cored, show, order, short))
 }
 
+/// Consoles filtered by `ShowV2` and sorted flat globally by `OrderV2` (1.29).
+pub fn consoles_v2_listed(view: &LibraryView, show: ShowV2, order: OrderV2, short: &[String]) -> Vec<Row> {
+    console_cells(&console_list::listed_v2(&view.cored, show, order, short))
+}
+
 /// The consoles' rows with their makers' groups, in the order given.
 fn console_cells(shown: &[&LibraryRow]) -> Vec<Row> {
     let groups = maker_groups(&shown.iter().map(|r| r.maker.as_str()).collect::<Vec<_>>());
@@ -232,6 +239,8 @@ fn console_cells(shown: &[&LibraryRow]) -> Vec<Row> {
                 text(&r.screen),
                 Cell::Flag(r.starts_empty),
                 Cell::Text(cover_url(&r.art)),
+                text(&r.short_name),
+                Cell::Flag(r.missing_bios),
             ]
         })
         .collect()

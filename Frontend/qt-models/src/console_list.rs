@@ -77,3 +77,56 @@ pub fn listed<'a>(consoles: &'a [LibraryRow], show: Show, order: Order, short: &
 pub fn counts(consoles: &[LibraryRow]) -> [usize; 3] {
     SHOWS.map(|show| consoles.iter().filter(|r| show.holds(r)).count())
 }
+
+/// Which consoles are shown on Eclipse 2.0 Console Selection, in `words::CONSOLE_SHOWS_V2`' order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowV2 {
+    Every,
+    Tv,
+    Handheld,
+    Bios,
+}
+
+/// Flat global sort order on Eclipse 2.0 Console Selection, in `words::CONSOLE_SORTS_V2`' order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderV2 {
+    Count,
+    Name,
+    Year,
+}
+
+pub const SHOWS_V2: [ShowV2; 4] = [ShowV2::Every, ShowV2::Tv, ShowV2::Handheld, ShowV2::Bios];
+pub const ORDERS_V2: [OrderV2; 3] = [OrderV2::Count, OrderV2::Name, OrderV2::Year];
+
+impl ShowV2 {
+    pub fn holds(self, row: &LibraryRow) -> bool {
+        match self {
+            ShowV2::Every => true,
+            ShowV2::Handheld => row.screen == crate::words::screen("Lcd"),
+            ShowV2::Tv => row.screen != crate::words::screen("Lcd"),
+            ShowV2::Bios => row.starts_empty,
+        }
+    }
+}
+
+impl OrderV2 {
+    fn cmp(self, a: &LibraryRow, b: &LibraryRow, short: &[String]) -> Ordering {
+        match self {
+            OrderV2::Count => b.count.cmp(&a.count).then_with(|| a.shown_name().to_lowercase().cmp(&b.shown_name().to_lowercase())),
+            OrderV2::Name => plate_name(a, short).to_lowercase().cmp(&plate_name(b, short).to_lowercase()),
+            OrderV2::Year => a.year.cmp(&b.year).then_with(|| a.shown_name().to_lowercase().cmp(&b.shown_name().to_lowercase())),
+        }
+    }
+}
+
+/// Consoles `show` holds in flat global `order` without grouping by maker.
+pub fn listed_v2<'a>(consoles: &'a [LibraryRow], show: ShowV2, order: OrderV2, short: &[String]) -> Vec<&'a LibraryRow> {
+    let mut placed: Vec<(usize, &LibraryRow)> = consoles.iter().filter(|r| show.holds(r)).enumerate().collect();
+    placed.sort_by(|a, b| order.cmp(a.1, b.1, short).then(a.0.cmp(&b.0)));
+    placed.into_iter().map(|(_, r)| r).collect()
+}
+
+/// How many consoles each of `SHOWS_V2` holds.
+pub fn counts_v2(consoles: &[LibraryRow]) -> [usize; 4] {
+    SHOWS_V2.map(|show| consoles.iter().filter(|r| show.holds(r)).count())
+}

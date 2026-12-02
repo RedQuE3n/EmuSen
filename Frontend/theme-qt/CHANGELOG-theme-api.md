@@ -3,6 +3,13 @@
 The theme API is the QML module `EmuSen.Theme` and the `theme.json` schema (EmuSen_Qt.md §3.2–§3.4). A minor adds and
 never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 
+## 1.29, an addition: Eclipse 2.0 Console Selection monoliths, flat v2 filtering/sorting, and scrub telemetry (2026-12-02)
+
+- **`CONSOLE_ROLES`** (tail-appended cols `21..=22` after col `20` `art`, keeping `map_console_urls` unchanged): `shortName` (`"PS1"`, `"SNES"`, `"GBC"`, etc.) and `missingBios` (`starts_empty` consoles missing required firmware) (`EmuSen_Qt.md` §3.2, `R-20261202-2`).
+- **`Library`**: `consolesV2By(show, order, shortened)` returning consoles filtered by `ShowV2` (`Every Console`, `TV Consoles`, `Handhelds`, `Bootable BIOS`) and sorted flat globally by `OrderV2` (`Most Games`, `Name (A–Z)`, `Release Year`).
+- **`Words`**: Eclipse 2.0 Console Selection labels (`consoleShowsV2`, `consoleSortsV2`, `consolesSortPrefix`, `consolesStartBios`, `consolesAllEyebrow`, `consolesBiosNeeded`, `consolesOpenConsole`, `consolesConsoleSettings`, `consolesRandomGame`, `consolesSortConsoles`, `consolesJumpSystem`) and formatters (`consolesSystemsTag`, `consolesEyebrow`, `consolesAllCores`, `consolesBrowseCta`, `consolesScrubTelemetry`).
+- The module is 1.29 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.29.*`.
+
 ## 1.28, an addition: Eclipse 2.0 Home marquee, video preview stage, save-state summaries, and core counts (2026-12-01)
 
 - **`GAME_ROLES`** (populated col `14` `video` and tail-appended cols `24..31`): `marquee`, `playedWords`, `heroPlayedWords`, `playersWords`, `engineName`, `libretro`, `statePicture`, and `stateWords`; `map_game_urls` rewrites image roles (`cover`, `hero`, `box3d`, `miximage`, `marquee`, `statePicture`) while leaving `video` untouched (`EmuSen_Qt.md` §3.2).

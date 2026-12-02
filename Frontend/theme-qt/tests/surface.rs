@@ -6,8 +6,8 @@ use emusen_qt_test::lint::{frontend, qmllint, rules};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const COMMITTED_TYPES: &str = include_str!("../../../Testing/qmltypes/EmuSen.Theme-1.28.qmltypes");
-const COMMITTED_QMLDIR: &str = include_str!("../../../Testing/qmltypes/EmuSen.Theme-1.28.qmldir");
+const COMMITTED_TYPES: &str = include_str!("../../../Testing/qmltypes/EmuSen.Theme-1.29.qmltypes");
+const COMMITTED_QMLDIR: &str = include_str!("../../../Testing/qmltypes/EmuSen.Theme-1.29.qmldir");
 const KIT_TYPES: &str = include_str!("../../../Testing/qmltypes/EmuSen.Kit-1.15.qmltypes");
 const MANIFEST: &str = include_str!("../Cargo.toml");
 
@@ -71,12 +71,12 @@ fn qt_5_3_the_committed_registry_is_the_built_one() {
     assert_eq!(
         normalized(COMMITTED_TYPES),
         normalized(&built("plugin.qmltypes")),
-        "EmuSen.Theme's types changed: review it against §3.2, bump the minor for an addition, then copy plugin.qmltypes to Testing/qmltypes/EmuSen.Theme-1.28.qmltypes"
+        "EmuSen.Theme's types changed: review it against §3.2, bump the minor for an addition, then copy plugin.qmltypes to Testing/qmltypes/EmuSen.Theme-1.29.qmltypes"
     );
     assert_eq!(
         normalized(COMMITTED_QMLDIR),
         normalized(&built("qmldir")),
-        "copy the reviewed qmldir to Testing/qmltypes/EmuSen.Theme-1.28.qmldir"
+        "copy the reviewed qmldir to Testing/qmltypes/EmuSen.Theme-1.29.qmldir"
     );
 }
 
@@ -100,7 +100,7 @@ fn qt_3_2_settings_and_page_offer_a_theme_nothing_writable() {
 fn qt_3_2_the_registry_holds_the_api_and_nothing_more() {
     let rows = ["data", "roleNames", "rowCount"];
     let api: [(&str, &[&str], &[&str]); 19] = [
-        ("Library", &["consoles", "places", "shelves", "recent", "shelf", "favourites", "collections", "artHuesRead", "sections", "section", "cores", "gameCount", "nativeCoreCount", "libretroCoreCount", "playVideos", "previewFrame", "previewShowing", "previewPosition", "previewDuration"], &["gamesOf", "search", "firstOf", "artHues", "consolesBy"]),
+        ("Library", &["consoles", "places", "shelves", "recent", "shelf", "favourites", "collections", "artHuesRead", "sections", "section", "cores", "gameCount", "nativeCoreCount", "libretroCoreCount", "playVideos", "previewFrame", "previewShowing", "previewPosition", "previewDuration"], &["gamesOf", "search", "firstOf", "artHues", "consolesBy", "consolesV2By"]),
         (
             "Session",
             &[
@@ -363,8 +363,19 @@ fn qt_3_2_the_registry_holds_the_api_and_nothing_more() {
                 "homeConsoleGallery",
                 "homeFeatured",
                 "homeCoreSuffix",
+                "consoleShowsV2",
+                "consoleSortsV2",
+                "consolesSortPrefix",
+                "consolesStartBios",
+                "consolesAllEyebrow",
+                "consolesBiosNeeded",
+                "consolesOpenConsole",
+                "consolesConsoleSettings",
+                "consolesRandomGame",
+                "consolesSortConsoles",
+                "consolesJumpSystem",
             ],
-            &["games", "count", "line", "place", "ago", "pausedFacts", "facts", "runsOn", "statusLine", "summary", "splashCaption", "splashCounts", "pausedAgo", "playedFacts", "continueLine", "resumePoint", "percent", "shortTime", "gameArt", "compactPlayed", "heroPlayed", "heroPlayers", "stateReadyPill", "statesBadge", "viewAllGames", "browseAllConsoles", "allSystemsChip", "homeFooterSummary", "clipProgressLine"],
+            &["games", "count", "line", "place", "ago", "pausedFacts", "facts", "runsOn", "statusLine", "summary", "splashCaption", "splashCounts", "pausedAgo", "playedFacts", "continueLine", "resumePoint", "percent", "shortTime", "gameArt", "compactPlayed", "heroPlayed", "heroPlayers", "stateReadyPill", "statesBadge", "viewAllGames", "browseAllConsoles", "allSystemsChip", "homeFooterSummary", "clipProgressLine", "consolesSystemsTag", "consolesEyebrow", "consolesAllCores", "consolesBrowseCta", "consolesScrubTelemetry"],
         ),
         ("Help", &["sections"], &["entries"]),
         ("Splash", &["shown", "time", "ease", "moonrise"], &[]),

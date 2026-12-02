@@ -720,3 +720,67 @@ pub fn clip_progress_line(pos_ms: f64, dur_ms: f64) -> String {
     };
     format!("{} / {}", fmt(pos_ms), fmt(dur_ms))
 }
+
+/// Eclipse 2.0 Console Selection chips, flat sorts, badges, and footer prompt labels.
+pub const CONSOLE_SHOWS_V2: [&str; 4] = ["Every Console", "TV Consoles", "Handhelds", "Bootable BIOS"];
+pub const CONSOLE_SORTS_V2: [&str; 3] = ["Most Games", "Name (A–Z)", "Release Year"];
+pub const CONSOLES_SORT_PREFIX: &str = "Sort:";
+pub const CONSOLES_START_BIOS: &str = "Start Console (BIOS)";
+pub const CONSOLES_ALL_EYEBROW: &str = "Every Indexed Title";
+pub const CONSOLES_BIOS_NEEDED: &str = "BIOS Needed";
+pub const CONSOLES_OPEN_CONSOLE: &str = "Open Console";
+pub const CONSOLES_CONSOLE_SETTINGS: &str = "Console Settings";
+pub const CONSOLES_RANDOM_GAME: &str = "Random Game";
+pub const CONSOLES_SORT_CONSOLES: &str = "Sort Consoles";
+pub const CONSOLES_JUMP_SYSTEM: &str = "Jump System";
+
+/// Canonical short console tag for monolith eyebrows ("PS1", "SNES", "GBC", etc.).
+pub fn console_short_name(id: &str, console: &str, display_name: &str) -> String {
+    match (id, console, display_name) {
+        ("psx", _, _) | (_, "PlayStation", _) | (_, _, "PlayStation") => "PS1".to_owned(),
+        ("ps2", _, _) | (_, "PlayStation 2", _) | (_, _, "PlayStation 2") => "PS2".to_owned(),
+        ("sms", _, _) | (_, "Master System", _) | (_, _, "Master System") => "SMS".to_owned(),
+        ("snes", _, _) | (_, "Super Nintendo", _) | (_, _, "Super Nintendo") => "SNES".to_owned(),
+        ("n64", _, _) | (_, "Nintendo 64", _) | (_, _, "Nintendo 64") => "N64".to_owned(),
+        ("gb", _, _) | (_, "Game Boy", _) | (_, _, "Game Boy") => "GB".to_owned(),
+        ("gbc", _, _) | (_, "Game Boy Color", _) | (_, _, "Game Boy Color") => "GBC".to_owned(),
+        _ if !console.is_empty() => console.to_owned(),
+        _ => display_name.to_owned(),
+    }
+}
+
+/// All Games top-right system count tag ("11 SYSTEMS", "1 SYSTEM").
+pub fn consoles_systems_tag(count: usize) -> String {
+    format!("{} {}", grouped(count), if count == 1 { "SYSTEM" } else { "SYSTEMS" })
+}
+
+/// Monolith eyebrow pairing short console tag with console kind ("SNES · Home Console").
+pub fn consoles_eyebrow(short: &str, starts_empty: bool, screen: &str) -> String {
+    let kind = if starts_empty {
+        "Empty BIOS Boot"
+    } else if screen == self::screen("Lcd") {
+        "Handheld"
+    } else {
+        "Home Console"
+    };
+    if short.is_empty() { kind.to_owned() } else { format!("{short} {BETWEEN} {kind}") }
+}
+
+/// All Games core badge summary ("8 Native + 10 Libretro").
+pub fn consoles_all_cores(native: usize, libretro: usize) -> String {
+    format!("{} Native + {} Libretro", grouped(native), grouped(libretro))
+}
+
+/// Focused monolith call-to-action ("Browse 1,566 Games", "Open Console" when empty).
+pub fn consoles_browse_cta(count: usize) -> String {
+    if count == 0 {
+        CONSOLES_OPEN_CONSOLE.to_owned()
+    } else {
+        format!("Browse {} {}", grouped(count), if count == 1 { "Game" } else { "Games" })
+    }
+}
+
+/// Bottom-right scrub pill telemetry ("02 / 12 · 6,424 Games").
+pub fn consoles_scrub_telemetry(focus_one_based: usize, total_items: usize, total_games: usize) -> String {
+    format!("{:02} / {:02} {BETWEEN} {} {}", focus_one_based, total_items, grouped(total_games), if total_games == 1 { "Game" } else { "Games" })
+}

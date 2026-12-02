@@ -276,6 +276,10 @@ pub struct LibraryRow {
     pub starts_empty: bool,
     /// Curated console slice artwork path or gameplay screenshot fallback; empty where none exists.
     pub art: String,
+    /// Canonical short name for compact tags and monolith eyebrows ("PS1", "SNES", "GBC").
+    pub short_name: String,
+    /// Whether this empty-boot console is missing required BIOS/firmware files.
+    pub missing_bios: bool,
     /// The row's first games as GameModel reads them, the covers Choose a console fans; empty until a refresh.
     pub fan: String,
 }
@@ -696,6 +700,8 @@ pub fn console_rows(systems: &[SystemRow], catalog: &Catalog, engines: &[(String
             screen: catalog.screens.iter().find(|(c, _)| c == &s.console).map(|(_, kind)| words::screen(kind).to_owned()).unwrap_or_default(),
             starts_empty: s.starts_empty,
             art,
+            short_name: words::console_short_name(&s.id, &s.console, &s.display_name),
+            missing_bios: s.starts_empty && catalog.firmware.iter().find(|(id, _)| id == &s.id).is_some_and(|(_, line)| line.starts_with('✗')),
             fan: String::new(),
         });
     }

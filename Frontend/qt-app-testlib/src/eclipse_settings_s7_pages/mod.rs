@@ -357,7 +357,7 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
             ("rowName.1".into(), "Eclipse".into()),
             ("rowWords.1".into(), "In use".into()),
             ("asideHeading".into(), "Eclipse".into()),
-            ("asideMeta".into(), "By The EmuSen project · EmuSen.Theme 1.28 · dark and light".into()),
+            ("asideMeta".into(), "By The EmuSen project · EmuSen.Theme 1.29 · dark and light".into()),
             ("asideSentence".into(), "In use.".into()),
         ];
         check_board(

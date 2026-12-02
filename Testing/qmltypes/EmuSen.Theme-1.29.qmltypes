@@ -1390,9 +1390,18 @@ Module {
             Parameter { name: "shortened"; type: "QStringList" }
         }
         Method {
+            name: "consolesV2By"
+            type: "ThemeRows"
+            isPointer: true
+            lineNumber: 167
+            Parameter { name: "show"; type: "int" }
+            Parameter { name: "order"; type: "int" }
+            Parameter { name: "shortened"; type: "QStringList" }
+        }
+        Method {
             name: "artHues"
             type: "QList_f64"
-            lineNumber: 167
+            lineNumber: 168
             Parameter { name: "key"; type: "QString" }
             Parameter { name: "most"; type: "int" }
         }
@@ -4509,40 +4518,139 @@ Module {
             isReadonly: true
             isPropertyConstant: true
         }
-        Signal { name: "nowChanged"; lineNumber: 317 }
+        Property {
+            name: "consoleShowsV2"
+            type: "QStringList"
+            read: "getConsoleShowsV2"
+            index: 142
+            lineNumber: 171
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consoleSortsV2"
+            type: "QStringList"
+            read: "getConsoleSortsV2"
+            index: 143
+            lineNumber: 172
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesSortPrefix"
+            type: "QString"
+            read: "getConsolesSortPrefix"
+            index: 144
+            lineNumber: 173
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesStartBios"
+            type: "QString"
+            read: "getConsolesStartBios"
+            index: 145
+            lineNumber: 174
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesAllEyebrow"
+            type: "QString"
+            read: "getConsolesAllEyebrow"
+            index: 146
+            lineNumber: 175
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesBiosNeeded"
+            type: "QString"
+            read: "getConsolesBiosNeeded"
+            index: 147
+            lineNumber: 176
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesOpenConsole"
+            type: "QString"
+            read: "getConsolesOpenConsole"
+            index: 148
+            lineNumber: 177
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesConsoleSettings"
+            type: "QString"
+            read: "getConsolesConsoleSettings"
+            index: 149
+            lineNumber: 178
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesRandomGame"
+            type: "QString"
+            read: "getConsolesRandomGame"
+            index: 150
+            lineNumber: 179
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesSortConsoles"
+            type: "QString"
+            read: "getConsolesSortConsoles"
+            index: 151
+            lineNumber: 180
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Property {
+            name: "consolesJumpSystem"
+            type: "QString"
+            read: "getConsolesJumpSystem"
+            index: 152
+            lineNumber: 181
+            isReadonly: true
+            isPropertyConstant: true
+        }
+        Signal { name: "nowChanged"; lineNumber: 339 }
         Method {
             name: "games"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 318
+            lineNumber: 340
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "count"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 319
+            lineNumber: 341
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "line"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 320
+            lineNumber: 342
             Parameter { name: "parts"; type: "QStringList" }
         }
         Method {
             name: "percent"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 321
+            lineNumber: 343
             Parameter { name: "charge"; type: "int" }
         }
         Method {
             name: "place"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 322
+            lineNumber: 344
             Parameter { name: "index"; type: "int" }
             Parameter { name: "count"; type: "int" }
         }
@@ -4550,14 +4658,14 @@ Module {
             name: "ago"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 323
+            lineNumber: 345
             Parameter { name: "at"; type: "double" }
         }
         Method {
             name: "pausedFacts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 324
+            lineNumber: 346
             Parameter { name: "console"; type: "QString" }
             Parameter { name: "paused_since"; type: "double" }
         }
@@ -4565,7 +4673,7 @@ Module {
             name: "facts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 325
+            lineNumber: 347
             Parameter { name: "maker"; type: "QString" }
             Parameter { name: "year"; type: "int" }
             Parameter { name: "count"; type: "int" }
@@ -4575,7 +4683,7 @@ Module {
             name: "runsOn"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 326
+            lineNumber: 348
             Parameter { name: "engine_name"; type: "QString" }
             Parameter { name: "engine_kind"; type: "QString" }
         }
@@ -4583,7 +4691,7 @@ Module {
             name: "statusLine"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 327
+            lineNumber: 349
             Parameter { name: "controllers"; type: "int" }
             Parameter { name: "clock"; type: "QString" }
         }
@@ -4591,14 +4699,14 @@ Module {
             name: "splashCaption"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 328
+            lineNumber: 350
             Parameter { name: "consoles"; type: "int" }
         }
         Method {
             name: "splashCounts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 329
+            lineNumber: 351
             Parameter { name: "games"; type: "int" }
             Parameter { name: "cores"; type: "int" }
         }
@@ -4606,7 +4714,7 @@ Module {
             name: "summary"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 330
+            lineNumber: 352
             Parameter { name: "consoles"; type: "int" }
             Parameter { name: "games"; type: "int" }
         }
@@ -4614,14 +4722,14 @@ Module {
             name: "pausedAgo"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 331
+            lineNumber: 353
             Parameter { name: "paused_since"; type: "double" }
         }
         Method {
             name: "playedFacts"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 332
+            lineNumber: 354
             Parameter { name: "at"; type: "double" }
             Parameter { name: "seconds"; type: "double" }
         }
@@ -4629,56 +4737,56 @@ Module {
             name: "continueLine"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 333
+            lineNumber: 355
             Parameter { name: "console"; type: "QString" }
         }
         Method {
             name: "resumePoint"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 334
+            lineNumber: 356
             Parameter { name: "paused_since"; type: "double" }
         }
         Method {
             name: "gameArt"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 335
+            lineNumber: 357
             Parameter { name: "title"; type: "QString" }
         }
         Method {
             name: "shortTime"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 336
+            lineNumber: 358
             Parameter { name: "at"; type: "double" }
         }
         Method {
             name: "compactPlayed"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 337
+            lineNumber: 359
             Parameter { name: "seconds"; type: "double" }
         }
         Method {
             name: "heroPlayed"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 338
+            lineNumber: 360
             Parameter { name: "seconds"; type: "double" }
         }
         Method {
             name: "heroPlayers"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 339
+            lineNumber: 361
             Parameter { name: "scraped"; type: "QString" }
         }
         Method {
             name: "stateReadyPill"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 340
+            lineNumber: 362
             Parameter { name: "auto_save"; type: "bool" }
             Parameter { name: "when"; type: "double" }
         }
@@ -4686,35 +4794,35 @@ Module {
             name: "statesBadge"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 341
+            lineNumber: 363
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "viewAllGames"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 342
+            lineNumber: 364
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "browseAllConsoles"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 343
+            lineNumber: 365
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "allSystemsChip"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 344
+            lineNumber: 366
             Parameter { name: "count"; type: "int" }
         }
         Method {
             name: "homeFooterSummary"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 345
+            lineNumber: 367
             Parameter { name: "games"; type: "int" }
             Parameter { name: "systems"; type: "int" }
             Parameter { name: "native"; type: "int" }
@@ -4724,9 +4832,49 @@ Module {
             name: "clipProgressLine"
             type: "QString"
             isMethodConstant: true
-            lineNumber: 346
+            lineNumber: 368
             Parameter { name: "pos_ms"; type: "double" }
             Parameter { name: "dur_ms"; type: "double" }
+        }
+        Method {
+            name: "consolesSystemsTag"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 369
+            Parameter { name: "count"; type: "int" }
+        }
+        Method {
+            name: "consolesEyebrow"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 370
+            Parameter { name: "short_name"; type: "QString" }
+            Parameter { name: "starts_empty"; type: "bool" }
+            Parameter { name: "screen"; type: "QString" }
+        }
+        Method {
+            name: "consolesAllCores"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 371
+            Parameter { name: "native"; type: "int" }
+            Parameter { name: "libretro"; type: "int" }
+        }
+        Method {
+            name: "consolesBrowseCta"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 372
+            Parameter { name: "count"; type: "int" }
+        }
+        Method {
+            name: "consolesScrubTelemetry"
+            type: "QString"
+            isMethodConstant: true
+            lineNumber: 373
+            Parameter { name: "focus_one_based"; type: "int" }
+            Parameter { name: "total_items"; type: "int" }
+            Parameter { name: "total_games"; type: "int" }
         }
     }
     Component {

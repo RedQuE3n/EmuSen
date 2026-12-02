@@ -165,6 +165,18 @@ pub mod qobject {
         #[qproperty(QString, home_console_gallery, cxx_name = "homeConsoleGallery", READ, CONSTANT)]
         #[qproperty(QString, home_featured, cxx_name = "homeFeatured", READ, CONSTANT)]
         #[qproperty(QString, home_core_suffix, cxx_name = "homeCoreSuffix", READ, CONSTANT)]
+        /// From 1.29: Eclipse 2.0 Console Selection chips, flat sorts, badges, and footer prompt labels.
+        #[qproperty(QStringList, console_shows_v2, cxx_name = "consoleShowsV2", READ, CONSTANT)]
+        #[qproperty(QStringList, console_sorts_v2, cxx_name = "consoleSortsV2", READ, CONSTANT)]
+        #[qproperty(QString, consoles_sort_prefix, cxx_name = "consolesSortPrefix", READ, CONSTANT)]
+        #[qproperty(QString, consoles_start_bios, cxx_name = "consolesStartBios", READ, CONSTANT)]
+        #[qproperty(QString, consoles_all_eyebrow, cxx_name = "consolesAllEyebrow", READ, CONSTANT)]
+        #[qproperty(QString, consoles_bios_needed, cxx_name = "consolesBiosNeeded", READ, CONSTANT)]
+        #[qproperty(QString, consoles_open_console, cxx_name = "consolesOpenConsole", READ, CONSTANT)]
+        #[qproperty(QString, consoles_console_settings, cxx_name = "consolesConsoleSettings", READ, CONSTANT)]
+        #[qproperty(QString, consoles_random_game, cxx_name = "consolesRandomGame", READ, CONSTANT)]
+        #[qproperty(QString, consoles_sort_consoles, cxx_name = "consolesSortConsoles", READ, CONSTANT)]
+        #[qproperty(QString, consoles_jump_system, cxx_name = "consolesJumpSystem", READ, CONSTANT)]
         type ThemeWords = super::ThemeWordsRust;
     }
 
@@ -278,6 +290,26 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clipProgressLine"]
         fn clip_progress_line(self: &ThemeWords, pos_ms: f64, dur_ms: f64) -> QString;
+        /// All Games top-right system count tag ("11 SYSTEMS") (1.29).
+        #[qinvokable]
+        #[cxx_name = "consolesSystemsTag"]
+        fn consoles_systems_tag(self: &ThemeWords, count: i32) -> QString;
+        /// Console monolith eyebrow ("SNES · Home Console") (1.29).
+        #[qinvokable]
+        #[cxx_name = "consolesEyebrow"]
+        fn consoles_eyebrow(self: &ThemeWords, short_name: &QString, starts_empty: bool, screen: &QString) -> QString;
+        /// All Games core badge summary ("8 Native + 10 Libretro") (1.29).
+        #[qinvokable]
+        #[cxx_name = "consolesAllCores"]
+        fn consoles_all_cores(self: &ThemeWords, native: i32, libretro: i32) -> QString;
+        /// Focused monolith call-to-action ("Browse 1,566 Games") (1.29).
+        #[qinvokable]
+        #[cxx_name = "consolesBrowseCta"]
+        fn consoles_browse_cta(self: &ThemeWords, count: i32) -> QString;
+        /// Bottom-right scrub pill telemetry ("02 / 12 · 6,424 Games") (1.29).
+        #[qinvokable]
+        #[cxx_name = "consolesScrubTelemetry"]
+        fn consoles_scrub_telemetry(self: &ThemeWords, focus_one_based: i32, total_items: i32, total_games: i32) -> QString;
     }
 }
 
@@ -424,6 +456,17 @@ pub struct ThemeWordsRust {
     home_console_gallery: QString,
     home_featured: QString,
     home_core_suffix: QString,
+    console_shows_v2: cxx_qt_lib::QStringList,
+    console_sorts_v2: cxx_qt_lib::QStringList,
+    consoles_sort_prefix: QString,
+    consoles_start_bios: QString,
+    consoles_all_eyebrow: QString,
+    consoles_bios_needed: QString,
+    consoles_open_console: QString,
+    consoles_console_settings: QString,
+    consoles_random_game: QString,
+    consoles_sort_consoles: QString,
+    consoles_jump_system: QString,
 }
 
 impl Default for ThemeWordsRust {
@@ -571,6 +614,17 @@ impl Default for ThemeWordsRust {
             home_console_gallery: QString::from(words::HOME_CONSOLE_GALLERY),
             home_featured: QString::from(words::HOME_FEATURED),
             home_core_suffix: QString::from(words::HOME_CORE_SUFFIX),
+            console_shows_v2: string_list(&words::CONSOLE_SHOWS_V2),
+            console_sorts_v2: string_list(&words::CONSOLE_SORTS_V2),
+            consoles_sort_prefix: QString::from(words::CONSOLES_SORT_PREFIX),
+            consoles_start_bios: QString::from(words::CONSOLES_START_BIOS),
+            consoles_all_eyebrow: QString::from(words::CONSOLES_ALL_EYEBROW),
+            consoles_bios_needed: QString::from(words::CONSOLES_BIOS_NEEDED),
+            consoles_open_console: QString::from(words::CONSOLES_OPEN_CONSOLE),
+            consoles_console_settings: QString::from(words::CONSOLES_CONSOLE_SETTINGS),
+            consoles_random_game: QString::from(words::CONSOLES_RANDOM_GAME),
+            consoles_sort_consoles: QString::from(words::CONSOLES_SORT_CONSOLES),
+            consoles_jump_system: QString::from(words::CONSOLES_JUMP_SYSTEM),
         }
     }
 }
@@ -712,6 +766,26 @@ impl qobject::ThemeWords {
 
     pub fn clip_progress_line(&self, pos_ms: f64, dur_ms: f64) -> QString {
         said(words::clip_progress_line(pos_ms, dur_ms))
+    }
+
+    pub fn consoles_systems_tag(&self, count: i32) -> QString {
+        said(words::consoles_systems_tag(count.max(0) as usize))
+    }
+
+    pub fn consoles_eyebrow(&self, short_name: &QString, starts_empty: bool, screen: &QString) -> QString {
+        said(words::consoles_eyebrow(&short_name.to_string(), starts_empty, &screen.to_string()))
+    }
+
+    pub fn consoles_all_cores(&self, native: i32, libretro: i32) -> QString {
+        said(words::consoles_all_cores(native.max(0) as usize, libretro.max(0) as usize))
+    }
+
+    pub fn consoles_browse_cta(&self, count: i32) -> QString {
+        said(words::consoles_browse_cta(count.max(0) as usize))
+    }
+
+    pub fn consoles_scrub_telemetry(&self, focus_one_based: i32, total_items: i32, total_games: i32) -> QString {
+        said(words::consoles_scrub_telemetry(focus_one_based.max(0) as usize, total_items.max(0) as usize, total_games.max(0) as usize))
     }
 }
 

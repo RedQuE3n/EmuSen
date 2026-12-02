@@ -11,17 +11,17 @@ use emusen_platform_client::library::Library;
 use emusen_platform_client::{Lent, Platform};
 use emusen_qt::MAIN_URL;
 use emusen_qt_models::clients::ClientSource;
-use emusen_qt_models::console_list::{Order, Show};
+use emusen_qt_models::console_list::{OrderV2, ShowV2};
 use emusen_qt_models::library::{refresh, LibrarySource, LibraryView};
 use emusen_qt_models::{library as games, themes, words};
 use emusen_qt_test::harness::SIZES;
 use emusen_qt_test::tree::Tree;
 use emusen_qt_test::virtual_pad::{Sdl, VirtualPad};
 use emusen_qt_test::Scene;
-use emusen_theme_qt::view::{consoles_listed, Cell, CONSOLE_ROLES};
+use emusen_theme_qt::view::{consoles_v2_listed, Cell, CONSOLE_ROLES};
 use serde_json::json;
 
-/// Minimal 1x1 RGBA PNG for synthetic console art and screenshot fixtures.
+/// Minimal 1x1 RGBA PNG for small screenshot/cover fixture files.
 const TINY_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -29,6 +29,76 @@ const TINY_PNG: &[u8] = &[
     0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
+
+/// Procedural 640x1200 multi-band RGBA PNG using uncompressed zlib stored blocks so slice artwork visibly tests crop, top pill contrast, 62% dissolve, and bottom glow.
+fn slice_png(accent: [u8; 3]) -> Vec<u8> {
+    const W: usize = 640;
+    const H: usize = 1200;
+    let crc32 = |data: &[u8]| -> u32 {
+        let mut c = 0xffff_ffffu32;
+        for &b in data {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+            }
+        }
+        !c
+    };
+    let push_chunk = |out: &mut Vec<u8>, kind: [u8; 4], body: &[u8]| {
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(body);
+        let mut crc_in = Vec::with_capacity(4 + body.len());
+        crc_in.extend_from_slice(&kind);
+        crc_in.extend_from_slice(body);
+        out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+    };
+    let mut raw = Vec::with_capacity(H * (1 + W * 4));
+    let (mut s1, mut s2) = (1u32, 0u32);
+    for y in 0..H {
+        raw.push(0);
+        for x in 0..W {
+            let (r, g, b) = if y < 180 {
+                let t = (y * 100 / 180) as u32;
+                ((22 + u32::from(accent[0]) * t / 280) as u8, (26 + u32::from(accent[1]) * t / 280) as u8, (48 + u32::from(accent[2]) * t / 260) as u8)
+            } else if y < 744 {
+                let stripe = ((x / 40 + y / 48) % 3) as u32;
+                let boost = 140 + stripe * 45;
+                let mix = |c: u8| ((u32::from(c) * boost / 255).min(255)) as u8;
+                (mix(accent[0]), mix(accent[1]), mix(accent[2]))
+            } else {
+                let fade = (1200 - y) as u32;
+                ((u32::from(accent[0]) * fade / 1800) as u8, (u32::from(accent[1]) * fade / 1800) as u8, (u32::from(accent[2]) * fade / 1500) as u8)
+            };
+            raw.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    for &b in &raw {
+        s1 = (s1 + u32::from(b)) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65535 + 1) * 5 + 6);
+    zlib.extend_from_slice(&[0x78, 0x01]);
+    for (i, chunk) in raw.chunks(65535).enumerate() {
+        let last = (i + 1) * 65535 >= raw.len();
+        let len = chunk.len() as u16;
+        zlib.push(u8::from(last));
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(chunk);
+    }
+    zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(W as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(H as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    push_chunk(&mut png, *b"IHDR", &ihdr);
+    push_chunk(&mut png, *b"IDAT", &zlib);
+    push_chunk(&mut png, *b"IEND", &[]);
+    png
+}
 
 /// The card that stands first on the shelf, before the consoles.
 const ALL_GAMES: &str = "allGamesPlate";
@@ -42,9 +112,10 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
         let tree = scene.tree();
         let at = format!("{width}x{height}");
         let unit: f64 = crate::eclipse_board::read(&tree, "consolesCanvas", "unit").parse().expect("the canvas's unit");
+        let px = f64::from(height) / 1200.0;
         assert_eq!(crate::eclipse_board::read(&tree, "wordmark", "text"), words::NAME, "{at}: wordmark");
         assert_eq!(crate::eclipse_board::read(&tree, "plate.0", "activeFocus"), "true", "{at}: plate.0 focused");
-        // Eclipse 2.0 4-tab top nav (Home | Library | Collections | Settings & Tools), Library marked.
+        // Eclipse 2.0 4-tab top nav (Home | Library | Collections | Settings & Tools), Library marked, LB/RB pill hidden.
         for (key, want) in [("home", "Home"), ("library", "Library"), ("collections", "Collections"), ("settings", words::SETTINGS_TITLE)] {
             let have = crate::eclipse_board::read(&tree, &format!("navWords.{key}"), "text");
             if have != want {
@@ -53,10 +124,30 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
         }
         assert!(tree.nodes.iter().any(|n| n.name == "navUnderline.library" && n.visible), "{at}: the nav marks Library");
         assert!(!tree.nodes.iter().any(|n| n.name == "nav.consoles" && n.visible), "{at}: nav.consoles removed in Eclipse 2.0");
+        assert!(!tree.nodes.iter().any(|n| n.name == "navHint" && n.visible), "{at}: navHint hidden on Consoles");
         for gone in ["consolesRibbon", "consoleAside", "consoleFan", "consoleFacts", "consoleOpen"] {
             assert!(!tree.nodes.iter().any(|n| n.name == gone && n.visible), "{at}: the monolith shelf replaces {gone}");
         }
-        for must_show in ["consolesUtilityBar", "chip.0", "sort", "consoleFocus", "plates", ALL_GAMES, "plate.0", "plateRing", "consolesHelp", "consolePlace"] {
+        for must_show in [
+            "consolesUtilityBar",
+            "chip.0",
+            "chip.1",
+            "chip.2",
+            "chip.3",
+            "sort",
+            "consoleFocus",
+            "plates",
+            ALL_GAMES,
+            "plate.0",
+            "plateMaker.0",
+            "plateEyebrow.0",
+            "plateCta.0",
+            "plateRing",
+            "consolesHelp",
+            "consolesSummaryPill",
+            "consolesScrubDots",
+            "consolePlace",
+        ] {
             if !tree.nodes.iter().any(|n| n.name == must_show && n.visible) {
                 differences.push(format!("{at}: Eclipse 2.0 element {must_show} is not visible"));
             }
@@ -69,12 +160,18 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
         if (shelf_scale - unit).abs() > 1e-9 {
             differences.push(format!("{at}: consolesShelf.pixelScale={shelf_scale} != unit={unit}"));
         }
-        // All Games and the first console side by side, one card and a gap apart, the same box.
+        // Unfocused All Games (312x828 at y=222) and focused plate.0 (378x828 at y=216, -6px lift).
         let (all, first) = (shown(&tree, ALL_GAMES).map(edges), shown(&tree, "plate.0").map(edges));
         if let (Some(a), Some(p)) = (all, first) {
-            let pitch = (320.0 + 22.0) * f64::from(height) / 1200.0;
-            if (p[0] - a[0] - pitch).abs() > 1.0 || (p[1] - a[1]).abs() > 1.0 || ((p[2] - p[0]) - (a[2] - a[0])).abs() > 1.0 || ((p[3] - p[1]) - (a[3] - a[1])).abs() > 1.0 {
-                differences.push(format!("{at}: All Games {a:?} and plate.0 {p:?} do not stand side by side"));
+            let pitch = (312.0 + 22.0) * px;
+            if ((a[2] - a[0]) - 312.0 * px).abs() > 1.2 || ((a[3] - a[1]) - 828.0 * px).abs() > 1.2 {
+                differences.push(format!("{at}: All Games {a:?} is not 312x828 unfocused"));
+            }
+            if ((p[2] - p[0]) - 378.0 * px).abs() > 1.2 || ((p[3] - p[1]) - 828.0 * px).abs() > 1.2 {
+                differences.push(format!("{at}: plate.0 {p:?} is not 378x828 focused"));
+            }
+            if (p[0] - a[0] - pitch).abs() > 1.2 || ((a[1] - p[1]) - 6.0 * px).abs() > 1.2 {
+                differences.push(format!("{at}: All Games {a:?} and focused plate.0 {p:?} lack Pilot gap or -6px lift"));
             }
         }
         if let Some(problem) = hue_problem(&tree, c, &at) {
@@ -84,13 +181,14 @@ fn board_held(scene: &mut Scene<'_>, c: &Console) {
     assert!(differences.is_empty(), "{} differences from Eclipse 2.0 Consoles:\n{}", differences.len(), differences.join("\n"));
 }
 
-/// One console of `Library.consoles` as the model gives it.
+/// One console of `Library.consolesV2By` as the model gives it.
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 struct Console {
     key: String,
     name: String,
     display_name: String,
+    short_name: String,
     maker: String,
     year: i32,
     count: usize,
@@ -99,6 +197,8 @@ struct Console {
     engine_name: String,
     engine_kind: String,
     screen: String,
+    starts_empty: bool,
+    missing_bios: bool,
     art: String,
     group: usize,
     group_index: usize,
@@ -122,6 +222,13 @@ fn whole(row: &[Cell], role: &str) -> i32 {
     }
 }
 
+fn flag(row: &[Cell], role: &str) -> bool {
+    match cell(row, role) {
+        Cell::Flag(v) => *v,
+        other => panic!("{role} is no flag: {other:?}"),
+    }
+}
+
 /// The eleven consoles' games in their ES-DE folders, some played (EmuSen_Qt.md §3.4.9, the tests' means).
 fn written(world: &World) -> Vec<String> {
     let source = ClientSource::open(&library().to_string_lossy(), &Config::default()).unwrap();
@@ -130,7 +237,7 @@ fn written(world: &World) -> Vec<String> {
     for (n, id) in CONSOLES.iter().enumerate() {
         let system = systems.iter().find(|s| s.id == *id).expect("a canvas console in the table");
         let ext = system.extensions.first().unwrap_or_else(|| panic!("{id} takes an extension"));
-        // The Nintendo 64, which a core runs, holds no game, so the All chip holds one With games does not.
+        // The Nintendo 64, which a core runs, holds no game, so empty consoles are exercised alongside populated ones.
         if *id == "n64" {
             continue;
         }
@@ -147,13 +254,13 @@ fn written(world: &World) -> Vec<String> {
     played
 }
 
-/// The library written, the fixture's PlayStation core approved, its plays recorded; the consoles `Library.consoles` gives.
+/// The library written, the fixture's PlayStation core approved, its plays recorded; the consoles `Library.consolesV2By` gives.
 fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryView, std::path::PathBuf) {
     let platform = Platform::load(library()).unwrap();
     let media = platform.directory(DIR_MEDIA).unwrap().expect("the media folder");
     std::fs::create_dir_all(media.join("consoles")).unwrap();
-    std::fs::write(media.join("consoles").join("all.png"), TINY_PNG).unwrap();
-    std::fs::write(media.join("consoles").join("nes.png"), TINY_PNG).unwrap();
+    std::fs::write(media.join("consoles").join("all.png"), slice_png([196, 128, 224])).unwrap();
+    std::fs::write(media.join("consoles").join("nes.png"), slice_png([230, 86, 110])).unwrap();
     std::fs::create_dir_all(media.join("snes").join("screenshots")).unwrap();
     std::fs::write(media.join("snes").join("screenshots").join("snes game 0.png"), TINY_PNG).unwrap();
     std::fs::create_dir_all(media.join("gb").join("covers")).unwrap();
@@ -170,19 +277,19 @@ fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryV
     for (i, path) in played.iter().enumerate() {
         records.change(&json!({ "op": "started", "path": path, "at": words::utc(words::now() - 3600 * (i as i64 + 1)) })).unwrap();
     }
-    // One favourite, so the Favourites chip holds its console alone.
     records.change(&json!({ "op": "toggle_favourite", "path": played[0] })).unwrap();
     let mut view = LibraryView::empty();
     view.apply(refresh(&source));
     assert!(view.problem.is_empty(), "{}", view.problem);
     assert!(view.rows.rows().iter().find(|r| r.key == "all").expect("all shelf").art.ends_with("/consoles/all.png"));
-    // Eclipse shows the All chip in maker order first: every console a core runs, each maker's together.
-    let model = consoles_listed(&view, Show::All, Order::Maker, &[])
+    // Eclipse 2.0 opens on Every Console sorted flat by Most Games.
+    let model = consoles_v2_listed(&view, ShowV2::Every, OrderV2::Count, &[])
         .iter()
         .map(|r| Console {
             key: text(r, "key"),
             name: text(r, "name"),
             display_name: text(r, "displayName"),
+            short_name: text(r, "shortName"),
             maker: text(r, "maker"),
             year: whole(r, "year"),
             count: whole(r, "count") as usize,
@@ -191,6 +298,8 @@ fn library_of(world: &World, cores: &std::path::Path) -> (Vec<Console>, LibraryV
             engine_name: text(r, "engineName"),
             engine_kind: text(r, "engineKind"),
             screen: text(r, "screen"),
+            starts_empty: flag(r, "startsEmpty"),
+            missing_bios: flag(r, "missingBios"),
             art: text(r, "art"),
             group: whole(r, "group") as usize,
             group_index: whole(r, "groupIndex") as usize,
@@ -322,7 +431,7 @@ pub fn oracle(backend: &str) {
         }
         scene.wait(50);
     }
-    assert_eq!(focused(&mut scene), "plate.0", "the first maker's first console has the focus, All Games before it");
+    assert_eq!(focused(&mut scene), "plate.0", "the top-count console has the focus, All Games before it");
     // The battery's level alone, the board's words, and none of Home's picture of it (EclipseConsoles:37).
     let mut tree = scene.tree();
     for _ in 0..100 {
@@ -356,8 +465,9 @@ pub fn oracle(backend: &str) {
     assert_eq!(walked_names(&mut scene, &sdl, &pad), model.iter().map(|c| c.display_name.clone()).collect::<Vec<_>>(), "the shelf walks the model's consoles in order");
     for (w, h) in SIZES {
         scene.resize(w, h);
-        scene.wait(200);
+        scene.wait(250);
         let size = format!("{w}x{h}");
+        let px = f64::from(h) / 1200.0;
         let mut reached = vec![false; model.len()];
         let start = match card_of(&focused(&mut scene)) {
             Some(Card::Plate(k)) => k,
@@ -383,11 +493,12 @@ pub fn oracle(backend: &str) {
                 go_to(&mut scene, &sdl, &pad, k);
             }
 
-            // On the card: drawn whole inside the window and the shelf, over no other card, ringed.
+            // On the focused card: 378x828 whole inside the window and shelf, over no other card, ringed.
             let tree = scene.tree();
             let plate = shown(&tree, &format!("plate.{k}")).unwrap_or_else(|| panic!("{size}: plate.{k} shown"));
             let shelf = shown(&tree, "plates").expect("the shelf");
             let (p, v) = (edges(plate), edges(shelf));
+            assert!(((p[2] - p[0]) - 378.0 * px).abs() <= 1.2 && ((p[3] - p[1]) - 828.0 * px).abs() <= 1.2, "{size}: focused plate.{k} {p:?} is 378x828");
             assert!(p[0] >= v[0] - 1.0 && p[1] >= v[1] - 1.0 && p[2] <= v[2] + 1.0 && p[3] <= v[3] + 1.0, "{size}: plate.{k} {p:?} whole in the shelf {v:?}");
             assert!(p[0] >= 0.0 && p[1] >= 0.0 && p[2] <= f64::from(w) && p[3] <= f64::from(h), "{size}: plate.{k} {p:?} inside the window");
             for o in tree.nodes.iter().filter(|n| n.visible && n.name != plate.name && card_of(&n.name).is_some()) {
@@ -397,18 +508,27 @@ pub fn oracle(backend: &str) {
             }
             let ring = edges(shown(&tree, "plateRing").expect("the focus ring"));
             assert!(ring[0] <= p[0] + 1.0 && ring[1] <= p[1] + 1.0 && ring[2] >= p[2] - 1.0 && ring[3] >= p[3] - 1.0, "{size}: plateRing {ring:?} rings plate.{k} {p:?}");
-            // Its words are the model's; the landscape tints in its colour.
+            // Its words, tag, eyebrow, core pill, CTA, and telemetry match the model.
             let said = |n: &str| shown(&tree, n).and_then(|n| n.text.clone()).unwrap_or_default();
             let name = said(&format!("plateName.{k}"));
             assert!(name == c.display_name || name == c.name, "{size}: plate.{k}'s name {name:?} is {:?} or, past two lines, {:?}", c.display_name, c.name);
+            let want_tag = words::line(&[c.maker.as_str(), &if c.year > 0 { c.year.to_string() } else { String::new() }]);
+            assert_eq!(said(&format!("plateMaker.{k}")), want_tag, "{size}: plate.{k}'s top-right tag");
+            assert_eq!(said(&format!("plateEyebrow.{k}")), words::consoles_eyebrow(&c.short_name, c.starts_empty, &c.screen), "{size}: plate.{k}'s eyebrow");
             let line = if c.count > 0 { words::games(c.count) } else { words::NO_GAMES_LINE.to_owned() };
             assert_eq!(said(&format!("plateLine.{k}")), line, "{size}: plate.{k}'s line");
-            if !c.engine_name.is_empty() {
+            assert!(shown(&tree, &format!("plateCta.{k}")).is_some(), "{size}: focused plate.{k} shows CTA pill");
+            assert_eq!(said(&format!("plateCtaWords.{k}")), words::consoles_browse_cta(c.count), "{size}: plate.{k}'s CTA label");
+            if c.missing_bios {
+                assert_eq!(said(&format!("plateCoreWords.{k}")), words::CONSOLES_BIOS_NEEDED, "{size}: missing BIOS pill");
+            } else if !c.engine_name.is_empty() {
                 assert_eq!(said(&format!("plateCoreWords.{k}")), c.engine_name, "{size}: plate.{k}'s core name");
                 assert_eq!(crate::eclipse_board::read(&tree, &format!("plateCoreWords.{k}"), "truncated"), "false", "{size}: plate.{k}'s core name is not truncated");
                 assert!(shown(&tree, &format!("plateCoreSymbol.{k}")).is_some(), "{size}: plate.{k}'s core symbol is shown");
             }
+            assert_eq!(shown(&tree, "startBiosBtn").is_some(), c.starts_empty, "{size}: startBiosBtn tracks startsEmpty for {}", c.key);
             assert_eq!(said("consoleFocusName"), c.name, "{size}: the focused console named at the sub-header's right");
+            assert_eq!(said("consolePlace"), words::consoles_scrub_telemetry(k + 2, model.len() + 1, view.catalog.games.len()), "{size}: scrub telemetry for plate.{k}");
             if c.key == "psx" {
                 assert!(!c.screen.is_empty() && c.screen == words::screen("Television"), "the PlayStation's screen: {:?}", c.screen);
             }
@@ -418,7 +538,7 @@ pub fn oracle(backend: &str) {
         assert!(missed.is_empty(), "{size}: every plate reached by the pad; not {missed:?}");
     }
     scene.resize(1280, 800);
-    scene.wait(200);
+    scene.wait(250);
 
     // Two consoles of different colours, each tinting the landscape in its own hue.
     let other = (1..model.len()).find(|&k| colours[k] != colours[0]).expect("two consoles of different colours");
@@ -435,14 +555,23 @@ pub fn oracle(backend: &str) {
     press(&mut scene, &sdl, &pad, PadControl::LeftTrigger);
     assert_eq!(focused(&mut scene), "plate.0", "LT jumps four consoles back");
 
-    // Help line and footer summary.
+    // Opaque bottom help pill and scrub telemetry pill.
     let tree = scene.tree();
-    let bar = edges(shown(&tree, "consolesHelp").expect("the help line"));
+    let bar = edges(shown(&tree, "consolesHelp").expect("the help pill"));
     let help: Vec<String> = tree.nodes.iter().filter(|n| n.visible && n.text.is_some() && overlap(edges(n), bar)).filter_map(|n| n.text.clone()).collect();
-    assert!(help.iter().any(|t| t == "Maker") && !help.iter().any(|t| t == "Group"), "the help line draws LT RT and no LB RB: {help:?}");
-    let entries: Vec<&String> = help.iter().filter(|t| ["Open", "Back", "Maker", "Favourites", "Random game"].contains(&t.as_str())).collect();
-    assert_eq!(entries, ["Open", "Back", "Maker"], "the board's entries, in its order: {help:?}");
-    assert_eq!(shown(&tree, "consolePlace").and_then(|n| n.text.clone()).unwrap_or_default(), words::summary(model.len(), view.catalog.games.len()));
+    for label in [
+        words::CONSOLES_OPEN_CONSOLE,
+        words::CONSOLES_CONSOLE_SETTINGS,
+        words::CONSOLES_SORT_CONSOLES,
+        words::CONSOLES_JUMP_SYSTEM,
+        words::HOME_SWITCH_TAB,
+    ] {
+        assert!(help.iter().any(|t| t == label), "consolesHelp includes {label:?}: {help:?}");
+    }
+    assert_eq!(
+        shown(&tree, "consolePlace").and_then(|n| n.text.clone()).unwrap_or_default(),
+        words::consoles_scrub_telemetry(2, model.len() + 1, view.catalog.games.len())
+    );
 
     // A on a plate opens that console's games; B comes back to it.
     let k = 1.min(model.len() - 1);
@@ -460,12 +589,21 @@ pub fn oracle(backend: &str) {
     }
     assert_eq!(focused(&mut scene), format!("plate.{k}"), "back on the console it opened");
 
-    // All Games, Left of the first console: A opens every game, B comes back to Console Selection.
+    // All Games, Left of the first console: A opens every game, X switches prompt to Random Game, B comes back.
     go_to(&mut scene, &sdl, &pad, 0);
     press(&mut scene, &sdl, &pad, PadControl::Left);
+    scene.wait(250);
     assert_eq!(focused(&mut scene), ALL_GAMES, "Left from the first console reaches All Games");
     let tree = scene.tree();
+    assert_eq!(shown(&tree, "allGamesTag").and_then(|n| n.text.clone()).unwrap_or_default(), words::consoles_systems_tag(model.len()));
+    assert_eq!(shown(&tree, "allGamesEyebrow").and_then(|n| n.text.clone()).unwrap_or_default(), words::CONSOLES_ALL_EYEBROW);
     assert_eq!(shown(&tree, "allGamesLine").and_then(|n| n.text.clone()).unwrap_or_default(), words::games(view.catalog.games.len()), "All Games counts every game");
+    assert_eq!(shown(&tree, "allGamesCtaWords").and_then(|n| n.text.clone()).unwrap_or_default(), words::consoles_browse_cta(view.catalog.games.len()));
+    assert_eq!(shown(&tree, "helpWords-Options").and_then(|n| n.text.clone()).unwrap_or_default(), words::CONSOLES_RANDOM_GAME);
+    assert_eq!(
+        shown(&tree, "consolePlace").and_then(|n| n.text.clone()).unwrap_or_default(),
+        words::consoles_scrub_telemetry(1, model.len() + 1, view.catalog.games.len())
+    );
     press(&mut scene, &sdl, &pad, PadControl::South);
     wait_for(&mut scene, "screens", "shown", "Grid", 2000);
     assert_eq!(scene.property("screens", "key"), games::ALL, "A on All Games opens every game");
@@ -483,11 +621,11 @@ pub fn oracle(backend: &str) {
     scene.assert_quiet();
 }
 
-/// With `EMUSEN_ECLIPSE_PICTURES` naming a folder, the screen grabbed at the board's shape and the handheld's into it.
+/// With `EMUSEN_ECLIPSE_PICTURES` naming a folder, the screen grabbed at 1920x1200, 1920x1080, and 1280x800.
 fn pictures(scene: &mut Scene<'_>, backend: &str, library: &str) {
     let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") else { return };
     std::fs::create_dir_all(&folder).unwrap();
-    for (width, height) in [(1920, 1200), (1280, 800)] {
+    for (width, height) in [(1920, 1200), (1920, 1080), (1280, 800)] {
         scene.resize(width, height);
         scene.wait(500);
         let path = std::path::Path::new(&folder).join(format!("consoles-{library}-{width}x{height}-{backend}.png"));
@@ -533,8 +671,8 @@ fn walked_names(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad) -> Vec<Strin
 fn wheel_scrolls(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, view: &LibraryView, backend: &str) {
     scene.resize(1280, 800);
     scene.wait(200);
-    let first = text(&consoles_listed(view, Show::All, Order::Maker, &[])[0], "key");
-    let seed = view.cored.iter().find(|r| r.key == first).expect("the first maker's first console").clone();
+    let first = text(&consoles_v2_listed(view, ShowV2::Every, OrderV2::Count, &[])[0], "key");
+    let seed = view.cored.iter().find(|r| r.key == first).expect("the top-count console").clone();
     let mut crowd = view.clone();
     for n in 0..60 {
         let mut row = seed.clone();
@@ -584,8 +722,11 @@ fn empty_held(scene: &mut Scene<'_>, view: &LibraryView, screen: u64) {
         shown.cored = cored;
         emusen_theme_qt::host::library(crate::eclipse_board::object(screen)).expect("the theme's Library").show(&shown, "[]");
     };
-    let every = emusen_qt_models::library::console_rows(&view.systems, &Default::default(), &[]);
-    for (chip, cored, words_said) in [(0, Vec::new(), (words::NO_CONSOLES, words::ADD_FOLDER)), (2, every, (words::NO_GAMES, ""))] {
+    let no_bios: Vec<_> = emusen_qt_models::library::console_rows(&view.systems, &Default::default(), &[])
+        .into_iter()
+        .filter(|r| !r.starts_empty)
+        .collect();
+    for (chip, cored, words_said) in [(0, Vec::new(), (words::NO_CONSOLES, words::ADD_FOLDER)), (3, no_bios, (words::NO_GAMES, ""))] {
         library(cored);
         scene.wait(300);
         let (x, y) = middle(scene, &format!("chip.{chip}"));
@@ -637,29 +778,31 @@ fn middle(scene: &mut Scene<'_>, name: &str) -> (f64, f64) {
     (n.x + n.w / 2.0, n.y + n.h / 2.0)
 }
 
-/// The chips, Y and X, each by the pad and by the pointer, and B back from Settings (EmuSen_Qt.md §3.4.9).
+/// The 4 Pilot chips, 3 flat sorts (Y and pointer), and X -> Settings, B back (EmuSen_Qt.md §3.4.9).
 fn chips_sort_and_options(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, model: &[Console], cores: &std::path::Path) {
     let of_key = |key: &str| model.iter().find(|c| c.key == key).expect("a console of the model");
-    let source_names = |show: Show, order: Order| -> Vec<String> {
+    let source_names = |show: ShowV2, order: OrderV2| -> Vec<String> {
         let source = emusen_qt_models::clients::source_for(&library().to_string_lossy(), cores.to_str().unwrap()).unwrap();
         let mut view = LibraryView::empty();
         view.apply(refresh(&source));
-        consoles_listed(&view, show, order, &[]).iter().map(|r| of_key(&text(r, "key")).display_name.clone()).collect()
+        consoles_v2_listed(&view, show, order, &[]).iter().map(|r| of_key(&text(r, "key")).display_name.clone()).collect()
     };
-    let all: Vec<String> = model.iter().map(|c| c.display_name.clone()).collect();
-    let with: Vec<String> = model.iter().filter(|c| c.count > 0).map(|c| c.display_name.clone()).collect();
-    let favourites = source_names(Show::Favourites, Order::Maker);
-    assert!(with.len() < all.len() && favourites.len() == 1, "the fixture: {all:?} {with:?} {favourites:?}");
+    let every = source_names(ShowV2::Every, OrderV2::Count);
+    let tv = source_names(ShowV2::Tv, OrderV2::Count);
+    let handheld = source_names(ShowV2::Handheld, OrderV2::Count);
+    let bios = source_names(ShowV2::Bios, OrderV2::Count);
+    assert!(!tv.is_empty() && !handheld.is_empty() && !bios.is_empty(), "fixture covers all 4 chips: {every:?} {tv:?} {handheld:?} {bios:?}");
     let said = |scene: &mut Scene<'_>, name: &str| {
         let tree = scene.tree();
         shown(&tree, name).and_then(|n| n.text.clone()).unwrap_or_default()
     };
-    for (i, n) in [all.len(), with.len(), favourites.len()].into_iter().enumerate() {
-        assert_eq!(said(scene, &format!("chipWords.{i}")), words::line(&[words::CONSOLE_SHOWS[i], &words::grouped(n)]), "chip {i}'s words and count");
+    for (i, n) in [every.len(), tv.len(), handheld.len(), bios.len()].into_iter().enumerate() {
+        assert_eq!(said(scene, &format!("chipWords.{i}")), words::CONSOLE_SHOWS_V2[i], "chip {i}'s label");
+        assert_eq!(said(scene, &format!("chipCount.{i}")), words::grouped(n), "chip {i}'s count");
     }
-    assert_eq!(walked_names(scene, sdl, pad), all, "All shows every console a core runs, the one with no game among them");
+    assert_eq!(walked_names(scene, sdl, pad), every, "Every Console shows every console a core runs");
 
-    // By the pad: Up from the shelf to the chips, Right along them, A presses one.
+    // By the pad: Up from the shelf to the chips, Right along all 4 chips, A presses each.
     let up_to_chip = |scene: &mut Scene<'_>| {
         for _ in 0..8 {
             if focused(scene).starts_with("chip.") {
@@ -674,40 +817,46 @@ fn chips_sort_and_options(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad, mo
     assert_eq!(focused(scene), "chip.1");
     press(scene, sdl, pad, PadControl::South);
     scene.wait(200);
-    assert!(shown(&scene.tree(), ALL_GAMES).is_none(), "All Games stands on the All chip alone");
-    assert_eq!(walked_names(scene, sdl, pad), with, "With games by the pad");
+    assert!(shown(&scene.tree(), ALL_GAMES).is_none(), "All Games stands on Every Console alone");
+    assert_eq!(walked_names(scene, sdl, pad), tv, "TV Consoles by the pad");
     up_to_chip(scene);
-    assert_eq!(focused(scene), "chip.1", "Up from the shelf reaches the pressed chip");
+    assert_eq!(focused(scene), "chip.1", "Up from the shelf reaches TV Consoles");
     press(scene, sdl, pad, PadControl::Right);
+    assert_eq!(focused(scene), "chip.2");
     press(scene, sdl, pad, PadControl::South);
     scene.wait(200);
-    assert_eq!(walked_names(scene, sdl, pad), favourites, "Favourites by the pad");
-    // By the pointer: All again.
+    assert_eq!(walked_names(scene, sdl, pad), handheld, "Handhelds by the pad");
+    up_to_chip(scene);
+    assert_eq!(focused(scene), "chip.2", "Up from the shelf reaches Handhelds");
+    press(scene, sdl, pad, PadControl::Right);
+    assert_eq!(focused(scene), "chip.3");
+    press(scene, sdl, pad, PadControl::South);
+    scene.wait(200);
+    assert_eq!(walked_names(scene, sdl, pad), bios, "Bootable BIOS by the pad");
+    // By the pointer: Every Console again.
     let (x, y) = middle(scene, "chip.0");
     scene.click(x, y);
     scene.wait(200);
-    assert!(shown(&scene.tree(), ALL_GAMES).is_some(), "All Games back on the All chip");
-    assert_eq!(walked_names(scene, sdl, pad), all, "All by the pointer");
+    assert!(shown(&scene.tree(), ALL_GAMES).is_some(), "All Games back on Every Console");
+    assert_eq!(walked_names(scene, sdl, pad), every, "Every Console by the pointer");
 
-    // Y by the pad, then the entry by the pointer: the order steps, the entry says it, the shelf follows it.
-    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS[0]);
+    // Y by the pad, then the sort pill by the pointer: cycles Most Games -> Name (A-Z) -> Release Year -> Most Games.
+    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS_V2[0]);
     press(scene, sdl, pad, PadControl::North);
     scene.wait(200);
-    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS[1], "Y steps to the next order");
-    assert_eq!(walked_names(scene, sdl, pad), source_names(Show::All, Order::Year), "the shelf by year");
+    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS_V2[1], "Y steps to Name (A-Z)");
+    let by_name = walked_names(scene, sdl, pad);
+    assert_eq!(by_name, source_names(ShowV2::Every, OrderV2::Name), "the shelf flat by name");
+    assert_eq!(by_name.len(), model.len(), "every console by name");
     let (x, y) = middle(scene, "sort");
     scene.click(x, y);
     scene.wait(200);
-    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS[2], "the entry pressed by the pointer steps it too");
-    let drawn = walked_names(scene, sdl, pad);
-    assert_eq!(drawn, source_names(Show::All, Order::Name), "the shelf by name");
-    assert_eq!(drawn.len(), model.len(), "every console by name");
-    for _ in 0..2 {
-        let (x, y) = middle(scene, "sort");
-        scene.click(x, y);
-        scene.wait(100);
-    }
-    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS[0], "round to the maker's order");
+    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS_V2[2], "pointer steps to Release Year");
+    assert_eq!(walked_names(scene, sdl, pad), source_names(ShowV2::Every, OrderV2::Year), "the shelf flat by release year");
+    let (x, y) = middle(scene, "sort");
+    scene.click(x, y);
+    scene.wait(200);
+    assert_eq!(said(scene, "sortWords"), words::CONSOLE_SORTS_V2[0], "round back to Most Games");
 
     // X by the pad on a card: Settings at the console's page; B twice comes back.
     for _ in 0..8 {

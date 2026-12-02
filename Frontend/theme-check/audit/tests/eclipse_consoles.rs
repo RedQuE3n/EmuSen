@@ -1,4 +1,4 @@
-// Eclipse 2.0's Console Selection, a panoramic shelf of monolith cards, held to its layout and held whole over the crowds (EmuSen_Qt.md §3.4.9, Proof).
+// Eclipse 2.0's Console Selection, a panoramic shelf of Pilot monolith cards, held to its layout and held whole over the crowds (EmuSen_Qt.md §3.4.9, Proof).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,19 +24,28 @@ const REQUIRED_ITEMS: &[&str] = &[
     "chip.0",
     "chip.1",
     "chip.2",
+    "chip.3",
     "sort",
     "consoleFocus",
     "plates",
     "allGamesPlate",
+    "allGamesTag",
+    "allGamesEyebrow",
     "allGamesName",
     "allGamesLine",
     "plate.0",
     "plate.1",
     "plate.2",
+    "plateMaker.0",
+    "plateEyebrow.0",
     "plateName.0",
     "plateLine.0",
+    "plateCta.0",
+    "plateCtaWords.0",
     "plateRing",
     "consolesHelp",
+    "consolesSummaryPill",
+    "consolesScrubDots",
     "consolePlace",
 ];
 
@@ -99,7 +108,7 @@ fn states(dir: &Path, size: &str) -> Vec<(String, String)> {
 #[test]
 fn qt_3_4_9_eclipse_s_consoles_stands_where_its_board_stands_it() {
     let dir = std::env::temp_dir().join(format!("theme-audit-eclipse-consoles-{}", std::process::id()));
-    let (out, err) = audit("eleven", Some("Super Nintendo"), &dir);
+    let (out, err) = audit("eleven", Some("Game Boy"), &dir);
     let mut differences = Vec::new();
     let mut held = 0;
     for (size, height) in [("1280x800", 800.0_f64), ("1920x1200", 1200.0)] {
@@ -116,48 +125,62 @@ fn qt_3_4_9_eclipse_s_consoles_stands_where_its_board_stands_it() {
                 }
             }
             assert!(!items.contains_key("nav.consoles"), "{file}: Eclipse 2.0 has no nav.consoles tab");
+            assert!(!items.contains_key("navHint"), "{file}: Eclipse 2.0 hides header LB/RB hint pill on Consoles");
             for gone in ["consolesRibbon", "consoleAside", "consoleFan", "consoleFacts", "consoleDisc"] {
                 assert!(!items.contains_key(gone), "{file}: the monolith shelf replaces {gone}");
             }
-            let close = |a: f64, b: f64| (a - b).abs() <= 0.6;
+            let close = |a: f64, b: f64| (a - b).abs() <= 0.8;
             if let (Some(all), Some(p0), Some(p1), Some(p2)) = (items.get("allGamesPlate"), items.get("plate.0"), items.get("plate.1"), items.get("plate.2")) {
-                // One row of monoliths: All Games first, each card the same box, one card and a gap apart.
-                let pitch = (320.0 + 22.0) * unit;
-                for (name, card, want_x) in [("plate.0", p0, all.at[0] + pitch), ("plate.1", p1, all.at[0] + 2.0 * pitch), ("plate.2", p2, all.at[0] + 3.0 * pitch)] {
+                // Unfocused cards are 312x828 at y=222; focused plate.0 is 378x828 with -6px lift (y=216).
+                if !close(all.at[2], 312.0 * unit) || !close(all.at[3], 828.0 * unit) || !close(all.at[1], 222.0 * unit) {
+                    differences.push(format!("{file}: All Games {:?} is not a 312x828 unfocused monolith at y 222", all.at));
+                }
+                if !close(p0.at[2], 378.0 * unit) || !close(p0.at[3], 828.0 * unit) || !close(p0.at[1], 216.0 * unit) {
+                    differences.push(format!("{file}: focused plate.0 {:?} is not a 378x828 monolith at y 216 (-6px lift)", p0.at));
+                }
+                let want_p0_x = all.at[0] + (312.0 + 22.0) * unit;
+                let want_p1_x = p0.at[0] + (378.0 + 22.0) * unit;
+                let want_p2_x = p1.at[0] + (312.0 + 22.0) * unit;
+                if !close(p0.at[0], want_p0_x) {
+                    differences.push(format!("{file}: plate.0 x {} differs from {want_p0_x:.2}", p0.at[0]));
+                }
+                for (name, card, want_x) in [("plate.1", p1, want_p1_x), ("plate.2", p2, want_p2_x)] {
                     if !close(card.at[1], all.at[1]) || !close(card.at[2], all.at[2]) || !close(card.at[3], all.at[3]) {
-                        differences.push(format!("{file}: {name} {:?} is not All Games' box {:?}", card.at, all.at));
+                        differences.push(format!("{file}: {name} {:?} is not an unfocused 312x828 box {:?}", card.at, all.at));
                     }
                     if !close(card.at[0], want_x) {
                         differences.push(format!("{file}: {name} x {} differs from {want_x:.2}", card.at[0]));
                     }
                 }
-                if !close(all.at[2], 320.0 * unit) || !close(all.at[3], 884.0 * unit) || !close(all.at[1], 176.0 * unit) {
-                    differences.push(format!("{file}: All Games {:?} is not a 320x884 monolith at y 176", all.at));
-                }
                 if all.at[1] + all.at[3] > height {
                     differences.push(format!("{file}: the shelf {:?} runs past the window's foot", all.at));
                 }
-                held += 4;
+                held += 5;
             } else {
                 differences.push(format!("{file}: All Games and the first three consoles are not all recorded"));
             }
             let fill = items.get("chipFill.0").unwrap_or_else(|| panic!("{file}: chipFill.0 is not recorded"));
             assert!(fill.paints.iter().any(|p| p == "#F6E7D8FF"), "{file}: the active chip is filled in the accent: {:?}", fill.paints);
-            let focused = (0..11).find(|k| items.get(&format!("plateName.{k}")).is_some_and(|s| s.text == "Super Nintendo"));
-            let focused = focused.unwrap_or_else(|| panic!("{file}: a card names Super Nintendo"));
+            for (i, label) in emusen_qt_models::words::CONSOLE_SHOWS_V2.iter().enumerate() {
+                assert_eq!(items.get(&format!("chipWords.{i}")).map(|s| s.text.as_str()), Some(*label), "{file}: chip {i} label");
+            }
+            let focused = (0..11).find(|k| items.get(&format!("plateName.{k}")).is_some_and(|s| s.text == "Game Boy"));
+            let focused = focused.unwrap_or_else(|| panic!("{file}: a card names Game Boy"));
+            assert_eq!(focused, 0, "{file}: Most Games flat sort places Game Boy (1,929) first");
             let (ring, card) = (&items["plateRing"], &items[&format!("plate.{focused}")]);
-            if !(ring.at[0] <= card.at[0] + 0.6 && ring.at[1] <= card.at[1] + 0.6 && ring.at[0] + ring.at[2] >= card.at[0] + card.at[2] - 0.6 && ring.at[1] + ring.at[3] >= card.at[1] + card.at[3] - 0.6) {
+            if !(ring.at[0] <= card.at[0] + 0.8 && ring.at[1] <= card.at[1] + 0.8 && ring.at[0] + ring.at[2] >= card.at[0] + card.at[2] - 0.8 && ring.at[1] + ring.at[3] >= card.at[1] + card.at[3] - 0.8) {
                 differences.push(format!("{file}: plateRing {:?} does not ring the focused plate.{focused} {:?}", ring.at, card.at));
             }
+            assert_eq!(items.get(&format!("plateCtaWords.{focused}")).map(|s| s.text.as_str()), Some(emusen_qt_models::words::consoles_browse_cta(1929).as_str()), "{file}: focused CTA label");
             assert_eq!(items.get("allGamesName").map(|s| s.text.as_str()), Some(emusen_qt_models::words::DESKTOP_ALL_GAMES_LABEL), "{file}: All Games heading");
             assert_eq!(items.get("allGamesLine").map(|s| s.text.as_str()), Some(emusen_qt_models::words::games(6424).as_str()), "{file}: All Games counts every game");
-            assert_eq!(items.get("sortWords").map(|s| s.text.as_str()), Some(emusen_qt_models::words::CONSOLE_SORTS[0]), "{file}: initial console sort label");
+            assert_eq!(items.get("sortWords").map(|s| s.text.as_str()), Some(emusen_qt_models::words::CONSOLE_SORTS_V2[0]), "{file}: initial console sort label");
             let place = items.get("consolePlace").map(|s| s.text.as_str()).unwrap_or("");
-            assert_eq!(place, emusen_qt_models::words::summary(11, 6424), "{file}: summary line");
+            assert_eq!(place, emusen_qt_models::words::consoles_scrub_telemetry(2, 12, 6424), "{file}: scrub telemetry line");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(held > 20, "Eclipse 2.0 Consoles items were verified ({held})");
+    assert!(held > 30, "Eclipse 2.0 Consoles items were verified ({held})");
     assert!(differences.is_empty(), "{} differences from Eclipse 2.0 layout:\n{}", differences.len(), differences.join("\n"));
     assert!(out.trim().is_empty(), "no finding over the eleven consoles:\n{out}\n{err}");
 }

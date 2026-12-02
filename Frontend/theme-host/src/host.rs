@@ -148,7 +148,7 @@ impl qobject::ThemeHost {
         }
         self.as_mut().rust_mut().folder = folder;
         self.as_mut().folder_changed();
-        self.reload();
+        self.reload(true);
     }
 
     pub fn set_cover_stores(mut self: Pin<&mut Self>, stores: QStringList) {
@@ -158,13 +158,14 @@ impl qobject::ThemeHost {
         self.as_mut().rust_mut().cover_stores = stores;
         self.as_mut().cover_stores_changed();
         if !self.folder.is_empty() {
-            self.reload();
+            self.reload(false);
         }
     }
 
     /// The engine before goes first, then the package is read and a new engine made; `generation` tells the slots to place again.
-    fn reload(mut self: Pin<&mut Self>) {
-        self.as_mut().unload();
+    fn reload(mut self: Pin<&mut Self>, clear_thumbs: bool) {
+        let reset_thumbs = clear_thumbs || self.folder.is_empty();
+        self.as_mut().unload(reset_thumbs);
         // Down before up, so a slot bound to `ready` lets its screen go before the next theme's is placed.
         if self.ready {
             self.as_mut().rust_mut().ready = false;
@@ -194,12 +195,14 @@ impl qobject::ThemeHost {
         self.as_mut().generation_changed();
     }
 
-    fn unload(mut self: Pin<&mut Self>) {
+    fn unload(mut self: Pin<&mut Self>, clear_thumbs: bool) {
         let mut rust = self.as_mut().rust_mut();
         rust.sandbox = UniquePtr::null();
         rust.policy = None;
         rust.package = None;
-        rust.thumbs = ThumbHandle::default();
+        if clear_thumbs {
+            rust.thumbs = ThumbHandle::default();
+        }
         rust.engines.retain(|w| watch_alive(w));
     }
 

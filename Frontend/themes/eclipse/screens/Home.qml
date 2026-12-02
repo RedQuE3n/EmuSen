@@ -1590,13 +1590,16 @@ ThemeScreen {
                     }
                     // Bottom footer: left opaque 5-prompt help pill and right opaque library telemetry pill.
                     Item {
-                        id: homeFooter
-                        objectName: "homeFooter"
-                        x: 96 * design.unit
-                        y: 1110 * design.unit
-                        width: parent.width - 192 * design.unit
-                        height: 46 * design.unit
+                        objectName: "help"
+                        anchors.fill: parent
                         opacity: encore.footerOpacity
+                        Item {
+                            id: homeFooter
+                            objectName: "homeFooter"
+                            x: 96 * design.unit
+                            y: 1110 * design.unit
+                            width: parent.width - 192 * design.unit
+                            height: 46 * design.unit
                         Rectangle {
                             id: homeHelpPill
                             objectName: "homeHelpPill"
@@ -1795,6 +1798,7 @@ ThemeScreen {
                                 size: 14.5
                                 weight: Font.Normal
                             }
+                        }
                         }
                     }
                 }

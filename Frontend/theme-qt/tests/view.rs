@@ -271,3 +271,29 @@ fn qt_3_2_game_media_and_state_roles_rewrite_pictures_and_preserve_video() {
     }
     assert_eq!(text(&rows[0][14]), "file:///tmp/media/videos/Alpha.mp4", "video col 14 stays direct file URL");
 }
+
+#[test]
+fn qt_3_2_art_hue_path_falls_back_through_all_art_fields_to_state_picture() {
+    use emusen_qt_models::library::GameRow;
+    use emusen_theme_qt::library::art_hue_path;
+
+    let mut game = GameRow {
+        hero: "/art/hero.png".into(),
+        cover: "/art/cover.png".into(),
+        miximage: "/art/mix.png".into(),
+        box3d: "/art/box3d.png".into(),
+        state_picture: "/states/auto.png".into(),
+        ..Default::default()
+    };
+    assert_eq!(art_hue_path(&game), "/art/hero.png");
+    game.hero.clear();
+    assert_eq!(art_hue_path(&game), "/art/cover.png");
+    game.cover.clear();
+    assert_eq!(art_hue_path(&game), "/art/mix.png");
+    game.miximage.clear();
+    assert_eq!(art_hue_path(&game), "/art/box3d.png");
+    game.box3d.clear();
+    assert_eq!(art_hue_path(&game), "/states/auto.png");
+    game.state_picture.clear();
+    assert_eq!(art_hue_path(&game), "");
+}

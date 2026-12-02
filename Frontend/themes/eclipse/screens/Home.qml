@@ -93,7 +93,8 @@ ThemeScreen {
                 consoleHue: root.currentTile ? root.currentTile.consoleHue : NaN
             }
             readonly property var hues: shownHues.hues
-            readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, Tokens.coronaColor.hslSaturation, Tokens.coronaColor.hslLightness, 1) : Tokens.coronaColor
+            readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, 0.86, 0.62, 1) : Tokens.coronaColor
+            readonly property color heroSecondary: root.hues.length > 1 ? Qt.hsla((((root.hues[1] % 360) + 360) % 360) / 360, 0.80, 0.58, 1) : root.heroAccent
             readonly property color heroTitleTint: ink.isLight ? ink.overScene : Qt.rgba(root.heroAccent.r * 0.45 + 0.55, root.heroAccent.g * 0.45 + 0.55, root.heroAccent.b * 0.45 + 0.55, 1)
             // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with smooth moon handover.
             EclipseLandscape {
@@ -104,6 +105,7 @@ ThemeScreen {
                 pixelScale: canvas.unit
                 tone: Tokens.tone
                 accentColor: root.heroAccent
+                secondaryColor: root.heroSecondary
                 moonVisible: !encore.splashing
                 terrainOffsetY: encore.splashing ? 56 * (1 - encore.h3.value) : 0
             }

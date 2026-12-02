@@ -426,6 +426,14 @@ pub fn rewind_value(facts: &Facts) -> String {
     }
 }
 
+fn capitalize_first(text: &str) -> String {
+    let mut chars = text.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// The Speed row's value (Mistress's `DescribeSpeed`).
 pub fn speed_value(percent: u32) -> String {
     if percent == 0 { "unthrottled".to_string() } else { format!("{percent}%") }
@@ -671,11 +679,12 @@ impl Card {
                         "Search".to_string()
                     };
                     let rewind_disabled = facts.rewind_why.is_some() || reel::marks_of(&facts.held, facts.now, facts.hz).len() < 2;
+                    let rewind_badge = if facts.rewind_why.is_some() { "Unavailable".to_string() } else { rewind_value(facts) };
                     vec![
                         row(RESUME, "Resume", String::new()),
                         Row { steps: true, opens: true, ..row(SAVE, "Save State", "All 8".to_string()) },
                         Row { steps: true, opens: true, ..row(LOAD, "Load State", format!("{occupied} Ready")) },
-                        Row { opens: true, dimmed: rewind_disabled, ..row(REWIND, "Rewind", rewind_value(facts)) },
+                        Row { opens: true, dimmed: rewind_disabled, ..row(REWIND, "Rewind", rewind_badge) },
                         Row { opens: true, ..row(CHEAT_SEARCH, "Cheat Search", cheat_badge) },
                         Row { steps: true, ..row(SPEED, "Speed", speed_value(facts.speed)) },
                         Row { section_end: true, ..row(SCREENSHOT, "Take Screenshot", "Capture".to_string()) },
@@ -1593,20 +1602,23 @@ impl Card {
                 } else {
                     -1.0
                 };
-                let description = if is_pause_root {
+                let description: std::borrow::Cow<'static, str> = if is_pause_root {
                     match r.key {
-                        REWIND => "Preview captured states & scrub timeline",
-                        CHEAT_SEARCH => "Find HP, gold, or timers in live console RAM",
-                        SPEED => "Step 25% / 100% / 300% fast forward",
-                        SCREENSHOT => "Save current frame to Game Media",
-                        CHANGE_DISC => "Swap discs, insert another game, or eject",
-                        SWAP => "Swap controller assignments for Player 1 and 2",
-                        OPTIONS => "Cheats, Controllers, Display Levers, Sound",
-                        LEAVE => "Back to Library, Restart, or Quit EmuSen",
-                        _ => "",
+                        REWIND => match self.facts.rewind_why.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+                            Some(why) => std::borrow::Cow::Owned(capitalize_first(why)),
+                            None => std::borrow::Cow::Borrowed("Preview captured states & scrub timeline"),
+                        },
+                        CHEAT_SEARCH => std::borrow::Cow::Borrowed("Find HP, gold, or timers in live console RAM"),
+                        SPEED => std::borrow::Cow::Borrowed("Step 25% / 100% / 300% fast forward"),
+                        SCREENSHOT => std::borrow::Cow::Borrowed("Save current frame to Game Media"),
+                        CHANGE_DISC => std::borrow::Cow::Borrowed("Swap discs, insert another game, or eject"),
+                        SWAP => std::borrow::Cow::Borrowed("Swap controller assignments for Player 1 and 2"),
+                        OPTIONS => std::borrow::Cow::Borrowed("Cheats, Controllers, Display Levers, Sound"),
+                        LEAVE => std::borrow::Cow::Borrowed("Back to Library, Restart, or Quit EmuSen"),
+                        _ => std::borrow::Cow::Borrowed(""),
                     }
                 } else {
-                    ""
+                    std::borrow::Cow::Borrowed("")
                 };
                 json!({
                     "isToggle": is_toggle,

@@ -755,3 +755,39 @@ fn eclipse_v2_overlays_resume_pick_slot_home_card_start_console_list_card_and_re
     let items = view["filmstrip"].as_array().expect("filmstrip");
     assert!(items.iter().any(|it| it["milestone"] == true), "milestone markers present");
 }
+
+#[test]
+fn eclipse_rewind_unavailable_uses_compact_badge_and_capitalized_reason_subtitle() {
+    let long_why = "a snapshot of 32 MB takes 24 ms, longer than a frame";
+    let c = Card {
+        eclipse: true,
+        facts: Facts { rewind_why: Some(long_why.into()), rewind_seconds: 40.0, ..Facts::default() },
+        ..Card::default()
+    };
+    let rows = c.rows();
+    assert_eq!(rows[3].key, pause::REWIND);
+    assert_eq!(rows[3].value, "Unavailable");
+    assert!(rows[3].dimmed);
+    let labels = c.drawer_labels_for("PlayStation");
+    assert_eq!(labels["rowMeta"][3]["description"], "A snapshot of 32 MB takes 24 ms, longer than a frame");
+
+    let short = Card {
+        eclipse: true,
+        facts: Facts { rewind_why: Some("not kept for this engine".into()), ..Facts::default() },
+        ..Card::default()
+    };
+    assert_eq!(short.rows()[3].value, "Unavailable");
+    assert_eq!(short.drawer_labels_for("PlayStation")["rowMeta"][3]["description"], "Not kept for this engine");
+
+    let available = Card {
+        eclipse: true,
+        facts: Facts { held: vec![60, 120], now: 180, hz: 60.0, rewind_seconds: 12.0, ..Facts::default() },
+        ..Card::default()
+    };
+    assert_eq!(available.rows()[3].value, "12 s");
+    assert!(!available.rows()[3].dimmed);
+    assert_eq!(available.drawer_labels_for("PlayStation")["rowMeta"][3]["description"], "Preview captured states & scrub timeline");
+
+    let reference = card(Facts { rewind_why: Some(long_why.into()), ..Facts::default() });
+    assert_eq!(reference.rows()[1].value, long_why);
+}

@@ -249,3 +249,73 @@ fn reference_scraper_exposes_config_login_and_surfaces_errors() {
     assert!(tool.problem().is_some(), "persistence error is surfaced via Tool::problem()");
     let _ = std::fs::remove_dir_all(&world.root);
 }
+
+#[test]
+fn eclipse_scraper_refresh_scales_to_large_library_and_counts_media() {
+    let world = World::new("qt-scraper-large-lib");
+    let snes = world.dir("Roms/snes");
+    let count = 1050usize;
+    for at in 0..count {
+        std::fs::write(snes.join(format!("Game {at:04}.sfc")), [0u8; 64]).unwrap();
+    }
+    let media = world.dir("Home/Media/snes");
+    for folder in ["covers", "screenshots", "videos"] {
+        std::fs::create_dir_all(media.join(folder)).unwrap();
+    }
+    std::fs::write(media.join("covers/Game 0000.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    std::fs::write(media.join("screenshots/Game 0000.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    std::fs::write(media.join("videos/Game 0000.mp4"), [0u8; 8]).unwrap();
+    for folder in ["covers", "screenshots", "marquees", "titlescreens", "miximages", "backcovers", "3dboxes", "physicalmedia", "fanart"] {
+        std::fs::create_dir_all(media.join(folder)).unwrap();
+        std::fs::write(media.join(folder).join("Game 0001.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    }
+    let art = world.dir("Artwork/snes");
+    std::fs::write(art.join("Game 0002.png"), [0x89, b'P', b'N', b'G']).unwrap();
+
+    let platform = Platform::load(library()).unwrap();
+    let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
+    settings["RomDirectory"] = json!(world.root.join("Roms").to_str().unwrap());
+    settings["ArtworkDirectory"] = json!(world.root.join("Artwork").to_str().unwrap());
+    settings["OpenEmuFallback"] = json!(false);
+    platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
+
+    let source = Arc::new(emusen_qt_models::clients::source_for(library().to_str().unwrap(), "").unwrap());
+    assert_eq!(source.games().unwrap().len(), count, "pre-scanned into games.db");
+
+    let mut tool = Tool::new(Scraper::new(source.clone(), None));
+    let started = Instant::now();
+    tool.source.set_eclipse(true);
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(500), "EclipseScraper::refresh on {count} games took {elapsed:?}");
+
+    let proj = tool.source.eclipse_view().expect("eclipse projection");
+    let rows = proj["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), count);
+
+    let row_by_title = |name: &str| rows.iter().find(|r| r["cells"][1] == name).unwrap_or_else(|| panic!("row {name}"));
+    let g0 = row_by_title("Game 0000");
+    assert_eq!(g0["cells"][3], "2 of 9");
+    let g0_missing: Vec<&str> = g0["cells"][4].as_str().unwrap().split(", ").collect();
+    assert!(!g0_missing.contains(&"Cover") && !g0_missing.contains(&"Screenshot") && g0_missing.contains(&"Marquee"), "g0 missing: {g0_missing:?}");
+
+    let g1 = row_by_title("Game 0001");
+    assert_eq!(g1["cells"][3], "9 of 9");
+    assert_eq!(g1["cells"][4], "");
+
+    let g2 = row_by_title("Game 0002");
+    assert_eq!(g2["cells"][3], "1 of 9", "ArtworkDirectory cover counted");
+    let g2_missing: Vec<&str> = g2["cells"][4].as_str().unwrap().split(", ").collect();
+    assert!(!g2_missing.contains(&"Cover") && g2_missing.contains(&"Back Cover"), "g2 missing: {g2_missing:?}");
+
+    let g3 = row_by_title("Game 0003");
+    assert_eq!(g3["cells"][3], "0 of 9");
+    assert_eq!(g3["cells"][4], "Everything");
+
+    // Game 0000 has a video so it is excluded by the Video Missing status filter.
+    tool.source.eclipse_act_code(11, Some("novideo"));
+    let novid = tool.source.eclipse_view().unwrap();
+    let novid_rows = novid["rows"].as_array().unwrap();
+    assert_eq!(novid_rows.len(), count - 1);
+    assert!(!novid_rows.iter().any(|r| r["cells"][1] == "Game 0000"));
+    let _ = std::fs::remove_dir_all(&world.root);
+}

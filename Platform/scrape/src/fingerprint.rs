@@ -74,6 +74,9 @@ impl ScraperInner {
 
     /// Starts the background hashing where checksums are owed and none is running.
     pub(crate) fn hash_later(self: &Arc<Self>) {
+        if self.settings().sources_alone || self.store().is_read_only() {
+            return;
+        }
         let b = &self.background;
         if b.stop.load(Ordering::SeqCst) || self.store().unhashed().map_or(true, |u| u.is_empty()) || b.live.swap(true, Ordering::SeqCst) {
             return;
@@ -122,7 +125,9 @@ impl ScraperInner {
             }
             match emusen_galaxia::rom_hash::hashes_with(&path, None, true, &|| b.stop.load(Ordering::SeqCst) || self.playing()) {
                 Ok(h) => {
-                    let _ = self.store().fill_hashes(&path, bytes, modified, &fingerprint, &h.md5, &h.crc32, &h.sha1.unwrap_or_default());
+                    if self.store().fill_hashes(&path, bytes, modified, &fingerprint, &h.md5, &h.crc32, &h.sha1.unwrap_or_default()).is_err() {
+                        passed.insert(path);
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => {

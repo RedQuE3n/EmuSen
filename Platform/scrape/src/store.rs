@@ -426,6 +426,7 @@ fn read_game(row: &Row, o: i32) -> Record {
 pub struct Store {
     db: Connection,
     pub root: String,
+    read_only: bool,
 }
 
 fn transaction<T>(db: &Connection, work: impl FnOnce(&Connection) -> Result<T, Error>) -> Result<T, Error> {
@@ -460,9 +461,31 @@ impl Store {
         Store::open_at(sqlite, root, &path)
     }
 
-    /// A store of no rows that lives as long as the handle, for finding pictures while no media.db exists; nothing on disk is made.
+    /// Opens an existing store at SCHEMA_VERSION read-only without MediumLock, else an empty :memory: store.
     pub fn in_memory(sqlite: Arc<Sqlite>, root: &str) -> Result<Store, Error> {
+        let path = Path::new(root).join(FILE_NAME);
+        if path.is_file() {
+            if let Ok(mut db) = Connection::open_read_only(sqlite.clone(), &path.to_string_lossy()) {
+                let current = scalar_i64(&db, "PRAGMA user_version", &[]).ok().flatten() == Some(SCHEMA_VERSION);
+                let tables_ok = current
+                    && db
+                        .query(
+                            "SELECT 1 FROM scrape_game, scrape_file, scrape_media, scrape_queue, quota_day, store_move, store_step LIMIT 0",
+                            &[],
+                            |_| {},
+                        )
+                        .is_ok();
+                if tables_ok {
+                    db.set_timeout(std::time::Duration::from_secs(2));
+                    return Ok(Store { db, root: root.to_string(), read_only: true });
+                }
+            }
+        }
         Store::open_at(sqlite, root, ":memory:")
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     fn open_at(sqlite: Arc<Sqlite>, root: &str, path: &str) -> Result<Store, Error> {
@@ -481,7 +504,7 @@ impl Store {
             })?;
             version += 1;
         }
-        Ok(Store { db, root: root.to_string() })
+        Ok(Store { db, root: root.to_string(), read_only: false })
     }
 
     fn write(&self, sql: &str, parameters: &[(&str, Bound)]) -> Result<i32, Error> {
@@ -899,6 +922,59 @@ mod tests {
         store.replace_queue(&[("/roms/a.sfc".into(), "snes".into())], Priority::Shown, true).unwrap();
         assert_eq!(store.queue().unwrap().len(), 1);
         drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn in_memory_falls_back_on_missing_or_unmigrated_media_db_without_writing() {
+        let sqlite = emusen_sqlite::for_tests();
+        let dir = std::env::temp_dir().join(format!("scrape-store-ro-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let missing = dir.join("missing");
+        let empty = Store::in_memory(sqlite.clone(), missing.to_str().unwrap()).unwrap();
+        assert!(!empty.is_read_only());
+        assert!(empty.found_by_path().unwrap().is_empty());
+        assert!(!missing.exists(), "missing root must not be created");
+        drop(empty);
+
+        let older = dir.join("older");
+        std::fs::create_dir_all(&older).unwrap();
+        let older_db = older.join(FILE_NAME);
+        {
+            let db = Connection::open(sqlite.clone(), older_db.to_str().unwrap()).unwrap();
+            db.execute("PRAGMA user_version = 1;").unwrap();
+        }
+        let fallback = Store::in_memory(sqlite.clone(), older.to_str().unwrap()).unwrap();
+        assert!(!fallback.is_read_only());
+        assert!(fallback.found_by_path().unwrap().is_empty());
+        drop(fallback);
+        let check = Connection::open_read_only(sqlite.clone(), older_db.to_str().unwrap()).unwrap();
+        assert_eq!(scalar_i64(&check, "PRAGMA user_version", &[]).unwrap(), Some(1), "older schema must stay untouched");
+        drop(check);
+
+        let newer = dir.join("newer");
+        std::fs::create_dir_all(&newer).unwrap();
+        let newer_db = newer.join(FILE_NAME);
+        {
+            let db = Connection::open(sqlite.clone(), newer_db.to_str().unwrap()).unwrap();
+            db.execute(&format!("PRAGMA user_version = {};", SCHEMA_VERSION + 1)).unwrap();
+        }
+        let fallback_newer = Store::in_memory(sqlite.clone(), newer.to_str().unwrap()).unwrap();
+        assert!(!fallback_newer.is_read_only());
+        assert!(fallback_newer.found_by_path().unwrap().is_empty());
+        drop(fallback_newer);
+
+        let tableless = dir.join("tableless");
+        std::fs::create_dir_all(&tableless).unwrap();
+        let tableless_db = tableless.join(FILE_NAME);
+        {
+            let db = Connection::open(sqlite.clone(), tableless_db.to_str().unwrap()).unwrap();
+            db.execute(&format!("PRAGMA user_version = {SCHEMA_VERSION};")).unwrap();
+        }
+        let fallback_tableless = Store::in_memory(sqlite, tableless.to_str().unwrap()).unwrap();
+        assert!(!fallback_tableless.is_read_only());
+        assert!(fallback_tableless.found_by_path().unwrap().is_empty());
+        drop(fallback_tableless);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

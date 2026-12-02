@@ -30,6 +30,9 @@ fn offset_written(text: &str) -> i64 {
 
 pub(crate) fn change(s: &Arc<ScraperInner>, r: &Value) -> Result<String, Error> {
     let op = json::text(r, "op")?;
+    if s.settings().sources_alone && matches!(op.as_str(), "forget" | "forget_unfound" | "clean_up" | "search") {
+        return Err(Error::BadRequest("The scraper is open for finding pictures alone, with no media store, so it changes nothing; open the store first.".into()));
+    }
     let mut out = String::new();
     match op.as_str() {
         "settings" => {

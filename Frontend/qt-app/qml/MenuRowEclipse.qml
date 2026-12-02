@@ -47,6 +47,7 @@ Kit.Walkable {
     readonly property color mutedInk: root.current ? ThemeInk.overAccentMuted : Kit.Tokens.muted
     readonly property real labelLeft: (root.menu ? 56 : (root.isCompactPair ? 14 : (root.showGlyph && !root.isPrimaryAction ? 58 : 18))) * root.unit
     readonly property real valueRight: root.isBoolToggle ? root.width - 74 * root.unit : (root.showSteps ? root.width - 44 * root.unit : (root.showChevron ? root.width - (root.isCompactPair ? 30 : 42) * root.unit : root.width - 18 * root.unit))
+    readonly property real maxValuePx: Math.max(56, ((root.valueRight - root.labelLeft) / root.unit - 16) * 0.54)
     readonly property real rightEdge: root.isPrimaryAction ? root.width - 60 * root.unit : (root.isSlider ? sliderTrack.x - 12 * root.unit : (root.isBoolToggle ? togglePill.x - 12 * root.unit : (root.showSteps ? stepPrev.x - 10 * root.unit : (root.value.length > 0 ? valueText.x - 10 * root.unit : (root.showChevron ? chevronMark.x - 10 * root.unit : root.width - 18 * root.unit)))))
     implicitHeight: root.boxH + (root.continueCard ? 14 * root.unit : (root.sectionEnd && !root.compactDrawer ? 14 * root.unit : 0))
     Accessible.role: Accessible.ListItem
@@ -305,7 +306,10 @@ Kit.Walkable {
         font.family: root.isSlider ? Kit.Tokens.faceCode : Kit.Tokens.faceText
         font.pixelSize: root.compactDrawer ? 15 : 17
         font.weight: root.isSlider || root.current ? Font.DemiBold : Font.Normal
-        x: root.valueRight - valueText.implicitWidth * root.unit
+        width: Math.min(valueText.implicitWidth, root.maxValuePx)
+        elide: Text.ElideRight
+        horizontalAlignment: Text.AlignRight
+        x: root.valueRight - valueText.width * root.unit
         y: ((root.boxHeightPx - (Math.round(valueMetrics.ascent) + Math.round(valueMetrics.descent))) / 2 + Math.round(valueMetrics.ascent) - valueText.baselineOffset) * root.unit
         scale: root.unit
         transformOrigin: Item.TopLeft

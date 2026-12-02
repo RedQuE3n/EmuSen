@@ -161,8 +161,16 @@ fn game_stem(path: &str) -> String {
     Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn effective_wanted(source: &ClientSource, media_kinds: &BTreeMap<String, bool>, videos: bool, overwrite: bool) -> Vec<String> {
-    let mut settings = source.settings().unwrap_or(Value::Null);
+fn artwork_has_cover(dir: &Path, esde_sys: &str, stem: &str) -> bool {
+    const EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+    !stem.is_empty()
+        && EXTS.iter().any(|ext| {
+            let file = format!("{stem}.{ext}");
+            dir.join(esde_sys).join(&file).is_file() || dir.join(&file).is_file()
+        })
+}
+
+fn effective_wanted(source: &ClientSource, mut settings: Value, media_kinds: &BTreeMap<String, bool>, videos: bool, overwrite: bool) -> Vec<String> {
     if let Some(obj) = settings.as_object_mut() {
         for (k, v) in media_kinds {
             obj.insert(k.clone(), json!(*v));
@@ -183,8 +191,8 @@ fn effective_wanted(source: &ClientSource, media_kinds: &BTreeMap<String, bool>,
 
 impl EclipseScraper {
     pub fn refresh(&mut self, source: &ClientSource, run: Option<&Run>) {
+        let settings = source.settings().unwrap_or(Value::Null);
         if !self.initialized {
-            let settings = source.settings().unwrap_or(Value::Null);
             self.scraping_enabled = settings.get("Scraping").and_then(Value::as_bool).unwrap_or(true);
             self.openemu_fallback = settings.get("OpenEmuFallback").and_then(Value::as_bool).unwrap_or(true);
             self.provider = if self.scraping_enabled && self.openemu_fallback {
@@ -218,9 +226,36 @@ impl EclipseScraper {
             self.focus_zone = 1;
             self.initialized = true;
         }
-        let wanted = effective_wanted(source, &self.media_kinds, self.videos, self.overwrite);
+        let wanted = effective_wanted(source, settings.clone(), &self.media_kinds, self.videos, self.overwrite);
         let sys_names = eclipse_console_lookup(source);
-        let games = source.games().unwrap_or_default();
+        // Read already-scanned games from games.db first; only rescan disk when the DB is empty.
+        let games = source
+            .library
+            .games(None)
+            .ok()
+            .map(|r| r.games)
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| source.games().unwrap_or_default());
+        let esde_by_sys: HashMap<String, String> = source
+            .systems()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| {
+                let esde = if s.esde_system.is_empty() { s.id.clone() } else { s.esde_system };
+                (s.id, esde)
+            })
+            .collect();
+        let esde_systems: Vec<String> = games
+            .iter()
+            .filter_map(|g| {
+                let sys = g.system.as_deref()?;
+                Some(esde_by_sys.get(sys).cloned().unwrap_or_else(|| sys.to_owned()))
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let media_index = source.media_index(&esde_systems).unwrap_or_default();
+        let artwork_dir = settings.get("ArtworkDirectory").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty()).map(Path::new);
         let all_edits = source.library.get(&json!({ "what": "all_edits" })).unwrap_or(Value::Null);
         let scraper = source.scraper();
         let outcomes = scraper.and_then(|s| s.get(&json!({ "what": "outcomes" })).ok()).unwrap_or(Value::Null);
@@ -259,29 +294,54 @@ impl EclipseScraper {
         for g in games {
             let Some(sys) = g.system.clone() else { continue };
             let console = sys_names.get(&sys).cloned().unwrap_or_else(|| sys.clone());
+            let esde_sys = esde_by_sys.get(&sys).cloned().unwrap_or_else(|| sys.clone());
             seen_consoles.insert(sys.clone());
-            let present: Vec<String> = scraper
-                .and_then(|s| {
-                    s.get(&json!({
-                        "what": "present",
-                        "system": sys,
-                        "games": [{ "path": g.path, "folder_path": g.folder, "folder": false }]
-                    }))
-                    .ok()
+            let names = crate::esde_shelves::names_of(&g.path, &g.folder);
+            let stem = game_stem(&g.path);
+            let mut present_wanted: Vec<bool> = wanted
+                .iter()
+                .map(|k| {
+                    media_index.find(&esde_sys, k, &names).is_some()
+                        || (k == "cover" && artwork_dir.is_some_and(|dir| artwork_has_cover(dir, &esde_sys, &stem)))
                 })
-                .and_then(|v| v.as_array().cloned())
-                .map(|arr| arr.into_iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
-            let have_count = wanted.iter().filter(|k| present.iter().any(|p| p == *k)).count();
-            let has_video = present.iter().any(|p| p == "video");
+                .collect();
+            let mut has_video = media_index.find(&esde_sys, "video", &names).is_some();
+            if g.package.is_some() && (present_wanted.iter().any(|ok| !*ok) || !has_video) {
+                let pkg_present: Vec<String> = scraper
+                    .and_then(|s| {
+                        s.get(&json!({
+                            "what": "present",
+                            "system": esde_sys,
+                            "games": [{ "path": g.path, "folder_path": g.folder, "folder": false }]
+                        }))
+                        .ok()
+                    })
+                    .and_then(|v| v.as_array().cloned())
+                    .map(|arr| arr.into_iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+                    .unwrap_or_default();
+                for (slot, k) in present_wanted.iter_mut().zip(&wanted) {
+                    if !*slot && pkg_present.iter().any(|p| p == k) {
+                        *slot = true;
+                    }
+                }
+                if !has_video && pkg_present.iter().any(|p| p == "video") {
+                    has_video = true;
+                }
+            }
+            let have_count = present_wanted.iter().filter(|ok| **ok).count();
             let excluded = all_edits
                 .get(&g.path)
                 .is_some_and(|fields| crate::edits::flag(fields, "NoMultiScrape") || crate::edits::flag(fields, "nomultiscrape"));
-            let missing: Vec<String> = wanted.iter().filter(|k| !present.iter().any(|p| p == *k)).map(|k| kind_label(k).to_owned()).collect();
+            let missing: Vec<String> = wanted
+                .iter()
+                .zip(&present_wanted)
+                .filter(|(_, ok)| !**ok)
+                .map(|(k, _)| kind_label(k).to_owned())
+                .collect();
             let db_state = outcomes.get(&g.path).and_then(|o| o.get("state")).and_then(Value::as_str).unwrap_or("");
             let last_run = run_outcomes.get(&g.path).cloned().unwrap_or_else(|| outcome_words(db_state, false, false).to_owned());
             let scraped_title = found.get(&g.path).and_then(|rec| rec.get("name")).and_then(Value::as_str).filter(|n| !n.is_empty());
-            let title = scraped_title.map(str::to_owned).unwrap_or_else(|| game_stem(&g.path));
+            let title = scraped_title.map(str::to_owned).unwrap_or(stem);
             rows.push(GameRow { path: g.path, title, system: sys, console, folder_path: g.folder, have_count, total_count: wanted.len(), missing, has_video, excluded, last_run });
         }
         let mut consoles: Vec<(String, String)> = seen_consoles

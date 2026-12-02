@@ -26,6 +26,8 @@ pub mod qobject {
         type QList_f64 = cxx_qt_lib::QList<f64>;
         include!("emusen-theme-qt/src/rows.cxxqt.h");
         type ThemeRows = crate::rows::qobject::ThemeRows;
+        include!("emusen-theme-qt/src/session.cxxqt.h");
+        type QQuickItem = crate::session::qobject::QQuickItem;
     }
 
     extern "RustQt" {
@@ -45,6 +47,15 @@ pub mod qobject {
         /// The installed cores, each once in the systems table's order (`key`), and the library's games as All counts them (1.10).
         #[qproperty(*mut ThemeRows, cores, READ, CONSTANT)]
         #[qproperty(i32, game_count, cxx_name = "gameCount", READ, NOTIFY)]
+        /// Distinct installed native and libretro core counts and PlayVideos toggle (1.28).
+        #[qproperty(i32, native_core_count, cxx_name = "nativeCoreCount", READ, NOTIFY)]
+        #[qproperty(i32, libretro_core_count, cxx_name = "libretroCoreCount", READ, NOTIFY)]
+        #[qproperty(bool, play_videos, cxx_name = "playVideos", READ, NOTIFY)]
+        /// Live Home hero preview video item, active state, position and duration in ms (1.28).
+        #[qproperty(*mut QQuickItem, preview_frame, cxx_name = "previewFrame", READ, NOTIFY)]
+        #[qproperty(bool, preview_showing, cxx_name = "previewShowing", READ, NOTIFY)]
+        #[qproperty(f64, preview_position, cxx_name = "previewPosition", READ, NOTIFY)]
+        #[qproperty(f64, preview_duration, cxx_name = "previewDuration", READ, NOTIFY)]
         /// Moves each time a picture's hues have been read and each time the library is fed, so a binding on `artHues` asks again.
         #[qproperty(i32, art_hues_read, cxx_name = "artHuesRead", READ, NOTIFY)]
         type ThemeLibrary = super::ThemeLibraryRust;
@@ -94,6 +105,14 @@ pub struct ThemeLibraryRust {
     section: QString,
     cores: *mut ThemeRows,
     game_count: i32,
+    native_core_count: i32,
+    libretro_core_count: i32,
+    play_videos: bool,
+    preview_frame: *mut qobject::QQuickItem,
+    preview_showing: bool,
+    preview_position: f64,
+    preview_duration: f64,
+    held_now: i64,
     games: HashMap<String, *mut ThemeRows>,
     firsts: HashMap<(String, usize), *mut ThemeRows>,
     listed: HashMap<(usize, usize, Vec<String>), *mut ThemeRows>,
@@ -140,6 +159,14 @@ impl Default for ThemeLibraryRust {
             section: QString::default(),
             cores: none,
             game_count: 0,
+            native_core_count: 0,
+            libretro_core_count: 0,
+            play_videos: true,
+            preview_frame: std::ptr::null_mut(),
+            preview_showing: false,
+            preview_position: 0.0,
+            preview_duration: 0.0,
+            held_now: 0,
             games: HashMap::new(),
             firsts: HashMap::new(),
             listed: HashMap::new(),
@@ -288,9 +315,41 @@ impl qobject::ThemeLibrary {
         self.as_mut().rust_mut().url_filter = filter;
     }
 
+    /// Current clock instant, using held test timestamp when set.
+    fn effective_now(&self) -> i64 {
+        if self.held_now > 0 { self.held_now } else { words::now() }
+    }
+
+    /// Feeds the live Home hero video preview stage from the trusted host.
+    pub fn show_preview(mut self: Pin<&mut Self>, frame: *mut qobject::QQuickItem, showing: bool, position: f64, duration: f64) {
+        if self.preview_frame != frame {
+            self.as_mut().rust_mut().preview_frame = frame;
+            self.as_mut().preview_frame_changed();
+        }
+        if self.preview_showing != showing {
+            self.as_mut().rust_mut().preview_showing = showing;
+            self.as_mut().preview_showing_changed();
+        }
+        if self.preview_position != position {
+            self.as_mut().rust_mut().preview_position = position;
+            self.as_mut().preview_position_changed();
+        }
+        if self.preview_duration != duration {
+            self.as_mut().rust_mut().preview_duration = duration;
+            self.as_mut().preview_duration_changed();
+        }
+    }
+
     /// The host's feed: the library's view and Home's lines as the library model publishes them (`homeLines`).
-    pub fn show(mut self: Pin<&mut Self>, view: &LibraryView, home_lines: &str) {
-        let now = words::now();
+    pub fn show(self: Pin<&mut Self>, view: &LibraryView, home_lines: &str) {
+        let now = self.effective_now();
+        self.show_at(view, home_lines, now);
+    }
+
+    /// Deterministic host feed at `now` seconds since 1970 (0 falls back to wall clock).
+    pub fn show_at(mut self: Pin<&mut Self>, view: &LibraryView, home_lines: &str, now: i64) {
+        self.as_mut().rust_mut().held_now = now;
+        let now = if now > 0 { now } else { words::now() };
         let filter_rc = self.url_filter.clone();
         let filter = filter_rc.as_deref();
         fill_consoles(self.consoles, view::consoles(view), filter);
@@ -299,6 +358,21 @@ impl qobject::ThemeLibrary {
         if self.game_count != games {
             self.as_mut().rust_mut().game_count = games;
             self.as_mut().game_count_changed();
+        }
+        let native = view.catalog.native_cores.min(i32::MAX as usize) as i32;
+        if self.native_core_count != native {
+            self.as_mut().rust_mut().native_core_count = native;
+            self.as_mut().native_core_count_changed();
+        }
+        let libretro = view.catalog.libretro_cores.min(i32::MAX as usize) as i32;
+        if self.libretro_core_count != libretro {
+            self.as_mut().rust_mut().libretro_core_count = libretro;
+            self.as_mut().libretro_core_count_changed();
+        }
+        let play_videos = view.catalog.play_videos;
+        if self.play_videos != play_videos {
+            self.as_mut().rust_mut().play_videos = play_videos;
+            self.as_mut().play_videos_changed();
         }
         let lines = view::lines_of(home_lines);
         fill(self.places, view::places(view, &lines, &self.declined));
@@ -350,8 +424,9 @@ impl qobject::ThemeLibrary {
     pub fn show_suspended(mut self: Pin<&mut Self>, key: &str) {
         if self.suspended != key {
             let filter = self.url_filter.clone();
+            let now = self.effective_now();
             self.as_mut().rust_mut().suspended = key.to_owned();
-            fill_games(self.shelf, view::shelf(&self.view, key, words::now()), filter.as_deref());
+            fill_games(self.shelf, view::shelf(&self.view, key, now), filter.as_deref());
         }
     }
 
@@ -361,8 +436,9 @@ impl qobject::ThemeLibrary {
             return *list;
         }
         let filter = self.url_filter.clone();
+        let now = self.effective_now();
         let list = self.as_mut().made(&view::GAME_ROLES);
-        fill_games(list, view::games_of(&self.view, &id, words::now()), filter.as_deref());
+        fill_games(list, view::games_of(&self.view, &id, now), filter.as_deref());
         self.as_mut().rust_mut().games.insert(id, list);
         list
     }
@@ -373,8 +449,9 @@ impl qobject::ThemeLibrary {
             return *list;
         }
         let filter = self.url_filter.clone();
+        let now = self.effective_now();
         let list = self.as_mut().made(&view::GAME_ROLES);
-        fill_games(list, view::first_of(&self.view, &key.0, key.1, words::now()), filter.as_deref());
+        fill_games(list, view::first_of(&self.view, &key.0, key.1, now), filter.as_deref());
         self.as_mut().rust_mut().firsts.insert(key, list);
         list
     }
@@ -399,7 +476,8 @@ impl qobject::ThemeLibrary {
     pub fn search(mut self: Pin<&mut Self>, words: &QString) -> *mut ThemeRows {
         let words = words.to_string();
         let filter = self.url_filter.clone();
-        fill_games(self.found, view::search(&self.view, &words, words::now()), filter.as_deref());
+        let now = self.effective_now();
+        fill_games(self.found, view::search(&self.view, &words, now), filter.as_deref());
         self.as_mut().rust_mut().words = words;
         self.found
     }

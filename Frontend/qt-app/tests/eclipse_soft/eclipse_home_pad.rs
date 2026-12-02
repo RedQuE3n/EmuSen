@@ -181,9 +181,9 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
         hand(&mut scene, &sdl, &pad, button);
         walked.push(focused(&mut scene));
     }
-    assert_eq!(walked, ["tile.0", "button.0", "button.1", "heroFavButton", "heroFavButton", "search", "button.0", "tile.0"], "the pad's walk");
+    assert_eq!(walked, ["tile.0", "button.0", "button.1", "button.2", "heroFavButton", "search", "button.0", "tile.0"], "the pad's walk");
 
-    // X opens the shown game's page; so does A on the second button, for the tile shown.
+    // X opens the shown game's page; so does A on Game Details (button.2), for the tile shown.
     hand_until(&mut scene, &sdl, &pad, UiButton::Screensaver, |s| s.property("screens", "shown") == "Page");
     until(&mut scene, "X opening the game's page", 3000, |s| s.property("screens", "shown") == "Page");
     wait_for(&mut scene, "pageModel", "ready", "true", 10000);
@@ -192,22 +192,22 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     first_tile(&mut scene, &sdl, &pad);
     walk_to(&mut scene, &sdl, &pad, UiButton::Right, "tile.2", 3);
     hand(&mut scene, &sdl, &pad, UiButton::Up);
-    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "button.1", 2);
+    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "button.2", 3);
     hand_until(&mut scene, &sdl, &pad, UiButton::Accept, |s| s.property("screens", "shown") == "Page");
-    until(&mut scene, "the second button opening the game's page", 3000, |s| s.property("screens", "shown") == "Page");
+    until(&mut scene, "Game Details opening the game's page", 3000, |s| s.property("screens", "shown") == "Page");
     wait_for(&mut scene, "pageModel", "ready", "true", 10000);
-    assert_eq!(scene.property("pageModel", "title"), GAMES[2].0, "the second button opens the page of the game shown");
+    assert_eq!(scene.property("pageModel", "title"), GAMES[2].0, "Game Details opens the page of the game shown");
     home(&mut scene);
 
-    // Y turns the shown game a favourite; A on the third button turns it back.
+    // Y turns the shown game a favourite; A on heroFavButton turns it back.
     first_tile(&mut scene, &sdl, &pad);
     assert!(!favourite(&paths[0]));
     hand(&mut scene, &sdl, &pad, UiButton::Search);
     until(&mut scene, "Y turning the game a favourite", 5000, |_| favourite(&paths[0]));
     hand(&mut scene, &sdl, &pad, UiButton::Up);
-    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "heroFavButton", 3);
+    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "heroFavButton", 4);
     hand(&mut scene, &sdl, &pad, UiButton::Accept);
-    until(&mut scene, "the third button turning it back", 5000, |_| !favourite(&paths[0]));
+    until(&mut scene, "heroFavButton turning it back", 5000, |_| !favourite(&paths[0]));
 
     // A on the search opens the search; B gives Home back.
     hand(&mut scene, &sdl, &pad, UiButton::Up);
@@ -236,34 +236,31 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
             assert_eq!(&focused(&mut scene), name, "{w}x{h}: Left");
         }
         let mut walked = Vec::new();
-        for button in [UiButton::Up, UiButton::Right, UiButton::Right, UiButton::Up, UiButton::Down, UiButton::Down] {
+        for button in [UiButton::Up, UiButton::Right, UiButton::Right, UiButton::Right, UiButton::Up, UiButton::Down, UiButton::Down] {
             hand(&mut scene, &sdl, &pad, button);
             walked.push(focused(&mut scene));
         }
-        assert_eq!(walked, ["button.0", "button.1", "heroFavButton", "search", "button.0", "tile.0"], "{w}x{h}: the walk");
+        assert_eq!(walked, ["button.0", "button.1", "button.2", "heroFavButton", "search", "button.0", "tile.0"], "{w}x{h}: the walk");
     }
     scene.resize(1280, 800);
     scene.wait(200);
 
-    // Each entry of the help line and each pill, pressed as a pointer presses it, acts as its button does: Options opens the
-    // game's page, Favourite turns its heart, Home card opens the Home card. Every one again after the card has been opened
-    // from the line and closed at once with B, which once left the card drawn over Home (EmuSen_Qt.md §7.2).
+    // Each entry of the footer help pill and each hero action, pressed by pointer, acts cleanly before and after the Quick Menu.
     let click = |scene: &mut Scene<'_>, name: &str| {
         let tree = scene.tree();
         let n = tree.nodes.iter().find(|n| n.name == name && n.visible).unwrap_or_else(|| panic!("{name} is drawn"));
         let (x, y) = (n.x + n.w / 2.0, n.y + n.h / 2.0);
         scene.click(x, y);
     };
-    let options = format!("help-{}", words::OPTIONS);
     for round in ["before the Home card", "after the Home card"] {
         if round.starts_with("after") {
             first_tile(&mut scene, &sdl, &pad);
-            click(&mut scene, &format!("help-{}", words::HOME_CARD));
-            until(&mut scene, "the help line's Home card opening it", 3000, |s| s.property("screens", "shown") == "HomeCard");
+            click(&mut scene, "help-QuickMenu");
+            until(&mut scene, "the footer Quick Menu opening it", 3000, |s| s.property("screens", "shown") == "HomeCard");
             home(&mut scene);
             until(&mut scene, "the Home card gone from the screen", 3000, |s| s.property("homeCardCanvas", "visible") == "false");
         }
-        for name in [options.as_str(), "button.1"] {
+        for name in ["help-GameDetails", "button.2"] {
             first_tile(&mut scene, &sdl, &pad);
             click(&mut scene, name);
             until(&mut scene, &format!("{round}: {name} opening the game's page"), 3000, |s| s.property("screens", "shown") == "Page");
@@ -273,7 +270,7 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
             });
             home(&mut scene);
         }
-        for name in ["help-Favourite", "heroFavButton"] {
+        for name in ["heroFavButton"] {
             first_tile(&mut scene, &sdl, &pad);
             let hearted = favourite(&paths[0]);
             click(&mut scene, name);
@@ -305,25 +302,16 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     scene.assert_quiet();
     drop(scene);
 
-    // The help line's first entry, the first pill and a tile, each pressed by pointer, start their game: the first two the
-    // game shown, the last played; the tile its own, the one played before it.
+    // The footer Resume / Play entry, the primary pill, and a tile each start their game when clicked.
     let click = |scene: &mut Scene<'_>, name: &str| {
         let tree = scene.tree();
         let n = tree.nodes.iter().find(|n| n.name == name && n.visible).unwrap_or_else(|| panic!("{name} is drawn"));
         scene.click(n.x + n.w / 2.0, n.y + n.h / 2.0);
     };
-    for (name, game) in [("lead", &paths[3]), ("button.0", &paths[3]), ("tile.1", &paths[1])] {
+    for (name, game) in [("help-ResumePlay", &paths[3]), ("button.0", &paths[3]), ("tile.1", &paths[1])] {
         let mut scene = program(&mut harness);
         assert_eq!(scene.property("library", "lastPlayed"), paths[3]);
-        // The line's first entry is named for what A does on the game shown: Resume for the suspended one, else Play.
-        let name = if name != "lead" {
-            name.to_owned()
-        } else {
-            let tree = scene.tree();
-            let lead = ["Resume", "Play"].iter().map(|w| format!("help-{w}")).find(|n| tree.nodes.iter().any(|x| &x.name == n && x.visible));
-            lead.expect("the help line's first entry is drawn")
-        };
-        click(&mut scene, &name);
+        click(&mut scene, name);
         until(&mut scene, &format!("{name} starting its game"), 3000, |s| s.property("screens", "shown") == "Game");
         started(&mut scene, game);
         scene.assert_quiet();

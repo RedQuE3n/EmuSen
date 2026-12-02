@@ -21,11 +21,15 @@ struct RowText<'a> {
     developer: &'a str,
     #[serde(rename = "discCount")]
     disc_count: usize,
+    #[serde(rename = "engineName")]
+    engine_name: &'a str,
     facts: &'a str,
     favourite: bool,
     genre: &'a str,
     hero: &'a str,
     hue: f64,
+    libretro: bool,
+    marquee: &'a str,
     miximage: &'a str,
     packaged: bool,
     patched: bool,
@@ -37,10 +41,17 @@ struct RowText<'a> {
     plays: i64,
     publisher: &'a str,
     rating: Option<f64>,
+    #[serde(rename = "stateAuto")]
+    state_auto: bool,
+    #[serde(rename = "statePicture")]
+    state_picture: &'a str,
+    #[serde(rename = "stateWhen")]
+    state_when: i64,
     #[serde(rename = "statesCount")]
     states_count: usize,
     system: &'a str,
     title: &'a str,
+    video: &'a str,
     year: &'a str,
 }
 
@@ -52,11 +63,14 @@ impl<'a> RowText<'a> {
             cover: &g.cover,
             developer: &g.developer,
             disc_count: g.disc_count,
+            engine_name: &g.engine_name,
             facts: &g.facts,
             favourite: g.favourite,
             genre: &g.genre,
             hero: &g.hero,
             hue: g.hue,
+            libretro: g.libretro,
+            marquee: &g.marquee,
             miximage: &g.miximage,
             packaged: g.packaged,
             patched: g.patched,
@@ -67,9 +81,13 @@ impl<'a> RowText<'a> {
             plays: g.plays,
             publisher: &g.publisher,
             rating: g.rating,
+            state_auto: g.state_auto,
+            state_picture: &g.state_picture,
+            state_when: g.state_when,
             states_count: g.states_count,
             system: &g.system,
             title: &g.title,
+            video: &g.video,
             year: &g.year,
         }
     }
@@ -95,6 +113,8 @@ pub fn from_json(text: &str) -> Vec<GameRow> {
             hero: words(v, "hero"),
             box3d: words(v, "box3d"),
             miximage: words(v, "miximage"),
+            marquee: words(v, "marquee"),
+            video: words(v, "video"),
             console: words(v, "console"),
             facts: words(v, "facts"),
             played_at: v.get("played").and_then(Value::as_i64).unwrap_or_default(),
@@ -107,6 +127,11 @@ pub fn from_json(text: &str) -> Vec<GameRow> {
             players: words(v, "players"),
             rating: v.get("rating").and_then(Value::as_f64),
             states_count: v.get("statesCount").and_then(Value::as_u64).unwrap_or_default() as usize,
+            state_picture: words(v, "statePicture"),
+            state_when: v.get("stateWhen").and_then(Value::as_i64).unwrap_or_default(),
+            state_auto: v.get("stateAuto").and_then(Value::as_bool).unwrap_or_default(),
+            engine_name: words(v, "engineName"),
+            libretro: v.get("libretro").and_then(Value::as_bool).unwrap_or_default(),
             disc_count: v.get("discCount").and_then(Value::as_u64).unwrap_or_default() as usize,
             patched: v.get("patched").and_then(Value::as_bool).unwrap_or_default(),
             packaged: v.get("packaged").and_then(Value::as_bool).unwrap_or_default(),

@@ -222,7 +222,7 @@ fn the_own_look_asks_for_no_metadata_and_writes_empty_texts() {
     let read = refresh(&source).unwrap();
     assert!(!read.esde_settings.themed);
     assert_eq!((read.esde.shelves.as_str(), read.esde.media.as_str(), read.esde.presence.as_str()), ("[]", "{}", "{}"));
-    assert_eq!(source.asked.load(Ordering::Relaxed), 0, "no game's metadata is read for a view not shown");
+    assert_eq!(source.asked.load(Ordering::Relaxed), source.games.len(), "metadata is loaded for every game in the own look catalog while ES-DE texts stay empty");
     source.settings["LibraryStyle"] = json!("Theme");
     source.settings["BigPictureTheme"] = json!(" ");
     assert!(!refresh(&source).unwrap().esde_settings.themed, "a theme style with no theme named is the own look");

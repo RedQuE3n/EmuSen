@@ -50,7 +50,7 @@ pub const PLACE_ROLES: [&str; 7] = ["key", "name", "kind", "line", "attention", 
 /// `Library.shelves`: the library's three places, All, Favourites and Recent, which `gamesOf` also takes.
 pub const SHELF_ROLES: [&str; 5] = ["key", "name", "line", "count", "art"];
 /// `Library.gamesOf`, `recent`, `favourites` and `search`: one game a row.
-pub const GAME_ROLES: [&str; 24] = [
+pub const GAME_ROLES: [&str; 32] = [
     "key",
     "title",
     "cover",
@@ -75,6 +75,14 @@ pub const GAME_ROLES: [&str; 24] = [
     "box3d",
     "miximage",
     "patched",
+    "marquee",
+    "playedWords",
+    "heroPlayedWords",
+    "playersWords",
+    "engineName",
+    "libretro",
+    "statePicture",
+    "stateWords",
 ];
 /// `Browse.filters`: the Filter page's choices (1.7).
 pub const FILTER_ROLES: [&str; 5] = ["key", "name", "count", "line", "chip"];
@@ -281,10 +289,12 @@ pub fn shelves(view: &LibraryView) -> Vec<Row> {
 fn game(g: &GameRow, shapes: &HashMap<&str, f64>, meta: Option<&std::collections::BTreeMap<String, String>>, now: i64) -> Row {
     let played = g.played_at > 0;
     let str_field = |k: &str| meta.and_then(|m| m.get(k)).cloned().unwrap_or_default();
-    let players = meta.and_then(|m| m.get("players")).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+    let players_raw = if g.players.is_empty() { str_field("players") } else { g.players.clone() };
+    let players = players_raw.parse::<i32>().unwrap_or(0);
     let genre = if g.genre.is_empty() { str_field("genre") } else { g.genre.clone() };
     let description = meta.and_then(|m| m.get("description").or_else(|| m.get("desc"))).cloned().unwrap_or_default();
     let rating = g.rating.unwrap_or(0.0);
+    let state_words = if g.states_count > 0 { words::state_ready_pill(g.state_auto, g.state_when, now) } else { String::new() };
     vec![
         text(&g.path),
         text(&g.title),
@@ -300,7 +310,7 @@ fn game(g: &GameRow, shapes: &HashMap<&str, f64>, meta: Option<&std::collections
         Cell::Text(genre),
         Cell::Number(rating),
         Cell::Text(description),
-        text(""),
+        Cell::Text(cover_url(&g.video)),
         Cell::Text(cover_url(if g.hero.is_empty() { &g.cover } else { &g.hero })),
         Cell::Text(if played { words::ago(g.played_at, now) } else { String::new() }),
         text(&g.facts),
@@ -310,6 +320,14 @@ fn game(g: &GameRow, shapes: &HashMap<&str, f64>, meta: Option<&std::collections
         Cell::Text(cover_url(&g.box3d)),
         Cell::Text(cover_url(&g.miximage)),
         Cell::Flag(g.patched),
+        Cell::Text(cover_url(&g.marquee)),
+        Cell::Text(words::compact_played(g.play_seconds)),
+        Cell::Text(words::hero_played(g.play_seconds)),
+        Cell::Text(words::hero_players(&players_raw)),
+        text(&g.engine_name),
+        Cell::Flag(g.libretro),
+        Cell::Text(cover_url(&g.state_picture)),
+        Cell::Text(state_words),
     ]
 }
 
@@ -342,10 +360,10 @@ pub fn map_shelf_urls(rows: &mut [Row], map: &dyn Fn(String) -> String) {
     }
 }
 
-/// Rewrites `cover` (col 2), `hero` (col 15), `box3d` (col 21), and `miximage` (col 22) URLs across `GAME_ROLES` rows with `map`.
+/// Rewrites image URLs (`cover`, `hero`, `box3d`, `miximage`, `marquee`, `statePicture`) across `GAME_ROLES` rows, leaving `video` untouched.
 pub fn map_game_urls(rows: &mut [Row], map: &dyn Fn(String) -> String) {
     for row in rows {
-        for col in [2, 15, 21, 22] {
+        for col in [2, 15, 21, 22, 24, 30] {
             if let Some(Cell::Text(url)) = row.get_mut(col) {
                 if !url.is_empty() {
                     *url = map(std::mem::take(url));

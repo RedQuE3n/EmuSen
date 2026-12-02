@@ -108,7 +108,7 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
     assert_eq!(scene.property("scene", "secondPlace"), "Scraper", "the row changed in place");
     {
         let library = host::library(within(window)).unwrap();
-        for (list, roles) in [("consoles", 21), ("places", 7), ("shelves", 5), ("recent", 24), ("shelf", 24), ("favourites", 24), ("collections", 4), ("sections", 2)] {
+        for (list, roles) in [("consoles", 21), ("places", 7), ("shelves", 5), ("recent", 32), ("shelf", 32), ("favourites", 32), ("collections", 4), ("sections", 2)] {
             assert_eq!(library.list(list).map(|l| l.roles().len()), Some(roles), "{list}'s roles");
         }
         assert_eq!(library.list("sections").map(|l| l.rows().to_vec()), Some(emusen_theme_qt::view::sections()), "the sections from their owner");
@@ -129,6 +129,8 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
         title: "Synthetic".into(),
         console_id: "nes".into(),
         console: "Nintendo Entertainment System".into(),
+        engine_name: "Moon".into(),
+        libretro: false,
         hue: 0.0,
         paused_since: 1,
         played: 60,
@@ -186,6 +188,8 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
         title: "Synthetic".into(),
         console_id: "nes".into(),
         console: "Nintendo Entertainment System".into(),
+        engine_name: "Moon".into(),
+        libretro: false,
         hue: 0.0,
         paused_since: 1_000_000 - 180,
         played: 60,

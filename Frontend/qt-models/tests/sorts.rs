@@ -61,7 +61,7 @@ fn most_played_year_and_rating_sort_by_their_data_without_it_last_and_ties_by_na
 #[test]
 fn the_own_look_reads_the_scraper_s_facts_only_while_a_sort_needs_them() {
     assert_eq!((0..5).map(by_facts).collect::<Vec<_>>(), [false, false, false, true, true], "Year and Rating alone");
-    assert!(refresh(&Source).unwrap().catalog.metadata.is_empty(), "no metadata read for the own look by default");
+    assert_eq!(refresh(&Source).unwrap().catalog.metadata.len(), 4, "scraper metadata loads unconditionally for Home and grid");
     assert_eq!(refresh(&Source).unwrap().catalog.plays.len(), 3, "games.db's plays, one answer, always");
     assert_eq!(refresh_with(&Source, &Gamelists::default(), true).unwrap().catalog.metadata.len(), 4);
 }

@@ -7,7 +7,7 @@ use emusen_crystal_client::Config;
 use emusen_kit_core::input::WalkForm;
 use emusen_kit_core::tokens::Colour;
 use emusen_kit_qt::kinds;
-use emusen_platform_client::galaxia::consts::{FILE_GAMES, MODEL_APP_SETTINGS};
+use emusen_platform_client::galaxia::consts::{FILE_GAMES, MODEL_APP_SETTINGS, SAVE_PICTURE, SAVE_RESUME_STATE, SAVE_STATE};
 use emusen_platform_client::library::Library;
 use emusen_platform_client::{Lent, Platform};
 use emusen_qt_models::clients::ClientSource;
@@ -19,7 +19,6 @@ use emusen_theme_qt::host;
 use emusen_theme_qt::session::SessionFacts;
 use serde_json::json;
 
-const TABLE: &str = include_str!("../../../qt-app/tests/eclipse_home.tsv");
 const ECLIPSE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../themes/eclipse");
 
 /// The board's six games in Recent's order, each with an extension only its console lists; the first is the one suspended.
@@ -79,18 +78,22 @@ pub fn rom(world: &World, title: &str, ext: &str) -> String {
     world.dir("Roms").join(format!("{title}.{ext}")).to_string_lossy().into_owned()
 }
 
-/// The covers' size in pixels, three by four, as theme-audit's library draws them.
+/// The covers' size in pixels, three by four, and save-state snapshot size, sixteen by nine.
 const COVER: (u32, u32) = (450, 600);
+const STATE_SHOT: (u32, u32) = (640, 360);
 
-/// The six games written, played an hour apart with the first the latest, each but the last with a cover in an ES-DE media
-/// folder, and read through the real clients; the media folder, which the host lets a theme show.
+/// The six games written with realistic metadata, playtimes, save-state snapshots, favourites, and a pinned collection.
 pub fn synthetic(world: &World, harness: &mut emusen_qt_test::Harness) -> (LibraryView, std::path::PathBuf) {
     for (title, ext) in GAMES {
         std::fs::write(rom(world, title, ext), [0u8; 4096]).unwrap();
     }
     let platform = Platform::load(library()).unwrap();
+    let media = world.dir("Media");
+    let states_dir = media.join("states");
+    std::fs::create_dir_all(&states_dir).unwrap();
     let mut settings = platform.model_new(MODEL_APP_SETTINGS).unwrap();
     settings["RomDirectory"] = json!(world.root.join("Roms").to_string_lossy());
+    settings["StateDirectory"] = json!(states_dir.to_string_lossy());
     platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
     let none = Config { development: false, cores: Some(Vec::new()), player_cores: Some(Vec::new()) };
     let source = ClientSource::open(&library().to_string_lossy(), &none).unwrap();
@@ -99,15 +102,52 @@ pub fn synthetic(world: &World, harness: &mut emusen_qt_test::Harness) -> (Libra
     let file = platform.file(FILE_GAMES).unwrap();
     let records = Library::open(&platform, &file, &sqlite).unwrap();
     let now = words::now();
+    let played_secs = [12_000.0, 7_800.0, 4_500.0, 2_400.0, 1_500.0, 900.0];
+    let meta = [
+        (
+            "1994-03-18",
+            "Action-RPG",
+            "1-2",
+            "Chart ancient floating islands across an endless twilight sea, unlocking lost star-engines and forging alliances with forgotten sky-guilds.",
+        ),
+        (
+            "1992-07-04",
+            "Puzzle Adventure",
+            "1",
+            "Tend a bioluminescent terraced sanctuary by guiding refracted moonbeams through shifting glass aqueducts before dawn arrives.",
+        ),
+        (
+            "1989-11-12",
+            "Platformer",
+            "1-2",
+            "Scale twelve mechanical clockwork spires packed with collapsing bridges, pendulum traps, and hidden blueprint vaults.",
+        ),
+    ];
     for (i, (title, ext)) in GAMES.iter().enumerate() {
+        let p = rom(world, title, ext);
         let at = now - 3600 * (i as i64 + 1);
-        records.change(&json!({ "op": "started", "path": rom(world, title, ext), "at": words::utc(at) })).unwrap();
+        records.change(&json!({ "op": "started", "path": p, "at": words::utc(at) })).unwrap();
+        records.change(&json!({ "op": "played", "path": p, "seconds": played_secs[i], "max_hours": 24 })).unwrap();
+        if let Some((date, genre, players, desc)) = meta.get(i) {
+            let changes = json!({ "releasedate": date, "genre": genre, "players": players, "description": desc });
+            records.change(&json!({ "op": "save_edits", "path": p, "changes": changes, "at": "2026-11-09T00:00:00Z" })).unwrap();
+        }
     }
-    // Each game's cover but the last's under its console's id, which a first reading names; the last has no art.
+    for idx in [0usize, 2] {
+        records.change(&json!({ "op": "toggle_favourite", "path": rom(world, GAMES[idx].0, GAMES[idx].1) })).unwrap();
+    }
+    let col_id = records
+        .change(&json!({ "op": "create_collection", "name": "Weekend Co-op", "at": "2026-11-13T10:00:00Z" }))
+        .unwrap()
+        .as_i64()
+        .unwrap();
+    for idx in [0usize, 2] {
+        records.change(&json!({ "op": "add_to_collection", "id": col_id, "path": rom(world, GAMES[idx].0, GAMES[idx].1) })).unwrap();
+    }
+    // Each game's cover but the last's under its console's id, plus 16:9 save-state snapshots for the first two games.
     let mut first = LibraryView::empty();
     first.apply(refresh(&source));
-    let media = world.dir("Media");
-    let covers: Vec<_> = GAMES[..GAMES.len() - 1]
+    let mut art_jobs: Vec<_> = GAMES[..GAMES.len() - 1]
         .iter()
         .enumerate()
         .map(|(i, (title, ext))| {
@@ -115,7 +155,21 @@ pub fn synthetic(world: &World, harness: &mut emusen_qt_test::Harness) -> (Libra
             (media.join(&system).join("covers").join(format!("{title}.png")), COVER, i)
         })
         .collect();
-    emusen_qt_test::covers::draw_art(harness, &world.dir("Covers"), &covers, |_| {});
+    let states_dir_str = states_dir.to_string_lossy().into_owned();
+    let write_state = |rom_path: &str, kind: u32, slot: i32| {
+        let state_file = platform.save_path(kind, rom_path, Some(&states_dir_str), slot).unwrap();
+        if let Some(parent) = state_file.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&state_file, [1u8; 64]).unwrap();
+        platform.save_path(SAVE_PICTURE, &state_file.to_string_lossy(), None, 0).unwrap()
+    };
+    let g0 = rom(world, GAMES[0].0, GAMES[0].1);
+    let g1 = rom(world, GAMES[1].0, GAMES[1].1);
+    art_jobs.push((write_state(&g0, SAVE_STATE, 1), STATE_SHOT, 6));
+    art_jobs.push((write_state(&g0, SAVE_RESUME_STATE, 0), STATE_SHOT, 0));
+    art_jobs.push((write_state(&g1, SAVE_STATE, 1), STATE_SHOT, 1));
+    emusen_qt_test::covers::draw_art(harness, &world.dir("Covers"), &art_jobs, |_| {});
     settings["EsdeMediaDirectory"] = json!(media.to_string_lossy());
     platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
     drop(source);
@@ -158,12 +212,14 @@ pub fn oracle(backend: &str) {
         title: game.title.clone(),
         console_id: game.system.clone(),
         console: game.console.clone(),
+        engine_name: game.engine_name.clone(),
+        libretro: game.libretro,
         hue: game.hue,
         paused_since: PAUSED,
         played: session_played,
     };
     host::words(object(screen)).expect("Words").show_now(now as f64);
-    host::library(object(screen)).expect("Library").show(&view, "[]");
+    host::library(object(screen)).expect("Library").show_at(&view, "[]", now);
     // Home shown, the section the program's screens name (qt-models/src/sections.rs).
     host::library(object(screen)).expect("Library").show_section(emusen_qt_models::sections::all()[0].key);
     host::session(object(screen)).expect("Session").show(&session);
@@ -213,24 +269,68 @@ pub fn oracle(backend: &str) {
         if tree.nodes.iter().any(|n| n.ty.contains("CoronaDisc")) {
             differences.push(format!("{at}: banned CoronaDisc present on Home"));
         }
-        for must_show in ["disc", "heroMedia", "heroBoxOverlay", "heroPreviewMute", "heroAutoSaveBadge", "homeJumpPanel", "homeFavPanel", "recentHeading"] {
+        for must_show in ["disc", "eyebrowCoreSymbol", "tileCoreSymbol.0", "heroBlurb", "heroMedia", "heroBoxOverlay", "heroPreviewMute", "heroAutoSaveBadge", "tileStateTag.0", "tilePlayed.0", "homeJumpPanel", "homeFavPanel", "homeFavCard.0", "recentHeading", "recentSub", "homeHelpPill", "homeTelemetryPill"] {
             if !tree.nodes.iter().any(|n| n.name == must_show && n.visible) {
                 differences.push(format!("{at}: Eclipse 2.0 element {must_show} is not visible"));
+            }
+        }
+        // Verify zero horizontal/vertical overlap between hero left column, hero media, recent shelf, below-fold panels, and footer pills.
+        if let (Some(media_box), Some(recent_box), Some(below_box), Some(footer_box), Some(help_box), Some(telem_box)) =
+            (named("heroMedia"), named("recentHeading"), named("homeBelowFold"), named("homeFooter"), named("homeHelpPill"), named("homeTelemetryPill"))
+        {
+            for left_name in ["eyebrowPill", "titleLine", "heroMetaRow", "heroBlurb", "buttons"] {
+                if let Some(n) = named(left_name) {
+                    if n.x + n.w > media_box.x + 1.0 {
+                        differences.push(format!("{at}: {left_name} right ({:.1}) overlaps heroMedia left ({:.1})", n.x + n.w, media_box.x));
+                    }
+                    if n.y + n.h > recent_box.y + 1.0 {
+                        differences.push(format!("{at}: {left_name} bottom ({:.1}) overlaps recentHeading top ({:.1})", n.y + n.h, recent_box.y));
+                    }
+                }
+            }
+            if below_box.y + below_box.h > footer_box.y + 1.0 {
+                differences.push(format!("{at}: homeBelowFold bottom ({:.1}) overlaps homeFooter top ({:.1})", below_box.y + below_box.h, footer_box.y));
+            }
+            if help_box.x + help_box.w > telem_box.x + 1.0 {
+                differences.push(format!("{at}: homeHelpPill right ({:.1}) overlaps homeTelemetryPill left ({:.1})", help_box.x + help_box.w, telem_box.x));
+            }
+        }
+        if let (Some(ring), Some(wrap)) = (rings.first(), named("tileCoverWrap.0")) {
+            if (ring.h - wrap.h).abs() > 2.0 || (ring.w - wrap.w).abs() > 2.0 {
+                differences.push(format!("{at}: tileRing ({:.1}x{:.1}) must frame tileCoverWrap.0 ({:.1}x{:.1}) only", ring.w, ring.h, wrap.w, wrap.h));
             }
         }
         let words_of = vec![
             ("wordmark", "EmuSen", false),
             ("clock", "9:41 PM", false),
             ("batteryLevel", "82%", false),
-            ("eyebrow", "CONTINUE · SUPER NINTENDO", true),
+            ("eyebrow", "CONTINUE PLAYING · SUPER NINTENDO · VENUS", true),
+            ("eyebrowCoreSuffix", "CORE", true),
             ("title", "Aurora Drift", false),
-            ("facts", "Last played yesterday · 3 h 20 min played", false),
-            ("buttonLabel.0", "Resume", false),
-            ("buttonLabel.1", "Options", false),
-            ("buttonLabel.2", "Favourite", false),
+            ("facts", "1994 · Action-RPG · 1-2 Players · Played 3h 20m", false),
+            ("heroAutoSaveWords", "Auto-Save Ready · Yesterday", false),
+            ("heroPreviewBadgeWords", "VIDEO PREVIEW", true),
+            ("heroPreviewMuteWords", "Muted (R3)", false),
+            ("buttonLabel.0", "Resume Game", false),
+            ("buttonLabel.1", "Launch Fresh", false),
+            ("buttonLabel.2", "Game Details", false),
             ("recentHeading", "continue playing", false),
+            ("recentSub", "Focus any game to preview artwork & clip; press A to resume", false),
+            ("allGamesLabel", "View All 6 Games →", false),
             ("tileTitle.0", "Aurora Drift", false),
-            ("tileFacts.0", "SUPER NINTENDO", true),
+            ("tileFacts.0", "Super Nintendo · Venus", false),
+            ("tileStateWords.0", "2 States", false),
+            ("tilePlayed.0", "3h 20m", false),
+            ("homeJumpHeading", "Jump to System", false),
+            ("homeBrowseConsolesWords", "Browse All 4 Consoles →", false),
+            ("homeFavHeading", "Pinned & Favorites", false),
+            ("homeOpenCollectionsWords", "Open Collections →", false),
+            ("homeTelemetryWords", "6 Games · 4 Systems · 4 Native + 0 Libretro Cores", false),
+            ("helpWords-ResumePlay", "Resume / Play", false),
+            ("helpWords-LaunchFresh", "Launch Fresh", false),
+            ("helpWords-GameDetails", "Game Details", false),
+            ("helpWords-SwitchTab", "Switch Tab", false),
+            ("helpWords-QuickMenu", "Quick Menu", false),
         ];
         for (name, want, upper) in words_of {
             let have = read(&tree, name, "text");
@@ -266,7 +366,7 @@ pub fn oracle(backend: &str) {
     }
     if let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") {
         std::fs::create_dir_all(&folder).unwrap();
-        for (width, height) in [(1280, 800), (1920, 1200)] {
+        for (width, height) in [(1280, 800), (1920, 1200), (1920, 1080)] {
             scene.resize(width, height);
             scene.wait(500);
             let path = std::path::Path::new(&folder).join(format!("home-{width}x{height}-{backend}.png"));

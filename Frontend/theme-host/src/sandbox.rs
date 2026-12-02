@@ -46,10 +46,9 @@ impl ThumbHandle {
         if let Some(id) = store.by_key.get(&key) {
             return Some(format!("image://thumb/{id}"));
         }
-        let obsolete: Vec<(ThumbKey, String)> = store.by_key.iter().filter(|(k, _)| k.path == key.path).map(|(k, v)| (k.clone(), v.clone())).collect();
-        for (old_key, old_id) in obsolete {
+        let obsolete: Vec<ThumbKey> = store.by_key.keys().filter(|k| k.path == key.path).cloned().collect();
+        for old_key in obsolete {
             store.by_key.remove(&old_key);
-            store.by_id.remove(&old_id);
         }
         store.next += 1;
         let id = store.next.to_string();

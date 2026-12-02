@@ -142,6 +142,11 @@ pub mod qobject {
         #[cxx_name = "showSessionLive"]
         unsafe fn show_session_live(self: Pin<&mut ThemeFeed>, session: *mut QObject);
 
+        /// Feeds the live Home hero video preview stage item and playback clock into Library (1.28).
+        #[qinvokable]
+        #[cxx_name = "showHomePreview"]
+        unsafe fn show_home_preview(self: Pin<&mut ThemeFeed>, frame: *mut QQuickItem, showing: bool, position: f64, duration: f64);
+
         /// The host's engine as it is now: its `Actions` carried by this feed, and everything shown so far shown again.
         #[qinvokable]
         fn attach(self: Pin<&mut ThemeFeed>);
@@ -262,6 +267,15 @@ impl qobject::BuiltInThemes {
     }
 }
 
+/// The live Home hero preview video stage as last reported by ThemeHost.
+#[derive(Clone)]
+struct HomePreview {
+    frame: *mut qobject::QQuickItem,
+    showing: bool,
+    position: f64,
+    duration: f64,
+}
+
 /// The suspended game as the window last showed it.
 #[derive(Clone)]
 struct Shown {
@@ -309,6 +323,7 @@ pub struct ThemeFeedRust {
     collections_queued: bool,
     session_live_queued: bool,
     pictures_served_gen: Cell<i32>,
+    home_preview: Option<HomePreview>,
     session: Option<Shown>,
     section: Option<Section>,
     settings_shown: bool,
@@ -361,6 +376,7 @@ impl Default for ThemeFeedRust {
             collections_queued: false,
             session_live_queued: false,
             pictures_served_gen: Cell::new(-1),
+            home_preview: None,
             session: None,
             section: None,
             settings_shown: false,
@@ -1002,6 +1018,7 @@ impl cxx_qt::Initialize for qobject::ThemeFeed {
         self.as_mut().on_splash_moonrise_changed(|feed| feed.feed_splash()).release();
         self.as_mut().on_now_changed(|feed| {
             feed.feed_words();
+            feed.feed_library();
             feed.feed_browse();
         })
         .release();
@@ -1040,7 +1057,20 @@ impl qobject::ThemeFeed {
         let filter = unsafe { self.host.as_ref() }.map(|h| h.media_filter());
         if let Some(mut view) = host::library(engine) {
             view.as_mut().set_url_filter(filter);
-            view.as_mut().show(library.view(), &library.home_lines().to_string());
+            view.as_mut().show_at(library.view(), &library.home_lines().to_string(), self.at());
+        }
+    }
+
+    /// # Safety: `frame` is the host's Home preview video item, or null when inactive.
+    pub unsafe fn show_home_preview(mut self: Pin<&mut Self>, frame: *mut qobject::QQuickItem, showing: bool, position: f64, duration: f64) {
+        self.as_mut().rust_mut().home_preview = Some(HomePreview { frame, showing, position, duration });
+        self.feed_home_preview();
+    }
+
+    fn feed_home_preview(&self) {
+        let Some(preview) = self.home_preview.clone() else { return };
+        if let Some(library) = self.engine().and_then(host::library) {
+            library.show_preview(preview.frame, preview.showing, preview.position, preview.duration);
         }
     }
 
@@ -1062,6 +1092,8 @@ impl qobject::ThemeFeed {
             title: library.map(|l| l.title_of(&QString::from(shown.game.as_str())).to_string()).unwrap_or_default(),
             console_id: found.as_ref().map(|g| g.system.clone()).unwrap_or_default(),
             console: found.as_ref().map(|g| g.console.clone()).unwrap_or_default(),
+            engine_name: found.as_ref().map(|g| g.engine_name.clone()).unwrap_or_default(),
+            libretro: found.as_ref().is_some_and(|g| g.libretro),
             hue: found.as_ref().map_or(-1.0, |g| g.hue),
             paused_since: if running { shown.paused_at as i64 } else { 0 },
             // games.db's seconds played, as the library last read them.
@@ -1660,6 +1692,7 @@ impl qobject::ThemeFeed {
         self.feed_device();
         self.feed_splash();
         self.feed_library();
+        self.feed_home_preview();
         self.feed_section();
         self.feed_session();
         self.feed_browse();

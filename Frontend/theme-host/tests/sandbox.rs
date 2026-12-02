@@ -118,7 +118,48 @@ fn fe_p0_03_thumb_registry_accepts_only_images_and_reuses_ids() {
     std::fs::write(&img, b"\x89PNG\r\n\x1a\nupdated").unwrap();
     let rotated = handle.allow(&img).expect("overwritten png receives fresh id");
     assert_ne!(rotated, first);
-    assert!(handle.resolve(rotated.trim_start_matches("image://thumb/")).is_some());
-    assert!(handle.resolve(id).is_none(), "replaced thumbnail id is retired");
+    let canonical = img.canonicalize().unwrap();
+    assert_eq!(handle.resolve(rotated.trim_start_matches("image://thumb/")), Some(canonical.clone()));
+    assert_eq!(handle.resolve(id), Some(canonical), "rotated thumbnail keeps prior id resolvable for in-flight loads");
+    assert!(handle.resolve("999").is_none(), "unregistered ids remain refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn qt_3_5_thumbs_survive_same_folder_cover_store_reload_and_clear_on_theme_change() {
+    let dir = std::env::temp_dir().join(format!("emusen-host-thumbs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let first_png = dir.join("first.png");
+    let second_png = dir.join("second.png");
+    std::fs::write(&first_png, b"\x89PNG\r\n\x1a\n1").unwrap();
+    std::fs::write(&second_png, b"\x89PNG\r\n\x1a\n2").unwrap();
+
+    let mut harness = Harness::new();
+    let mut scene = harness.load(SCENE, 640, 400);
+    load(&mut scene, "stub");
+    let host_ptr = scene.object("host") as *const emusen_theme_host::host::qobject::ThemeHost;
+    assert!(!host_ptr.is_null());
+    let first_str = first_png.to_string_lossy().into_owned();
+    let second_str = second_png.to_string_lossy().into_owned();
+
+    // Same-folder coverStores reload preserves registered thumb ids instead of dropping in-flight image://thumb URLs.
+    let id1 = unsafe { (*host_ptr).allow_thumb(&first_str) };
+    let id2 = unsafe { (*host_ptr).allow_thumb(&second_str) };
+    assert_eq!(id1, "image://thumb/1");
+    assert_eq!(id2, "image://thumb/2");
+    assert!(scene.set_property("host", "coverStores", &dir.join("other-store").display().to_string()));
+    scene.wait(100);
+    assert_eq!(unsafe { (*host_ptr).allow_thumb(&first_str) }, "image://thumb/1");
+    assert_eq!(unsafe { (*host_ptr).allow_thumb(&second_str) }, "image://thumb/2");
+
+    // Switching themes clears the thumb registry so the previous theme's approvals do not leak across themes.
+    load(&mut scene, "dual");
+    let after_switch = unsafe { (*host_ptr).allow_thumb(&second_str) };
+    assert_eq!(after_switch, "image://thumb/1");
+
+    // Clearing folder also resets the thumb registry.
+    load(&mut scene, "");
+    assert_eq!(unsafe { (*host_ptr).allow_thumb(&first_str) }, "image://thumb/1");
     let _ = std::fs::remove_dir_all(&dir);
 }

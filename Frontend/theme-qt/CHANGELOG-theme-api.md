@@ -3,6 +3,14 @@
 The theme API is the QML module `EmuSen.Theme` and the `theme.json` schema (EmuSen_Qt.md §3.2–§3.4). A minor adds and
 never removes; before 1.0 (§5.1) a breaking change is allowed and listed here.
 
+## 1.28, an addition: Eclipse 2.0 Home marquee, video preview stage, save-state summaries, and core counts (2026-12-01)
+
+- **`GAME_ROLES`** (populated col `14` `video` and tail-appended cols `24..31`): `marquee`, `playedWords`, `heroPlayedWords`, `playersWords`, `engineName`, `libretro`, `statePicture`, and `stateWords`; `map_game_urls` rewrites image roles (`cover`, `hero`, `box3d`, `miximage`, `marquee`, `statePicture`) while leaving `video` untouched (`EmuSen_Qt.md` §3.2).
+- **`Library`**: read-only `nativeCoreCount`, `libretroCoreCount`, `playVideos`, `previewFrame`, `previewShowing`, `previewPosition`, and `previewDuration` properties feeding Home's telemetry footer and trusted host video preview stage without admitting `QtMultimedia` into themes.
+- **`Session`**: read-only `engineName` and `libretro` properties for the suspended game's core badge on Home.
+- **`Words`**: Eclipse 2.0 Home labels (`jumpToSystem`, `pinnedAndFavorites`, `homeContinueSub`, `homeAutoSaveReady`, `homeSaveStateReady`, `homeVideoPreview`, `homeScreenshotStill`, `homeMutedR3`, `homeAudioOnR3`, `homeResumeGame`, `homePlayGame`, `homeLaunchFresh`, `homeGameDetails`, `homeResumeOrPlay`, `homeSwitchTab`, `homeQuickMenu`, `homeOpenCollections`, `homeConsoleGallery`, `homeFeatured`, `homeCoreSuffix`) and formatters (`compactPlayed`, `heroPlayed`, `heroPlayers`, `stateReadyPill`, `statesBadge`, `viewAllGames`, `browseAllConsoles`, `allSystemsChip`, `homeFooterSummary`, `clipProgressLine`).
+- The module is 1.28 and `theme.json`'s `api` may name it; the registry and qmldir are `Testing/qmltypes/EmuSen.Theme-1.28.*`.
+
 ## 1.27, an addition: `CONSOLE_ROLES` `art`, `EdgeFade.pixelScale`, and `Marks` core symbol helpers (2026-12-01)
 
 - **`CONSOLE_ROLES` `art`** (tail-appended at index 20): curated console slice artwork file URL (falling back to a gameplay screenshot, never box cover art), filtered through `ThemeHost`'s sandbox `url_filter` for `Library.consoles` and `Library.consolesBy` (`EmuSen_Qt.md` §3.2, R-20261201-4, R-20261201-5).

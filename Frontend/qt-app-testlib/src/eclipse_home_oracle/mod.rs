@@ -108,7 +108,7 @@ pub fn synthetic(world: &World, harness: &mut emusen_qt_test::Harness) -> (Libra
             "1994-03-18",
             "Action-RPG",
             "1-2",
-            "Chart ancient floating islands across an endless twilight sea, unlocking lost star-engines and forging alliances with forgotten sky-guilds.",
+            "Chart ancient floating islands across an endless twilight sea, unlocking lost star-engines and forging alliances with forgotten sky-guilds. Pilot an adaptable brass airship through shifting cloud canyons while gathering relics from sunken observatories. Customize your crew's elemental loadouts, decode celestial star-charts, and uncover the hidden history behind the shattered horizon. Master real-time aerial skirmishes alongside tactical turn-based boarding encounters as rival fleets close in. Every voyage reshapes trade routes and opens secret sanctuaries across the upper archipelago.",
         ),
         (
             "1992-07-04",
@@ -274,11 +274,20 @@ pub fn oracle(backend: &str) {
                 differences.push(format!("{at}: Eclipse 2.0 element {must_show} is not visible"));
             }
         }
+        for must_hide in ["navHint", "buttons", "button.0", "heroFavButton"] {
+            if tree.nodes.iter().any(|n| n.name == must_hide && n.visible) {
+                differences.push(format!("{at}: removed Home control {must_hide} is still visible"));
+            }
+        }
+        let max_lines = read(&tree, "heroBlurb", "maximumLineCount").parse::<i32>().unwrap_or(0);
+        if max_lines < 5 {
+            differences.push(format!("{at}: heroBlurb maximumLineCount is {max_lines}, expected >= 5"));
+        }
         // Verify zero horizontal/vertical overlap between hero left column, hero media, recent shelf, below-fold panels, and footer pills.
         if let (Some(media_box), Some(recent_box), Some(below_box), Some(footer_box), Some(help_box), Some(telem_box)) =
             (named("heroMedia"), named("recentHeading"), named("homeBelowFold"), named("homeFooter"), named("homeHelpPill"), named("homeTelemetryPill"))
         {
-            for left_name in ["eyebrowPill", "titleLine", "heroMetaRow", "heroBlurb", "buttons"] {
+            for left_name in ["eyebrowPill", "titleLine", "heroMetaRow", "heroBlurb"] {
                 if let Some(n) = named(left_name) {
                     if n.x + n.w > media_box.x + 1.0 {
                         differences.push(format!("{at}: {left_name} right ({:.1}) overlaps heroMedia left ({:.1})", n.x + n.w, media_box.x));
@@ -311,9 +320,6 @@ pub fn oracle(backend: &str) {
             ("heroAutoSaveWords", "Auto-Save Ready · Yesterday", false),
             ("heroPreviewBadgeWords", "VIDEO PREVIEW", true),
             ("heroPreviewMuteWords", "Muted (R3)", false),
-            ("buttonLabel.0", "Resume Game", false),
-            ("buttonLabel.1", "Launch Fresh", false),
-            ("buttonLabel.2", "Game Details", false),
             ("recentHeading", "continue playing", false),
             ("recentSub", "Focus any game to preview artwork & clip; press A to resume", false),
             ("allGamesLabel", "View All 6 Games →", false),
@@ -388,7 +394,7 @@ pub fn oracle(backend: &str) {
         }
     }
 
-    // The pad reaches everything drawn: Up from the shown tile to the buttons, Up to the search, and Down back again.
+    // The pad reaches tiles and search directly: Right to tile.1, Up to search, Down back to tile.1, Left to tile.0.
     scene.resize(1280, 800);
     scene.wait(200);
     let focused = |scene: &mut Scene<'_>| {
@@ -396,12 +402,12 @@ pub fn oracle(backend: &str) {
         scene.focus(&tree).map(|i| tree.nodes[i as usize].name.clone()).unwrap_or_default()
     };
     let mut walked = vec![focused(&mut scene)];
-    for key in [UP, RIGHT, UP, DOWN, DOWN] {
+    for key in [RIGHT, UP, DOWN, LEFT] {
         scene.key(key, 0);
         scene.wait(50);
         walked.push(focused(&mut scene));
     }
-    if walked != ["tile.0", "button.0", "button.1", "search", "button.0", "tile.0"] {
+    if walked != ["tile.0", "tile.1", "search", "tile.1", "tile.0"] {
         differences.push(format!("the pad walks {walked:?}"));
     }
     // A cover written again at its path, as a scrape replaces one, is read again once the library is fed: the shown game's

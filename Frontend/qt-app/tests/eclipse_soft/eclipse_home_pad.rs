@@ -116,7 +116,7 @@ fn home(scene: &mut Scene<'_>) {
     }
     wait_for(scene, "screens", "shown", "Home", 3000);
     let mut waited = 0;
-    let on_home = |s: &mut Scene<'_>| ["tile.", "button.", "heroFavButton", "search"].iter().any(|p| focused(s).starts_with(p));
+    let on_home = |s: &mut Scene<'_>| ["tile.", "search", "allGamesChip"].iter().any(|p| focused(s).starts_with(p));
     while !on_home(scene) && waited < 3000 {
         scene.wait(25);
         waited += 25;
@@ -167,8 +167,13 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     let mut scene = program(&mut harness);
     assert_eq!(scene.property("library", "lastPlayed"), paths[0]);
 
-    // The walk: Right through every tile drawn, Up to the buttons, Right through them, Up to the search, Down back.
+    // Removed hero action bar and header LB/RB hint stay absent on Home; walk reaches all tiles and search directly.
     let tree = scene.tree();
+    let hidden_visible: Vec<&str> = ["navHint", "buttons", "button.0", "heroFavButton"]
+        .into_iter()
+        .filter(|name| tree.nodes.iter().any(|n| n.name == *name && n.visible))
+        .collect();
+    assert_eq!(hidden_visible, Vec::<&str>::new(), "removed Home controls must stay absent/invisible");
     let drawn: Vec<String> = (0..GAMES.len()).map(|i| format!("tile.{i}")).filter(|n| tree.find_named(n).is_some_and(|i| tree.nodes[i as usize].visible)).collect();
     assert_eq!(drawn.len(), GAMES.len(), "every game's tile is drawn at 1280 by 800");
     for name in &drawn[1..] {
@@ -177,13 +182,13 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     }
     walk_to(&mut scene, &sdl, &pad, UiButton::Left, "tile.0", GAMES.len());
     let mut walked = vec![focused(&mut scene)];
-    for button in [UiButton::Up, UiButton::Right, UiButton::Right, UiButton::Right, UiButton::Up, UiButton::Down, UiButton::Down] {
+    for button in [UiButton::Up, UiButton::Down] {
         hand(&mut scene, &sdl, &pad, button);
         walked.push(focused(&mut scene));
     }
-    assert_eq!(walked, ["tile.0", "button.0", "button.1", "button.2", "heroFavButton", "search", "button.0", "tile.0"], "the pad's walk");
+    assert_eq!(walked, ["tile.0", "search", "tile.0"], "the pad's walk");
 
-    // X opens the shown game's page; so does A on Game Details (button.2), for the tile shown.
+    // X opens the shown game's page on both tile.0 and tile.2.
     hand_until(&mut scene, &sdl, &pad, UiButton::Screensaver, |s| s.property("screens", "shown") == "Page");
     until(&mut scene, "X opening the game's page", 3000, |s| s.property("screens", "shown") == "Page");
     wait_for(&mut scene, "pageModel", "ready", "true", 10000);
@@ -191,23 +196,21 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     home(&mut scene);
     first_tile(&mut scene, &sdl, &pad);
     walk_to(&mut scene, &sdl, &pad, UiButton::Right, "tile.2", 3);
-    hand(&mut scene, &sdl, &pad, UiButton::Up);
-    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "button.2", 3);
-    hand_until(&mut scene, &sdl, &pad, UiButton::Accept, |s| s.property("screens", "shown") == "Page");
-    until(&mut scene, "Game Details opening the game's page", 3000, |s| s.property("screens", "shown") == "Page");
+    hand_until(&mut scene, &sdl, &pad, UiButton::Screensaver, |s| s.property("screens", "shown") == "Page");
+    until(&mut scene, "X on tile.2 opening the game's page", 3000, |s| s.property("screens", "shown") == "Page");
     wait_for(&mut scene, "pageModel", "ready", "true", 10000);
-    assert_eq!(scene.property("pageModel", "title"), GAMES[2].0, "Game Details opens the page of the game shown");
+    assert_eq!(scene.property("pageModel", "title"), GAMES[2].0, "X on tile.2 opens the page of the game shown");
     home(&mut scene);
 
-    // Y turns the shown game a favourite; A on heroFavButton turns it back.
+    // Y turns the shown game a favourite and turns it back off.
     first_tile(&mut scene, &sdl, &pad);
     assert!(!favourite(&paths[0]));
     hand(&mut scene, &sdl, &pad, UiButton::Search);
     until(&mut scene, "Y turning the game a favourite", 5000, |_| favourite(&paths[0]));
-    hand(&mut scene, &sdl, &pad, UiButton::Up);
-    walk_to(&mut scene, &sdl, &pad, UiButton::Right, "heroFavButton", 4);
-    hand(&mut scene, &sdl, &pad, UiButton::Accept);
-    until(&mut scene, "heroFavButton turning it back", 5000, |_| !favourite(&paths[0]));
+    assert!(favourite(&paths[0]), "Y marked the game as favourite");
+    hand(&mut scene, &sdl, &pad, UiButton::Search);
+    until(&mut scene, "Y turning favourite back off", 5000, |_| !favourite(&paths[0]));
+    assert!(!favourite(&paths[0]), "second Y cleared favourite");
 
     // A on the search opens the search; B gives Home back.
     hand(&mut scene, &sdl, &pad, UiButton::Up);
@@ -222,7 +225,7 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     wait_for(&mut scene, "screens", "shown", "HomeCard", 3000);
     home(&mut scene);
 
-    // At every gate size the walk reaches all six tiles both ways, the three buttons and the search.
+    // At every gate size the walk reaches all six tiles both ways and the search directly.
     for (w, h) in emusen_qt_test::harness::SIZES {
         scene.resize(w, h);
         scene.wait(200);
@@ -236,16 +239,16 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
             assert_eq!(&focused(&mut scene), name, "{w}x{h}: Left");
         }
         let mut walked = Vec::new();
-        for button in [UiButton::Up, UiButton::Right, UiButton::Right, UiButton::Right, UiButton::Up, UiButton::Down, UiButton::Down] {
+        for button in [UiButton::Up, UiButton::Down] {
             hand(&mut scene, &sdl, &pad, button);
             walked.push(focused(&mut scene));
         }
-        assert_eq!(walked, ["button.0", "button.1", "button.2", "heroFavButton", "search", "button.0", "tile.0"], "{w}x{h}: the walk");
+        assert_eq!(walked, ["search", "tile.0"], "{w}x{h}: the walk");
     }
     scene.resize(1280, 800);
     scene.wait(200);
 
-    // Each entry of the footer help pill and each hero action, pressed by pointer, acts cleanly before and after the Quick Menu.
+    // Each entry of the footer help pill and header search, pressed by pointer, acts cleanly before and after the Quick Menu.
     let click = |scene: &mut Scene<'_>, name: &str| {
         let tree = scene.tree();
         let n = tree.nodes.iter().find(|n| n.name == name && n.visible).unwrap_or_else(|| panic!("{name} is drawn"));
@@ -260,22 +263,14 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
             home(&mut scene);
             until(&mut scene, "the Home card gone from the screen", 3000, |s| s.property("homeCardCanvas", "visible") == "false");
         }
-        for name in ["help-GameDetails", "button.2"] {
-            first_tile(&mut scene, &sdl, &pad);
-            click(&mut scene, name);
-            until(&mut scene, &format!("{round}: {name} opening the game's page"), 3000, |s| s.property("screens", "shown") == "Page");
-            // The page model still holds the page opened before until it has read this one: its title is the shown game's once read.
-            until(&mut scene, &format!("{round}: {name} opening the page of the game shown"), 10000, |s| {
-                s.property("pageModel", "ready") == "true" && s.property("pageModel", "title") == GAMES[0].0
-            });
-            home(&mut scene);
-        }
-        for name in ["heroFavButton"] {
-            first_tile(&mut scene, &sdl, &pad);
-            let hearted = favourite(&paths[0]);
-            click(&mut scene, name);
-            until(&mut scene, &format!("{round}: {name} turning the heart"), 5000, |_| favourite(&paths[0]) != hearted);
-        }
+        first_tile(&mut scene, &sdl, &pad);
+        click(&mut scene, "help-GameDetails");
+        until(&mut scene, &format!("{round}: help-GameDetails opening the game's page"), 3000, |s| s.property("screens", "shown") == "Page");
+        // The page model still holds the page opened before until it has read this one: its title is the shown game's once read.
+        until(&mut scene, &format!("{round}: help-GameDetails opening the page of the game shown"), 10000, |s| {
+            s.property("pageModel", "ready") == "true" && s.property("pageModel", "title") == GAMES[0].0
+        });
+        home(&mut scene);
         // The search on the status, pressed by pointer, opens the search.
         first_tile(&mut scene, &sdl, &pad);
         click(&mut scene, "search");
@@ -283,11 +278,10 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
         home(&mut scene);
     }
 
-    // A on the first button starts the game shown: the second tile's, not the first's.
+    // A on tile.1 starts the second tile's game and promotes it to lastPlayed.
     first_tile(&mut scene, &sdl, &pad);
     hand(&mut scene, &sdl, &pad, UiButton::Right);
-    hand(&mut scene, &sdl, &pad, UiButton::Up);
-    assert_eq!(focused(&mut scene), "button.0");
+    assert_eq!(focused(&mut scene), "tile.1");
     hand_until(&mut scene, &sdl, &pad, UiButton::Accept, |s| s.property("screens", "shown") == "Game");
     started(&mut scene, &paths[1]);
     scene.assert_quiet();
@@ -302,13 +296,13 @@ fn qt_3_4_8_eclipse_s_home_acts_on_every_button_tile_and_the_search_from_the_pad
     scene.assert_quiet();
     drop(scene);
 
-    // The footer Resume / Play entry, the primary pill, and a tile each start their game when clicked.
+    // The footer Resume / Play entry and a tile each start their game when clicked.
     let click = |scene: &mut Scene<'_>, name: &str| {
         let tree = scene.tree();
         let n = tree.nodes.iter().find(|n| n.name == name && n.visible).unwrap_or_else(|| panic!("{name} is drawn"));
         scene.click(n.x + n.w / 2.0, n.y + n.h / 2.0);
     };
-    for (name, game) in [("help-ResumePlay", &paths[3]), ("button.0", &paths[3]), ("tile.1", &paths[1])] {
+    for (name, game) in [("help-ResumePlay", &paths[3]), ("tile.1", &paths[1])] {
         let mut scene = program(&mut harness);
         assert_eq!(scene.property("library", "lastPlayed"), paths[3]);
         click(&mut scene, name);

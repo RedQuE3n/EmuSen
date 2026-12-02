@@ -29,7 +29,6 @@ ThemeScreen {
             property int current: 0
             property bool previewMuted: true
             property Item firstTile: null
-            readonly property Item firstButton: actionButtons.visible ? playButton : null
             property Item firstQuickConsole: null
             property Item firstFavMini: null
             readonly property Item firstQuickItem: firstQuickConsole && firstQuickConsole.visible ? firstQuickConsole : (firstFavMini && firstFavMini.visible ? firstFavMini : null)
@@ -39,7 +38,6 @@ ThemeScreen {
             readonly property bool useShaderEffects: GraphicsInfo.api !== GraphicsInfo.Software
             readonly property int heroStatesCount: root.currentTile ? root.currentTile.statesCount : 0
             readonly property bool heroHasResume: root.resuming || root.heroStatesCount > 0
-            readonly property bool heroFavourite: root.currentTile ? root.currentTile.favourite : false
             readonly property string heroTitle: root.resuming ? Session.title : root.currentTile?.title ?? (Library.consoles.count === 0 ? Words.addFolder : Words.noRecent)
             readonly property string heroConsoleName: root.resuming ? Session.console : (root.currentTile ? root.currentTile.consoleName : "")
             readonly property string heroCoreName: root.resuming ? (Session.engineName.length > 0 ? Session.engineName : (root.currentTile ? root.currentTile.engineName : "")) : (root.currentTile ? root.currentTile.engineName : "")
@@ -67,16 +65,11 @@ ThemeScreen {
             readonly property color panelBorder: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.16) : Qt.rgba(1, 1, 1, 0.10)
             readonly property color chipFill: ink.isLight ? "#FFFBF7" : "#181C2B"
             readonly property color chipBorder: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.18) : Qt.rgba(1, 1, 1, 0.12)
-            readonly property color secondaryPillFill: ink.isLight ? "#E8FFF8F3" : "#D6151826"
-            readonly property color secondaryPillOutline: ink.isLight ? Qt.rgba(43 / 255, 29 / 255, 63 / 255, 0.36) : Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.24)
             readonly property color successInk: ink.isLight ? "#0F5132" : "#5CE0B8"
             readonly property color successDot: "#45C49E"
             readonly property color stillDot: "#F0B45A"
             readonly property color successBg: ink.isLight ? "#F2E8FAF2" : "#E00A221E"
             readonly property color successEdge: ink.isLight ? Qt.rgba(15 / 255, 81 / 255, 50 / 255, 0.42) : Qt.rgba(69 / 255, 196 / 255, 158 / 255, 0.48)
-            readonly property color roseBg: ink.isLight ? "#A43758" : "#F3C9D2"
-            readonly property color roseRestBg: ink.isLight ? "#E8FFF8F3" : Qt.rgba(243 / 255, 201 / 255, 210 / 255, 0.18)
-            readonly property color roseBorder: ink.isLight ? Qt.rgba(164 / 255, 55 / 255, 88 / 255, 0.48) : Qt.rgba(243 / 255, 201 / 255, 210 / 255, 0.52)
             Board {
                 id: design
                 designHeight: canvas.designHeight
@@ -93,8 +86,8 @@ ThemeScreen {
                 consoleHue: root.currentTile ? root.currentTile.consoleHue : NaN
             }
             readonly property var hues: shownHues.hues
-            readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, 0.86, 0.62, 1) : Tokens.coronaColor
-            readonly property color heroSecondary: root.hues.length > 1 ? Qt.hsla((((root.hues[1] % 360) + 360) % 360) / 360, 0.80, 0.58, 1) : root.heroAccent
+            readonly property color heroAccent: root.hues.length > 0 ? Qt.hsla((((root.hues[0] % 360) + 360) % 360) / 360, 0.88, 0.66, 1) : Tokens.coronaColor
+            readonly property color heroSecondary: root.hues.length > 1 ? Qt.hsla((((root.hues[1] % 360) + 360) % 360) / 360, 0.82, 0.58, 1) : root.heroAccent
             readonly property color heroTitleTint: ink.isLight ? ink.overScene : Qt.rgba(root.heroAccent.r * 0.45 + 0.55, root.heroAccent.g * 0.45 + 0.55, root.heroAccent.b * 0.45 + 0.55, 1)
             // Shared night/dawn/dusk forest-mountain-moon landscape backdrop with smooth moon handover.
             EclipseLandscape {
@@ -171,6 +164,7 @@ ThemeScreen {
                             id: nav
                             unit: design.unit
                             controller: frame.controller
+                            showHint: false
                             x: brand.x + brand.width + 64 * design.unit
                             y: 80 * design.unit - height / 2
                         }
@@ -184,7 +178,7 @@ ThemeScreen {
                             batteryPicture: true
                             x: parent.width - 96 * design.unit - width
                             y: 80 * design.unit - height / 2
-                            below: root.firstButton ?? root.currentTile ?? (allGamesChip.visible ? allGamesChip : (root.firstQuickItem ?? (openCollectionsLink.visible ? openCollectionsLink : null)))
+                            below: root.currentTile ?? (allGamesChip.visible ? allGamesChip : (root.firstQuickItem ?? (openCollectionsLink.visible ? openCollectionsLink : null)))
                         }
                         Binding {
                             target: status.search
@@ -192,7 +186,7 @@ ThemeScreen {
                             value: tiles.count === 0
                         }
                     }
-                    // Hero stage: left glass eyebrow + marquee/display title + metadata/auto-save + blurb + 4 actions, right 16:9 video/still stage + overlapping 3D box.
+                    // Hero stage: left glass eyebrow + marquee/display title + metadata/auto-save + multi-line blurb, right 16:9 video/still stage + overlapping 3D box.
                     Item {
                         objectName: "arrivalMain"
                         anchors.fill: parent
@@ -427,164 +421,21 @@ ThemeScreen {
                             id: heroBlurb
                             objectName: "heroBlurb"
                             unit: design.unit
+                            readonly property real blurbCap: 720 * design.unit
+                            readonly property real availH: Math.max(48 * design.unit, recentHeading.y - 20 * design.unit - heroBlurb.y)
                             x: 96 * design.unit
                             y: heroMetaRow.y + heroMetaRow.height + 12 * design.unit
-                            width: Math.min(680 * design.unit, titleLine.width)
+                            width: Math.min(heroBlurb.blurbCap, titleLine.width)
                             visible: root.heroDescription.length > 0
                             text: root.heroDescription
                             color: ink.overSceneSub
                             wrapMode: Text.WordWrap
-                            maximumLineCount: 2
+                            maximumLineCount: Math.max(2, Math.floor(heroBlurb.availH / (heroBlurb.lineHeight * design.unit)))
                             elide: Text.ElideRight
                             lineHeightMode: Text.FixedHeight
                             lineHeight: 1.42 * 17
                             size: 17
                             weight: Font.Normal
-                        }
-                        // Hero 4-button action bar: A Resume/Play, Y Launch Fresh, X Game Details, and circular rose Favorite toggle.
-                        Row {
-                            id: actionButtons
-                            objectName: "buttons"
-                            x: 96 * design.unit
-                            y: (heroBlurb.visible ? heroBlurb.y + heroBlurb.height : heroMetaRow.y + heroMetaRow.height) + 18 * design.unit
-                            spacing: 12 * design.unit
-                            visible: root.currentTile !== null
-                            Pill {
-                                id: playButton
-                                objectName: "button.0"
-                                place: 0
-                                unit: design.unit
-                                controller: frame.controller
-                                pixelScale: canvas.unit
-                                filled: true
-                                leadGlyph: true
-                                button: PadGlyph.Accept
-                                label: root.heroHasResume ? Words.homeResumeGame : Words.homePlayGame
-                                tall: 54
-                                glyphSide: 32
-                                leadLetterSize: 16
-                                labelSize: 18
-                                labelWeight: Font.DemiBold
-                                lead: 13
-                                trail: 24
-                                gap: 10
-                                onActivated: Actions.play(root.currentTile?.key ?? "")
-                                KeyNavigation.right: freshButton
-                                KeyNavigation.up: status.search
-                                KeyNavigation.down: root.currentTile
-                            }
-                            Pill {
-                                id: freshButton
-                                objectName: "button.1"
-                                place: 1
-                                unit: design.unit
-                                controller: frame.controller
-                                pixelScale: canvas.unit
-                                filled: false
-                                fill: root.secondaryPillFill
-                                outline: root.secondaryPillOutline
-                                borderWidth: 1.5 * design.unit
-                                button: PadGlyph.Search
-                                label: Words.homeLaunchFresh
-                                tall: 54
-                                glyphSide: 30
-                                letterSize: 15
-                                labelSize: 18
-                                labelWeight: Font.Medium
-                                lead: 13
-                                trail: 22
-                                gap: 10
-                                onActivated: Actions.playFresh(root.currentTile?.key ?? "")
-                                KeyNavigation.left: playButton
-                                KeyNavigation.right: detailsButton
-                                KeyNavigation.up: status.search
-                                KeyNavigation.down: root.currentTile
-                            }
-                            Pill {
-                                id: detailsButton
-                                objectName: "button.2"
-                                place: 2
-                                unit: design.unit
-                                controller: frame.controller
-                                pixelScale: canvas.unit
-                                filled: false
-                                fill: root.secondaryPillFill
-                                outline: root.secondaryPillOutline
-                                borderWidth: 1.5 * design.unit
-                                button: PadGlyph.Screensaver
-                                label: Words.homeGameDetails
-                                tall: 54
-                                glyphSide: 30
-                                letterSize: 15
-                                labelSize: 18
-                                labelWeight: Font.Medium
-                                lead: 13
-                                trail: 22
-                                gap: 10
-                                onActivated: Actions.openPage(root.currentTile?.key ?? "")
-                                KeyNavigation.left: freshButton
-                                KeyNavigation.right: favButton
-                                KeyNavigation.up: status.search
-                                KeyNavigation.down: root.currentTile
-                            }
-                            Walkable {
-                                id: favButton
-                                objectName: "heroFavButton"
-                                controller: frame.controller
-                                width: 54 * design.unit
-                                height: 54 * design.unit
-                                Accessible.name: root.heroFavourite ? Words.desktopUnfavouriteLabel : Words.desktopFavouriteLabel
-                                onActivated: Actions.favourite(root.currentTile?.key ?? "")
-                                KeyNavigation.left: detailsButton
-                                KeyNavigation.right: allGamesChip.visible ? allGamesChip : null
-                                KeyNavigation.up: status.search
-                                KeyNavigation.down: root.currentTile
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: height / 2
-                                    color: root.heroFavourite ? root.roseBg : root.roseRestBg
-                                    border.width: root.heroFavourite ? 0 : 1.5 * design.unit
-                                    border.color: root.roseBorder
-                                }
-                                Shape {
-                                    anchors.centerIn: parent
-                                    width: 22 * design.unit
-                                    height: 20 * design.unit
-                                    preferredRendererType: Shape.CurveRenderer
-                                    ShapePath {
-                                        strokeWidth: root.heroFavourite ? 0 : 2 * design.unit
-                                        strokeColor: ink.rose
-                                        fillColor: root.heroFavourite ? (ink.isLight ? "#FFF7F0" : "#07080F") : "transparent"
-                                        PathMove { x: 11 * design.unit; y: 18 * design.unit }
-                                        PathCubic {
-                                            x: 2 * design.unit; y: 7.5 * design.unit
-                                            control1X: 4.5 * design.unit; control1Y: 13.5 * design.unit
-                                            control2X: 2 * design.unit; control2Y: 10.5 * design.unit
-                                        }
-                                        PathCubic {
-                                            x: 11 * design.unit; y: 6 * design.unit
-                                            control1X: 2 * design.unit; control1Y: 3.2 * design.unit
-                                            control2X: 8.2 * design.unit; control2Y: 2.2 * design.unit
-                                        }
-                                        PathCubic {
-                                            x: 20 * design.unit; y: 7.5 * design.unit
-                                            control1X: 13.8 * design.unit; control1Y: 2.2 * design.unit
-                                            control2X: 20 * design.unit; control2Y: 3.2 * design.unit
-                                        }
-                                        PathCubic {
-                                            x: 11 * design.unit; y: 18 * design.unit
-                                            control1X: 20 * design.unit; control1Y: 10.5 * design.unit
-                                            control2X: 17.5 * design.unit; control2Y: 13.5 * design.unit
-                                        }
-                                    }
-                                }
-                                FocusRing {
-                                    anchors.fill: parent
-                                    radius: height / 2
-                                    pixelScale: canvas.unit
-                                    visible: favButton.activeFocus
-                                }
-                            }
                         }
                         // Right-hand Hero Media Stage: 640x360 video/still frame with overlapping 192x246 3D box art.
                         Item {
@@ -907,8 +758,8 @@ ThemeScreen {
                             height: 34 * design.unit
                             Accessible.name: Words.viewAllGames(Library.gameCount)
                             onActivated: Actions.openSection(nav.keys.length > 1 ? nav.keys[1] : "")
-                            KeyNavigation.left: favButton.visible ? favButton : status.search
-                            KeyNavigation.up: root.firstButton ?? status.search
+                            KeyNavigation.left: status.search
+                            KeyNavigation.up: status.search
                             KeyNavigation.down: root.currentTile ?? (openCollectionsLink.visible ? openCollectionsLink : root.firstQuickItem)
                             Rectangle {
                                 anchors.fill: parent
@@ -1004,7 +855,7 @@ ThemeScreen {
                                     }
                                     KeyNavigation.left: tile.index > 0 ? tiles.itemAt(tile.index - 1) : null
                                     KeyNavigation.right: tiles.count > tile.index + 1 && tile.index < 5 ? tiles.itemAt(tile.index + 1) : null
-                                    KeyNavigation.up: root.firstButton ?? status.search
+                                    KeyNavigation.up: tile.index >= 4 && allGamesChip.visible ? allGamesChip : status.search
                                     KeyNavigation.down: root.firstQuickItem ?? (browseAllConsoles.visible ? browseAllConsoles : (openCollectionsLink.visible ? openCollectionsLink : (allGamesChip.visible ? allGamesChip : null)))
                                     Glow {
                                         objectName: "tileShadow." + tile.index

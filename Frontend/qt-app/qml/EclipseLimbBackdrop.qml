@@ -297,17 +297,6 @@ Item {
                 asynchronous: false
             }
         }
-        Rectangle {
-            x: 0
-            y: 450 * root.unit
-            width: parent.width
-            height: 230 * root.unit
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.45; color: Qt.rgba(root.effectiveAccent.r, root.effectiveAccent.g, root.effectiveAccent.b, 0.14) }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-        }
     }
 
     // Atmospheric readability veil for Collections, Settings, and Tools across Night, Dawn, and Dusk.

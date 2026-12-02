@@ -15,6 +15,7 @@ use emusen_platform_client::library::{GameFile, Library, ScanRequest};
 use emusen_platform_client::scrape::{ScrapeService, ScraperConfig};
 use emusen_platform_client::{Lent, Platform};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Process-wide live `ClientSource` scraper owners and the active handle serial they share.
@@ -298,8 +299,9 @@ impl LibrarySource for ClientSource {
         let Some(scraper) = self.scraper() else { return Ok(Vec::new()) };
         let names = app_settings(&self.platform)?.get("ScrapeGameNames").and_then(Value::as_bool).unwrap_or(false);
         let found = scraper.get(&json!({ "what": "found" })).map_err(words)?;
+        let index = FoundIndex::new(&found);
         let edits = self.library.get(&json!({ "what": "all_edits" })).map_err(words)?;
-        Ok(games.iter().map(|g| (g.path.clone(), resolve_game_metadata(&g.path, found.get(&g.path), edits.get(&g.path), names))).collect())
+        Ok(games.iter().map(|g| (g.path.clone(), resolve_game_metadata(&g.path, lookup_found(&index, &g.path), edits.get(&g.path), names))).collect())
     }
 
     fn firmware(&self, system: &str) -> Result<Vec<emusen_crystal_client::shapes::FirmwareFile>, String> {
@@ -511,7 +513,83 @@ fn format_rating(rating: f32) -> String {
     if text.is_empty() || text == "-0" { "0".to_owned() } else { text.to_owned() }
 }
 
-fn resolve_game_metadata(rom: &str, found: Option<&Value>, edits: Option<&Value>, scraped_names: bool) -> Metadata {
+/// O(N) lookup index over scraped metadata records for exact, sibling-extension, and relocated-folder fallback.
+pub struct FoundIndex<'a> {
+    exact: Option<&'a serde_json::Map<String, Value>>,
+    by_parent_stem: HashMap<(String, String), Option<&'a Value>>,
+    by_folder_stem: HashMap<(String, String), Option<&'a Value>>,
+}
+
+fn path_lookup_keys(rom_path: &str) -> Option<(String, String, String)> {
+    let norm = rom_path.replace('\\', "/");
+    let (parent_raw, file_name) = match norm.rsplit_once('/') {
+        Some((p, f)) => (p, f),
+        None => ("", norm.as_str()),
+    };
+    let stem = std::path::Path::new(file_name).file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty())?;
+    let mut parent_norm = String::with_capacity(parent_raw.len());
+    let mut prev_slash = false;
+    for ch in parent_raw.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                parent_norm.push('/');
+            }
+            prev_slash = true;
+        } else {
+            parent_norm.push(ch);
+            prev_slash = false;
+        }
+    }
+    let parent = if parent_norm.len() > 1 { parent_norm.trim_end_matches('/') } else { parent_norm.as_str() };
+    let folder = parent.rsplit('/').next().unwrap_or("");
+    Some((parent.to_lowercase(), folder.to_lowercase(), stem.to_lowercase()))
+}
+
+fn insert_unique<'a>(map: &mut HashMap<(String, String), Option<&'a Value>>, key: (String, String), val: &'a Value) {
+    map.entry(key).and_modify(|slot| *slot = None).or_insert(Some(val));
+}
+
+impl<'a> FoundIndex<'a> {
+    pub fn new(found: &'a Value) -> Self {
+        let exact = found.as_object();
+        let mut by_parent_stem = HashMap::new();
+        let mut by_folder_stem = HashMap::new();
+        if let Some(map) = exact {
+            for (path, record) in map {
+                if let Some((parent, folder, stem)) = path_lookup_keys(path) {
+                    if !parent.is_empty() {
+                        insert_unique(&mut by_parent_stem, (parent, stem.clone()), record);
+                    }
+                    if !folder.is_empty() {
+                        insert_unique(&mut by_folder_stem, (folder, stem), record);
+                    }
+                }
+            }
+        }
+        Self { exact, by_parent_stem, by_folder_stem }
+    }
+}
+
+/// Resolves a ROM's scraped record by exact path, then unambiguous `(parent, stem)`, then unambiguous `(folder, stem)`.
+pub fn lookup_found<'a>(index: &FoundIndex<'a>, rom_path: &str) -> Option<&'a Value> {
+    if let Some(exact) = index.exact.and_then(|map| map.get(rom_path)) {
+        return Some(exact);
+    }
+    let (parent, folder, stem) = path_lookup_keys(rom_path)?;
+    if !parent.is_empty() {
+        if let Some(found) = index.by_parent_stem.get(&(parent, stem.clone())).and_then(|v| *v) {
+            return Some(found);
+        }
+    }
+    if !folder.is_empty() {
+        if let Some(found) = index.by_folder_stem.get(&(folder, stem)).and_then(|v| *v) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub fn resolve_game_metadata(rom: &str, found: Option<&Value>, edits: Option<&Value>, scraped_names: bool) -> Metadata {
     const FLAGS: [&str; 7] = ["completed", "kidgame", "hidden", "broken", "nogamecount", "nomultiscrape", "hidemetadata"];
     let mut out = Metadata::new();
     let put = |out: &mut Metadata, key: &str, value: Option<String>| {

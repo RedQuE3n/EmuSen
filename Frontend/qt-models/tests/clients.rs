@@ -223,3 +223,54 @@ fn dropping_a_second_client_source_keeps_the_first_source_s_scraper_open() {
     drop(third);
     assert!(platform.scrape_service().unwrap().get(&serde_json::json!({ "what": "kinds" })).is_err(), "last drop closes the scraper");
 }
+
+#[test]
+fn lookup_found_matches_exact_sibling_chd_and_relocated_folders_without_guessing_ambiguities() {
+    use emusen_qt_models::clients::{lookup_found, resolve_game_metadata, FoundIndex};
+
+    let found = serde_json::json!({
+        "/roms/psx/Ape Escape (USA).cue": {
+            "name": "Ape Escape",
+            "genre": "Platformer",
+            "players": "1",
+            "release_date": "1999-05-31",
+            "description": "Catch escaped apes across time."
+        },
+        "/roms/psx/Exact Match (USA).cue": {
+            "genre": "Old Cue"
+        },
+        "/roms/psx/Exact Match (USA).chd": {
+            "genre": "Exact Chd"
+        },
+        "/srv/Mistress/home/Roms/saturn/Nights into Dreams (USA).cue": {
+            "genre": "Action",
+            "players": "1",
+            "release_date": "1996-07-05",
+            "description": "Soar through Nightopia."
+        },
+        "/mnt/a/psx/Ambiguous (USA).cue": { "genre": "Copy A" },
+        "/mnt/b/psx/Ambiguous (USA).cue": { "genre": "Copy B" }
+    });
+    let index = FoundIndex::new(&found);
+
+    // Exact match takes priority over sibling extension in the same directory.
+    let exact = lookup_found(&index, "/roms/psx/Exact Match (USA).chd").expect("exact match");
+    assert_eq!(exact["genre"], "Exact Chd");
+
+    // Sibling .cue record resolves for a .chd in the same folder and feeds resolve_game_metadata.
+    let chd = "/roms/psx/Ape Escape (USA).chd";
+    let sibling = lookup_found(&index, chd).expect("sibling .cue match for .chd");
+    let meta = resolve_game_metadata(chd, Some(sibling), None, false);
+    assert_eq!(meta.get("genre").map(String::as_str), Some("Platformer"));
+    assert_eq!(meta.get("players").map(String::as_str), Some("1"));
+    assert_eq!(meta.get("releasedate").map(String::as_str), Some("1999-05-31"));
+    assert_eq!(meta.get("description").map(String::as_str), Some("Catch escaped apes across time."));
+
+    // Relocated root matches unambiguously by (folder_name, stem).
+    let relocated = lookup_found(&index, "/home/red/Apps/EmuSen/home/Roms/saturn/Nights into Dreams (USA).chd").expect("relocated folder match");
+    assert_eq!(relocated["genre"], "Action");
+
+    // Ambiguous (folder_name, stem) or mismatched stems do not guess.
+    assert!(lookup_found(&index, "/mnt/c/psx/Ambiguous (USA).chd").is_none());
+    assert!(lookup_found(&index, "/roms/psx/Other Game (USA).chd").is_none());
+}

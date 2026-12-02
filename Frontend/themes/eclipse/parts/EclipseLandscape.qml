@@ -10,6 +10,23 @@ Item {
     required property real pixelScale
     property string tone: Tokens.tone
     property color accentColor: Tokens.coronaColor
+    property color secondaryColor: root.accentColor
+    property color animAccent: root.accentColor
+    Behavior on animAccent {
+        enabled: !Tokens.reducedMotion
+        ColorAnimation {
+            duration: 180
+            easing.type: Easing.OutCubic
+        }
+    }
+    property color animSecondary: root.secondaryColor
+    Behavior on animSecondary {
+        enabled: !Tokens.reducedMotion
+        ColorAnimation {
+            duration: 180
+            easing.type: Easing.OutCubic
+        }
+    }
     property bool moonVisible: true
     property real moonX: 230
     property real moonY: 226
@@ -26,13 +43,68 @@ Item {
     readonly property bool isDusk: root.hasDuskCode
     readonly property bool isNight: !root.isDawn && !root.isDusk
     readonly property color groundInk: root.isDusk ? "#1E1133" : root.isDawn ? "#2B1A45" : "#04060D"
+    readonly property color baseCore: root.isLight ? "#FFF8EC" : "#FFF8EE"
     readonly property color baseMid: root.isDusk ? "#FFA878" : root.isDawn ? "#FFC588" : "#F6E7D8"
     readonly property color baseOuter: root.isDusk ? "#E87A88" : root.isDawn ? "#F5989B" : "#F3C9D2"
-    readonly property color coronaCore: Qt.rgba(root.accentColor.r * 0.28 + 0.72, root.accentColor.g * 0.28 + 0.70, root.accentColor.b * 0.28 + 0.67, 1)
-    readonly property color coronaMid: Qt.rgba(root.baseMid.r * 0.42 + root.accentColor.r * 0.58, root.baseMid.g * 0.42 + root.accentColor.g * 0.58, root.baseMid.b * 0.42 + root.accentColor.b * 0.58, 1)
-    readonly property color coronaOuter: Qt.rgba(root.baseOuter.r * 0.46 + root.accentColor.r * 0.54, root.baseOuter.g * 0.46 + root.accentColor.g * 0.54, root.baseOuter.b * 0.46 + root.accentColor.b * 0.54, 1)
+    readonly property real coreWeight: root.isLight ? 0.28 : 0.36
+    readonly property real midWeight: root.isLight ? 0.52 : 0.72
+    readonly property real outerWeight: root.isLight ? 0.54 : 0.78
+    readonly property color coronaCore: Qt.rgba(root.baseCore.r * (1 - root.coreWeight) + root.animAccent.r * root.coreWeight, root.baseCore.g * (1 - root.coreWeight) + root.animAccent.g * root.coreWeight, root.baseCore.b * (1 - root.coreWeight) + root.animAccent.b * root.coreWeight, 1)
+    readonly property color coronaMid: Qt.rgba(root.baseMid.r * (1 - root.midWeight) + root.animAccent.r * root.midWeight, root.baseMid.g * (1 - root.midWeight) + root.animAccent.g * root.midWeight, root.baseMid.b * (1 - root.midWeight) + root.animAccent.b * root.midWeight, 1)
+    readonly property color coronaOuter: Qt.rgba(root.baseOuter.r * (1 - root.outerWeight) + root.animAccent.r * root.outerWeight, root.baseOuter.g * (1 - root.outerWeight) + root.animAccent.g * root.outerWeight, root.baseOuter.b * (1 - root.outerWeight) + root.animAccent.b * root.outerWeight, 1)
+    readonly property color coronaEdge: Qt.rgba(root.animSecondary.r * 0.44 + root.animAccent.r * 0.56, root.animSecondary.g * 0.44 + root.animAccent.g * 0.56, root.animSecondary.b * 0.44 + root.animAccent.b * 0.56, 1)
+    readonly property color moonHi: root.isLight ? "#281A3D" : Qt.rgba((27 / 255) * 0.76 + root.animAccent.r * 0.24, (35 / 255) * 0.76 + root.animAccent.g * 0.24, (64 / 255) * 0.76 + root.animAccent.b * 0.24, 1)
     readonly property real diamondX: root.moonX + Math.round(root.moonR * Math.cos(-44 * Math.PI / 180))
     readonly property real diamondY: root.moonY + Math.round(root.moonR * Math.sin(-44 * Math.PI / 180))
+
+    component RadialBloom: Item {
+        id: bloom
+        required property real cx
+        required property real cy
+        required property real rx
+        property real ry: rx
+        required property color innerColor
+        required property color midColor
+        property real midStop: 0.50
+        property color outerColor: "transparent"
+        property real outerStop: 1.0
+        x: bloom.cx - bloom.rx
+        y: bloom.cy - bloom.rx
+        width: 2 * bloom.rx
+        height: 2 * bloom.rx
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            transform: Scale {
+                origin.x: bloom.rx
+                origin.y: bloom.rx
+                yScale: bloom.rx > 0 ? bloom.ry / bloom.rx : 1
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: RadialGradient {
+                    centerX: bloom.rx
+                    centerY: bloom.rx
+                    centerRadius: bloom.rx
+                    focalX: centerX
+                    focalY: centerY
+                    focalRadius: 0
+                    GradientStop { position: 0.0; color: bloom.innerColor }
+                    GradientStop { position: bloom.midStop; color: bloom.midColor }
+                    GradientStop { position: bloom.outerStop; color: bloom.outerColor }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                PathAngleArc {
+                    centerX: bloom.rx
+                    centerY: bloom.rx
+                    radiusX: bloom.rx
+                    radiusY: bloom.rx
+                    startAngle: 0
+                    sweepAngle: 360
+                }
+            }
+        }
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -73,6 +145,43 @@ Item {
         }
     }
 
+    // Upper-left ambient sky bloom centered around the eclipsed moon.
+    RadialBloom {
+        cx: root.moonX * root.unit
+        cy: root.moonY * root.unit
+        rx: 760 * root.unit
+        midStop: 0.48
+        innerColor: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, 0.30)
+        midColor: Qt.rgba(root.animSecondary.r, root.animSecondary.g, root.animSecondary.b, 0.14)
+    }
+
+    // Wide atmospheric radial horizon glow across upper-mid sky.
+    RadialBloom {
+        cx: 0.56 * parent.width
+        cy: 420 * root.unit
+        rx: 980 * root.unit
+        ry: 440 * root.unit
+        midStop: 0.56
+        innerColor: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, 0.28)
+        midColor: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, 0.10)
+    }
+
+    // Diagonal galactic nebula band sweeping across upper sky.
+    Rectangle {
+        x: -250 * root.unit
+        y: 130 * root.unit
+        width: Math.max(2600 * root.unit, parent.width + 680 * root.unit)
+        height: 310 * root.unit
+        rotation: -17
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "transparent" }
+            GradientStop { position: 0.28; color: Qt.rgba(root.animSecondary.r, root.animSecondary.g, root.animSecondary.b, 0.14) }
+            GradientStop { position: 0.50; color: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, 0.20) }
+            GradientStop { position: 0.72; color: Qt.rgba(root.animSecondary.r, root.animSecondary.g, root.animSecondary.b, 0.12) }
+            GradientStop { position: 1.0; color: "transparent" }
+        }
+    }
+
     // Dynamic game-tinted soft horizon and valley mist glow.
     Rectangle {
         objectName: "valleyGlow"
@@ -84,7 +193,7 @@ Item {
         height: 420 * root.unit
         gradient: Gradient {
             GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 0.45; color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, root.isLight ? 0.22 : 0.24) }
+            GradientStop { position: 0.45; color: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, root.isLight ? 0.22 : 0.24) }
             GradientStop { position: 1.0; color: "transparent" }
         }
     }
@@ -101,55 +210,62 @@ Item {
         width: 900 * root.unit
         height: 900 * root.unit
 
+        // Outer 450-radius corona halo.
+        RadialBloom {
+            cx: 450 * root.unit
+            cy: 450 * root.unit
+            rx: 450 * root.unit
+            innerColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, 0.38)
+            midStop: 0.36
+            midColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.24)
+            outerStop: 0.68
+            outerColor: Qt.rgba(root.coronaEdge.r, root.coronaEdge.g, root.coronaEdge.b, 0.09)
+        }
+
+        // Angled elliptical corona streamers.
+        RadialBloom {
+            cx: 450 * root.unit
+            cy: 450 * root.unit
+            rx: 295 * root.unit
+            ry: 152 * root.unit
+            rotation: -24
+            opacity: 0.38
+            innerColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, 0.78)
+            midStop: 0.50
+            midColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.44)
+            outerStop: 0.80
+            outerColor: Qt.rgba(root.coronaEdge.r, root.coronaEdge.g, root.coronaEdge.b, 0.14)
+        }
+        RadialBloom {
+            cx: 450 * root.unit
+            cy: 450 * root.unit
+            rx: 240 * root.unit
+            ry: 132 * root.unit
+            rotation: 15
+            opacity: 0.30
+            innerColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, 0.74)
+            midStop: 0.50
+            midColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.40)
+            outerStop: 0.80
+            outerColor: Qt.rgba(root.coronaEdge.r, root.coronaEdge.g, root.coronaEdge.b, 0.12)
+        }
+
+        // Mid 275-radius corona halo.
+        RadialBloom {
+            cx: 450 * root.unit
+            cy: 450 * root.unit
+            rx: 275 * root.unit
+            innerColor: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, 0.64)
+            midStop: 0.46
+            midColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, 0.44)
+            outerStop: 0.74
+            outerColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.16)
+        }
+
+        // Inner 165-radius incandescent limb bloom.
         Shape {
             anchors.fill: parent
             preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                strokeWidth: -1
-                fillGradient: RadialGradient {
-                    centerX: 450 * root.unit
-                    centerY: 450 * root.unit
-                    centerRadius: 450 * root.unit
-                    focalX: centerX
-                    focalY: centerY
-                    focalRadius: 0
-                    GradientStop { position: 0.0; color: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, root.isLight ? 0.32 : 0.28) }
-                    GradientStop { position: 0.36; color: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, root.isLight ? 0.20 : 0.16) }
-                    GradientStop { position: 0.68; color: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.05) }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-                PathAngleArc {
-                    centerX: 450 * root.unit
-                    centerY: 450 * root.unit
-                    radiusX: 450 * root.unit
-                    radiusY: 450 * root.unit
-                    startAngle: 0
-                    sweepAngle: 360
-                }
-            }
-            ShapePath {
-                strokeWidth: -1
-                fillGradient: RadialGradient {
-                    centerX: 450 * root.unit
-                    centerY: 450 * root.unit
-                    centerRadius: 275 * root.unit
-                    focalX: centerX
-                    focalY: centerY
-                    focalRadius: 0
-                    GradientStop { position: 0.0; color: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, root.isLight ? 0.58 : 0.54) }
-                    GradientStop { position: 0.46; color: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, root.isLight ? 0.36 : 0.34) }
-                    GradientStop { position: 0.74; color: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.11) }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-                PathAngleArc {
-                    centerX: 450 * root.unit
-                    centerY: 450 * root.unit
-                    radiusX: 275 * root.unit
-                    radiusY: 275 * root.unit
-                    startAngle: 0
-                    sweepAngle: 360
-                }
-            }
             ShapePath {
                 strokeWidth: -1
                 fillGradient: RadialGradient {
@@ -206,7 +322,7 @@ Item {
             height: width
             radius: width / 2
             gradient: Gradient {
-                GradientStop { position: 0.0; color: root.isLight ? "#281A3D" : "#151C36" }
+                GradientStop { position: 0.0; color: root.moonHi }
                 GradientStop { position: 0.55; color: root.isLight ? "#180F29" : "#090C18" }
                 GradientStop { position: 1.0; color: root.isLight ? "#131024" : "#04060D" }
             }
@@ -315,15 +431,36 @@ Item {
                 asynchronous: false
             }
         }
-        // Subtle game-hue tint across the misty mid-ground valley saddle.
+        // Accent-tinted valley mist glow and radial bloom across the mid-ground terrain.
         Rectangle {
             x: 0
-            y: 450 * root.unit
+            y: 430 * root.unit
             width: parent.width
-            height: 230 * root.unit
+            height: 270 * root.unit
             gradient: Gradient {
                 GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.45; color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14) }
+                GradientStop { position: 0.48; color: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, root.isLight ? 0.28 : 0.34) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        RadialBloom {
+            cx: 0.5 * parent.width
+            cy: 542 * root.unit
+            rx: 920 * root.unit
+            ry: 175 * root.unit
+            midStop: 0.65
+            innerColor: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, root.isLight ? 0.28 : 0.34)
+            midColor: Qt.rgba(root.animAccent.r, root.animAccent.g, root.animAccent.b, root.isLight ? 0.10 : 0.12)
+        }
+        // Soft lower pine-mist atmospheric ribbon.
+        Rectangle {
+            x: 0
+            y: 635 * root.unit
+            width: parent.width
+            height: 190 * root.unit
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.52; color: Qt.rgba(root.animSecondary.r, root.animSecondary.g, root.animSecondary.b, 0.16) }
                 GradientStop { position: 1.0; color: "transparent" }
             }
         }
@@ -337,8 +474,8 @@ Item {
             anchors.fill: parent
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.58 : 0.46) }
-                GradientStop { position: 0.38; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.34 : 0.26) }
+                GradientStop { position: 0.0; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.58 : 0.30) }
+                GradientStop { position: 0.38; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.34 : 0.16) }
                 GradientStop { position: 0.68; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.08 : 0.04) }
                 GradientStop { position: 1.0; color: Qt.rgba(root.isLight ? 28 / 255 : 5 / 255, root.isLight ? 16 / 255 : 7 / 255, root.isLight ? 44 / 255 : 15 / 255, root.isLight ? 0.0 : 0.18) }
             }

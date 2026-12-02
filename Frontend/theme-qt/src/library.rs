@@ -242,11 +242,20 @@ impl cxx_qt::Initialize for qobject::ThemeLibrary {
     }
 }
 
+/// First non-empty art path for hue extraction: hero, cover, miximage, box3d, then state snapshot.
+pub fn art_hue_path(game: &emusen_qt_models::library::GameRow) -> &str {
+    [&game.hero, &game.cover, &game.miximage, &game.box3d, &game.state_picture]
+        .into_iter()
+        .find(|p| !p.is_empty())
+        .map(String::as_str)
+        .unwrap_or("")
+}
+
 impl qobject::ThemeLibrary {
     pub fn art_hues(mut self: Pin<&mut Self>, key: &QString, most: i32) -> cxx_qt_lib::QList<f64> {
         let mut out = cxx_qt_lib::QList::<f64>::default();
         let Some(game) = self.view.game(&key.to_string()) else { return out };
-        let path = if game.hero.is_empty() { game.cover } else { game.hero };
+        let path = art_hue_path(&game).to_owned();
         if path.is_empty() || most <= 0 {
             return out;
         }

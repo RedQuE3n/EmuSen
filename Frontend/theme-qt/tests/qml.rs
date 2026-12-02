@@ -320,3 +320,51 @@ fn qt_3_2_a_theme_reads_the_views_the_host_feeds() {
     assert!(has_thumb(unsafe { &*found_games }.rows()), "search must apply host url_filter");
     scene.assert_quiet();
 }
+
+#[test]
+fn qt_3_2_art_hues_extracts_from_state_picture_fallback_and_returns_empty_without_art() {
+    use emusen_qt_models::library::LatestState;
+
+    let world = World::new("theme-qml-art-hues-fallback");
+    let read = common::read(&world);
+    let mut harness = Harness::new();
+    let shot = world.root.join("state-fallback.png");
+    emusen_qt_test::covers::draw_art(&mut harness, &world.dir("Art"), &[(shot.clone(), (160, 90), 0)], |_| {});
+    let want = emusen_qt_models::art_hues::hues_of_file(&shot.to_string_lossy(), 3);
+    assert!(!want.is_empty(), "generated state snapshot must have extractable hues");
+
+    let mut window: *mut QObject = std::ptr::null_mut();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/qml/ThemeScene.qml");
+    let mut scene = harness.load_prepared(&format!("file://{file}"), 1280, 800, |w| window = w);
+
+    let mut view = read.view.clone();
+    let game_path = view.catalog.games.first().expect("synthetic game").path.clone();
+    view.catalog.heroes.clear();
+    view.catalog.covers.clear();
+    view.catalog.miximages.clear();
+    view.catalog.boxes_3d.clear();
+    view.catalog.latest_states = vec![(
+        game_path.clone(),
+        LatestState { picture: shot.to_string_lossy().into_owned(), when: 1_700_000_000, auto: true, count: 1 },
+    )];
+    let mut lib = host::library(within(window)).expect("Library singleton");
+    lib.as_mut().show(&view, common::HOME_LINES);
+    let key = QString::from(game_path.as_str());
+    let mut got = Vec::new();
+    for _ in 0..40 {
+        let list = lib.as_mut().art_hues(&key, 3);
+        got = list.iter().copied().collect();
+        if !got.is_empty() {
+            break;
+        }
+        scene.wait(25);
+    }
+    assert_eq!(got, want, "art_hues must extract hues from state_picture when other art fields are empty");
+
+    view.catalog.latest_states.clear();
+    lib.as_mut().show(&view, common::HOME_LINES);
+    scene.wait(50);
+    let empty = lib.as_mut().art_hues(&key, 3);
+    assert!(empty.is_empty(), "art_hues must stay empty when every art field is empty");
+    scene.assert_quiet();
+}

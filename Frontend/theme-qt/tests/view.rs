@@ -73,7 +73,15 @@ fn qt_3_2_each_list_has_the_api_s_roles_and_no_other() {
             "discCount",
             "box3d",
             "miximage",
-            "patched"
+            "patched",
+            "marquee",
+            "playedWords",
+            "heroPlayedWords",
+            "playersWords",
+            "engineName",
+            "libretro",
+            "statePicture",
+            "stateWords"
         ]
     );
     assert_eq!(view::COLLECTION_ROLES, ["key", "name", "count", "pinned"]);
@@ -218,4 +226,48 @@ fn qt_3_2_shelf_art_role_encodes_file_url_and_url_filter_rewrites_col_4() {
     view::map_shelf_urls(&mut rows, &|u| if u.contains("/consoles/") { format!("filtered:{u}") } else { String::new() });
     assert_eq!(text(&rows[0][4]), "filtered:file:///tmp/media/consoles/all.png");
     assert_eq!(text(&rows[1][4]), "");
+}
+
+#[test]
+fn qt_3_2_game_media_and_state_roles_rewrite_pictures_and_preserve_video() {
+    let v = emusen_qt_models::library::LibraryView::empty();
+    let now = 20_000 * 86_400 + 21 * 3600;
+    let row = emusen_qt_models::library::GameRow {
+        path: "/tmp/Roms/Alpha.sfc".into(),
+        title: "Alpha".into(),
+        system: "snes".into(),
+        cover: "/tmp/media/covers/Alpha.png".into(),
+        hero: "/tmp/media/fanart/Alpha.png".into(),
+        box3d: "/tmp/media/3dboxes/Alpha.png".into(),
+        miximage: "/tmp/media/miximages/Alpha.png".into(),
+        marquee: "/tmp/media/marquees/Alpha.png".into(),
+        video: "/tmp/media/videos/Alpha.mp4".into(),
+        state_picture: "/tmp/states/Alpha.auto.png".into(),
+        state_when: now - 86_400,
+        state_auto: true,
+        states_count: 2,
+        engine_name: "Venus".into(),
+        libretro: false,
+        players: "1-2".into(),
+        play_seconds: 12_000,
+        ..Default::default()
+    };
+    let mut rows = view::games(&v, &[row], now);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].len(), view::GAME_ROLES.len());
+    assert_eq!(text(&rows[0][14]), "file:///tmp/media/videos/Alpha.mp4");
+    assert_eq!(text(&rows[0][24]), "file:///tmp/media/marquees/Alpha.png");
+    assert_eq!(text(&rows[0][25]), "3h 20m");
+    assert_eq!(text(&rows[0][26]), "Played 3h 20m");
+    assert_eq!(text(&rows[0][27]), "1-2 Players");
+    assert_eq!(text(&rows[0][28]), "Venus");
+    assert_eq!(rows[0][29], Cell::Flag(false));
+    assert_eq!(text(&rows[0][30]), "file:///tmp/states/Alpha.auto.png");
+    assert_eq!(text(&rows[0][31]), "Auto-Save Ready · Yesterday");
+
+    view::map_game_urls(&mut rows, &|u| format!("proxied:{u}"));
+    for col in [2, 15, 21, 22, 24, 30] {
+        assert!(text(&rows[0][col]).starts_with("proxied:"), "col {col} rewritten: {:?}", rows[0][col]);
+    }
+    assert_eq!(text(&rows[0][14]), "file:///tmp/media/videos/Alpha.mp4", "video col 14 stays direct file URL");
 }

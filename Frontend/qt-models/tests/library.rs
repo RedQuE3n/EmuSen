@@ -156,7 +156,7 @@ fn a_row_leads_to_its_games_by_title_and_recent_by_when() {
     let gb = games_of("gb", &read.systems, &read.catalog);
     assert_eq!((gb[1].hue, gb[1].favourite, gb[0].favourite), (212.0, true, false));
     assert_eq!(from_json(&to_json(&gb)), gb, "the plain data between the two models reads back whole");
-    let whole = GameRow { path: "/p.nes".into(), system: "nes".into(), title: "T".into(), hue: 12.5, favourite: true, cover: "c".into(), hero: "h".into(), box3d: "b".into(), miximage: "m".into(), console: "NES".into(), facts: "f".into(), played_at: 1_700_000_000, plays: 7, play_seconds: 3600, year: "1994".into(), genre: "Action".into(), developer: "Studio".into(), publisher: "Pub".into(), players: "1-2".into(), rating: Some(0.8), states_count: 2, disc_count: 3, patched: true, packaged: true };
+    let whole = GameRow { path: "/p.nes".into(), system: "nes".into(), title: "T".into(), hue: 12.5, favourite: true, cover: "c".into(), hero: "h".into(), box3d: "b".into(), miximage: "m".into(), marquee: "mq".into(), video: "v.mp4".into(), console: "NES".into(), facts: "f".into(), played_at: 1_700_000_000, plays: 7, play_seconds: 3600, year: "1994".into(), genre: "Action".into(), developer: "Studio".into(), publisher: "Pub".into(), players: "1-2".into(), rating: Some(0.8), states_count: 2, state_picture: "/tmp/s.png".into(), state_when: 1_700_000_100, state_auto: true, engine_name: "Moon".into(), libretro: false, disc_count: 3, patched: true, packaged: true };
     assert_eq!(from_json(&to_json([&whole])), vec![whole.clone()], "every field of a row crosses, as written straight from it");
     assert_eq!(title_of("/roms/Aurora Drift (Synthetic).sfc"), "Aurora Drift (Synthetic)");
     let mut view = LibraryView::empty();

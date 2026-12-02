@@ -236,6 +236,8 @@ impl Synthetic {
             title: found.title.clone(),
             console_id: found.system.clone(),
             console: found.console.clone(),
+            engine_name: found.engine_name.clone(),
+            libretro: found.libretro,
             hue: found.hue,
             key,
             paused_since: words::now() - 720,

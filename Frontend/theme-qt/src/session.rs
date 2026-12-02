@@ -30,6 +30,8 @@ pub mod qobject {
         #[qproperty(*mut QQuickItem, frame, READ, NOTIFY)]
         #[qproperty(QString, key, READ, NOTIFY)]
         #[qproperty(QString, console, READ, NOTIFY)]
+        #[qproperty(QString, engine_name, cxx_name = "engineName", READ, NOTIFY)]
+        #[qproperty(bool, libretro, READ, NOTIFY)]
         #[qproperty(f64, hue, READ, NOTIFY)]
         #[qproperty(bool, running, READ, NOTIFY = live_changed)]
         #[qproperty(bool, paused, READ, NOTIFY = live_changed)]
@@ -81,6 +83,8 @@ pub struct SessionFacts {
     pub console_id: String,
     /// The console's name as the game's facts begin, and its hue; -1 where the library does not hold the game.
     pub console: String,
+    pub engine_name: String,
+    pub libretro: bool,
     pub hue: f64,
     pub paused_since: i64,
     pub played: i64,
@@ -119,6 +123,8 @@ pub struct ThemeSessionRust {
     title: QString,
     console_id: QString,
     console: QString,
+    engine_name: QString,
+    libretro: bool,
     hue: f64,
     paused_since: f64,
     played: f64,
@@ -156,6 +162,8 @@ impl Default for ThemeSessionRust {
             title: QString::default(),
             console_id: QString::default(),
             console: QString::default(),
+            engine_name: QString::default(),
+            libretro: false,
             hue: -1.0,
             paused_since: 0.0,
             played: 0.0,
@@ -236,6 +244,15 @@ impl qobject::ThemeSession {
         if self.console != name {
             self.as_mut().rust_mut().console = name;
             self.as_mut().console_changed();
+        }
+        let engine_name = QString::from(facts.engine_name.as_str());
+        if self.engine_name != engine_name {
+            self.as_mut().rust_mut().engine_name = engine_name;
+            self.as_mut().engine_name_changed();
+        }
+        if self.libretro != facts.libretro {
+            self.as_mut().rust_mut().libretro = facts.libretro;
+            self.as_mut().libretro_changed();
         }
         if self.hue != facts.hue {
             self.as_mut().rust_mut().hue = facts.hue;

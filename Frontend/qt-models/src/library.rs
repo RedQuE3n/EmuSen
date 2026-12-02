@@ -120,6 +120,34 @@ pub trait LibrarySource: Send + Sync {
     fn states(&self, _game: &GameFile) -> Result<Vec<crate::game_page::State>, String> {
         Ok(Vec::new())
     }
+    /// Saved state summaries for `games`, keyed by path; default derives from `states` else `state_count`.
+    fn state_summaries(&self, games: &[GameFile]) -> Result<Vec<(String, LatestState)>, String> {
+        let mut out = Vec::new();
+        for g in games {
+            let list = self.states(g)?;
+            if let Some(newest) = list.first() {
+                out.push((
+                    g.path.clone(),
+                    LatestState {
+                        count: list.len(),
+                        picture: newest.picture.clone(),
+                        when: newest.when,
+                        auto: matches!(newest.slot, crate::game_page::Slot::Auto),
+                    },
+                ));
+            } else {
+                let count = self.state_count(g)?;
+                if count > 0 {
+                    out.push((g.path.clone(), LatestState { count, ..LatestState::default() }));
+                }
+            }
+        }
+        Ok(out)
+    }
+    /// Distinct installed core counts `(native, libretro)`; default `(0, 0)`.
+    fn core_counts(&self) -> Result<(usize, usize), String> {
+        Ok((0, 0))
+    }
     /// Curated console slice artwork paths keyed by system id; empty where none is installed.
     fn console_art(&self, _systems: &[SystemRow]) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
@@ -296,6 +324,15 @@ pub const SHOW_HIDDEN: &str = "ShowHiddenGames";
 /// The favourites' key, which Choose a console's Y opens as a place.
 pub const FAVOURITES: &str = "favourites";
 
+/// Summary of a game's newest save state and total occupied slot count.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LatestState {
+    pub count: usize,
+    pub picture: String,
+    pub when: i64,
+    pub auto: bool,
+}
+
 /// What a refresh read of the games: each game, which are favourites, and which were played, the most recent first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalog {
@@ -310,8 +347,22 @@ pub struct Catalog {
     pub boxes_3d: Vec<(String, String)>,
     /// Each game's miximage art, by path.
     pub miximages: Vec<(String, String)>,
+    /// Each played game's clear-logo marquee art, by path.
+    pub marquees: Vec<(String, String)>,
+    /// Each game's video preview clip, by path, when `PlayVideos` is enabled.
+    pub videos: Vec<(String, String)>,
     /// Saved state counts, by path.
     pub states_counts: Vec<(String, usize)>,
+    /// Newest saved state summary, by path.
+    pub latest_states: Vec<(String, LatestState)>,
+    /// Active engine resolved per system id.
+    pub engines: Vec<(String, Engine)>,
+    /// Distinct installed native core count.
+    pub native_cores: usize,
+    /// Distinct installed libretro core count.
+    pub libretro_cores: usize,
+    /// Whether `AppSettings.PlayVideos` is enabled.
+    pub play_videos: bool,
     /// When each played game was last played, by path, in seconds since 1970.
     pub played: Vec<(String, i64)>,
     /// The player's settings.
@@ -350,6 +401,10 @@ pub struct GameRow {
     pub box3d: String,
     /// The miximage art's file; empty for none.
     pub miximage: String,
+    /// The clear-logo marquee art's file; empty for none.
+    pub marquee: String,
+    /// The preview video clip's file; empty for none.
+    pub video: String,
     /// The console's name, as the facts begin.
     pub console: String,
     /// The console's name and when it was last played: "Super Nintendo · 3 h ago".
@@ -366,6 +421,16 @@ pub struct GameRow {
     pub rating: Option<f64>,
     /// How many save states it has; 0 for none.
     pub states_count: usize,
+    /// Newest save state preview picture path; empty for none.
+    pub state_picture: String,
+    /// Newest save state timestamp in seconds since 1970; 0 for none.
+    pub state_when: i64,
+    /// Whether the newest save state is the automatic resume slot.
+    pub state_auto: bool,
+    /// Active core display name for this game's console.
+    pub engine_name: String,
+    /// Whether the active core is a libretro core.
+    pub libretro: bool,
     /// How many discs the game holds (`.m3u` count or 1).
     pub disc_count: usize,
     /// Whether soft patches are active in its package.
@@ -382,10 +447,12 @@ pub struct GameRow {
     pub players: String,
 }
 
-/// The media store's type for a cover, 3D box, and miximage.
+/// The media store's type for a cover, 3D box, miximage, marquee, and video.
 pub const COVER: &str = "cover";
 pub const BOX3D: &str = "3dbox";
 pub const MIXIMAGE: &str = "miximage";
+pub const MARQUEE: &str = "marquee";
+pub const VIDEO: &str = "video";
 
 /// Disc count for a game file: `.m3u` playlist entry count (>= 1) or 1.
 pub fn disc_count_of(path: &str) -> usize {
@@ -446,7 +513,10 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
     let by_path = |pairs: &[(String, String)]| -> HashMap<String, String> { pairs.iter().cloned().collect() };
     let (covers, heroes, names) = (by_path(&catalog.covers), by_path(&catalog.heroes), by_path(&catalog.names));
     let (boxes_3d, miximages) = (by_path(&catalog.boxes_3d), by_path(&catalog.miximages));
+    let (marquees, videos) = (by_path(&catalog.marquees), by_path(&catalog.videos));
     let states: HashMap<&str, usize> = catalog.states_counts.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+    let latest_states: HashMap<&str, &LatestState> = catalog.latest_states.iter().map(|(p, s)| (p.as_str(), s)).collect();
+    let engines: HashMap<&str, &Engine> = catalog.engines.iter().map(|(id, e)| (id.as_str(), e)).collect();
     let played: HashMap<&str, i64> = catalog.played.iter().map(|(p, at)| (p.as_str(), *at)).collect();
     let favourites: HashSet<&str> = catalog.favourites.iter().map(String::as_str).collect();
     let consoles: HashMap<&str, &SystemRow> = systems.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -462,6 +532,8 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
             let when = played.get(g.path.as_str()).map(|at| words::ago(*at, now));
             let meta = metadata.get(g.path.as_str());
             let play = plays.get(g.path.as_str()).copied().unwrap_or_default();
+            let latest = latest_states.get(g.path.as_str()).copied();
+            let engine = engines.get(system.as_str()).copied();
             GameRow {
                 title: names.get(&g.path).cloned().unwrap_or_else(|| title_of(&g.path)),
                 hue: of.map_or(0.0, |s| s.look.hue),
@@ -470,6 +542,8 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
                 hero: heroes.get(&g.path).cloned().unwrap_or_default(),
                 box3d: boxes_3d.get(&g.path).cloned().unwrap_or_default(),
                 miximage: miximages.get(&g.path).cloned().unwrap_or_default(),
+                marquee: marquees.get(&g.path).cloned().unwrap_or_default(),
+                video: videos.get(&g.path).cloned().unwrap_or_default(),
                 facts: [Some(console.clone()), when].into_iter().flatten().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · "),
                 played_at: played.get(g.path.as_str()).copied().unwrap_or(0),
                 plays: play.count,
@@ -480,7 +554,12 @@ fn game_rows(systems: &[SystemRow], catalog: &Catalog, now: i64) -> Vec<GameRow>
                 publisher: meta.and_then(|m| m.get("publisher")).cloned().unwrap_or_default(),
                 players: meta.and_then(|m| m.get("players")).cloned().unwrap_or_default(),
                 rating: meta.and_then(|m| crate::esde_shelves::rating(m)),
-                states_count: states.get(g.path.as_str()).copied().unwrap_or(0),
+                states_count: latest.map(|s| s.count).or_else(|| states.get(g.path.as_str()).copied()).unwrap_or(0),
+                state_picture: latest.map(|s| s.picture.clone()).unwrap_or_default(),
+                state_when: latest.map_or(0, |s| s.when),
+                state_auto: latest.is_some_and(|s| s.auto),
+                engine_name: engine.map(|e| e.name.clone()).unwrap_or_default(),
+                libretro: engine.is_some_and(|e| e.libretro),
                 disc_count: disc_count_of(&g.path),
                 patched: is_patched_package(g.package.as_deref()),
                 packaged: g.package.is_some(),
@@ -778,14 +857,12 @@ pub fn refresh(source: &dyn LibrarySource) -> Refreshed {
     refresh_with(source, &Gamelists::default(), false)
 }
 
-/// One refresh, each gamelist listed with the choices the player made of it.
-/// The scraper's metadata is read where it is shown: for an ES-DE theme, and for the own look's grid while it sorts by
-/// Year or Rating (`by_facts`); games.db's plays, one answer, always.
-pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts: bool) -> Refreshed {
+/// One refresh, loading scraper metadata unconditionally so Eclipse Home and grid have full facts.
+pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, _by_facts: bool) -> Refreshed {
     let systems = source.systems()?;
     let mut games = source.games()?;
     let settings = source.settings()?;
-    let themed = crate::esde_shelves::settings_of(&settings).themed;
+    let play_videos = settings.get("PlayVideos").and_then(serde_json::Value::as_bool).unwrap_or(true);
     let records = source.records_table()?;
     let edits = source.edits_table()?;
     // A hidden game leaves every view until Settings lists hidden games again (Mistress's `Listed`).
@@ -803,12 +880,32 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
     };
     let recent = source.recent(&games)?;
     let engines = source.engines(&systems)?;
+    let (mut native_cores, mut libretro_cores) = source.core_counts()?;
+    if native_cores == 0 && libretro_cores == 0 {
+        let mut seen_native = HashSet::new();
+        let mut seen_libretro = HashSet::new();
+        for (_, e) in &engines {
+            if e.name.is_empty() {
+                continue;
+            }
+            if e.libretro {
+                seen_libretro.insert(e.name.as_str());
+            } else {
+                seen_native.insert(e.name.as_str());
+            }
+        }
+        native_cores = seen_native.len();
+        libretro_cores = seen_libretro.len();
+    }
     let covers = source.media(&systems, &games, &[COVER])?;
     let played_games: Vec<GameFile> = games.iter().filter(|g| recent.contains(&g.path)).cloned().collect();
     let heroes = source.media(&systems, &played_games, &HERO)?;
     let boxes_3d = source.media(&systems, &games, &[BOX3D])?;
     let miximages = source.media(&systems, &games, &[MIXIMAGE])?;
-    let states_counts = source.state_counts(&games)?;
+    let marquees = source.media(&systems, &played_games, &[MARQUEE])?;
+    let videos = if play_videos { source.media(&systems, &games, &[VIDEO])? } else { Vec::new() };
+    let latest_states = source.state_summaries(&games)?;
+    let states_counts: Vec<(String, usize)> = latest_states.iter().map(|(p, s)| (p.clone(), s.count)).collect();
     let played = match &records {
         Some(r) => played_from_records(r, &games),
         None => source.played(&games)?,
@@ -817,7 +914,7 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
         Some(r) => plays_from_records(r, &games),
         None => source.plays(&games)?,
     };
-    let metadata = if themed || by_facts { source.metadata(&games)? } else { Vec::new() };
+    let metadata = source.metadata(&games)?;
     // Read for the consoles that start empty alone, a call each, so Start Console's pane says what the runtime finds.
     let firmware = systems.iter().filter(|s| s.starts_empty && !s.engines.is_empty()).map(|s| (s.id.clone(), firmware_line(source.firmware(&s.id)))).collect();
     let names = match &edits {
@@ -867,7 +964,33 @@ pub fn refresh_with(source: &dyn LibrarySource, gamelists: &Gamelists, by_facts:
             }
         }
     }
-    let catalog = Catalog { games, favourites, recent, covers, heroes, boxes_3d, miximages, states_counts, played, settings, plays, metadata, firmware, names, collections, last_cheats, screens, console_art };
+    let catalog = Catalog {
+        games,
+        favourites,
+        recent,
+        covers,
+        heroes,
+        boxes_3d,
+        miximages,
+        marquees,
+        videos,
+        states_counts,
+        latest_states,
+        engines: engines.clone(),
+        native_cores,
+        libretro_cores,
+        play_videos,
+        played,
+        settings,
+        plays,
+        metadata,
+        firmware,
+        names,
+        collections,
+        last_cheats,
+        screens,
+        console_art,
+    };
     let shelves = source.shelves()?;
     let mut shelved: Vec<SystemRow> = systems.clone();
     shelved.sort_by_key(|s| shelves.iter().position(|id| id == &s.id).unwrap_or(usize::MAX));

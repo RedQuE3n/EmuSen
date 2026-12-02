@@ -6,7 +6,7 @@
 use crate::esde_shelves::{MediaIndex, Metadata, Plays};
 use crate::gamelists::Collection;
 use crate::library::{
-    favourites_from_records, hidden_from_edits, names_from_edits, played_from_records, plays_from_records, without_port_mark, Engine, LibrarySource,
+    favourites_from_records, hidden_from_edits, names_from_edits, played_from_records, plays_from_records, without_port_mark, Engine, LatestState, LibrarySource,
 };
 use emusen_crystal_client::shapes::{CoreRow, SystemRow};
 use emusen_crystal_client::{Runtime, Scope};
@@ -352,6 +352,44 @@ impl LibrarySource for ClientSource {
             }
         }
         Ok(out)
+    }
+
+    fn state_summaries(&self, games: &[GameFile]) -> Result<Vec<(String, LatestState)>, String> {
+        let settings = app_settings(&self.platform)?;
+        let mut out = Vec::new();
+        for g in games {
+            let list = self.states(g, &settings)?;
+            if let Some(newest) = list.first() {
+                out.push((
+                    g.path.clone(),
+                    LatestState {
+                        count: list.len(),
+                        picture: newest.picture.clone(),
+                        when: newest.when,
+                        auto: matches!(newest.slot, crate::game_page::Slot::Auto),
+                    },
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    fn core_counts(&self) -> Result<(usize, usize), String> {
+        let cores = self.runtime.cores().map_err(words)?;
+        let mut native = std::collections::HashSet::new();
+        let mut libretro = std::collections::HashSet::new();
+        for c in &cores {
+            let key = c.engine.as_deref().or(c.name.as_deref()).or(c.library.as_deref()).unwrap_or_default();
+            if key.is_empty() {
+                continue;
+            }
+            if c.libretro.is_some() {
+                libretro.insert(key.to_ascii_lowercase());
+            } else {
+                native.insert(key.to_ascii_lowercase());
+            }
+        }
+        Ok((native.len(), libretro.len()))
     }
 
     fn states(&self, game: &GameFile) -> Result<Vec<crate::game_page::State>, String> {

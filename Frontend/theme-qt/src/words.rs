@@ -144,6 +144,27 @@ pub mod qobject {
         #[qproperty(QString, big_picture_play_fresh, cxx_name = "bigPicturePlayFresh", READ, CONSTANT)]
         #[qproperty(QString, big_picture_patched_label, cxx_name = "bigPicturePatchedLabel", READ, CONSTANT)]
         #[qproperty(QString, big_picture_disc_label, cxx_name = "bigPictureDiscLabel", READ, CONSTANT)]
+        /// From 1.28: Eclipse 2.0 Home screen labels owned by emusen-qt-models::words.
+        #[qproperty(QString, jump_to_system, cxx_name = "jumpToSystem", READ, CONSTANT)]
+        #[qproperty(QString, pinned_and_favorites, cxx_name = "pinnedAndFavorites", READ, CONSTANT)]
+        #[qproperty(QString, home_continue_sub, cxx_name = "homeContinueSub", READ, CONSTANT)]
+        #[qproperty(QString, home_auto_save_ready, cxx_name = "homeAutoSaveReady", READ, CONSTANT)]
+        #[qproperty(QString, home_save_state_ready, cxx_name = "homeSaveStateReady", READ, CONSTANT)]
+        #[qproperty(QString, home_video_preview, cxx_name = "homeVideoPreview", READ, CONSTANT)]
+        #[qproperty(QString, home_screenshot_still, cxx_name = "homeScreenshotStill", READ, CONSTANT)]
+        #[qproperty(QString, home_muted_r3, cxx_name = "homeMutedR3", READ, CONSTANT)]
+        #[qproperty(QString, home_audio_on_r3, cxx_name = "homeAudioOnR3", READ, CONSTANT)]
+        #[qproperty(QString, home_resume_game, cxx_name = "homeResumeGame", READ, CONSTANT)]
+        #[qproperty(QString, home_play_game, cxx_name = "homePlayGame", READ, CONSTANT)]
+        #[qproperty(QString, home_launch_fresh, cxx_name = "homeLaunchFresh", READ, CONSTANT)]
+        #[qproperty(QString, home_game_details, cxx_name = "homeGameDetails", READ, CONSTANT)]
+        #[qproperty(QString, home_resume_or_play, cxx_name = "homeResumeOrPlay", READ, CONSTANT)]
+        #[qproperty(QString, home_switch_tab, cxx_name = "homeSwitchTab", READ, CONSTANT)]
+        #[qproperty(QString, home_quick_menu, cxx_name = "homeQuickMenu", READ, CONSTANT)]
+        #[qproperty(QString, home_open_collections, cxx_name = "homeOpenCollections", READ, CONSTANT)]
+        #[qproperty(QString, home_console_gallery, cxx_name = "homeConsoleGallery", READ, CONSTANT)]
+        #[qproperty(QString, home_featured, cxx_name = "homeFeatured", READ, CONSTANT)]
+        #[qproperty(QString, home_core_suffix, cxx_name = "homeCoreSuffix", READ, CONSTANT)]
         type ThemeWords = super::ThemeWordsRust;
     }
 
@@ -217,6 +238,46 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "shortTime"]
         fn short_time(self: &ThemeWords, at: f64) -> QString;
+        /// Compact playtime ("14h 20m", "45m", "2h"), empty under a minute (1.28).
+        #[qinvokable]
+        #[cxx_name = "compactPlayed"]
+        fn compact_played(self: &ThemeWords, seconds: f64) -> QString;
+        /// Hero playtime ("Played 14h 20m"), empty under a minute (1.28).
+        #[qinvokable]
+        #[cxx_name = "heroPlayed"]
+        fn hero_played(self: &ThemeWords, seconds: f64) -> QString;
+        /// Hero players ("1 Player", "1-2 Players"), empty if missing (1.28).
+        #[qinvokable]
+        #[cxx_name = "heroPlayers"]
+        fn hero_players(self: &ThemeWords, scraped: &QString) -> QString;
+        /// Hero save-state readiness badge against Words.now (1.28).
+        #[qinvokable]
+        #[cxx_name = "stateReadyPill"]
+        fn state_ready_pill(self: &ThemeWords, auto_save: bool, when: f64) -> QString;
+        /// Tile save-state count badge ("1 State", "3 States") (1.28).
+        #[qinvokable]
+        #[cxx_name = "statesBadge"]
+        fn states_badge(self: &ThemeWords, count: i32) -> QString;
+        /// Shelf link ("View All 1,334 Games →") (1.28).
+        #[qinvokable]
+        #[cxx_name = "viewAllGames"]
+        fn view_all_games(self: &ThemeWords, count: i32) -> QString;
+        /// Jump-to-System header link ("Browse All 14 Consoles →") (1.28).
+        #[qinvokable]
+        #[cxx_name = "browseAllConsoles"]
+        fn browse_all_consoles(self: &ThemeWords, count: i32) -> QString;
+        /// All-systems chip title ("All 14") (1.28).
+        #[qinvokable]
+        #[cxx_name = "allSystemsChip"]
+        fn all_systems_chip(self: &ThemeWords, count: i32) -> QString;
+        /// Home right telemetry pill summary (1.28).
+        #[qinvokable]
+        #[cxx_name = "homeFooterSummary"]
+        fn home_footer_summary(self: &ThemeWords, games: i32, systems: i32, native: i32, libretro: i32) -> QString;
+        /// Video clip progress clock ("0:14 / 0:42"), empty when duration is non-positive (1.28).
+        #[qinvokable]
+        #[cxx_name = "clipProgressLine"]
+        fn clip_progress_line(self: &ThemeWords, pos_ms: f64, dur_ms: f64) -> QString;
     }
 }
 
@@ -343,6 +404,26 @@ pub struct ThemeWordsRust {
     big_picture_play_fresh: QString,
     big_picture_patched_label: QString,
     big_picture_disc_label: QString,
+    jump_to_system: QString,
+    pinned_and_favorites: QString,
+    home_continue_sub: QString,
+    home_auto_save_ready: QString,
+    home_save_state_ready: QString,
+    home_video_preview: QString,
+    home_screenshot_still: QString,
+    home_muted_r3: QString,
+    home_audio_on_r3: QString,
+    home_resume_game: QString,
+    home_play_game: QString,
+    home_launch_fresh: QString,
+    home_game_details: QString,
+    home_resume_or_play: QString,
+    home_switch_tab: QString,
+    home_quick_menu: QString,
+    home_open_collections: QString,
+    home_console_gallery: QString,
+    home_featured: QString,
+    home_core_suffix: QString,
 }
 
 impl Default for ThemeWordsRust {
@@ -470,6 +551,26 @@ impl Default for ThemeWordsRust {
             big_picture_play_fresh: QString::from(words::BIG_PICTURE_PLAY_FRESH),
             big_picture_patched_label: QString::from(words::BIG_PICTURE_PATCHED_LABEL),
             big_picture_disc_label: QString::from(words::BIG_PICTURE_DISC_LABEL),
+            jump_to_system: QString::from(words::JUMP_TO_SYSTEM),
+            pinned_and_favorites: QString::from(words::PINNED_AND_FAVORITES),
+            home_continue_sub: QString::from(words::HOME_CONTINUE_SUB),
+            home_auto_save_ready: QString::from(words::HOME_AUTO_SAVE_READY),
+            home_save_state_ready: QString::from(words::HOME_SAVE_STATE_READY),
+            home_video_preview: QString::from(words::HOME_VIDEO_PREVIEW),
+            home_screenshot_still: QString::from(words::HOME_SCREENSHOT_STILL),
+            home_muted_r3: QString::from(words::HOME_MUTED_R3),
+            home_audio_on_r3: QString::from(words::HOME_AUDIO_ON_R3),
+            home_resume_game: QString::from(words::HOME_RESUME_GAME),
+            home_play_game: QString::from(words::HOME_PLAY_GAME),
+            home_launch_fresh: QString::from(words::HOME_LAUNCH_FRESH),
+            home_game_details: QString::from(words::HOME_GAME_DETAILS),
+            home_resume_or_play: QString::from(words::HOME_RESUME_OR_PLAY),
+            home_switch_tab: QString::from(words::HOME_SWITCH_TAB),
+            home_quick_menu: QString::from(words::HOME_QUICK_MENU),
+            home_open_collections: QString::from(words::HOME_OPEN_COLLECTIONS),
+            home_console_gallery: QString::from(words::HOME_CONSOLE_GALLERY),
+            home_featured: QString::from(words::HOME_FEATURED),
+            home_core_suffix: QString::from(words::HOME_CORE_SUFFIX),
         }
     }
 }
@@ -571,6 +672,46 @@ impl qobject::ThemeWords {
 
     pub fn splash_counts(&self, games: i32, cores: i32) -> QString {
         said(words::splash_counts(games.max(0) as usize, cores.max(0) as usize))
+    }
+
+    pub fn compact_played(&self, seconds: f64) -> QString {
+        said(words::compact_played(seconds as i64))
+    }
+
+    pub fn hero_played(&self, seconds: f64) -> QString {
+        said(words::hero_played(seconds as i64))
+    }
+
+    pub fn hero_players(&self, scraped: &QString) -> QString {
+        said(words::hero_players(&scraped.to_string()))
+    }
+
+    pub fn state_ready_pill(&self, auto_save: bool, when: f64) -> QString {
+        said(words::state_ready_pill(auto_save, when as i64, self.at()))
+    }
+
+    pub fn states_badge(&self, count: i32) -> QString {
+        said(words::states_badge(count.max(0) as usize))
+    }
+
+    pub fn view_all_games(&self, count: i32) -> QString {
+        said(words::view_all_games(count.max(0) as usize))
+    }
+
+    pub fn browse_all_consoles(&self, count: i32) -> QString {
+        said(words::browse_all_consoles(count.max(0) as usize))
+    }
+
+    pub fn all_systems_chip(&self, count: i32) -> QString {
+        said(words::all_systems_chip(count.max(0) as usize))
+    }
+
+    pub fn home_footer_summary(&self, games: i32, systems: i32, native: i32, libretro: i32) -> QString {
+        said(words::home_footer_summary(games.max(0) as usize, systems.max(0) as usize, native.max(0) as usize, libretro.max(0) as usize))
+    }
+
+    pub fn clip_progress_line(&self, pos_ms: f64, dur_ms: f64) -> QString {
+        said(words::clip_progress_line(pos_ms, dur_ms))
     }
 }
 

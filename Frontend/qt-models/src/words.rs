@@ -609,3 +609,114 @@ pub fn desktop_status_summary(theme_label: &str) -> String {
 pub fn desktop_controllers_line(controllers: i32) -> String {
     if controllers > 0 { counted(controllers as usize, "controller", "controllers") } else { DESKTOP_NO_CONTROLLERS.to_owned() }
 }
+
+/// Eclipse 2.0 Home screen labels and formatted phrases.
+pub const JUMP_TO_SYSTEM: &str = "Jump to System";
+pub const PINNED_AND_FAVORITES: &str = "Pinned & Favorites";
+pub const HOME_CONTINUE_SUB: &str = "Focus any game to preview artwork & clip; press A to resume";
+pub const HOME_AUTO_SAVE_READY: &str = "Auto-Save Ready";
+pub const HOME_SAVE_STATE_READY: &str = "Save State Ready";
+pub const HOME_VIDEO_PREVIEW: &str = "VIDEO PREVIEW";
+pub const HOME_SCREENSHOT_STILL: &str = "SCREENSHOT STILL";
+pub const HOME_MUTED_R3: &str = "Muted (R3)";
+pub const HOME_AUDIO_ON_R3: &str = "Audio On (R3)";
+pub const HOME_RESUME_GAME: &str = "Resume Game";
+pub const HOME_PLAY_GAME: &str = "Play Game";
+pub const HOME_LAUNCH_FRESH: &str = "Launch Fresh";
+pub const HOME_GAME_DETAILS: &str = "Game Details";
+pub const HOME_RESUME_OR_PLAY: &str = "Resume / Play";
+pub const HOME_SWITCH_TAB: &str = "Switch Tab";
+pub const HOME_QUICK_MENU: &str = "Quick Menu";
+pub const HOME_OPEN_COLLECTIONS: &str = "Open Collections →";
+pub const HOME_CONSOLE_GALLERY: &str = "Console Gallery ›";
+pub const HOME_FEATURED: &str = "FEATURED";
+pub const HOME_CORE_SUFFIX: &str = "CORE";
+
+/// Compact playtime ("14h 20m", "45m", "2h"), empty under a minute.
+pub fn compact_played(seconds: i64) -> String {
+    let minutes = seconds.max(0) / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => String::new(),
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+/// Hero playtime ("Played 14h 20m"), empty under a minute.
+pub fn hero_played(seconds: i64) -> String {
+    let compact = compact_played(seconds);
+    if compact.is_empty() { String::new() } else { format!("Played {compact}") }
+}
+
+/// Hero players ("1 Player", "1-2 Players", "2 Players"), empty if missing.
+pub fn hero_players(scraped: &str) -> String {
+    let s = scraped.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s == "1" {
+        "1 Player".to_owned()
+    } else if s.to_ascii_lowercase().contains("player") {
+        s.to_owned()
+    } else {
+        format!("{s} Players")
+    }
+}
+
+/// Hero save-state readiness badge ("Auto-Save Ready · Yesterday", "Save State Ready · 2 hours ago").
+pub fn state_ready_pill(auto: bool, when: i64, now: i64) -> String {
+    let base = if auto { HOME_AUTO_SAVE_READY } else { HOME_SAVE_STATE_READY };
+    if when <= 0 {
+        return base.to_owned();
+    }
+    let ago = when_ago(when, now);
+    let mut chars = ago.chars();
+    let capped = match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    };
+    format!("{base} {BETWEEN} {capped}")
+}
+
+/// Tile save-state count badge ("1 State", "3 States"), empty when zero.
+pub fn states_badge(count: usize) -> String {
+    if count == 0 { String::new() } else { counted(count, "State", "States") }
+}
+
+/// Shelf link ("View All 1,334 Games →").
+pub fn view_all_games(count: usize) -> String {
+    format!("View All {} Games →", grouped(count))
+}
+
+/// Jump-to-System header link ("Browse All 14 Consoles →").
+pub fn browse_all_consoles(count: usize) -> String {
+    format!("Browse All {} Consoles →", grouped(count))
+}
+
+/// All-systems chip title ("All 14").
+pub fn all_systems_chip(count: usize) -> String {
+    format!("All {}", grouped(count))
+}
+
+/// Home right telemetry pill ("1,334 Games · 14 Systems · 8 Native + 10 Libretro Cores").
+pub fn home_footer_summary(games: usize, systems: usize, native: usize, libretro: usize) -> String {
+    let head = format!("{} {BETWEEN} {}", counted(games, "Game", "Games"), counted(systems, "System", "Systems"));
+    if native == 0 && libretro == 0 {
+        head
+    } else {
+        format!("{head} {BETWEEN} {} Native + {} Libretro Cores", grouped(native), grouped(libretro))
+    }
+}
+
+/// Video clip progress clock ("0:14 / 0:42"), empty when duration is non-positive.
+pub fn clip_progress_line(pos_ms: f64, dur_ms: f64) -> String {
+    if !dur_ms.is_finite() || dur_ms <= 0.0 {
+        return String::new();
+    }
+    let fmt = |ms: f64| {
+        let total = (ms.max(0.0) / 1000.0).floor() as u64;
+        format!("{}:{:02}", total / 60, total % 60)
+    };
+    format!("{} / {}", fmt(pos_ms), fmt(dur_ms))
+}

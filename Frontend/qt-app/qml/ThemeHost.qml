@@ -393,6 +393,26 @@ Item {
         function onShownChanged() { feed.showBrowse(themed.grid, themed.screens.key, themed.searching, themed.typing, themed.listOpen) }
         function onKeyChanged() { feed.showBrowse(themed.grid, themed.screens.key, themed.searching, themed.typing, themed.listOpen) }
     }
+    // Trusted host video stage behind Home's opaque backdrop, feeding Library.previewFrame without QtMultimedia in themes.
+    Loader {
+        id: homeClipStage
+        objectName: "themeHomeClipStage"
+        z: -1
+        x: 0
+        y: 0
+        width: 640
+        height: 360
+        active: themed.bigScreen && homeSlot.shown && !themed.cardOver && !Kit.Tokens.reducedMotion && (themed.homeScreen?.previewClipActive ?? false) && (themed.homeScreen?.previewClipSource?.length ?? 0) > 0
+        sourceComponent: HomeClipStage {
+            source: themed.homeScreen?.previewClipSource ?? ""
+            muted: themed.homeScreen?.previewMuted ?? true
+            onStageChanged: (frame, showing, position, duration) => feed.showHomePreview(frame, showing, position, duration)
+        }
+        onActiveChanged: {
+            if (!homeClipStage.active)
+                feed.showHomePreview(null, false, 0, 0)
+        }
+    }
     Slot {
         id: homeSlot
         objectName: "home." + themed.objectName

@@ -74,7 +74,7 @@ impl Compositor {
         let at = runtime.join(&socket);
         let _ = std::fs::remove_file(&at);
         let mut cmd = Command::new("kwin_wayland");
-        cmd.args(["--virtual", "--no-lockscreen", "--no-global-shortcuts", "--socket", &socket])
+        cmd.args(["--virtual", "--no-lockscreen", "--no-global-shortcuts", "--no-kactivities", "--inputmethod", "/bin/true", "--socket", &socket])
             .args(["--width", &width.to_string(), "--height", &height.to_string()])
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")

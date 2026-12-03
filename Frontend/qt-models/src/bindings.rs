@@ -208,12 +208,15 @@ impl Bindings {
         (map, File::Profiles)
     }
 
-    /// The gamepad button a pad button is bound to for a player in a profile, in the file's word; none for none.
+    /// The gamepad input a pad control is bound to for a player in a profile, in the file's word; none for none.
     pub fn bound(&self, console: &str, choice: &Choice, button: &str) -> Option<String> {
-        text(get(&self.pad_map(console, choice), button)).filter(|b| !same(b, "Invalid"))
+        match get(&self.pad_map(console, choice), button) {
+            Some(v) => text(Some(v)).filter(|b| !same(b, "Invalid") && b != "-1"),
+            None => canonical_stick_name(button).map(str::to_owned),
+        }
     }
 
-    /// A button bound to the gamepad button of SDL's number `pad`.
+    /// A control bound to the gamepad input code (SDL 0..26, trigger 30..31, or stick direction 32..39).
     pub fn rebind(&mut self, console: &str, player: u32, choice: &Choice, button: &str, pad: i32) -> File {
         let (map, file) = self.own(console, player, choice);
         let key = spelling(map, button);
@@ -221,15 +224,19 @@ impl Bindings {
         file
     }
 
-    /// A button bound to nothing, as a trigger bound alone leaves the button beside it (EmuSen_Input.md §7.3).
+    /// A control bound to nothing (buttons are removed; stick directions write Invalid to override physical defaults).
     pub fn unbind(&mut self, console: &str, player: u32, choice: &Choice, button: &str) -> File {
         let (map, file) = self.own(console, player, choice);
         let key = spelling(map, button);
-        object(map).remove(&key);
+        if is_stick_control(button) {
+            object(map).insert(key, json!("Invalid"));
+        } else {
+            object(map).remove(&key);
+        }
         file
     }
 
-    /// A button back to its default.
+    /// A control back to its default (stick controls are removed so physical stick defaults apply again).
     pub fn reset_button(&mut self, console: &str, player: u32, choice: &Choice, button: &str) -> File {
         let default = get(&self.pad_defaults, button).cloned();
         let (map, file) = self.own(console, player, choice);
@@ -364,9 +371,69 @@ impl Bindings {
     }
 }
 
-/// A gamepad button's file word in the words a pane says: `DPadUp` as "D-pad Up", `LeftShoulder` as "Left Shoulder".
+/// Canonical file word for an SDL gamepad button (0..26), trigger (30..31), or stick direction (32..39).
+pub fn sdl_button_name(code: i32) -> Option<&'static str> {
+    Some(match code {
+        0 => "South",
+        1 => "East",
+        2 => "West",
+        3 => "North",
+        4 => "Back",
+        5 => "Guide",
+        6 => "Start",
+        7 => "LeftStick",
+        8 => "RightStick",
+        9 => "LeftShoulder",
+        10 => "RightShoulder",
+        11 => "DPadUp",
+        12 => "DPadDown",
+        13 => "DPadLeft",
+        14 => "DPadRight",
+        15 => "Misc1",
+        16 => "RightPaddle1",
+        17 => "LeftPaddle1",
+        18 => "RightPaddle2",
+        19 => "LeftPaddle2",
+        20 => "Touchpad",
+        21 => "Misc2",
+        22 => "Misc3",
+        23 => "Misc4",
+        24 => "Misc5",
+        25 => "Misc6",
+        26 => "Count",
+        30 => "LeftTrigger",
+        31 => "RightTrigger",
+        32 => "LeftStickUp",
+        33 => "LeftStickDown",
+        34 => "LeftStickLeft",
+        35 => "LeftStickRight",
+        36 => "RightStickUp",
+        37 => "RightStickDown",
+        38 => "RightStickLeft",
+        39 => "RightStickRight",
+        _ => return None,
+    })
+}
+
+const STICK_FILE_CONTROLS: [&str; 8] = [
+    "LeftStickUp", "LeftStickDown", "LeftStickLeft", "LeftStickRight",
+    "RightStickUp", "RightStickDown", "RightStickLeft", "RightStickRight",
+];
+
+/// Canonical PascalCase stick control name when `name` is one of the 8 stick direction keys.
+pub fn canonical_stick_name(name: &str) -> Option<&'static str> {
+    STICK_FILE_CONTROLS.iter().copied().find(|s| same(s, name))
+}
+
+/// Whether `name` is one of the 8 stick direction keys in a binding file.
+pub fn is_stick_control(name: &str) -> bool {
+    canonical_stick_name(name).is_some()
+}
+
+/// A gamepad input's file word or numeric code in display words (`LeftStickUp` as "Left Stick Up").
 pub fn pad_words(word: &str) -> String {
-    let word = word.replace("DPad", "D-pad ");
+    let resolved = word.trim().parse::<i32>().ok().and_then(sdl_button_name).unwrap_or(word);
+    let word = resolved.replace("DPad", "D-pad ");
     let mut out = String::new();
     let mut prev: Option<char> = None;
     for ch in word.chars() {

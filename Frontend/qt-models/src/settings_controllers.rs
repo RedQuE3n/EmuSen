@@ -54,8 +54,26 @@ const GUIDE_CHORD_CHOICES: [&str; 10] = [
     "None",
 ];
 
-/// The bindings page's state: the console, the profile and player whose bindings it shows, the control focused, and
-/// whether A listens for a press, the tester runs, or it is the keyboard's page.
+/// Active controller focus zone on the Eclipse 2.0 Controllers workspace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneZone {
+    SideNav,
+    #[default]
+    Main,
+}
+
+/// Interactive item in the Controllers left sidebar, in visual top-to-bottom order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SideItem {
+    Sub(&'static str, usize),
+    Mode(bool),
+    Profile(String, usize),
+    NewProfile,
+    Player(u32, usize),
+    Console(String, usize),
+}
+
+/// The bindings page's state: console, profile, player, focus zone, cursors, and mode flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Binding {
     pub console: String,
@@ -69,14 +87,17 @@ pub struct Binding {
     pub variant: String,
     pub wizard: bool,
     pub show_all_seats: bool,
+    pub zone: PaneZone,
+    pub side_cursor: usize,
+    pub players_cursor: usize,
+    pub hotkeys_cursor: usize,
+    pub tester_cursor: usize,
 }
 
-/// Endymion's choice of a player's map (`bindings_choose`), over the models as they stand; and the gamepad button each
-/// canonical button is bound to for a player as the files stand (`bindings_bound`), SDL's number or -1.
-/// Each answers Endymion's failure in its words, never a value in its place.
+/// Endymion's choice of a player's map (`bindings_choose`) and 24-control bindings (`bindings_bound`).
 pub trait Chooser: Send + Sync {
     fn choose(&self, gamepad: &Value, profiles: &Value, console: &str, player: u32, profile: Option<&str>, game: Option<&str>) -> Result<Choice, String>;
-    fn bound(&self, console: &str, player: u32) -> Result<[i32; 16], String>;
+    fn bound(&self, console: &str, player: u32) -> Result<[i32; 24], String>;
     /// The name a game is known by in a console's profiles, from its path: Endymion's.
     fn game_key(&self, path: &str) -> Result<String, String>;
     /// Each control's word in the binding files, with the button it is or the stick's axis and way: Endymion's.
@@ -124,8 +145,17 @@ pub fn unworded(control: &str) -> String {
     format!("The binding files have no word for the control {control}, so its key could not be stored")
 }
 
-/// The bits a pad's triggers take beside SDL's buttons in what it holds: Endymion's (`PADS_HELD`).
-pub use emusen_platform_client::pads::consts::{HELD_LEFT_TRIGGER as LEFT_TRIGGER_BIT, HELD_RIGHT_TRIGGER as RIGHT_TRIGGER_BIT};
+/// Bit positions in the 64-bit pad mask for triggers (30..31) and stick directions (32..39).
+pub const LEFT_TRIGGER_BIT: u64 = 1u64 << 30;
+pub const RIGHT_TRIGGER_BIT: u64 = 1u64 << 31;
+pub const LEFT_STICK_UP_BIT: u64 = 1u64 << 32;
+pub const LEFT_STICK_DOWN_BIT: u64 = 1u64 << 33;
+pub const LEFT_STICK_LEFT_BIT: u64 = 1u64 << 34;
+pub const LEFT_STICK_RIGHT_BIT: u64 = 1u64 << 35;
+pub const RIGHT_STICK_UP_BIT: u64 = 1u64 << 36;
+pub const RIGHT_STICK_DOWN_BIT: u64 = 1u64 << 37;
+pub const RIGHT_STICK_LEFT_BIT: u64 = 1u64 << 38;
+pub const RIGHT_STICK_RIGHT_BIT: u64 = 1u64 << 39;
 
 /// What the drawing shows: the drawing file (empty for the generic one), the controls, the words on each label, the
 /// control focused and those held, and the strip over it.
@@ -661,6 +691,11 @@ impl SettingsView {
             variant,
             wizard: false,
             show_all_seats: false,
+            zone: PaneZone::Main,
+            side_cursor: 1,
+            players_cursor: 0,
+            hotkeys_cursor: 0,
+            tester_cursor: 0,
         });
         let title = if keys { self.cw("keys_title") } else { label };
         self.open(Page::Bindings, title, index)
@@ -688,6 +723,11 @@ impl SettingsView {
             variant,
             wizard: false,
             show_all_seats: false,
+            zone: PaneZone::Main,
+            side_cursor: 3,
+            players_cursor: 0,
+            hotkeys_cursor: 0,
+            tester_cursor: 0,
         });
         self.open(Page::Bindings, label, index)
     }
@@ -776,15 +816,17 @@ impl SettingsView {
         self.variant_controls(&b.console, &b.variant).get(b.focus).cloned()
     }
 
-    /// A button's pad binding in words; L2 and R2 are always their trigger as well (EmuSen_Input.md §7.3).
+    /// A control's pad binding in words; L2 and R2 fall back to their trigger and sticks default to physical axes.
     fn bound_pad(&self, b: &Binding, control: &str) -> Option<String> {
-        if !controllers::is_button(control) {
-            return None;
-        }
-        let bound = self.choice(&b.console, b.player, &b.profile).ok().and_then(|choice| self.read.bindings.bound(&b.console, &choice, control)).map(|w| pad_words(&w));
+        let file_ctrl = self.file_control(control)?;
+        let bound = self
+            .choice(&b.console, b.player, &b.profile)
+            .ok()
+            .and_then(|choice| self.read.bindings.bound(&b.console, &choice, &file_ctrl))
+            .map(|w| pad_words(&w));
         let trigger = self.description_at(&["controllers", "triggers", control]).as_str().map(|w| self.cw(w));
         match (bound, trigger) {
-            (Some(b), Some(t)) => Some(fill(&self.cw("trigger_or"), &[("pad", &b), ("trigger", &t)])),
+            (Some(b), Some(t)) if b != t => Some(fill(&self.cw("trigger_or"), &[("pad", &b), ("trigger", &t)])),
             (b, t) => b.or(t),
         }
     }
@@ -826,10 +868,7 @@ impl SettingsView {
             let player = (b.player > 1).then(|| fill(&self.cw("player"), &[("n", &b.player.to_string())]));
             let profile = (b.profile != self.read.bindings.default_profile).then(|| b.profile.clone());
             let place: Vec<String> = [Some(console.clone()), profile, player, Some(name.clone())].into_iter().flatten().collect();
-            if !controllers::is_button(&control) {
-                lines.push(self.cw("stick_line"));
-                tones.push(Tone::Text);
-            } else if b.capturing {
+            if b.capturing {
                 lines.push(format!("{} {}", self.cw("listening_mark"), fill(&self.cw("listen_pad"), &[("control", &name)])));
                 tones.push(Tone::Attention);
             } else {
@@ -887,10 +926,11 @@ impl SettingsView {
             .map(|c| {
                 if b.keys {
                     self.file_control(c).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_default()
-                } else if controllers::is_button(c) {
-                    choice.as_ref().and_then(|choice| self.read.bindings.bound(&b.console, choice, c)).map(|w| pad_words(&w)).unwrap_or_default()
                 } else {
-                    String::new()
+                    self.file_control(c)
+                        .and_then(|w| choice.as_ref().and_then(|choice| self.read.bindings.bound(&b.console, choice, &w)))
+                        .map(|w| pad_words(&w))
+                        .unwrap_or_default()
                 }
             })
             .collect();
@@ -917,38 +957,62 @@ impl SettingsView {
         self.binding.is_some() && matches!(self.page(), Some(Page::Bindings))
     }
 
-    /// A press newly down while the pad's page listens, as a pad's buttons and trigger bits: the lowest button, or a
-    /// trigger.
-    pub fn heard_down(&mut self, down: u32) -> Outcome {
+    /// A press or stick tilt newly active while listening: bits 0..27 map to SDL buttons, 30..=39 to triggers/sticks.
+    pub fn heard_down(&mut self, down: u64) -> Outcome {
+        if down == 0 {
+            return Outcome::Nothing;
+        }
         if down & LEFT_TRIGGER_BIT != 0 {
-            return self.heard_pad(None, Some("L2"));
+            return self.heard_pad(Some(30), Some("L2"));
         }
         if down & RIGHT_TRIGGER_BIT != 0 {
-            return self.heard_pad(None, Some("R2"));
+            return self.heard_pad(Some(31), Some("R2"));
         }
-        self.heard_pad(Some(down.trailing_zeros() as i32), None)
+        let bit = down.trailing_zeros() as i32;
+        if (0..27).contains(&bit) || (32..=39).contains(&bit) {
+            return self.heard_pad(Some(bit), None);
+        }
+        Outcome::Nothing
     }
 
-    /// What the tester lights: a control whose key is held on the keyboard, and the page's player's pad as the game
-    /// would hear it, a canonical button by its bound gamepad button, L2 and R2 by their triggers past half, and a
-    /// stick's directions past Endymion's stick deadzone.
-    /// Endymion's failure to give the pad's bindings is in words, and nothing is lit then.
+    /// What the tester lights: controls held via keyboard or via the player's pad across all 24 bound controls.
     pub fn held_from(&self, seated: &Seated) -> Result<Vec<String>, String> {
         let Some(b) = self.binding.as_ref().filter(|b| b.testing) else { return Ok(Vec::new()) };
         let pad = self.tester_pad(seated, b.player);
         let bound = match (pad, self.chooser.as_ref()) {
             (Some(_), Some(chooser)) => chooser.bound(&b.console, b.player).map_err(|e| unbound(&e))?,
-            _ => [-1; 16],
+            _ => [-1; 24],
+        };
+        let code_active = |pad: &Connected, code: i32| -> bool {
+            match code {
+                0..=26 => pad.buttons & (1u32 << code) != 0,
+                30 => pad.buttons & (LEFT_TRIGGER_BIT as u32) != 0,
+                31 => pad.buttons & (RIGHT_TRIGGER_BIT as u32) != 0,
+                32 => -pad.axes[1] > seated.deadzone,
+                33 => pad.axes[1] > seated.deadzone,
+                34 => -pad.axes[0] > seated.deadzone,
+                35 => pad.axes[0] > seated.deadzone,
+                36 => -pad.axes[3] > seated.deadzone,
+                37 => pad.axes[3] > seated.deadzone,
+                38 => -pad.axes[2] > seated.deadzone,
+                39 => pad.axes[2] > seated.deadzone,
+                _ => false,
+            }
         };
         let mut held = Vec::new();
         for control in self.controls_of(&b.console) {
             let by_key = self.file_control(&control).and_then(|w| self.read.bindings.key(&b.console, &w)).is_some_and(|k| self.keys_held.iter().any(|h| h.eq_ignore_ascii_case(&k)));
             let by_pad = pad.is_some_and(|pad| {
-                if let Some(n) = controllers::control_number(&control) {
-                    let by_button = bound.get(n as usize).is_some_and(|&sdl| sdl >= 0 && pad.buttons & (1 << sdl) != 0);
-                    by_button || (control == "L2" && pad.buttons & LEFT_TRIGGER_BIT != 0) || (control == "R2" && pad.buttons & RIGHT_TRIGGER_BIT != 0)
+                let code = controllers::control_index(&control).and_then(|i| bound.get(i).copied()).unwrap_or(-1);
+                let active = code_active(pad, code);
+                if controllers::is_button(&control) {
+                    active
+                        || (code < 30 && control == "L2" && pad.buttons & (LEFT_TRIGGER_BIT as u32) != 0)
+                        || (code < 30 && control == "R2" && pad.buttons & (RIGHT_TRIGGER_BIT as u32) != 0)
+                } else if code >= 0 {
+                    active
                 } else {
-                    controllers::stick_held(&control, &pad.axes, seated.deadzone)
+                    false
                 }
             });
             if by_key || by_pad {
@@ -1095,6 +1159,11 @@ impl SettingsView {
             variant,
             wizard: false,
             show_all_seats: b.show_all_seats,
+            zone: b.zone,
+            side_cursor: b.side_cursor,
+            players_cursor: b.players_cursor,
+            hotkeys_cursor: b.hotkeys_cursor,
+            tester_cursor: b.tester_cursor,
         };
         self.pad_scroll = [0, 0];
         true
@@ -1111,6 +1180,17 @@ impl SettingsView {
             page.player = player;
         }
         true
+    }
+
+    /// Cycles player seat across `1..=max_players` (`+1` RT forward, `-1` LT backward) in Gamepad mode.
+    pub fn binding_step_player(&mut self, by: i32) -> bool {
+        let Some(b) = self.binding.as_ref().filter(|b| !b.keys && !b.capturing && !b.testing) else { return false };
+        let max = self.players_of(&b.console).max(1);
+        if max <= 1 {
+            return false;
+        }
+        let next = ((i64::from(b.player) - 1 + i64::from(by)).rem_euclid(i64::from(max)) + 1) as u32;
+        self.binding_player(next)
     }
 
     /// Switches Controller bindings or Keyboard keys directly to `console`.
@@ -1135,6 +1215,11 @@ impl SettingsView {
             variant,
             wizard: false,
             show_all_seats: b.show_all_seats,
+            zone: b.zone,
+            side_cursor: b.side_cursor,
+            players_cursor: b.players_cursor,
+            hotkeys_cursor: b.hotkeys_cursor,
+            tester_cursor: b.tester_cursor,
         };
         self.pad_scroll = [0, 0];
         self.header_focus = -1;
@@ -1238,14 +1323,16 @@ impl SettingsView {
         Outcome::Bindings(vec![file])
     }
 
-    /// Starts Step-Through rebind wizard from the first bindable control of the active console.
+    /// Starts Step-Through rebind wizard from the first control of the active console.
     pub fn binding_start_wizard(&mut self) -> bool {
         let Some(b) = self.binding.as_ref().filter(|b| !b.testing).cloned() else { return false };
         let controls = self.variant_controls(&b.console, &b.variant);
-        let first = controls.iter().position(|c| b.keys || controllers::is_button(c));
-        let Some(idx) = first else { return false };
+        if controls.is_empty() {
+            return false;
+        }
         if let Some(page) = self.binding.as_mut() {
-            page.focus = idx;
+            page.focus = 0;
+            page.zone = PaneZone::Main;
             page.capturing = true;
             page.wizard = true;
         }
@@ -1272,8 +1359,8 @@ impl SettingsView {
             }
         } else if let Ok(choice) = self.choice(&b.console, b.player, &b.profile) {
             for c in &controls {
-                if controllers::is_button(c) {
-                    let f = self.read.bindings.reset_button(&b.console, b.player, &choice, c);
+                if let Some(word) = self.file_control(c) {
+                    let f = self.read.bindings.reset_button(&b.console, b.player, &choice, &word);
                     if !files.contains(&f) {
                         files.push(f);
                     }
@@ -1459,19 +1546,17 @@ impl SettingsView {
         true
     }
 
-    /// A on the bindings page: listening for a press, on the keyboard's page for any control, on the pad's for a button.
+    /// A on the bindings page: listens for a press or stick tilt for any control in both Gamepad and Keyboard modes.
     pub fn binding_accept(&mut self) -> bool {
-        let Some(control) = self.focused_control() else { return false };
-        let Some(b) = self.binding.as_mut().filter(|b| !b.testing) else { return false };
-        if b.keys || controllers::is_button(&control) {
-            b.capturing = true;
-            return true;
+        if self.focused_control().is_none() {
+            return false;
         }
-        false
+        let Some(b) = self.binding.as_mut().filter(|b| !b.testing) else { return false };
+        b.capturing = true;
+        true
     }
 
-    /// One of the page's declared actions: Y resets the focused control, X the next player (the pad's page) or clears
-    /// the key (the keyboard's), Select the tester.
+    /// One of the page's declared actions: Y resets, X clears or steps player, Select toggles tester.
     pub fn binding_act(&mut self, action: &str) -> Outcome {
         let Some(control) = self.focused_control() else { return Outcome::Nothing };
         let Some(b) = self.binding.clone().filter(|b| !b.capturing) else { return Outcome::Nothing };
@@ -1480,17 +1565,19 @@ impl SettingsView {
                 Some(word) => Outcome::Bindings(vec![self.read.bindings.reset_key(&b.console, &word)]),
                 None => Outcome::Failed(unworded(&control)),
             },
-            crate::help::RESET if controllers::is_button(&control) => match self.choice(&b.console, b.player, &b.profile) {
-                Ok(choice) => Outcome::Bindings(vec![self.read.bindings.reset_button(&b.console, b.player, &choice, &control)]),
-                Err(words) => Outcome::Failed(words),
+            crate::help::RESET => match (self.file_control(&control), self.choice(&b.console, b.player, &b.profile)) {
+                (Some(word), Ok(choice)) => Outcome::Bindings(vec![self.read.bindings.reset_button(&b.console, b.player, &choice, &word)]),
+                (None, _) => Outcome::Failed(unworded(&control)),
+                (_, Err(words)) => Outcome::Failed(words),
             },
             crate::help::CLEAR if b.keys => match self.file_control(&control) {
                 Some(word) => Outcome::Bindings(vec![self.read.bindings.clear_key(&b.console, &word)]),
                 None => Outcome::Failed(unworded(&control)),
             },
-            crate::help::CLEAR if controllers::is_button(&control) => match self.choice(&b.console, b.player, &b.profile) {
-                Ok(choice) => Outcome::Bindings(vec![self.read.bindings.unbind(&b.console, b.player, &choice, &control)]),
-                Err(words) => Outcome::Failed(words),
+            crate::help::CLEAR => match (self.file_control(&control), self.choice(&b.console, b.player, &b.profile)) {
+                (Some(word), Ok(choice)) => Outcome::Bindings(vec![self.read.bindings.unbind(&b.console, b.player, &choice, &word)]),
+                (None, _) => Outcome::Failed(unworded(&control)),
+                (_, Err(words)) => Outcome::Failed(words),
             },
             crate::help::PLAYER if !b.keys => {
                 let players = self.players_of(&b.console);
@@ -1512,16 +1599,11 @@ impl SettingsView {
         }
     }
 
-    /// Advances Step-Through wizard to the next bindable control, or finishes the wizard when done.
+    /// Advances Step-Through wizard to the next control, or finishes the wizard when done.
     fn advance_wizard(&mut self) {
         let Some(b) = self.binding.as_ref().filter(|b| b.wizard).cloned() else { return };
         let controls = self.variant_controls(&b.console, &b.variant);
-        let next = controls
-            .iter()
-            .enumerate()
-            .skip(b.focus + 1)
-            .find(|(_, c)| b.keys || controllers::is_button(c))
-            .map(|(i, _)| i);
+        let next = (b.focus + 1 < controls.len()).then_some(b.focus + 1);
         if let Some(page) = self.binding.as_mut() {
             if let Some(idx) = next {
                 page.focus = idx;
@@ -1533,22 +1615,22 @@ impl SettingsView {
         }
     }
 
-    /// The gamepad button heard while the pad's page listens, by SDL's number, or a trigger (L2 or R2 for the left or
-    /// right) pulled: the focused button bound to it in the profile's map for the player.
+    /// Gamepad input heard while listening (SDL button 0..26, trigger 30..31, or stick direction 32..39).
     pub fn heard_pad(&mut self, pad: Option<i32>, trigger: Option<&str>) -> Outcome {
         let Some(control) = self.focused_control() else { return Outcome::Nothing };
         let Some(b) = self.binding.clone().filter(|b| b.capturing && !b.keys) else { return Outcome::Nothing };
         if let Some(page) = self.binding.as_mut() {
             page.capturing = false;
         }
+        let Some(file_ctrl) = self.file_control(&control) else { return Outcome::Failed(unworded(&control)) };
         let choice = match self.choice(&b.console, b.player, &b.profile) {
             Ok(choice) => choice,
             Err(words) => return Outcome::Failed(words),
         };
         let outcome = match (pad, trigger) {
             // A trigger pulled for L2 or R2 binds it alone, as the trigger is always read (EmuSen_Input.md §7.3).
-            (_, Some(t)) if t == control => Outcome::Bindings(vec![self.read.bindings.unbind(&b.console, b.player, &choice, &control)]),
-            (Some(button), _) => Outcome::Bindings(vec![self.read.bindings.rebind(&b.console, b.player, &choice, &control, button)]),
+            (_, Some(t)) if t == control => Outcome::Bindings(vec![self.read.bindings.unbind(&b.console, b.player, &choice, &file_ctrl)]),
+            (Some(button), _) => Outcome::Bindings(vec![self.read.bindings.rebind(&b.console, b.player, &choice, &file_ctrl, button)]),
             _ => Outcome::Shown,
         };
         if b.wizard && matches!(outcome, Outcome::Bindings(_)) {
@@ -1826,10 +1908,309 @@ impl SettingsView {
             variant,
             wizard: false,
             show_all_seats: false,
+            zone: PaneZone::Main,
+            side_cursor: 1,
+            players_cursor: 0,
+            hotkeys_cursor: 0,
+            tester_cursor: 0,
         });
         self.pages.push((Page::Bindings, self.cw("bindings_title"), 0));
         self.from_card = true;
         Ok(())
+    }
+
+    /// Console-specific label from the controller drawing region when distinct from the canonical id.
+    fn eclipse_control_label(&self, drawing: &emusen_kit_core::controller::Drawing, control: &str) -> String {
+        if let Some(region) = drawing.region(control) {
+            if !region.name.is_empty() && region.name != control {
+                return region.name.clone();
+            }
+        }
+        self.control_words(control)
+    }
+
+    /// Visible interactive items in the Controllers left sidebar, in top-to-bottom visual order.
+    fn side_items(&self, b: &Binding) -> Vec<SideItem> {
+        let mut items = Vec::new();
+        let active_sub = if b.testing { "tester" } else if b.sub.is_empty() { "bindings" } else { b.sub.as_str() };
+        if !self.from_card {
+            for (idx, id) in ["players", "bindings", "hotkeys", "tester"].into_iter().enumerate() {
+                items.push(SideItem::Sub(id, idx));
+            }
+        }
+        if active_sub == "bindings" {
+            items.push(SideItem::Mode(false));
+            items.push(SideItem::Mode(true));
+            if !b.keys {
+                for (i, p) in self.read.bindings.profiles(&b.console).into_iter().enumerate() {
+                    items.push(SideItem::Profile(p, i));
+                }
+                items.push(SideItem::NewProfile);
+                let max_p = self.players_of(&b.console).max(1);
+                for (i, p) in (1..=max_p).enumerate() {
+                    items.push(SideItem::Player(p, i));
+                }
+            }
+            for (i, c) in self.pad_consoles().into_iter().enumerate() {
+                items.push(SideItem::Console(c.console.clone(), i));
+            }
+        }
+        items
+    }
+
+    /// Whether focus is currently inside the Controllers left sidebar.
+    pub fn binding_in_side(&self) -> bool {
+        self.binding.as_ref().is_some_and(|b| b.zone == PaneZone::SideNav)
+    }
+
+    /// Active subview key (`"players"`, `"bindings"`, `"hotkeys"`, `"tester"`).
+    pub fn binding_sub(&self) -> String {
+        let Some(b) = self.binding.as_ref() else { return String::new() };
+        if b.testing { "tester".to_owned() } else if b.sub.is_empty() { "bindings".to_owned() } else { b.sub.clone() }
+    }
+
+    /// Moves controller focus into the Left Sidebar, placing the cursor on a valid interactive item.
+    pub fn binding_focus_side(&mut self) -> bool {
+        let Some(b) = self.binding.as_ref().filter(|b| !b.capturing).cloned() else { return false };
+        let items = self.side_items(&b);
+        if items.is_empty() {
+            return false;
+        }
+        let cursor = if b.zone == PaneZone::Main {
+            let sub = self.binding_sub();
+            items
+                .iter()
+                .position(|it| matches!(it, SideItem::Sub(s, _) if *s == sub))
+                .unwrap_or_else(|| b.side_cursor.min(items.len() - 1))
+        } else {
+            b.side_cursor.min(items.len() - 1)
+        };
+        if let Some(page) = self.binding.as_mut() {
+            page.zone = PaneZone::SideNav;
+            page.side_cursor = cursor;
+        }
+        true
+    }
+
+    /// Returns controller focus from the Left Sidebar back to the Main pane.
+    pub fn binding_focus_main(&mut self) -> bool {
+        let Some(page) = self.binding.as_mut().filter(|b| !b.capturing && b.zone == PaneZone::SideNav) else { return false };
+        page.zone = PaneZone::Main;
+        true
+    }
+
+    /// Steps the Left Sidebar cursor up (`-1`) or down (`+1`) across all visible sidebar items.
+    pub fn binding_side_step(&mut self, dy: i32) -> bool {
+        let Some(b) = self.binding.as_ref().filter(|b| !b.capturing && b.zone == PaneZone::SideNav).cloned() else { return false };
+        let len = self.side_items(&b).len();
+        if len == 0 {
+            return false;
+        }
+        let cur = b.side_cursor.min(len - 1);
+        let next = if dy < 0 {
+            cur.checked_sub(1)
+        } else if dy > 0 && cur + 1 < len {
+            Some(cur + 1)
+        } else {
+            None
+        };
+        let Some(idx) = next else { return false };
+        if let Some(page) = self.binding.as_mut() {
+            page.side_cursor = idx;
+        }
+        true
+    }
+
+    /// Activates the focused interactive item in the Left Sidebar.
+    pub fn binding_side_accept(&mut self) -> Outcome {
+        let Some(b) = self.binding.as_ref().filter(|b| !b.capturing && b.zone == PaneZone::SideNav).cloned() else {
+            return Outcome::Nothing;
+        };
+        let items = self.side_items(&b);
+        let Some(item) = items.get(b.side_cursor.min(items.len().saturating_sub(1))).cloned() else {
+            return Outcome::Nothing;
+        };
+        match item {
+            SideItem::Sub(sub, _) => {
+                if self.binding_set_sub(sub) {
+                    let count = self.binding.as_ref().map(|b| self.side_items(b).len()).unwrap_or(0);
+                    if let Some(page) = self.binding.as_mut() {
+                        if count > 0 {
+                            page.side_cursor = page.side_cursor.min(count - 1);
+                        }
+                    }
+                    Outcome::Shown
+                } else {
+                    Outcome::Nothing
+                }
+            }
+            SideItem::Mode(keys) => {
+                if self.binding_set_mode(keys) {
+                    let count = self.binding.as_ref().map(|b| self.side_items(b).len()).unwrap_or(0);
+                    if let Some(page) = self.binding.as_mut() {
+                        if count > 0 {
+                            page.side_cursor = page.side_cursor.min(count - 1);
+                        }
+                    }
+                    Outcome::Shown
+                } else {
+                    Outcome::Nothing
+                }
+            }
+            SideItem::Profile(name, _) => {
+                if self.binding_set_profile(&name) { Outcome::Shown } else { Outcome::Nothing }
+            }
+            SideItem::NewProfile => self.binding_new_profile(),
+            SideItem::Player(p, _) => {
+                if self.binding_player(p) { Outcome::Shown } else { Outcome::Nothing }
+            }
+            SideItem::Console(key, _) => {
+                if self.binding_console(&key) {
+                    let count = self.binding.as_ref().map(|b| self.side_items(b).len()).unwrap_or(0);
+                    if let Some(page) = self.binding.as_mut() {
+                        if count > 0 {
+                            page.side_cursor = page.side_cursor.min(count - 1);
+                        }
+                    }
+                    Outcome::Shown
+                } else {
+                    Outcome::Nothing
+                }
+            }
+        }
+    }
+
+    /// Directional navigation in Main pane for Players & Seats (0), Hotkeys (2), and Tester (3).
+    pub fn binding_sub_step(&mut self, dx: i32, dy: i32) -> Outcome {
+        let sub = self.binding_sub();
+        match sub.as_str() {
+            "players" => {
+                let count = if self.binding.as_ref().is_some_and(|b| b.show_all_seats) { 8 } else { 4 };
+                if dx < 0 {
+                    return if self.binding_focus_side() { Outcome::Shown } else { Outcome::Nothing };
+                }
+                if let Some(page) = self.binding.as_mut() {
+                    let cur = page.players_cursor.min(count - 1);
+                    let next = if dy < 0 {
+                        cur.checked_sub(1)
+                    } else if dy > 0 && cur + 1 < count {
+                        Some(cur + 1)
+                    } else if dx > 0 && cur + 1 < count {
+                        Some(cur + 1)
+                    } else {
+                        None
+                    };
+                    if let Some(idx) = next {
+                        page.players_cursor = idx;
+                        return Outcome::Shown;
+                    }
+                }
+                Outcome::Nothing
+            }
+            "hotkeys" => {
+                if dx < 0 {
+                    return if self.binding_focus_side() { Outcome::Shown } else { Outcome::Nothing };
+                }
+                let actions = self.actions();
+                if actions.is_empty() {
+                    return Outcome::Nothing;
+                }
+                if dx > 0 {
+                    let cur = self.binding.as_ref().map_or(0, |b| b.hotkeys_cursor).min(actions.len() - 1);
+                    return if self.binding_cycle_hotkey_chord(&actions[cur].0) { Outcome::Shown } else { Outcome::Nothing };
+                }
+                if let Some(page) = self.binding.as_mut() {
+                    let cur = page.hotkeys_cursor.min(actions.len() - 1);
+                    let next = if dy < 0 {
+                        cur.checked_sub(1)
+                    } else if dy > 0 && cur + 1 < actions.len() {
+                        Some(cur + 1)
+                    } else {
+                        None
+                    };
+                    if let Some(idx) = next {
+                        page.hotkeys_cursor = idx;
+                        return Outcome::Shown;
+                    }
+                }
+                Outcome::Nothing
+            }
+            "tester" => {
+                if dx < 0 {
+                    return if self.binding_focus_side() { Outcome::Shown } else { Outcome::Nothing };
+                }
+                if dx > 0 {
+                    return if self.binding_step_tester_seat() { Outcome::Shown } else { Outcome::Nothing };
+                }
+                if let Some(page) = self.binding.as_mut() {
+                    let cur = page.tester_cursor.min(2);
+                    let next = if dy < 0 {
+                        cur.checked_sub(1)
+                    } else if dy > 0 && cur < 2 {
+                        Some(cur + 1)
+                    } else {
+                        None
+                    };
+                    if let Some(idx) = next {
+                        page.tester_cursor = idx;
+                        return Outcome::Shown;
+                    }
+                }
+                Outcome::Nothing
+            }
+            _ => Outcome::Nothing,
+        }
+    }
+
+    /// Accept (A) action in Main pane for Players & Seats (0), Hotkeys (2), and Tester (3).
+    pub fn binding_sub_accept(&mut self) -> Outcome {
+        let sub = self.binding_sub();
+        match sub.as_str() {
+            "players" => {
+                let seat = self.binding.as_ref().map_or(0, |b| b.players_cursor) + 1;
+                let reserved = self.seats.players.iter().any(|s| s.player == seat && s.kept && s.pad.is_some());
+                if reserved {
+                    self.binding_forget_seat(seat)
+                } else {
+                    self.binding_swap_seat(seat)
+                }
+            }
+            "hotkeys" => {
+                let actions = self.actions();
+                let cur = self.binding.as_ref().map_or(0, |b| b.hotkeys_cursor);
+                let Some((action, _)) = actions.get(cur) else { return Outcome::Nothing };
+                if self.binding_listen_hotkey(action) { Outcome::Shown } else { Outcome::Nothing }
+            }
+            "tester" => {
+                let cur = self.binding.as_ref().map_or(0, |b| b.tester_cursor);
+                let changed = match cur {
+                    0 => self.binding_step_tester_seat(),
+                    1 => self.binding_test_rumble("Strong"),
+                    _ => self.binding_test_rumble("Weak"),
+                };
+                if changed { Outcome::Shown } else { Outcome::Nothing }
+            }
+            _ => Outcome::Nothing,
+        }
+    }
+
+    /// Clear (X) or Reset (Y) action in Main pane for Players & Seats (0) and Hotkeys (2).
+    pub fn binding_sub_act(&mut self, action: &str) -> Outcome {
+        let sub = self.binding_sub();
+        match (sub.as_str(), action) {
+            ("hotkeys", crate::help::CLEAR) => {
+                let actions = self.actions();
+                let cur = self.binding.as_ref().map_or(0, |b| b.hotkeys_cursor);
+                match actions.get(cur) {
+                    Some((id, _)) => Outcome::Bindings(vec![self.read.bindings.clear_hotkey(id)]),
+                    None => Outcome::Nothing,
+                }
+            }
+            ("hotkeys", crate::help::RESET) => self.binding_reset_hotkeys(),
+            ("players", crate::help::CLEAR) => if self.binding_toggle_all_seats() { Outcome::Shown } else { Outcome::Nothing },
+            ("players", crate::help::RESET) => self.binding_step_keyboard_player(1),
+            _ => Outcome::Nothing,
+        }
     }
 
     fn app_setting(&self, reference: &str, fallback: &str) -> String {
@@ -1883,6 +2264,19 @@ impl SettingsView {
         let (left_slot, left_over, left_h, left_scroll_y, left_cards) = self.pad_column(&b, &controls, &left_items, true, pad_x, b.focus, self.pad_scroll[0]);
         let (right_slot, right_over, right_h, right_scroll_y, right_cards) = self.pad_column(&b, &controls, &right_items, false, pad_x + pad_w, b.focus, self.pad_scroll[1]);
         self.pad_scroll = [left_slot, right_slot];
+        let side_items = self.side_items(&b);
+        let side_focused = b.zone == PaneZone::SideNav && !side_items.is_empty();
+        let side_cursor = if side_items.is_empty() { 0 } else { b.side_cursor.min(side_items.len() - 1) };
+        let focused_side = side_focused.then(|| side_items[side_cursor].clone());
+        let (side_focused_kind, side_focused_idx) = match &focused_side {
+            Some(SideItem::Sub(_, i)) => (1, *i),
+            Some(SideItem::Mode(_)) => (2, 0),
+            Some(SideItem::Profile(_, i)) => (3, *i),
+            Some(SideItem::NewProfile) => (4, 0),
+            Some(SideItem::Player(_, i)) => (5, *i),
+            Some(SideItem::Console(_, i)) => (6, *i),
+            None => (0, 0),
+        };
         let max_players = self.players_of(&b.console).max(1);
         let players: Vec<Value> = (1..=max_players)
             .map(|p| {
@@ -1895,7 +2289,16 @@ impl SettingsView {
                     .filter(|n| !n.is_empty())
                     .or_else(|| self.seats.players.iter().find(|s| s.player == p as usize && !s.kept).and_then(|s| s.pad.as_deref()))
                     .unwrap_or("None");
-                json!({ "player": p, "label": format!("Player {p} · {pad_name}"), "short": format!("P{p}"), "active": p == b.player })
+                let is_foc = matches!(focused_side, Some(SideItem::Player(fp, _)) if fp == p);
+                json!({
+                    "player": p,
+                    "number": p,
+                    "tabLabel": format!("Player {p}"),
+                    "label": format!("Player {p} · {pad_name}"),
+                    "short": format!("P{p}"),
+                    "active": p == b.player,
+                    "focused": is_foc,
+                })
             })
             .collect();
         let consoles = self.pad_consoles();
@@ -1904,7 +2307,8 @@ impl SettingsView {
             let engine = crate::clients::engine_shown(&c.engine(), &self.read.consoles.cores);
             let planet = crate::settings_shown::planet_of(&engine.name, engine.libretro, c.runs());
             let cnt = controllers::controls(&c.controllers).len();
-            json!({ "key": c.console, "name": c.name, "planet": planet, "count": cnt, "active": c.console == b.console })
+            let is_foc = matches!(&focused_side, Some(SideItem::Console(k, _)) if k == &c.console);
+            json!({ "key": c.console, "name": c.name, "planet": planet, "count": cnt, "active": c.console == b.console, "focused": is_foc })
         };
         let console_pills: Vec<Value> = consoles[at..].iter().chain(consoles[..at].iter()).map(pill_of).collect();
         let all_consoles: Vec<Value> = consoles.iter().map(pill_of).collect();
@@ -1914,7 +2318,10 @@ impl SettingsView {
             .bindings
             .profiles(&b.console)
             .into_iter()
-            .map(|p| json!({ "name": p, "isDefault": p == default_prof, "active": p == b.profile, "deletable": p != self.read.bindings.default_profile }))
+            .map(|p| {
+                let is_foc = matches!(&focused_side, Some(SideItem::Profile(name, _)) if name == &p);
+                json!({ "name": p, "isDefault": p == default_prof, "active": p == b.profile, "deletable": p != self.read.bindings.default_profile, "focused": is_foc })
+            })
             .collect();
         let variants: Vec<Value> = Self::variants_for(&b.console)
             .iter()
@@ -1937,7 +2344,7 @@ impl SettingsView {
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let name = self.control_words(c);
+                let name = self.eclipse_control_label(&drawing, c);
                 let group = group_of(c);
                 let bound = if b.keys {
                     if b.capturing && i == b.focus {
@@ -1945,10 +2352,8 @@ impl SettingsView {
                     } else {
                         self.file_control(c).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_else(|| "Unbound".to_owned())
                     }
-                } else if b.capturing && i == b.focus && controllers::is_button(c) {
+                } else if b.capturing && i == b.focus {
                     "Press Input…".to_owned()
-                } else if !controllers::is_button(c) {
-                    "Stick".to_owned()
                 } else {
                     self.bound_pad(&b, c).unwrap_or_else(|| "Unbound".to_owned())
                 };
@@ -1963,14 +2368,15 @@ impl SettingsView {
                     "label": name,
                     "group": group,
                     "bound": bound,
-                    "focused": i == b.focus,
+                    "focused": b.zone == PaneZone::Main && i == b.focus,
                     "listening": b.capturing && i == b.focus,
                     "clash": clash,
-                    "bindable": b.keys || controllers::is_button(c),
+                    "bindable": true,
                 })
             })
             .collect();
-        let seat_count = if b.show_all_seats { 8 } else { 4 };
+        let seat_count: usize = if b.show_all_seats { 8 } else { 4 };
+        let players_cursor = b.players_cursor.min(seat_count.saturating_sub(1));
         let players_seats: Vec<Value> = (1..=seat_count)
             .map(|seat| {
                 let conn = self.seats.pads.iter().find(|p| p.player == seat);
@@ -1996,15 +2402,18 @@ impl SettingsView {
                     "connected": connected,
                     "reserved": reserved,
                     "pressed": pressed,
+                    "focused": b.zone == PaneZone::Main && (seat - 1) == players_cursor,
                     "statusLabel": status_label,
                     "deviceName": device_name,
                 })
             })
             .collect();
-        let hotkeys_list: Vec<Value> = self
-            .actions()
+        let actions = self.actions();
+        let hotkeys_cursor = b.hotkeys_cursor.min(actions.len().saturating_sub(1));
+        let hotkeys_list: Vec<Value> = actions
             .into_iter()
-            .map(|(action, label)| {
+            .enumerate()
+            .map(|(idx, (action, label))| {
                 let held_mode = Hotkey::named(&action).is_some_and(Hotkey::held);
                 let key_val = self.read.bindings.hotkey(&action).unwrap_or_else(|| "Unbound".to_owned());
                 let clash = self.read.bindings.hotkey(&action).is_some_and(|k| !self.consoles_holding(&k).is_empty());
@@ -2015,6 +2424,7 @@ impl SettingsView {
                     "mode": if held_mode { "Held" } else { "Edge" },
                     "key": key_val,
                     "chord": chord,
+                    "focused": b.zone == PaneZone::Main && idx == hotkeys_cursor,
                     "listening": self.listening.as_deref() == Some(action.as_str()),
                     "clash": clash,
                 })
@@ -2053,6 +2463,7 @@ impl SettingsView {
             "rumbleEnabled": rumble_enabled,
             "rumblePill": format!("Rumble: {}", if rumble_enabled { "On" } else { "Off" }),
             "lastRumbleTest": self.last_rumble_test,
+            "focusedIndex": if b.zone == PaneZone::Main { b.tester_cursor.min(2) as i32 } else { -1 },
         });
         let active_sub = if b.testing { "tester" } else if b.sub.is_empty() { "bindings" } else { b.sub.as_str() };
         let sub_index: i32 = match active_sub {
@@ -2062,10 +2473,10 @@ impl SettingsView {
             _ => 1,
         };
         let side_nav = vec![
-            json!({ "id": "players", "label": "Players & Seats (1–8)", "active": sub_index == 0 }),
-            json!({ "id": "bindings", "label": "Button & Key Mapping", "active": sub_index == 1 }),
-            json!({ "id": "hotkeys", "label": "Global Hotkeys", "active": sub_index == 2 }),
-            json!({ "id": "tester", "label": "Input & Rumble Tester", "active": sub_index == 3 }),
+            json!({ "id": "players", "label": "Players & Seats (1–8)", "active": sub_index == 0, "focused": matches!(focused_side, Some(SideItem::Sub("players", _))) }),
+            json!({ "id": "bindings", "label": "Button & Key Mapping", "active": sub_index == 1, "focused": matches!(focused_side, Some(SideItem::Sub("bindings", _))) }),
+            json!({ "id": "hotkeys", "label": "Global Hotkeys", "active": sub_index == 2, "focused": matches!(focused_side, Some(SideItem::Sub("hotkeys", _))) }),
+            json!({ "id": "tester", "label": "Input & Rumble Tester", "active": sub_index == 3, "focused": matches!(focused_side, Some(SideItem::Sub("tester", _))) }),
         ];
         let tester_buttons = vec![
             json!({ "label": "A", "bit": 0 }), json!({ "label": "B", "bit": 1 }),
@@ -2144,17 +2555,16 @@ impl SettingsView {
             "helpClear": "Clear",
             "helpReset": "Reset",
             "helpConsole": "Console",
+            "helpPlayer": "Player",
         });
         let mut ui_map = match ui_a { Value::Object(m) => m, _ => unreachable!() };
         if let Value::Object(m) = ui_b { ui_map.extend(m); }
         let control = controls.get(b.focus).cloned().unwrap_or_default();
-        let name = self.control_words(&control);
+        let name = self.eclipse_control_label(&drawing, &control);
         let current_binding = if b.keys {
             self.file_control(&control).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_else(|| "Unbound".to_owned())
-        } else if controllers::is_button(&control) {
-            self.bound_pad(&b, &control).unwrap_or_else(|| "Unbound".to_owned())
         } else {
-            "Stick".to_owned()
+            self.bound_pad(&b, &control).unwrap_or_else(|| "Unbound".to_owned())
         };
         let rebind_modal = json!({
             "open": b.capturing,
@@ -2163,7 +2573,7 @@ impl SettingsView {
             "controlGroup": group_of(&control),
             "currentLabel": "Current Binding",
             "currentBinding": current_binding,
-            "prompt": if b.keys { "Press the new key on your keyboard…" } else { "Press the new button or trigger on your controller…" },
+            "prompt": if b.keys { "Press the new key on your keyboard…" } else { "Press the new button, trigger, or stick direction on your controller…" },
             "hint": if b.keys { "Press Escape to keep the current binding." } else { "Waiting 5 seconds or pressing Escape keeps the current binding." },
             "cancelBtn": "Cancel",
             "wizardStep": if b.wizard { format!("Step {} of {}", b.focus + 1, controls.len()) } else { String::new() },
@@ -2174,8 +2584,6 @@ impl SettingsView {
             let counter = format!("{} of {}", b.focus + 1, controls.len());
             let (head, sub) = if b.capturing {
                 (format!("Press the button for {name} on the pad."), "Nothing pressed in five seconds, or Escape on the keyboard, leaves it as it was.".to_owned())
-            } else if !controllers::is_button(&control) {
-                (self.cw("stick_line"), String::new())
             } else if let Some(pad) = self.bound_pad(&b, &control) {
                 (format!("{pad} on your pad presses {name} on the {cname}"), "Press A to change it, then the button you want.".to_owned())
             } else {
@@ -2242,6 +2650,18 @@ impl SettingsView {
             Value::Object(map) => map,
             _ => unreachable!(),
         };
+        if let Value::Object(focus_map) = json!({
+            "zone": if side_focused { "side" } else { "main" },
+            "sideFocused": side_focused,
+            "sideCursor": side_cursor,
+            "sideFocusedKind": side_focused_kind,
+            "sideFocusedIdx": side_focused_idx,
+            "modePadFocused": matches!(focused_side, Some(SideItem::Mode(false))),
+            "modeKeyFocused": matches!(focused_side, Some(SideItem::Mode(true))),
+            "newProfileFocused": matches!(focused_side, Some(SideItem::NewProfile)),
+        }) {
+            out.extend(focus_map);
+        }
         if let Value::Object(rest) = json!({
             "consolePills": console_pills,
             "allConsoles": all_consoles,
@@ -2316,10 +2736,8 @@ impl SettingsView {
                     } else {
                         self.file_control(c).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_else(|| "Not bound".to_owned())
                     }
-                } else if b.capturing && index == focused && controllers::is_button(c) {
+                } else if b.capturing && index == focused {
                     "Press a button…".to_owned()
-                } else if !controllers::is_button(c) {
-                    "Stick".to_owned()
                 } else {
                     self.bound_pad(b, c).unwrap_or_else(|| "Not bound".to_owned())
                 };

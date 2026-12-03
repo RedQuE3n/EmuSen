@@ -34,6 +34,30 @@ pub const RIGHT_STICK_DOWN: u32 = 21;
 pub const RIGHT_STICK_LEFT: u32 = 22;
 pub const RIGHT_STICK_RIGHT: u32 = 23;
 
+/// Extended gamepad input codes past SDL_GamepadButton (0..26) for triggers and stick directions.
+pub const GAMEPAD_LEFT_TRIGGER: i32 = 30;
+pub const GAMEPAD_RIGHT_TRIGGER: i32 = 31;
+pub const GAMEPAD_LEFT_STICK_UP: i32 = 32;
+pub const GAMEPAD_LEFT_STICK_DOWN: i32 = 33;
+pub const GAMEPAD_LEFT_STICK_LEFT: i32 = 34;
+pub const GAMEPAD_LEFT_STICK_RIGHT: i32 = 35;
+pub const GAMEPAD_RIGHT_STICK_UP: i32 = 36;
+pub const GAMEPAD_RIGHT_STICK_DOWN: i32 = 37;
+pub const GAMEPAD_RIGHT_STICK_LEFT: i32 = 38;
+pub const GAMEPAD_RIGHT_STICK_RIGHT: i32 = 39;
+
+/// Default gamepad stick direction codes matching PadControl indices 16..24 (LeftStickUp..RightStickRight).
+pub const DEFAULT_STICK_GAMEPAD: [i32; 8] = [
+    GAMEPAD_LEFT_STICK_UP,
+    GAMEPAD_LEFT_STICK_DOWN,
+    GAMEPAD_LEFT_STICK_LEFT,
+    GAMEPAD_LEFT_STICK_RIGHT,
+    GAMEPAD_RIGHT_STICK_UP,
+    GAMEPAD_RIGHT_STICK_DOWN,
+    GAMEPAD_RIGHT_STICK_LEFT,
+    GAMEPAD_RIGHT_STICK_RIGHT,
+];
+
 /// `PadControls.IsButton`: the button a control is, when it is one.
 pub fn as_button(control: u32) -> Option<u32> {
     (control <= R3).then_some(control)

@@ -85,6 +85,29 @@ pub fn is_button(control: &str) -> bool {
     Control::NAMES.contains(&control)
 }
 
+/// Canonical PadControl index (0..24) for a drawing control name (`B`..`R3`, `LeftY-`..`RightX+`).
+pub fn control_index(control: &str) -> Option<usize> {
+    if let Some(n) = control_number(control) {
+        return Some(n as usize);
+    }
+    Some(match control {
+        "LeftY-" => 16,
+        "LeftY+" => 17,
+        "LeftX-" => 18,
+        "LeftX+" => 19,
+        "RightY-" => 20,
+        "RightY+" => 21,
+        "RightX-" => 22,
+        "RightX+" => 23,
+        _ => return None,
+    })
+}
+
+/// Display words for an SDL button (0..26), trigger (30..31), or stick direction (32..39).
+pub fn gamepad_button_words(code: i32) -> Option<String> {
+    crate::bindings::sdl_button_name(code).map(crate::bindings::pad_words)
+}
+
 /// The controller a player's port holds, as the console's settings stand: the player's, else the first port's.
 pub fn controller_of(c: &Controllers, player: u32) -> Option<&str> {
     let at = player.saturating_sub(1) as usize;

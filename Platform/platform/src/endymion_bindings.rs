@@ -67,8 +67,7 @@ pub unsafe extern "C" fn emusen_endymion_bindings_defaults(which: u32, out: *mut
     }
 }
 
-/// The SDL button each PadButton is bound to for a player of a console, -1 for none, by the profiles' rules, from the
-/// files as a program starts with them; `game` is the game's path, for a profile it names. The count of PadButtons.
+/// The gamepad input each PadControl (24) is bound to for a player of a console, or -1 for none.
 ///
 /// # Safety
 /// `console` must be valid for `console_len` bytes; `game` for `game_len` bytes, or null; `out` for `cap` values, or null.

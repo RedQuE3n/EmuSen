@@ -389,7 +389,7 @@ fn with_games_view(world_name: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &Virtu
     games.change(&json!({ "op": "save_edits", "path": path(PLAYED), "changes": changes, "at": "2026-11-13T10:00:00Z" })).unwrap();
     // 3 h 20 min played, the board's.
     games.change(&json!({ "op": "played", "path": path(PLAYED), "seconds": 12_000.0, "max_hours": 24 })).unwrap();
-    for title in titles.iter().skip(titles.len() - FAVOURITES) {
+    for title in titles.iter().take(FAVOURITES) {
         games.change(&json!({ "op": "toggle_favourite", "path": path(title) })).unwrap();
     }
     let id = games.change(&json!({ "op": "create_collection", "name": COLLECTION, "at": "2026-11-13T10:00:00Z" })).unwrap();
@@ -565,6 +565,50 @@ pub fn controls_and_navigation() {
         assert_eq!(focused(scene), "gamesRailLetter.0");
         press(scene, sdl, pad, PadControl::Right);
         assert_eq!(focused(scene), "gamesTile.0");
+
+        // Favouriting non-favourites moves them to the top block while advancing focus to the game below.
+        press(scene, sdl, pad, PadControl::RightTrigger);
+        wait_for(scene, "gamesRail", "activeLetter", "B", 2000);
+        assert_eq!(at_tile(scene), Some(FAVOURITES));
+        for _ in 0..4 {
+            press(scene, sdl, pad, PadControl::Down);
+        }
+        assert_eq!(at_tile(scene), Some(FAVOURITES + 4));
+        let fav_title = words(scene, &format!("tileTitle.{}", FAVOURITES + 2));
+        let below_title = words(scene, &format!("tileTitle.{}", FAVOURITES + 3));
+        let below_title_2 = words(scene, &format!("tileTitle.{}", FAVOURITES + 4));
+        assert!(!fav_title.is_empty() && !below_title.is_empty() && !below_title_2.is_empty());
+        assert!(fav_title != below_title && below_title != below_title_2);
+        press(scene, sdl, pad, PadControl::Up);
+        press(scene, sdl, pad, PadControl::Up);
+        assert_eq!(at_tile(scene), Some(FAVOURITES + 2));
+        wait_for(scene, "gamesTitle", "text", &fav_title, 2000);
+        press(scene, sdl, pad, PadControl::North);
+        wait_for(scene, "gamesTitle", "text", &below_title, 3000);
+        assert_eq!(at_tile(scene), Some(FAVOURITES + 3));
+        assert_eq!(read_shown(&scene.tree(), "gamesGrid", "currentIndex"), (FAVOURITES + 3).to_string());
+        press(scene, sdl, pad, PadControl::North);
+        wait_for(scene, "gamesTitle", "text", &below_title_2, 3000);
+        assert_eq!(at_tile(scene), Some(FAVOURITES + 4));
+        assert_eq!(read_shown(&scene.tree(), "gamesGrid", "currentIndex"), (FAVOURITES + 4).to_string());
+        press(scene, sdl, pad, PadControl::LeftTrigger);
+        wait_for(scene, "gamesRail", "activeLetter", "A", 2000);
+        wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
+        assert_eq!(words(scene, "tileTitle.6"), fav_title);
+        assert_eq!(words(scene, "tileTitle.7"), below_title);
+        let after_top_pair = words(scene, "tileTitle.8");
+        let tree = scene.tree();
+        assert!(scene.focus_item(&tree, tree.find_named("gamesTile.6").unwrap()));
+        wait_for(scene, "gamesTitle", "text", &fav_title, 2000);
+        press(scene, sdl, pad, PadControl::North);
+        wait_for(scene, "gamesTitle", "text", &below_title, 3000);
+        assert_eq!(at_tile(scene), Some(6));
+        press(scene, sdl, pad, PadControl::North);
+        wait_for(scene, "gamesTitle", "text", &after_top_pair, 3000);
+        assert_eq!(at_tile(scene), Some(6));
+        let tree = scene.tree();
+        assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").unwrap()));
+        wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
 
         // Filter cycle pill narrows to Favourites, then resets to Every game.
         let tree = scene.tree();

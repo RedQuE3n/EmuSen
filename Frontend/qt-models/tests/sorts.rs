@@ -8,7 +8,7 @@ use emusen_qt_models::esde_shelves::{rating, release_date, year_of, Metadata, Pl
 use emusen_qt_models::games::{from_json, to_json};
 use emusen_qt_models::gamelists::Gamelists;
 use emusen_qt_models::library::{games_of, refresh, refresh_with, Engine, LibrarySource};
-use emusen_qt_models::listing::{by_facts, shown, Listing, Sort};
+use emusen_qt_models::listing::{by_facts, letter_rows, letter_rows_for, shown, Listing, Sort};
 
 struct Source;
 
@@ -97,4 +97,81 @@ fn eclipse_v2_exposes_all_20_sorts_and_orders_developer_publisher_genre_players_
     assert_eq!(titles(Sort::PlayTimeAsc), ["Alpha", "Beta"]);
     assert_eq!(titles(Sort::YearDesc), ["Alpha", "Beta"]);
     assert_eq!(titles(Sort::RatingAsc), ["Alpha", "Beta"]);
+}
+
+#[test]
+fn favourites_first_pins_favourites_above_non_favourites_preserving_sort_order() {
+    use emusen_qt_models::library::GameRow;
+    let game = |title: &str, favourite: bool, plays: i64, rating: Option<f64>| GameRow {
+        path: format!("/r/{title}.sfc"),
+        title: title.into(),
+        favourite,
+        plays,
+        rating,
+        ..Default::default()
+    };
+    let rows = vec![
+        game("Amber", false, 10, Some(0.9)),
+        game("Nettle", true, 2, Some(0.5)),
+        game("Brass", false, 5, Some(0.7)),
+        game("Cobalt", true, 8, Some(0.8)),
+        game("1942", true, 1, Some(0.4)),
+    ];
+    let sort_idx = |sort: Sort| Sort::ALL.iter().position(|s| *s == sort).unwrap();
+    let ordered = |sort: Sort, section: &str, favourites_first: bool| -> Vec<String> {
+        let listing = Listing { sort: sort_idx(sort), favourites_first, ..Listing::default() };
+        shown(&rows, section, &listing).into_iter().map(|g| g.title).collect()
+    };
+    assert_eq!(ordered(Sort::Name, "snes", true), ["1942", "Cobalt", "Nettle", "Amber", "Brass"]);
+    assert_eq!(ordered(Sort::NameDesc, "snes", true), ["Nettle", "Cobalt", "1942", "Brass", "Amber"]);
+    assert_eq!(ordered(Sort::MostPlayed, "snes", true), ["Cobalt", "Nettle", "1942", "Amber", "Brass"]);
+    assert_eq!(ordered(Sort::Rating, "snes", true), ["Cobalt", "Nettle", "1942", "Amber", "Brass"]);
+    assert_eq!(ordered(Sort::Name, "recent", true), ["Amber", "Nettle", "Brass", "Cobalt", "1942"]);
+    assert_eq!(ordered(Sort::MostPlayed, "recent", true), ["Amber", "Cobalt", "Brass", "Nettle", "1942"]);
+    assert_eq!(ordered(Sort::Name, "snes", false), ["1942", "Amber", "Brass", "Cobalt", "Nettle"]);
+}
+
+#[test]
+fn letter_rows_for_orders_az_rail_cleanly_with_favourites_first() {
+    use emusen_qt_models::library::GameRow;
+    let game = |title: &str, favourite: bool, plays: i64| GameRow {
+        path: format!("/r/{title}.sfc"),
+        title: title.into(),
+        favourite,
+        plays,
+        ..Default::default()
+    };
+    let rows = vec![
+        game("9 Lives", true, 1),
+        game("Amber", true, 5),
+        game("Basalt", true, 3),
+        game("Nettle", true, 4),
+        game("Brass", false, 9),
+        game("Marble", false, 2),
+    ];
+    let sort_idx = |sort: Sort| Sort::ALL.iter().position(|s| *s == sort).unwrap();
+    let by_name = Listing { sort: sort_idx(Sort::Name), favourites_first: true, ..Listing::default() };
+    let shown_name = shown(&rows, "snes", &by_name);
+    assert_eq!(
+        letter_rows_for(&shown_name, "snes", &by_name),
+        vec![("#".into(), 0), ("A".into(), 1), ("B".into(), 4), ("M".into(), 5), ("N".into(), 3)]
+    );
+
+    let by_desc = Listing { sort: sort_idx(Sort::NameDesc), favourites_first: true, ..Listing::default() };
+    let shown_desc = shown(&rows, "snes", &by_desc);
+    assert_eq!(
+        letter_rows_for(&shown_desc, "snes", &by_desc),
+        vec![("N".into(), 0), ("M".into(), 4), ("B".into(), 5), ("A".into(), 2), ("#".into(), 3)]
+    );
+
+    let by_plays = Listing { sort: sort_idx(Sort::MostPlayed), favourites_first: true, ..Listing::default() };
+    let shown_plays = shown(&rows, "snes", &by_plays);
+    assert_eq!(
+        letter_rows_for(&shown_plays, "snes", &by_plays),
+        vec![("A".into(), 0), ("N".into(), 1), ("#".into(), 3), ("B".into(), 4), ("M".into(), 5)]
+    );
+
+    let off = Listing { sort: sort_idx(Sort::Name), favourites_first: false, ..Listing::default() };
+    let shown_off = shown(&rows, "snes", &off);
+    assert_eq!(letter_rows_for(&shown_off, "snes", &off), letter_rows(&shown_off));
 }

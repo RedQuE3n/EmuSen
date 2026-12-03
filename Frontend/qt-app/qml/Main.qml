@@ -537,14 +537,13 @@ Window {
         GameModel {
             id: games
             objectName: "gridGames"
-            games: library.loading ? "" : library.gamesOf(screens.key)
+            games: library.loading || library.revision < 0 ? "" : library.gamesOf(screens.key)
             section: screens.key
             sectionName: library.headingOf(screens.key)
+            favouritesFirst: library.favouritesFirst
             startable: library.startable
             collections: library.collections
             onPassedBack: screens.back()
-            // A section read anew starts at its first game, as the grid's own did.
-            onCountChanged: games.focused = games.count > 0 ? 0 : -1
         }
         // The reference theme, EmuSen's own look, drawing every role the chosen theme does not (EmuSen_Qt.md §3.5).
         ThemeHost {

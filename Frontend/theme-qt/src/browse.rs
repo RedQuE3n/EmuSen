@@ -108,6 +108,7 @@ pub struct ThemeBrowseRust {
     previous: QString,
     next: QString,
     focus_row: i32,
+    focus_row_dirty: bool,
     searching: bool,
     typing: bool,
     list_open: bool,
@@ -144,6 +145,7 @@ impl Default for ThemeBrowseRust {
             previous: QString::default(),
             next: QString::default(),
             focus_row: -1,
+            focus_row_dirty: false,
             searching: false,
             typing: false,
             list_open: false,
@@ -225,7 +227,14 @@ impl qobject::ThemeBrowse {
         text!(self, count_line, count_line_changed, facts.count_line);
         text!(self, previous, previous_changed, facts.previous);
         text!(self, next, next_changed, facts.next);
-        plain!(self, focus_row, focus_row_changed, facts.focus_row);
+        let dirty = self.focus_row_dirty;
+        if dirty {
+            self.as_mut().rust_mut().focus_row_dirty = false;
+        }
+        if dirty || self.focus_row != facts.focus_row {
+            self.as_mut().rust_mut().focus_row = facts.focus_row;
+            self.as_mut().focus_row_changed();
+        }
         plain!(self, searching, searching_changed, facts.searching);
         plain!(self, typing, typing_changed, facts.typing);
         plain!(self, list_open, list_open_changed, facts.list_open);
@@ -263,11 +272,12 @@ impl qobject::ThemeBrowse {
     }
 
     /// The host's feed of the section's games as shown, replaced whole.
-    pub fn show_games(&self, rows: Vec<Row>) {
+    pub fn show_games(mut self: Pin<&mut Self>, rows: Vec<Row>) {
         // Safety: the list is the singleton's child, made at its start and alive as long as it.
         if let Some(list) = unsafe { self.games.as_mut() } {
             unsafe { Pin::new_unchecked(list) }.replace(rows);
         }
+        self.as_mut().rust_mut().focus_row_dirty = true;
     }
 }
 

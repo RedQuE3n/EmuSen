@@ -1468,6 +1468,9 @@ impl qobject::SettingsModel {
     }
 
     pub fn choose_inline_pill(mut self: Pin<&mut Self>, index: i32) -> bool {
+        if index == 0 && matches!(self.view.page(), Some(crate::settings::Page::Console(_))) {
+            return self.open_core_options();
+        }
         let outcome = self.as_mut().rust_mut().view.handle_inline_pill(index);
         if outcome == Outcome::Shown {
             self.shown(true);

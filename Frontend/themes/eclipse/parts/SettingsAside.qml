@@ -394,7 +394,7 @@ FocusScope {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: Actions.act("coreOptions")
+            onClicked: Actions.settingsInlinePill(0)
         }
     }
     // Tools Hub Open CTA and Quick Actions.

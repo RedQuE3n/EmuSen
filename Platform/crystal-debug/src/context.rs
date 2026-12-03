@@ -13,13 +13,14 @@ pub struct Register {
     pub bits: i32,
 }
 
-/// A set of registers a context reads: a processor's by its index in machine info, or the rows the zero-per-core
-/// context adds (the video unit's, the sound and timer units', the coprocessor's).
+/// Register set category read by a debug expression context or telemetry view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Set {
     Processor(usize),
     Video,
     Apu,
+    Dma,
+    Board,
     Coprocessor,
 }
 

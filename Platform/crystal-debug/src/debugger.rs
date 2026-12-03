@@ -82,6 +82,17 @@ pub struct Instruction {
     pub operands: String,
 }
 
+/// One hardware unit with its live register snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitSnapshot {
+    pub id: u32,
+    pub name: String,
+    pub kind: String,
+    pub label: Option<String>,
+    pub writable_registers: bool,
+    pub registers: Vec<Register>,
+}
+
 /// What a frame's view ring learnt: the spaces it copies (index, offset, size), their total, the unit registers'.
 #[derive(Clone, Debug, Default)]
 struct Learnt {
@@ -143,6 +154,8 @@ pub struct Debugger {
     cpus: Vec<CpuRing>,
     video: Ring<i64>,
     apu: Ring<i64>,
+    dma: Ring<i64>,
+    board: Ring<i64>,
     counters: Ring<i64>,
     load: Ring<f64>,
     phase_scratch: [i64; 32],
@@ -166,10 +179,12 @@ fn view_ring(view: View) -> ViewRing {
     ViewRing { view, ring: Ring::new(512), learnt: None, scratch: Vec::new() }
 }
 
-/// The units a kind selects into the video or the sound rows.
+/// Selects unit kinds belonging to a register set.
 fn chosen(set: Set, kind: &str) -> bool {
     match set {
         Set::Video => kind == "video",
+        Set::Dma => kind == "dma",
+        Set::Board => matches!(kind, "board" | "cartridge" | "io" | "system"),
         _ => matches!(kind, "audio" | "timer" | "cartridge"),
     }
 }
@@ -204,6 +219,8 @@ impl Debugger {
             cpus: Vec::new(),
             video: Ring::new(64),
             apu: Ring::new(64),
+            dma: Ring::new(64),
+            board: Ring::new(64),
             counters: Ring::new(64),
             load: Ring::new(16),
             phase_scratch: [0; 32],
@@ -408,6 +425,8 @@ impl Debugger {
         }
         self.refresh_units(machine, Set::Video);
         self.refresh_units(machine, Set::Apu);
+        self.refresh_units(machine, Set::Dma);
+        self.refresh_units(machine, Set::Board);
         let counters = &self.counters;
         counters.refresh(|slot| {
             if machine.library().exports().telemetry.is_none() || !machine.library().claims(caps::TELEMETRY) {
@@ -650,6 +669,16 @@ impl Debugger {
         &mut self.breakpoints[0]
     }
 
+    /// Removes every pending one-shot run-to-address breakpoint across all processors.
+    pub fn clear_ephemeral_breakpoints(&mut self) {
+        for r in &mut self.breakpoints {
+            r.clear_ephemeral();
+        }
+        for r in &mut self.spare {
+            r.clear_ephemeral();
+        }
+    }
+
     /// Processor `n`'s registry, `DebugCpu.Breakpoints`: the bridge's where it halts, else one of its own.
     pub fn processor_breakpoints(&mut self, n: usize) -> Option<&mut BreakpointRegistry> {
         if n >= self.info.processors.len() {
@@ -771,7 +800,7 @@ impl Debugger {
             Set::Processor(0) => self.cpu.as_ref().map(|c| (c.names.as_slice(), &c.ring)),
             Set::Processor(i) => self.cpus.get(i - 1).map(|c| (c.names.as_slice(), &c.ring)),
             Set::Coprocessor => self.coprocessor().and_then(|i| self.set_names(Set::Processor(i))),
-            Set::Video | Set::Apu => None,
+            Set::Video | Set::Apu | Set::Dma | Set::Board => None,
         }
     }
 
@@ -783,7 +812,7 @@ impl Debugger {
     /// A set's registers as its snapshot shows them, `Current`.
     pub fn registers(&self, set: Set) -> Vec<Register> {
         match set {
-            Set::Video | Set::Apu => self.unit_rows(set),
+            Set::Video | Set::Apu | Set::Dma | Set::Board => self.unit_rows(set),
             _ => match self.set_names(set) {
                 Some((names, ring)) => ring.with(|v| names.iter().enumerate().map(|(i, (n, b))| Register { name: n.clone(), value: v.get(i).copied().unwrap_or(0) as u64, bits: *b }).collect()),
                 None => Vec::new(),
@@ -793,7 +822,7 @@ impl Debugger {
 
     fn register(&self, set: Set, name: &str) -> Option<u64> {
         match set {
-            Set::Video | Set::Apu => self.unit_rows(set).into_iter().find(|r| r.name.eq_ignore_ascii_case(&name)).map(|r| r.value),
+            Set::Video | Set::Apu | Set::Dma | Set::Board => self.unit_rows(set).into_iter().find(|r| r.name.eq_ignore_ascii_case(&name)).map(|r| r.value),
             _ => {
                 let (names, ring) = self.set_names(set)?;
                 let i = names.iter().position(|(n, _)| n.eq_ignore_ascii_case(&name))?;
@@ -802,12 +831,21 @@ impl Debugger {
         }
     }
 
+    fn unit_ring(&self, set: Set) -> &Ring<i64> {
+        match set {
+            Set::Video => &self.video,
+            Set::Dma => &self.dma,
+            Set::Board => &self.board,
+            _ => &self.apu,
+        }
+    }
+
     /// `BuildUnits`: the chosen units' rows from the ring, a cartridge headed by a row naming its board.
     fn unit_rows(&self, set: Set) -> Vec<Register> {
         if !self.attached {
             return Vec::new();
         }
-        let ring = if set == Set::Video { &self.video } else { &self.apu };
+        let ring = self.unit_ring(set);
         ring.with(|values| {
             let n = values.len();
             let mut rows = Vec::new();
@@ -877,7 +915,7 @@ impl Debugger {
     }
 
     fn refresh_units(&self, machine: &Machine, set: Set) {
-        let ring = if set == Set::Video { &self.video } else { &self.apu };
+        let ring = self.unit_ring(set);
         ring.refresh(|slot| {
             if !self.attached {
                 return 0;
@@ -892,6 +930,33 @@ impl Debugger {
             }
             at
         });
+    }
+
+    /// Returns all exposed hardware units with live register values and optional labels.
+    pub fn units(&self, machine: &Machine) -> Vec<UnitSnapshot> {
+        if !self.attached {
+            return Vec::new();
+        }
+        self.info
+            .units
+            .iter()
+            .map(|u| {
+                let values = machined::registers_all(machine, u.id);
+                let unit = Unit {
+                    name: u.name.clone(),
+                    kind: u.kind.clone(),
+                    registers: u.registers.iter().enumerate().map(|(i, (n, _))| (n.clone(), values.get(i).copied().unwrap_or(0) as u64)).collect(),
+                };
+                let label = views::unit_label(&self.info.system, &unit);
+                let registers = u
+                    .registers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (n, bits))| Register { name: n.clone(), value: values.get(i).copied().unwrap_or(0) as u64, bits: *bits })
+                    .collect();
+                UnitSnapshot { id: u.id, name: u.name.clone(), kind: u.kind.clone(), label, writable_registers: false, registers }
+            })
+            .collect()
     }
 
     /// The units with their registers read live, `LiveUnits`.
@@ -1177,9 +1242,13 @@ impl Debugger {
         }
     }
 
-    /// `Disassemble`: DEBUG_DISASSEMBLE's records for processor 0 over the space named, else the pack's listing; each
-    /// reference kept for `reference`.
+    /// `Disassemble`: DEBUG_DISASSEMBLE's records for processor 0 over the space named, else the pack's listing.
     pub fn disassemble(&mut self, machine: &mut Machine, space: &str, address: i32, count: i32) -> Vec<Instruction> {
+        self.disassemble_processor(machine, 0, space, address, count)
+    }
+
+    /// Disassembles `count` instructions for `processor` over `space` via `DEBUG_DISASSEMBLE` or the system pack.
+    pub fn disassemble_processor(&mut self, machine: &mut Machine, processor: usize, space: &str, address: i32, count: i32) -> Vec<Instruction> {
         if !self.attached {
             return Vec::new();
         }
@@ -1204,7 +1273,8 @@ impl Debugger {
             return out;
         }
         let Some(id) = self.info.space_named(space).map(|s| s.id) else { return Vec::new() };
-        let text = match machine.disassemble(0, id, address as u32, count.max(0) as u32) {
+        let proc_id = self.info.processors.get(processor).map_or(processor as u32, |p| p.id);
+        let text = match machine.disassemble(proc_id, id, address as u32, count.max(0) as u32) {
             Ok(t) if !t.is_empty() => t,
             _ => "[]".to_string(),
         };
@@ -1468,6 +1538,8 @@ impl Source for Scoped<'_, '_> {
         self.d.refresh_registers(self.machine);
         self.d.refresh_units(self.machine, Set::Video);
         self.d.refresh_units(self.machine, Set::Apu);
+        self.d.refresh_units(self.machine, Set::Dma);
+        self.d.refresh_units(self.machine, Set::Board);
     }
 }
 

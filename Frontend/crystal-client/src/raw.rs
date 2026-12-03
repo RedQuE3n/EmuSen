@@ -4,8 +4,8 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case, dead_code, clippy::all)]
 
 pub const EMUSEN_SESSION_MAJOR: u32 = 1;
-pub const EMUSEN_SESSION_MINOR: u32 = 5;
-pub const EMUSEN_SESSION_VERSION: u32 = 65541;
+pub const EMUSEN_SESSION_MINOR: u32 = 6;
+pub const EMUSEN_SESSION_VERSION: u32 = 65542;
 pub const EMUSEN_SESSION_SERVICE: &[u8; 15] = b"emusen.session\0";
 pub const EMUSEN_SVC_NULL: i32 = -1;
 pub const EMUSEN_SVC_BAD_STRING: i32 = -5;
@@ -110,6 +110,9 @@ pub const EMUSEN_SESSION_TELEMETRY_SPRITES: u32 = 4;
 pub const EMUSEN_SESSION_TELEMETRY_PALETTES: u32 = 5;
 pub const EMUSEN_SESSION_TELEMETRY_AUDIO_CHANNELS: u32 = 6;
 pub const EMUSEN_SESSION_TELEMETRY_HARDWARE_LOAD: u32 = 7;
+pub const EMUSEN_SESSION_TELEMETRY_UNITS: u32 = 8;
+pub const EMUSEN_SESSION_TELEMETRY_COUNTERS: u32 = 9;
+pub const EMUSEN_SESSION_TELEMETRY_PHASES: u32 = 10;
 pub const EMUSEN_SESSION_EVENT_RUN: u32 = 1;
 pub const EMUSEN_CRYSTAL_MAJOR: u32 = 2;
 pub const EMUSEN_CRYSTAL_MINOR: u32 = 1;

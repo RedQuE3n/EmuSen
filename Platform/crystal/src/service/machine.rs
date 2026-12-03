@@ -28,6 +28,9 @@ pub fn sessions(c: &Call) -> Answer<Vec<u8>> {
 
 /// A session's capabilities, named for the groups that answer NOT_SUPPORTED without them, `Capabilities`.
 fn capabilities(e: &mut Engine) -> Vec<&'static str> {
+    let has_audio_peek = e.claims(emusen_native::core::sys::caps::AUDIO_PEEK);
+    let has_phases = e.claims(emusen_native::core::sys::caps::PHASES);
+    let has_telemetry = e.claims(emusen_native::core::sys::caps::TELEMETRY);
     let (d, m) = dm(e);
     let mut caps = vec!["breakpoints", "watches", "frame_logs", "cheats"];
     let halts = d.halts();
@@ -43,11 +46,24 @@ fn capabilities(e: &mut Engine) -> Vec<&'static str> {
     }
     if halts {
         caps.push("call_stack");
+        caps.push("profile");
     }
     caps.push("labels");
     caps.push("freezes");
     if !d.processors().is_empty() {
         caps.push("expressions");
+    }
+    if !d.info().units.is_empty() {
+        caps.push("units");
+    }
+    if has_audio_peek {
+        caps.push("audio_peek");
+    }
+    if has_phases {
+        caps.push("phases");
+    }
+    if has_telemetry {
+        caps.push("telemetry");
     }
     if m.is_some_and(|m| !d.dma_channels(m).is_empty()) {
         caps.push("dma_channels");
@@ -59,10 +75,10 @@ fn capabilities(e: &mut Engine) -> Vec<&'static str> {
     caps
 }
 
-/// `{"id","engine","system","byte_order","frame","max_sprites","tilemap_entry_stride","capabilities"}`, `Info`.
+/// Session summary JSON including run halt/pause flags and supported capability names.
 pub fn info(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
-    c.read(|e, _| {
+    c.read(|e, run| {
         let caps = capabilities(e);
         let mut j = Json::new();
         j.begin_object()
@@ -73,6 +89,8 @@ pub fn info(c: &Call) -> Answer<Vec<u8>> {
             .int("frame", e.total_frames())
             .int("max_sprites", e.debug.d.max_sprites() as i64)
             .int("tilemap_entry_stride", e.debug.d.tilemap_entry_stride() as i64)
+            .bool("halted", run.halted)
+            .bool("paused", run.paused)
             .strs("capabilities", caps)
             .end_object();
         Ok(j.finish().into_bytes())
@@ -115,11 +133,15 @@ fn own_run_control(c: &Call, e: &mut Engine, op: u32, processor: u32, argument: 
     let mut result = 0;
     match op {
         run::PAUSE => return Err(not_supported("This provider has no frame loop to pause; pausing is the frontend's (emusen.frontend@1).")),
-        run::RESUME => request = "resume",
+        run::RESUME => {
+            d.clear_ephemeral_breakpoints();
+            request = "resume";
+        }
         run::STEP => {
             if argument < 1 {
                 return Err(refused(status::BAD_ARGUMENT, "Step count must be at least 1."));
             }
+            d.clear_ephemeral_breakpoints();
             let registry = halting(d, &core, processor)?;
             registry.arm_step(int32(argument, "count")?);
         }
@@ -134,6 +156,7 @@ fn own_run_control(c: &Call, e: &mut Engine, op: u32, processor: u32, argument: 
             if depth < 0 {
                 return Err(refused(status::BAD_ARGUMENT, "Already at the outermost frame - nothing to step out of."));
             }
+            d.clear_ephemeral_breakpoints();
             if !halting(d, &core, processor)?.arm_step_to_depth(depth) {
                 return Err(not_supported("This core's breakpoints are not told its call stack, so they cannot step to a depth."));
             }
@@ -144,7 +167,7 @@ fn own_run_control(c: &Call, e: &mut Engine, op: u32, processor: u32, argument: 
                 return Err(refused(status::BAD_ARGUMENT, format!("{argument} is not a 32-bit address")));
             }
             let at = argument as u32 as i32;
-            result = registry.add_breakpoint(at, at, None, None) as i64;
+            result = registry.arm_run_to_address(at) as i64;
         }
         run::TO_INTERRUPT => {
             let Some(kind) = CallKind::from_number(argument).filter(|_| (1..=4).contains(&argument)) else {
@@ -351,9 +374,10 @@ pub fn disassemble(c: &Call, processor: u32, space_name: Raw, address: u32, coun
     c.target()?;
     c.read(|e, _| {
         let core = e.name.clone();
+        let proc_idx = processor_of(&e.debug.d, &core, processor)?;
         let name = match space_name {
             Some(s) => s.to_string(),
-            None => match processor_of(&e.debug.d, &core, processor)? {
+            None => match proc_idx {
                 Some(i) => e.debug.d.processors()[i].code_space.clone().unwrap_or_else(|| "CpuBus".to_string()),
                 None => "CpuBus".to_string(),
             },
@@ -368,7 +392,7 @@ pub fn disassemble(c: &Call, processor: u32, space_name: Raw, address: u32, coun
         let count = int32(count as i64, "count")?;
         let (d, m) = dm(e);
         let Some(m) = m else { return Ok(b"[]".to_vec()) };
-        let listed = d.disassemble(m, &name, address as i32, count);
+        let listed = d.disassemble_processor(m, proc_idx.unwrap_or(0), &name, address as i32, count);
         let mut j = Json::new();
         j.begin_array();
         for i in &listed {

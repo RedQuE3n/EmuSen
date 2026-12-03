@@ -66,6 +66,7 @@ pub struct Breakpoint {
     pub hits: i64,
     pub condition: Option<String>,
     pub log: Option<String>,
+    pub ephemeral: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,8 +223,22 @@ impl BreakpointRegistry {
         let (address, end) = if end < address { (end, address) } else { (address, end) };
         let id = self.next_id;
         self.next_id += 1;
-        self.breakpoints.push(Breakpoint { id, address, end, enabled: true, hits: 0, condition: condition.map(str::to_string), log: log.map(str::to_string) });
+        self.breakpoints.push(Breakpoint { id, address, end, enabled: true, hits: 0, condition: condition.map(str::to_string), log: log.map(str::to_string), ephemeral: false });
         id
+    }
+
+    /// Replaces any prior one-shot run-to-address breakpoint with an ephemeral breakpoint at `address`.
+    pub fn arm_run_to_address(&mut self, address: i32) -> i32 {
+        self.clear_ephemeral();
+        let id = self.next_id;
+        self.next_id += 1;
+        self.breakpoints.push(Breakpoint { id, address, end: address, enabled: true, hits: 0, condition: None, log: None, ephemeral: true });
+        id
+    }
+
+    /// Removes every ephemeral one-shot breakpoint from this registry.
+    pub fn clear_ephemeral(&mut self) {
+        self.breakpoints.retain(|b| !b.ephemeral);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -536,7 +551,7 @@ impl BreakpointRegistry {
         self.run_to_frame = frame;
     }
 
-    /// `DisarmSteps`: every armed step and run-to cancelled, the breakpoints left alone.
+    /// `DisarmSteps`: every armed step and run-to cancelled, the permanent breakpoints left alone.
     pub fn disarm_steps(&mut self) {
         self.single_step_armed = false;
         self.steps_remaining = 0;
@@ -545,6 +560,7 @@ impl BreakpointRegistry {
         self.run_to_scanline = -1;
         self.run_to_frame = -1;
         self.event_break_pending = false;
+        self.clear_ephemeral();
     }
 
     /// A condition that fails to evaluate is reported and dropped, and holds this once.
@@ -656,6 +672,11 @@ impl BreakpointRegistry {
                 None => format!("breakpoint #{id} {where_}"),
                 Some(c) => format!("breakpoint #{id} {where_} (if {c})"),
             };
+            if bp.ephemeral {
+                self.breakpoints.remove(i);
+            } else {
+                self.breakpoints.retain(|b| !(b.ephemeral && address >= b.address && address <= b.end));
+            }
             return true;
         }
         false
@@ -684,5 +705,31 @@ mod tests {
         assert_eq!(r.last_condition_error, format!("breakpoint #{id}: Unknown symbol 'Q'. (condition dropped)"));
         assert_eq!(r.last_break_reason, "breakpoint #1 at $000010");
         assert_eq!(r.breakpoints()[0].condition, None);
+    }
+
+    #[test]
+    fn ephemeral_run_to_address_clears_on_hit_replace_and_disarm() {
+        let mut r = BreakpointRegistry::new();
+        let perm = r.add_breakpoint(0x20, 0x20, None, None);
+        let first = r.arm_run_to_address(0x40);
+        assert_eq!(r.breakpoints().len(), 2);
+        let second = r.arm_run_to_address(0x50);
+        assert_ne!(first, second);
+        assert_eq!(r.breakpoints().len(), 2);
+        assert!(r.should_break(0x50, 0, &mut Unprepared));
+        assert_eq!(r.breakpoints().len(), 1);
+        assert_eq!(r.breakpoints()[0].id, perm);
+        assert!(!r.should_break(0x50, 0, &mut Unprepared));
+
+        r.arm_run_to_address(0x60);
+        assert_eq!(r.breakpoints().len(), 2);
+        r.disarm_steps();
+        assert_eq!(r.breakpoints().len(), 1);
+        assert_eq!(r.breakpoints()[0].id, perm);
+
+        r.arm_run_to_address(0x20);
+        assert!(r.should_break(0x20, 0, &mut Unprepared));
+        assert_eq!(r.breakpoints().len(), 1);
+        assert_eq!(r.breakpoints()[0].id, perm);
     }
 }

@@ -21,19 +21,43 @@ fn breakpoints<'d>(d: &'d mut Debugger, core: &str, processor: u32) -> Answer<&'
     d.registry_of(p).ok_or_else(|| not_supported("This core has no breakpoints on that processor."))
 }
 
-/// A registry's breakpoints answered as the C# `SessionService.BpList` writes them.
+/// Serializes a breakpoint registry including conditions, log expressions, hit counts, and access kinds.
 fn list(b: &BreakpointRegistry) -> Vec<u8> {
     let mut j = Json::new();
     j.begin_object().key_array("code");
     for x in b.breakpoints() {
-        j.begin_object().int("id", x.id as i64).u64("address", x.address as u32 as u64).u64("end", x.end as u32 as u64).bool("enabled", x.enabled).int("hits", x.hits);
-        j.str_or_null("condition", x.condition.as_deref()).str_or_null("log", x.log.as_deref()).end_object();
+        j.begin_object()
+            .int("id", x.id as i64)
+            .u64("address", x.address as u32 as u64)
+            .u64("end", x.end as u32 as u64)
+            .bool("enabled", x.enabled)
+            .bool("ephemeral", x.ephemeral)
+            .str("access", "x")
+            .int("hits", x.hits)
+            .int("hit_count", x.hits)
+            .str_or_null("condition", x.condition.as_deref())
+            .str_or_null("log", x.log.as_deref())
+            .str_or_null("log_expr", x.log.as_deref())
+            .end_object();
     }
     j.end_array().key_array("data");
     for x in b.data_breakpoints() {
-        j.begin_object().int("id", x.id as i64).str("space", &x.space).u64("address", x.address as u32 as u64).u64("end", x.end as u32 as u64).int("value", x.value as i64);
-        j.bool("on_read", x.on_read).bool("changed_only", x.changed_only).bool("enabled", x.enabled).int("hits", x.hits);
-        j.str_or_null("condition", x.condition.as_deref()).str_or_null("log", x.log.as_deref()).end_object();
+        j.begin_object()
+            .int("id", x.id as i64)
+            .str("space", &x.space)
+            .u64("address", x.address as u32 as u64)
+            .u64("end", x.end as u32 as u64)
+            .int("value", x.value as i64)
+            .bool("on_read", x.on_read)
+            .str("access", if x.on_read { "r" } else { "w" })
+            .bool("changed_only", x.changed_only)
+            .bool("enabled", x.enabled)
+            .int("hits", x.hits)
+            .int("hit_count", x.hits)
+            .str_or_null("condition", x.condition.as_deref())
+            .str_or_null("log", x.log.as_deref())
+            .str_or_null("log_expr", x.log.as_deref())
+            .end_object();
     }
     j.end_array().key_array("forbid");
     for x in b.forbid_ranges() {
@@ -49,6 +73,14 @@ fn list(b: &BreakpointRegistry) -> Vec<u8> {
     j.finish().into_bytes()
 }
 
+/// Reads a breakpoint log expression from either `"log"` or `"log_expr"`.
+fn optional_log_expr(spec: &Value) -> Answer<Option<String>> {
+    match args::optional_string(spec, "log")? {
+        Some(s) => Ok(Some(s)),
+        None => args::optional_string(spec, "log_expr"),
+    }
+}
+
 /// A code breakpoint, its condition and log checked first: PARSE with the evaluator's words, nothing added.
 pub fn bp_add(c: &Call, processor: u32, spec: Raw) -> Answer<i64> {
     c.change(|e, _| {
@@ -60,7 +92,7 @@ pub fn bp_add(c: &Call, processor: u32, spec: Raw) -> Answer<i64> {
         breakpoints(d, &core, processor)?;
         let address = args::address(&spec, "address")?;
         let end = args::optional_address(&spec, "end")?.unwrap_or(address);
-        let (condition, log) = (args::optional_string(&spec, "condition")?, args::optional_string(&spec, "log")?);
+        let (condition, log) = (args::optional_string(&spec, "condition")?, optional_log_expr(&spec)?);
         let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
         d.add_breakpoint(m, p, address, end, condition.as_deref(), log.as_deref()).map(|id| id as i64).map_err(|why| refused(status::PARSE, why))
     })
@@ -82,7 +114,7 @@ pub fn bp_add_data(c: &Call, processor: u32, spec: Raw) -> Answer<i64> {
         let value = int32(args::optional_int(&spec, "value")?.unwrap_or(-1), "value")?;
         let on_read = args::optional_bool(&spec, "on_read")?.unwrap_or(false);
         let changed_only = args::optional_bool(&spec, "changed_only")?.unwrap_or(false);
-        let (condition, log) = (args::optional_string(&spec, "condition")?, args::optional_string(&spec, "log")?);
+        let (condition, log) = (args::optional_string(&spec, "condition")?, optional_log_expr(&spec)?);
         let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
         d.add_data_breakpoint(m, p, &named, address, end, value, on_read, changed_only, condition.as_deref(), log.as_deref()).map(|id| id as i64).map_err(|why| refused(status::PARSE, why))
     })

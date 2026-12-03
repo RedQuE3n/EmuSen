@@ -52,14 +52,73 @@ pub fn coprocessor_history(c: &Call) -> Answer<Vec<u8>> {
     Err(not_supported("This core does not keep coprocessor register history."))
 }
 
-/// `[{"name","address","width","mode"}]`: where each vector's pointer lives.
+/// Decodes a resolved interrupt vector target from raw bus bytes.
+fn decode_vector_target_bytes(system: &str, bytes: &[u8], address: i32, width: i32, big_endian: bool) -> Option<u64> {
+    if matches!(system, "gb" | "gbc") {
+        let b0 = bytes.first().copied().unwrap_or(0);
+        let b1 = bytes.get(1).copied().unwrap_or(0);
+        let b2 = bytes.get(2).copied().unwrap_or(0);
+        return Some(if b0 == 0xC3 { u64::from(u16::from_le_bytes([b1, b2])) } else { address as u32 as u64 });
+    }
+    let w = usize::try_from(width).ok()?.clamp(1, 4);
+    let slice = bytes.get(..w)?;
+    Some(if big_endian {
+        slice.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b))
+    } else {
+        slice.iter().enumerate().fold(0u64, |acc, (i, &b)| acc | (u64::from(b) << (8 * i)))
+    })
+}
+
+/// Resolves one interrupt vector target address from the main bus space.
+fn resolve_vector_target(
+    d: &mut emusen_crystal_debug::Debugger,
+    m: &mut emusen_core_host::Machine,
+    system: &str,
+    bus: &str,
+    address: i32,
+    width: i32,
+) -> Option<u64> {
+    if matches!(system, "gb" | "gbc") {
+        let mut op = [0u8; 3];
+        d.space_read_bulk(m, bus, address, &mut op);
+        return decode_vector_target_bytes(system, &op, address, width, false);
+    }
+    let w = usize::try_from(width).ok()?.clamp(1, 4);
+    let mut buf = [0u8; 4];
+    d.space_read_bulk(m, bus, address, &mut buf[..w]);
+    let big = d.space_big_endian(bus);
+    decode_vector_target_bytes(system, &buf[..w], address, width, big)
+}
+
+/// `[{"name","address","width","mode","target"}]`: each vector's pointer address and resolved target.
 pub fn vectors(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
+        let system = e.debug.d.info().system.clone();
+        let (d, mut m) = dm(e);
+        let bus = m.as_deref().and_then(|m| {
+            let spaces = d.spaces(m);
+            d.processors()
+                .first()
+                .and_then(|p| p.code_space.clone())
+                .filter(|name| spaces.iter().any(|s| s.name.eq_ignore_ascii_case(name)))
+                .or_else(|| find_space(&spaces, &["CpuBus", "BUS", "Z80BUS", "M68KBUS", "R3000BUS"]).map(|s| s.name.clone()))
+                .or_else(|| spaces.first().map(|s| s.name.clone()))
+        });
+        let entries = d.interrupt_vectors();
         let mut j = Json::new();
         j.begin_array();
-        for v in e.debug.d.interrupt_vectors() {
-            j.begin_object().str("name", v.0).u64("address", v.1 as u32 as u64).int("width", v.2 as i64).str("mode", v.3).end_object();
+        for v in entries {
+            let target = match (&mut m, bus.as_deref()) {
+                (Some(m), Some(bus_name)) => resolve_vector_target(d, m, &system, bus_name, v.1, v.2),
+                _ => None,
+            };
+            j.begin_object().str("name", v.0).u64("address", v.1 as u32 as u64).int("width", v.2 as i64).str("mode", v.3);
+            match target {
+                Some(t) => j.u64("target", t),
+                None => j.null("target"),
+            };
+            j.end_object();
         }
         j.end_array();
         Ok(j.finish().into_bytes())
@@ -249,6 +308,22 @@ pub fn trace_off(c: &Call, processor: u32) -> Answer<i64> {
 pub fn telemetry(c: &Call, which: u32) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
+        if which == kind::PHASES {
+            let names = e.phase_names();
+            let mut times = vec![0.0f64; names.len()];
+            let count = e.phases(&mut times).min(names.len());
+            let hz = e.frame_rate_hz();
+            let budget_ms = if hz > 0.0 { 1000.0 / hz } else { 0.0 };
+            let mut j = Json::new();
+            j.begin_array();
+            for i in 0..count {
+                let ms = times[i];
+                let percent = if budget_ms > 0.0 { (ms / budget_ms * 100.0).min(100.0) } else { 0.0 };
+                j.begin_object().str("name", &names[i]).f64("ms", ms).f64("percent", percent).f64("budget_ms", budget_ms).end_object();
+            }
+            j.end_array();
+            return Ok(j.finish().into_bytes());
+        }
         let (d, m) = dm(e);
         let registers = |set: Set| {
             let mut j = Json::new();
@@ -276,6 +351,32 @@ pub fn telemetry(c: &Call, which: u32) -> Answer<Vec<u8>> {
                 j.begin_array();
                 for (name, percent) in d.load() {
                     j.begin_object().str("name", &name).f64("percent", percent).str("kind", "emulator_cost").end_object();
+                }
+                j.end_array();
+                j.finish().into_bytes()
+            }
+            kind::UNITS => {
+                let mut j = Json::new();
+                j.begin_array();
+                for u in m.map(|m| d.units(m)).unwrap_or_default() {
+                    j.begin_object()
+                        .u64("id", u64::from(u.id))
+                        .str("name", &u.name)
+                        .str("kind", &u.kind)
+                        .str_or_null("label", u.label.as_deref())
+                        .bool("writable_registers", u.writable_registers)
+                        .key("registers");
+                    registers_json(&mut j, &u.registers);
+                    j.end_object();
+                }
+                j.end_array();
+                j.finish().into_bytes()
+            }
+            kind::COUNTERS => {
+                let mut j = Json::new();
+                j.begin_array();
+                for k in d.counters() {
+                    j.begin_object().str("name", &k.name).str("label", &k.label).str("unit", &k.unit).str("kind", &k.kind).int("value", k.value).end_object();
                 }
                 j.end_array();
                 j.finish().into_bytes()
@@ -314,9 +415,10 @@ pub fn palette_swatch(c: &Call) -> Answer<Vec<u8>> {
 pub fn audio_peek(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
-        let rate = e.audio_sample_rate();
+        let fallback_rate = e.audio_sample_rate();
         let (d, m) = dm(e);
-        let samples = m.map(|m| d.audio_samples(m).0).unwrap_or_default();
+        let (samples, core_rate) = m.map(|m| d.audio_samples(m)).unwrap_or_default();
+        let rate = if core_rate > 0 { core_rate } else { fallback_rate };
         let mut bytes = Vec::with_capacity(4 + 2 * samples.len());
         bytes.extend_from_slice(&(rate as u32).to_le_bytes());
         for s in samples {
@@ -546,4 +648,18 @@ pub fn gfx_view(c: &Call, view: Raw) -> Answer<Vec<u8>> {
             _ => Err(refused(status::ABSENT, format!("unknown gfx_view '{view}'"))),
         }
     })
+}
+
+#[cfg(test)]
+mod vector_tests {
+    use super::decode_vector_target_bytes;
+
+    #[test]
+    fn vector_target_decoding_handles_le_be_and_gb_trampolines() {
+        assert_eq!(decode_vector_target_bytes("nes", &[0x00, 0x80], 0xFFFC, 2, false), Some(0x8000));
+        assert_eq!(decode_vector_target_bytes("snes", &[0x34, 0x12], 0xFFEA, 2, false), Some(0x1234));
+        assert_eq!(decode_vector_target_bytes("md", &[0x00, 0x01, 0x23, 0x45], 0x0004, 4, true), Some(0x0001_2345));
+        assert_eq!(decode_vector_target_bytes("gb", &[0xC3, 0x50, 0x01], 0x0040, 2, false), Some(0x0150));
+        assert_eq!(decode_vector_target_bytes("gbc", &[0xF5, 0x00, 0x00], 0x0048, 2, false), Some(0x0048));
+    }
 }

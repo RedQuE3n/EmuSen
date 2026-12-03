@@ -535,6 +535,8 @@ pub struct ServiceInfo {
     pub frame: u64,
     pub max_sprites: Option<u32>,
     pub tilemap_entry_stride: Option<u32>,
+    pub halted: bool,
+    pub paused: bool,
     pub capabilities: Vec<String>,
 }
 
@@ -582,6 +584,55 @@ pub struct DebugCaps {
     pub has_oam_addr: bool,
     pub has_tile_addr: bool,
     pub gfx_views: Vec<GfxViewInfo>,
+}
+
+/// Decoded `audio_peek` buffer: sample rate in Hz and interleaved PCM samples.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AudioPeek {
+    pub sample_rate: u32,
+    pub samples: Vec<i16>,
+}
+
+/// One register entry returned by processor or hardware unit snapshots.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct RegisterValue {
+    pub name: String,
+    pub value: u64,
+    pub bits: u32,
+}
+
+/// One structured hardware unit snapshot returned by `TELEMETRY_UNITS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct UnitInfo {
+    pub id: u32,
+    pub name: String,
+    pub kind: String,
+    pub label: Option<String>,
+    pub writable_registers: bool,
+    pub registers: Vec<RegisterValue>,
+}
+
+/// One core telemetry counter returned by `TELEMETRY_COUNTERS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct TelemetryCounter {
+    pub name: String,
+    pub label: String,
+    pub unit: String,
+    pub kind: String,
+    pub value: i64,
+}
+
+/// One frame timing phase returned by `TELEMETRY_PHASES`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TelemetryPhase {
+    pub name: String,
+    pub ms: f64,
+    pub percent: f64,
+    pub budget_ms: f64,
 }
 
 #[cfg(test)]

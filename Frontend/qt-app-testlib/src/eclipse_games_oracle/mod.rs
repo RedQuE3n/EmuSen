@@ -103,7 +103,10 @@ fn board_held(scene: &mut Scene<'_>) {
         if (scale - unit).abs() > 1e-9 {
             differences.push(format!("{at}: gamesBackdrop pixelScale {scale} != unit {unit}"));
         }
-        for gone in ["gamesDisc", "nav", "wordmark", "gamesConsoleRibbon", "gamesViewToggle"] {
+        for gone in [
+            "gamesDisc", "nav", "wordmark", "gamesConsoleRibbon", "gamesViewToggle",
+            "gamesActions", "gamesStart", "gamesPage", "gamesMenuBtn",
+        ] {
             if shown(&tree, gone).is_some() {
                 differences.push(format!("{at}: Game Selection must not draw {gone}"));
             }
@@ -112,20 +115,20 @@ fn board_held(scene: &mut Scene<'_>) {
             "gamesStatus", "battery", "clock", "search", "gamesSidebar", "gamesCrumb", "gamesConsoleStepper", "gamesHeading",
             "gamesFilterCycle", "gamesSort", "gamesCounter", "gamesRail", "gamesGrid", "gamesCoverMonolith", "gamesCoverArt",
             "gamesConsole", "gamesTitle", "gamesFavBtn", "gamesAside", "gamesMediaSource", "gamesPreviewStage", "gamesFacts",
-            "gamesActions", "gamesStart", "gamesPage", "gamesMenuBtn", "help", "gamesFootSummary",
+            "gamesFooter", "gamesHelp", "help", "help-PlayResume", "help-Back", "help-GamePage", "help-Favourite", "help-Places",
+            "gamesSummaryPill", "gamesFootSummary",
         ] {
             if shown(&tree, name).is_none() {
                 differences.push(format!("{at}: {name} not shown"));
             }
         }
-        if let (Some(aside), Some(start), Some(page), Some(menu)) = (shown(&tree, "gamesAside"), shown(&tree, "gamesStart"), shown(&tree, "gamesPage"), shown(&tree, "gamesMenuBtn")) {
-            let aside_right = aside.x + aside.w;
-            let menu_right = menu.x + menu.w;
-            if menu_right > aside_right - 16.0 * px {
-                differences.push(format!("{at}: gamesMenuBtn right edge {menu_right:.1} overflows gamesAside right edge {aside_right:.1} (margin {:.1})", aside_right - menu_right));
-            }
-            if page.x < start.x + start.w || menu.x < page.x + page.w {
-                differences.push(format!("{at}: gamesActions pills overlap (start={:.1}+{:.1}, page={:.1}+{:.1}, menu={:.1})", start.x, start.w, page.x, page.w, menu.x));
+        if let (Some(help_pill), Some(summary)) = (shown(&tree, "gamesHelp"), shown(&tree, "gamesSummaryPill")) {
+            if help_pill.x + help_pill.w + 16.0 * px > summary.x {
+                differences.push(format!(
+                    "{at}: gamesHelp right edge {:.1} overlaps gamesSummaryPill at {:.1}",
+                    help_pill.x + help_pill.w,
+                    summary.x
+                ));
             }
         }
         if let (Some(card), Some(aside), Some(sidebar)) = (shown(&tree, "gamesCoverMonolith"), shown(&tree, "gamesAside"), shown(&tree, "gamesSidebar")) {
@@ -200,7 +203,7 @@ fn pictures(scene: &mut Scene<'_>, backend: &str, game: &str) {
     }
 }
 
-/// The game with no facts focused: optional genre/players/description stay hidden while console tag, telemetry and Start pill stay shown.
+/// The game with no facts focused: optional genre/players/description stay hidden while console tag, telemetry and Play prompt stay shown.
 fn bare_flows(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad) {
     press(scene, sdl, pad, PadControl::Down);
     wait_for(scene, "gamesTitle", "text", BARE, 2000);
@@ -217,8 +220,8 @@ fn bare_flows(scene: &mut Scene<'_>, sdl: &Sdl, pad: &VirtualPad) {
     }
     assert_eq!(read_shown(&tree, "gamesConsole", "tagText"), "Super Nintendo");
     assert_eq!(words(scene, "gamesFactValue.2"), "0");
-    assert_eq!(words(scene, "buttonLabel.0"), "Start");
-    assert!(shown(&tree, "gamesStart").is_some(), "Start pill remains shown on bare game");
+    assert_eq!(words(scene, "helpWords-PlayResume"), "Play");
+    assert!(shown(&tree, "help-PlayResume").is_some(), "Play prompt remains shown on bare game");
 }
 
 /// The focused tile's index.
@@ -509,15 +512,25 @@ pub fn controls_and_navigation() {
     with_games_view("qt-app-eclipse-games-nav", |scene, sdl, pad| {
         assert_eq!(words(scene, "gamesFilterCycleWords"), "Every game");
         assert_eq!(words(scene, "gamesSortWords"), "Name, A to Z");
-        assert_eq!(words(scene, "buttonLabel.0"), "Resume");
-        assert_eq!(words(scene, "buttonLabel.1"), "Game page");
+        assert_eq!(words(scene, "helpWords-PlayResume"), "Resume");
+        assert_eq!(words(scene, "helpWords-Back"), "Back");
+        assert_eq!(words(scene, "helpWords-GamePage"), "Game page");
+        assert_eq!(words(scene, "helpWords-Favourite"), "Favourite");
+        assert_eq!(words(scene, "helpWords-Places"), "places");
+        assert_eq!(read_shown(&scene.tree(), "help-Places", "capitalization"), "4");
+        press(scene, sdl, pad, PadControl::Down);
+        wait_for(scene, "gamesTitle", "text", BARE, 2000);
+        assert_eq!(words(scene, "helpWords-PlayResume"), "Play");
+        press(scene, sdl, pad, PadControl::Up);
+        wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
+        assert_eq!(words(scene, "helpWords-PlayResume"), "Resume");
         assert_eq!(words(scene, "gamesFactLabel.0"), "Core");
         assert_eq!(words(scene, "gamesFactLabel.1"), "Year");
         assert_eq!(words(scene, "gamesFactLabel.2"), "States");
         assert_eq!(words(scene, "gamesFactLabel.3"), "Time played");
         assert_eq!(words(scene, "gamesFactLabel.4"), "Players");
         let helped: Vec<String> = scene.tree().nodes.iter().filter(|n| n.visible && n.name.starts_with("help-")).map(|n| n.name.clone()).collect();
-        assert_eq!(helped, ["help-Start", "help-Back", "help-Favourite"], "the foot names A, B and Y");
+        assert_eq!(helped, ["help-PlayResume", "help-Back", "help-GamePage", "help-Favourite", "help-Places"], "the foot names A, B, X, Y and Menu");
 
         // Interactive left A-Z rail + LT/RT letter stepping.
         assert_eq!(read_shown(&scene.tree(), "gamesRail", "activeLetter"), "A");
@@ -533,7 +546,7 @@ pub fn controls_and_navigation() {
         wait_for(scene, "gamesRail", "activeLetter", "A", 2000);
         wait_for(scene, "gamesTitle", "text", PLAYED, 2000);
 
-        // The pad's walk from the first row: the filter pill and search above, the actions and favourite to the right, the rail to the left.
+        // The pad's walk from the first row: the filter pill and search above, favourite to the right, the rail to the left.
         let tree = scene.tree();
         assert!(scene.focus_item(&tree, tree.find_named("gamesTile.0").unwrap()));
         press(scene, sdl, pad, PadControl::Up);
@@ -545,15 +558,6 @@ pub fn controls_and_navigation() {
         press(scene, sdl, pad, PadControl::Down);
         assert_eq!(focused(scene), "gamesTile.0");
         press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesStart");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesPage");
-        press(scene, sdl, pad, PadControl::Right);
-        assert_eq!(focused(scene), "gamesMenuBtn");
-        press(scene, sdl, pad, PadControl::Left);
-        press(scene, sdl, pad, PadControl::Left);
-        assert_eq!(focused(scene), "gamesStart");
-        press(scene, sdl, pad, PadControl::Left);
         assert_eq!(focused(scene), "gamesFavBtn");
         press(scene, sdl, pad, PadControl::Left);
         assert_eq!(focused(scene), "gamesTile.0");
@@ -569,13 +573,21 @@ pub fn controls_and_navigation() {
         wait_for(scene, "gamesGrid", "count", &FAVOURITES.to_string(), 3000);
         set_filter(scene, emusen_qt_models::list_card::EVERY_GAME, GAMES);
 
-        // The monolith's PLACES button opens the List card.
-        let (x, y) = middle(scene, "gamesMenuBtn");
+        // Clicking the footer Places and Game page prompts opens List and Page and returns with B.
+        let (x, y) = middle(scene, "help-Places");
         scene.click(x, y);
         wait_for(scene, "screens", "shown", "List", 2000);
         scene.wait(300);
         press(scene, sdl, pad, PadControl::East);
         wait_for(scene, "screens", "shown", "Grid", 2000);
+        assert_eq!(scene.property("screens", "shown"), "Grid");
+        let (x, y) = middle(scene, "help-GamePage");
+        scene.click(x, y);
+        wait_for(scene, "screens", "shown", "Page", 2000);
+        scene.wait(300);
+        press(scene, sdl, pad, PadControl::East);
+        wait_for(scene, "screens", "shown", "Grid", 2000);
+        assert_eq!(scene.property("screens", "shown"), "Grid");
 
         // LB / RB and the stepper pill step the console beside this one; no global tabs are drawn here.
         let here = scene.property("screens", "key");

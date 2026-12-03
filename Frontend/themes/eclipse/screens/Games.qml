@@ -160,7 +160,7 @@ ThemeScreen {
             readonly property color gameCoreInk: root.isLight ? Tokens.text : (coverSphere.resolvedPlanet >= 0 ? coverSphere.tintLight : Qt.tint(root.gameSystemGlow, "#99FFFFFF"))
             readonly property color coronaInk: root.isLight ? Tokens.textStrong : Tokens.coronaColor
             property string settingsKey
-            property string startWords
+            property string backWords
             property string pageWords
             property string letterWords
             readonly property bool noLibrary: Library.consoles.count === 0 && listCells.count === 0 && !Browse.searched
@@ -171,10 +171,11 @@ ThemeScreen {
             readonly property string focusedArt: root.focusedCell ? (root.hasFanart ? root.focusedCell.hero : (root.focusedCell.miximage.length > 0 ? root.focusedCell.miximage : root.focusedCell.cover)) : ""
             readonly property bool focusedPaused: root.focusedCell !== null && Session.hasGame && Session.key === root.focusedCell.key
             readonly property int mediaAt: root.focusedCell && root.focusedCell.video.length > 0 ? 0 : (root.hasFanart ? 1 : 2)
-            readonly property var gamesHelp: Help.entries(Browse.searched ? Help.SectionSearched : Help.Section, { games: true })
             readonly property color successInk: Tokens.variant === Tokens.Light ? "#1E7A5F" : "#45C49E"
             readonly property color roseBg: Qt.rgba(243 / 255, 201 / 255, 210 / 255, 0.16)
             readonly property color pane: Tokens.variant === Tokens.Light ? Qt.rgba(255 / 255, 250 / 255, 246 / 255, 0.86) : Qt.rgba(7 / 255, 8 / 255, 15 / 255, 0.80)
+            readonly property color panelFill: root.isLight ? Qt.rgba(255 / 255, 250 / 255, 246 / 255, 0.94) : Qt.rgba(10 / 255, 13 / 255, 24 / 255, 0.90)
+            readonly property color panelBorder: root.isLight ? ink.plateEdge : Qt.rgba(1, 1, 1, 0.14)
             // The right monolith's glass, rgba(14, 17, 30, 0.76) to rgba(9, 11, 20, 0.86) in the dark (games-v2-kit .glass).
             readonly property color glassTop: root.isLight ? root.pane : Qt.rgba(14 / 255, 17 / 255, 30 / 255, 0.76)
             readonly property color glassFoot: root.isLight ? root.pane : Qt.rgba(9 / 255, 11 / 255, 20 / 255, 0.86)
@@ -440,17 +441,9 @@ ThemeScreen {
                         id: declared
                         required property int button
                         required property string label
+                        Binding { when: declared.button === PadGlyph.Back; target: root; property: "backWords"; value: declared.label }
                         Binding { when: declared.button === PadGlyph.Screensaver; target: root; property: "pageWords"; value: declared.label }
                         Binding { when: declared.button === PadGlyph.First; target: root; property: "letterWords"; value: declared.label }
-                    }
-                }
-                Repeater {
-                    model: root.gamesHelp
-                    Item {
-                        id: named
-                        required property int button
-                        required property string label
-                        Binding { when: named.button === PadGlyph.Accept; target: root; property: "startWords"; value: named.label }
                     }
                 }
                 Item {
@@ -874,7 +867,7 @@ ThemeScreen {
                                 }
                             }
                             Keys.onLeftPressed: if (letters.count > 0) letters.itemAt(Math.min(root.letterAt, letters.count - 1)).forceActiveFocus()
-                            Keys.onRightPressed: startPill.forceActiveFocus()
+                            Keys.onRightPressed: if (favBadgeBtn.visible) favBadgeBtn.forceActiveFocus()
                             Keys.onUpPressed: (event) => {
                                 if (listCells.currentIndex <= 0) {
                                     filterCyclePill.forceActiveFocus()
@@ -1380,7 +1373,6 @@ ThemeScreen {
                                 width: favRow.implicitWidth + 20 * root.px
                                 Accessible.name: favWords.text
                                 KeyNavigation.left: listCells.count > 0 ? listCells : null
-                                KeyNavigation.right: startPill
                                 KeyNavigation.up: status.search
                                 onActivated: Actions.favourite(root.focusedCell?.key ?? "")
                                 Rectangle {
@@ -1417,7 +1409,7 @@ ThemeScreen {
                             }
                         }
                     }
-                    // Right monolith: the 16:9 preview stage, six facts, the synopsis and the actions.
+                    // Right monolith: the 16:9 preview stage, six facts and the synopsis.
                     Glow {
                         visible: rightMonolith.visible && !root.isLight
                         x: rightMonolith.x
@@ -1695,7 +1687,7 @@ ThemeScreen {
                                 width: parent.width
                                 text: root.factsHere ? Browse.description : ""
                                 wrapMode: Text.WordWrap
-                                maximumLineCount: 3
+                                maximumLineCount: Math.max(3, Math.floor((rightMonolith.height - rightMonolith.pad - aboutCol.y - (chips.implicitHeight > 0 ? chips.implicitHeight + aboutCol.spacing : 0)) / (25 * root.px)))
                                 elide: Text.ElideRight
                                 color: own.words
                                 size: 16
@@ -1725,89 +1717,6 @@ ThemeScreen {
                                 FactTag { objectName: "playersChip"; tagText: root.factsHere ? Browse.players : "" }
                                 FactTag { tagText: root.focusedCell && root.focusedCell.patched ? Words.bigPicturePatchedLabel : ""; bg: root.roseBg; fg: ink.rose }
                                 FactTag { tagText: root.focusedCell && root.focusedCell.discCount > 1 ? Words.line([Words.count(root.focusedCell.discCount), Words.bigPictureDiscLabel]) : "" }
-                            }
-                        }
-                        Row {
-                            id: actions
-                            objectName: "gamesActions"
-                            x: rightMonolith.pad
-                            y: rightMonolith.height - rightMonolith.pad - height
-                            spacing: 12 * root.px
-                            Pill {
-                                id: startPill
-                                objectName: "gamesStart"
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Accept
-                                label: root.focusedCell && root.focusedCell.statesCount > 0 ? Words.desktopResumeLabel : (root.startWords.length > 0 ? root.startWords : Words.desktopPlayLabel)
-                                filled: true
-                                glows: false
-                                tall: 54
-                                glyphSide: 30
-                                leadLetterSize: 14
-                                labelSize: 17
-                                lead: 10
-                                trail: 24
-                                gap: 10
-                                place: 0
-                                pixelScale: canvas.unit
-                                onActivated: Actions.play(root.focusedCell?.key ?? "")
-                                KeyNavigation.left: favBadgeBtn
-                                Glow {
-                                    z: -1
-                                    visible: !root.isLight
-                                    anchors.fill: parent
-                                    radius: height / 2
-                                    color: Qt.rgba(246 / 255, 231 / 255, 216 / 255, 0.30)
-                                    blur: 30 * root.px
-                                    offsetY: 10 * root.px
-                                    pixelScale: canvas.unit
-                                }
-                                KeyNavigation.right: pagePill
-                                KeyNavigation.up: status.search
-                            }
-                            Pill {
-                                id: pagePill
-                                objectName: "gamesPage"
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Screensaver
-                                label: root.pageWords.length > 0 ? root.pageWords : Words.desktopDetailsLabel
-                                outline: ink.pillLine
-                                tall: 54
-                                glyphSide: 30
-                                letterSize: 13
-                                labelSize: 17
-                                lead: 10
-                                trail: 24
-                                gap: 10
-                                place: 1
-                                pixelScale: canvas.unit
-                                onActivated: Actions.openPage(root.focusedCell?.key ?? "")
-                                KeyNavigation.left: startPill
-                                KeyNavigation.right: menuPill
-                                KeyNavigation.up: status.search
-                            }
-                            Pill {
-                                id: menuPill
-                                objectName: "gamesMenuBtn"
-                                controller: frame.controller
-                                unit: root.px
-                                button: PadGlyph.Options
-                                label: Words.places
-                                outline: ink.pillLine
-                                tall: 54
-                                glyphSide: 28
-                                letterSize: 11
-                                labelSize: 15
-                                lead: 10
-                                trail: 22
-                                gap: 10
-                                place: 2
-                                pixelScale: canvas.unit
-                                onActivated: Actions.openListCard()
-                                KeyNavigation.left: pagePill
-                                KeyNavigation.up: status.search
                             }
                         }
                     }
@@ -1903,36 +1812,110 @@ ThemeScreen {
                     Binding {
                         listCells.currentIndex: Browse.focusRow
                     }
-                    HelpLine {
-                        objectName: "gamesHelp"
-                        unit: root.px
-                        controller: frame.controller
+                    Item {
+                        id: gamesFooter
+                        objectName: "gamesFooter"
                         visible: !Browse.typing && !root.noLibrary
-                        model: root.gamesHelp
-                        ink: ink.help
-                        middle: 1148
-                        inset: 40
-                        Row {
-                            spacing: 10 * root.px
-                            PlanetSphere {
-                                objectName: "gamesFootPlanet"
-                                unit: root.px
+                        x: root.leftX
+                        y: root.workFoot + 24 * root.px
+                        width: root.width - root.leftX - 64 * root.px
+                        height: 46 * root.px
+                        Rectangle {
+                            id: gamesHelp
+                            objectName: "gamesHelp"
+                            x: 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: gamesHelpRow.implicitWidth + 36 * root.px
+                            height: 46 * root.px
+                            radius: 23 * root.px
+                            color: root.panelFill
+                            border.width: 1 * root.px
+                            border.color: root.panelBorder
+                            Row {
+                                id: gamesHelpRow
+                                objectName: "help"
+                                x: 18 * root.px
                                 anchors.verticalCenter: parent.verticalCenter
-                                planet: -2
-                                engine: root.inConsole ? root.sectionEngine : root.gameEngine
-                                libretro: root.inConsole ? root.sectionLibretro : root.gameLibretro
-                                side: 20
-                                glowBlur: 8
-                                glowSpread: 1
-                                pixelScale: canvas.unit
+                                spacing: 20 * root.px
+                                FooterPrompt {
+                                    objectName: "help-PlayResume"
+                                    wordsItem.objectName: "helpWords-PlayResume"
+                                    unit: root.px
+                                    button: PadGlyph.Accept
+                                    lead: true
+                                    label: root.focusedPaused || (root.focusedCell !== null && root.focusedCell.statesCount > 0) ? Words.desktopResumeLabel : Words.desktopPlayLabel
+                                    onTriggered: if (root.focusedCell) Actions.play(root.focusedCell.key)
+                                }
+                                FooterPrompt {
+                                    objectName: "help-Back"
+                                    wordsItem.objectName: "helpWords-Back"
+                                    unit: root.px
+                                    button: PadGlyph.Back
+                                    label: Browse.searched && root.backWords.length > 0 ? root.backWords : Words.desktopBackLabel
+                                    onTriggered: Actions.back()
+                                }
+                                FooterPrompt {
+                                    objectName: "help-GamePage"
+                                    wordsItem.objectName: "helpWords-GamePage"
+                                    unit: root.px
+                                    button: PadGlyph.Screensaver
+                                    label: root.pageWords.length > 0 ? root.pageWords : Words.homeGameDetails
+                                    onTriggered: if (root.focusedCell) Actions.openPage(root.focusedCell.key)
+                                }
+                                FooterPrompt {
+                                    objectName: "help-Favourite"
+                                    wordsItem.objectName: "helpWords-Favourite"
+                                    unit: root.px
+                                    button: PadGlyph.Search
+                                    label: Words.desktopFavouriteLabel
+                                    onTriggered: if (root.focusedCell) Actions.favourite(root.focusedCell.key)
+                                }
+                                FooterPrompt {
+                                    objectName: "help-Places"
+                                    wordsItem.objectName: "helpWords-Places"
+                                    unit: root.px
+                                    button: PadGlyph.Options
+                                    label: Words.places.toLowerCase()
+                                    capitalization: Font.Capitalize
+                                    onTriggered: Actions.openListCard()
+                                }
                             }
-                            Line {
-                                objectName: "gamesFootSummary"
-                                unit: root.px
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Words.line([Browse.heading, Browse.countLine])
-                                color: ink.help
-                                size: 16
+                        }
+                        Rectangle {
+                            id: gamesSummaryPill
+                            objectName: "gamesSummaryPill"
+                            x: parent.width - width
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: gamesSummaryRow.implicitWidth + 32 * root.px
+                            height: 46 * root.px
+                            radius: 23 * root.px
+                            color: root.panelFill
+                            border.width: 1 * root.px
+                            border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.24)
+                            Row {
+                                id: gamesSummaryRow
+                                anchors.centerIn: parent
+                                spacing: 10 * root.px
+                                PlanetSphere {
+                                    objectName: "gamesFootPlanet"
+                                    unit: root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    planet: -2
+                                    engine: root.inConsole ? root.sectionEngine : root.gameEngine
+                                    libretro: root.inConsole ? root.sectionLibretro : root.gameLibretro
+                                    side: 20
+                                    glowBlur: 8
+                                    glowSpread: 1
+                                    pixelScale: canvas.unit
+                                }
+                                Line {
+                                    objectName: "gamesFootSummary"
+                                    unit: root.px
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Words.line([Browse.heading, Browse.countLine])
+                                    color: Tokens.muted
+                                    size: 14.5
+                                }
                             }
                         }
                     }

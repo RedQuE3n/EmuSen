@@ -214,8 +214,73 @@ pub struct Game {
 /// Where a halt stopped.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Halted {
-    pub processor: u32,
+    #[serde(deserialize_with = "deserialize_processor")]
+    pub processor: String,
     pub address: u64,
+}
+
+pub(crate) fn deserialize_processor<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct ProcessorVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for ProcessorVisitor {
+        type Value = String;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a processor name string or integer id")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(v.to_owned())
+        }
+
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            u64::try_from(v)
+                .map(|n| n.to_string())
+                .map_err(|_| E::invalid_value(serde::de::Unexpected::Signed(v), &self))
+        }
+    }
+
+    deserializer.deserialize_any(ProcessorVisitor)
+}
+
+pub(crate) fn deserialize_opt_processor<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptProcessorVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for OptProcessorVisitor {
+        type Value = Option<String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("null, a processor name string, or a non-negative integer id")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D2: serde::Deserializer<'de>>(self, deserializer: D2) -> Result<Self::Value, D2::Error> {
+            deserialize_processor(deserializer).map(Some)
+        }
+    }
+
+    deserializer.deserialize_option(OptProcessorVisitor)
 }
 
 /// A port and the controller in it.
@@ -637,7 +702,7 @@ pub struct TelemetryPhase {
 
 #[cfg(test)]
 mod tests {
-    use super::Discs;
+    use super::{Discs, Halted, SessionInfo};
 
     #[test]
     fn an_empty_drive_is_no_index() {
@@ -648,5 +713,13 @@ mod tests {
         let other = serde_json::from_str::<Discs>(r#"{"count":2,"index":-2,"can_change":true}"#).expect("the rest of the answer read");
         assert_eq!((other.index, other.unread_index, other.count, other.can_change), (None, Some(-2), 2, true), "only the runtime's -1 is an empty drive");
         assert_eq!(serde_json::from_str::<Discs>(r#"{"count":0,"index":-1}"#).unwrap().unread_index, None);
+    }
+
+    #[test]
+    fn halted_accepts_string_and_integer_processor() {
+        let named: SessionInfo = serde_json::from_str(r#"{"halted":{"processor":"cpu","address":32768}}"#).unwrap();
+        assert_eq!(named.halted, Some(Halted { processor: "cpu".into(), address: 32768 }));
+        let indexed: SessionInfo = serde_json::from_str(r#"{"halted":{"processor":0,"address":32768}}"#).unwrap();
+        assert_eq!(indexed.halted, Some(Halted { processor: "0".into(), address: 32768 }));
     }
 }

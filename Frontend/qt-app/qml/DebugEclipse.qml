@@ -113,7 +113,11 @@ FocusScope {
         color: pill.focused ? Kit.Tokens.accent
             : (pill.primary ? Kit.Tokens.accent
             : (pill.active ? Qt.alpha(ThemeInk.corona, 0.20)
-            : (pill.danger ? ThemeInk.errorFill : Kit.Tokens.inputSurface)))
+            : (pill.danger
+                ? Qt.rgba(Kit.Tokens.surface.r * 0.78 + ThemeInk.error.r * 0.22,
+                          Kit.Tokens.surface.g * 0.78 + ThemeInk.error.g * 0.22,
+                          Kit.Tokens.surface.b * 0.78 + ThemeInk.error.b * 0.22, 1.0)
+                : Kit.Tokens.inputSurface)))
         border.width: (pill.focused || pill.primary) ? 0 : Math.max(1, 1 * root.boardUnit)
         border.color: pill.danger ? ThemeInk.error : (pill.active ? ThemeInk.corona : ThemeInk.hairline)
 
@@ -334,7 +338,8 @@ FocusScope {
                             visible: (root.tel.compactPill ?? "").length > 0
                             Layout.alignment: Qt.AlignVCenter
                             Layout.preferredHeight: 32 * root.boardUnit
-                            Layout.preferredWidth: telSummaryTxt.implicitWidth + 24 * root.boardUnit
+                            Layout.minimumWidth: 168 * root.boardUnit
+                            Layout.preferredWidth: Math.max(168 * root.boardUnit, telSummaryTxt.implicitWidth + 24 * root.boardUnit)
                             radius: 16 * root.boardUnit
                             color: Kit.Tokens.inputSurface
                             border.width: Math.max(1, 1 * root.boardUnit)
@@ -2340,6 +2345,20 @@ FocusScope {
                                             }
                                         }
                                     }
+
+                                    CardLine {
+                                        objectName: "debugEclipseAudioEmpty"
+                                        visible: audioModel.count === 0 && !(root.view.audioPeek?.available ?? false)
+                                        anchors.centerIn: parent
+                                        width: parent.width - 48 * root.boardUnit
+                                        unit: root.boardUnit
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.WordWrap
+                                        text: root.labels.unexposed ?? ""
+                                        size: 16
+                                        weight: Font.DemiBold
+                                        color: ThemeInk.muted
+                                    }
                                 }
                             }
 
@@ -2461,41 +2480,57 @@ FocusScope {
                                     anchors.margins: 12 * root.boardUnit
                                     spacing: 8 * root.boardUnit
                                     CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.unitsHeading ?? ""; size: 15; weight: Font.Bold; color: ThemeInk.corona }
-                                    ListView {
-                                        id: unitsListView
+                                    Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        clip: true
-                                        spacing: 4 * root.boardUnit
-                                        model: unitsModel
-                                        delegate: Rectangle {
-                                            id: uRow
-                                            required property int index
-                                            required property var item
-                                            width: unitsListView.width
-                                            height: 32 * root.boardUnit
-                                            radius: 6 * root.boardUnit
-                                            color: (root.view.unitCursor ?? 0) === uRow.index ? ThemeInk.coronaSoft : Kit.Tokens.surfaceRaised
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.margins: 10 * root.boardUnit
-                                                Text {
-                                                    text: uRow.item.summary ?? ""
-                                                    color: Kit.Tokens.textStrong
-                                                    font.family: Kit.Tokens.faceCode
-                                                    font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                        ListView {
+                                            id: unitsListView
+                                            anchors.fill: parent
+                                            clip: true
+                                            spacing: 4 * root.boardUnit
+                                            model: unitsModel
+                                            delegate: Rectangle {
+                                                id: uRow
+                                                required property int index
+                                                required property var item
+                                                width: unitsListView.width
+                                                height: 32 * root.boardUnit
+                                                radius: 6 * root.boardUnit
+                                                color: (root.view.unitCursor ?? 0) === uRow.index ? ThemeInk.coronaSoft : Kit.Tokens.surfaceRaised
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.margins: 10 * root.boardUnit
+                                                    Text {
+                                                        text: uRow.item.summary ?? ""
+                                                        color: Kit.Tokens.textStrong
+                                                        font.family: Kit.Tokens.faceCode
+                                                        font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                    Text {
+                                                        text: uRow.item.binText ?? ""
+                                                        color: ThemeInk.muted
+                                                        font.family: Kit.Tokens.faceCode
+                                                        font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                    }
                                                 }
-                                                Item { Layout.fillWidth: true }
-                                                Text {
-                                                    text: uRow.item.binText ?? ""
-                                                    color: ThemeInk.muted
-                                                    font.family: Kit.Tokens.faceCode
-                                                    font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                TapHandler {
+                                                    onTapped: root.debugModel.selectUnitReg(uRow.index)
                                                 }
                                             }
-                                            TapHandler {
-                                                onTapped: root.debugModel.selectUnitReg(uRow.index)
-                                            }
+                                        }
+                                        CardLine {
+                                            objectName: "debugEclipseUnitsEmpty"
+                                            visible: unitsModel.count === 0
+                                            anchors.centerIn: parent
+                                            width: parent.width - 32 * root.boardUnit
+                                            unit: root.boardUnit
+                                            horizontalAlignment: Text.AlignHCenter
+                                            wrapMode: Text.WordWrap
+                                            text: root.labels.unexposed ?? ""
+                                            size: 16
+                                            weight: Font.DemiBold
+                                            color: ThemeInk.muted
                                         }
                                     }
                                 }

@@ -579,6 +579,33 @@ impl<'a> Session<'a> {
         self.json(|o, l| unsafe { f(self.ctx(), self.session, kind, o, l) })
     }
 
+    pub fn units(&self) -> Answer<Value> {
+        self.telemetry(abi::telemetry::UNITS)
+    }
+
+    pub fn telemetry_counters(&self) -> Answer<Value> {
+        self.telemetry(abi::telemetry::COUNTERS)
+    }
+
+    pub fn telemetry_phases(&self) -> Answer<Value> {
+        self.telemetry(abi::telemetry::PHASES)
+    }
+
+    pub fn tile_sheet(&self) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, tile_sheet);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, o, l) })
+    }
+
+    pub fn palette_swatch(&self) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, palette_swatch);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, o, l) })
+    }
+
+    pub fn audio_peek(&self) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, audio_peek);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, o, l) })
+    }
+
     pub fn state_save(&self, path: Option<&str>) -> Answer<()> {
         let f = req_entry!(self, state_save);
         let (p, pl) = text(path);
@@ -859,5 +886,34 @@ mod tests {
         assert!(s14.debug_caps().unwrap_err().is(abi::status::NOT_SUPPORTED));
         assert!(s14.tilemap_layers().unwrap_err().is(abi::status::NOT_SUPPORTED));
         assert!(s14.gfx_view("ps1_vram").unwrap_err().is(abi::status::NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn v16_telemetry_helpers_and_audio_peek_forward_expected_kinds() {
+        unsafe extern "C" fn mock_telemetry(_ctx: *mut c_void, _s: u32, kind: u32, o: *mut u8, l: usize) -> i64 {
+            let body: &[u8] = match kind {
+                abi::telemetry::UNITS => br#"[{"id":256,"name":"PPU","kind":"video","writable_registers":false,"registers":[]}]"#,
+                abi::telemetry::COUNTERS => br#"[{"name":"frames","label":"Frames","unit":"frames","kind":"total","value":42}]"#,
+                abi::telemetry::PHASES => br#"[{"name":"cpu","ms":2.5,"percent":15.0,"budget_ms":16.6}]"#,
+                _ => return abi::status::NOT_SUPPORTED as i64,
+            };
+            unsafe { abi::copy_answer(body, o, l) }
+        }
+        unsafe extern "C" fn mock_audio_peek(_ctx: *mut c_void, _s: u32, o: *mut u8, l: usize) -> i64 {
+            let mut raw = Vec::new();
+            raw.extend_from_slice(&44100u32.to_le_bytes());
+            raw.extend_from_slice(&1234i16.to_le_bytes());
+            unsafe { abi::copy_answer(&raw, o, l) }
+        }
+        let mut ctx = MockCtx::default();
+        let mut t16 = empty_table(&mut ctx, std::mem::size_of::<emusen_session_v1>() as u32, abi::VERSION);
+        t16.telemetry = Some(mock_telemetry);
+        t16.audio_peek = Some(mock_audio_peek);
+        let s16 = unsafe { Session::from_table((&t16 as *const emusen_session_v1).cast()) }.unwrap();
+        assert_eq!(s16.units().unwrap()[0]["name"], "PPU");
+        assert_eq!(s16.units().unwrap()[0]["writable_registers"], false);
+        assert_eq!(s16.telemetry_counters().unwrap()[0]["value"], 42);
+        assert_eq!(s16.telemetry_phases().unwrap()[0]["name"], "cpu");
+        assert_eq!(s16.audio_peek().unwrap().len(), 6);
     }
 }

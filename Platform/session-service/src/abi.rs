@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 
 pub const MAJOR: u32 = 1;
-pub const MINOR: u32 = 5;
+pub const MINOR: u32 = 6;
 pub const VERSION: u32 = (MAJOR << 16) | MINOR;
 
 /// A processor argument naming none: the session's own registries, as a command that names no processor reaches
@@ -156,6 +156,9 @@ pub mod telemetry {
     pub const PALETTES: u32 = 5;
     pub const AUDIO_CHANNELS: u32 = 6;
     pub const HARDWARE_LOAD: u32 = 7;
+    pub const UNITS: u32 = 8;
+    pub const COUNTERS: u32 = 9;
+    pub const PHASES: u32 = 10;
 }
 
 pub mod event {

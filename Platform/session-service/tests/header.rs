@@ -138,6 +138,9 @@ fn every_number_is_the_header_s() {
         ("EMUSEN_SESSION_TELEMETRY_PALETTES", telemetry::PALETTES.into()),
         ("EMUSEN_SESSION_TELEMETRY_AUDIO_CHANNELS", telemetry::AUDIO_CHANNELS.into()),
         ("EMUSEN_SESSION_TELEMETRY_HARDWARE_LOAD", telemetry::HARDWARE_LOAD.into()),
+        ("EMUSEN_SESSION_TELEMETRY_UNITS", telemetry::UNITS.into()),
+        ("EMUSEN_SESSION_TELEMETRY_COUNTERS", telemetry::COUNTERS.into()),
+        ("EMUSEN_SESSION_TELEMETRY_PHASES", telemetry::PHASES.into()),
         ("EMUSEN_SESSION_EVENT_RUN", event::RUN.into()),
     ];
     let rust: BTreeMap<&str, i64> = rust.into_iter().collect();

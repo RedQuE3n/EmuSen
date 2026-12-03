@@ -53,7 +53,7 @@ extern "C" {
 #endif
 
 #define EMUSEN_SESSION_MAJOR 1u
-#define EMUSEN_SESSION_MINOR 5u
+#define EMUSEN_SESSION_MINOR 6u
 #define EMUSEN_SESSION_VERSION ((EMUSEN_SESSION_MAJOR << 16) | EMUSEN_SESSION_MINOR)
 
 /* The name a module asks the shell for, with the major after an @. */
@@ -197,6 +197,9 @@ extern "C" {
 #define EMUSEN_SESSION_TELEMETRY_PALETTES       5u
 #define EMUSEN_SESSION_TELEMETRY_AUDIO_CHANNELS 6u
 #define EMUSEN_SESSION_TELEMETRY_HARDWARE_LOAD  7u  /* [{"name","percent","kind"}] */
+#define EMUSEN_SESSION_TELEMETRY_UNITS          8u  /* @since 1.6: [{"id","name","kind","label","writable_registers","registers"}] */
+#define EMUSEN_SESSION_TELEMETRY_COUNTERS       9u  /* @since 1.6: [{"name","label","unit","kind","value"}] */
+#define EMUSEN_SESSION_TELEMETRY_PHASES         10u /* @since 1.6: [{"name","ms","percent","budget_ms"}] */
 
 /* events_drain's kinds, as bits; 0 asks for every kind. */
 #define EMUSEN_SESSION_EVENT_RUN            1u  /* {"kind":"run","op":"resume"|"step"}: run control asked the loop to run */

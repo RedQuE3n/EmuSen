@@ -7,7 +7,9 @@ use crate::events::Event;
 use crate::out::{check, copy_out, copy_out_absent, json, string, text, to_json};
 use crate::raw;
 use crate::runtime::Runtime;
-use crate::shapes::{DebugCaps, ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow};
+use crate::shapes::{
+    AudioPeek, DebugCaps, ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow, TelemetryCounter, TelemetryPhase, UnitInfo,
+};
 use serde_json::Value;
 use std::ptr::NonNull;
 
@@ -239,6 +241,49 @@ impl SessionService {
         json("bp_list", &self.read(|o, l| unsafe { f(self.ctx, session, processor, o, l) })?)
     }
 
+    /// Reads the last `count` logpoint entries for `processor` as JSON.
+    pub fn bp_log(&self, session: SessionId, processor: u32, count: u32) -> Result<Value> {
+        let f = entry!(self, bp_log);
+        json("bp_log", &self.read(|o, l| unsafe { f(self.ctx, session, processor, count, o, l) })?)
+    }
+
+    /// Clears recorded logpoint entries for `processor`.
+    pub fn bp_log_clear(&self, session: SessionId, processor: u32) -> Result<()> {
+        let f = entry!(self, bp_log_clear);
+        self.status(unsafe { f(self.ctx, session, processor) }.into()).map(drop)
+    }
+
+    /// Arms or disarms a hardware breakpoint condition on `processor`.
+    pub fn bp_arm_condition(&self, session: SessionId, processor: u32, name: &str, flags: u32) -> Result<()> {
+        let f = entry!(self, bp_arm_condition);
+        self.status(unsafe { f(self.ctx, session, processor, name.as_ptr(), name.len(), flags) }.into()).map(drop)
+    }
+
+    /// Lists available and armed hardware conditions for `processor` as JSON.
+    pub fn bp_conditions(&self, session: SessionId, processor: u32) -> Result<Value> {
+        let f = entry!(self, bp_conditions);
+        json("bp_conditions", &self.read(|o, l| unsafe { f(self.ctx, session, processor, o, l) })?)
+    }
+
+    /// Arms a call-depth guard on `processor`; negative depth disarms it.
+    pub fn bp_depth_guard(&self, session: SessionId, processor: u32, depth: i32) -> Result<()> {
+        let f = entry!(self, bp_depth_guard);
+        self.status(unsafe { f(self.ctx, session, processor, depth) }.into()).map(drop)
+    }
+
+    /// Adds a forbidden execution range on `processor`; returns its id.
+    pub fn bp_forbid_range(&self, session: SessionId, processor: u32, address: u32, end: u32) -> Result<i64> {
+        let f = entry!(self, bp_forbid_range);
+        self.status(unsafe { f(self.ctx, session, processor, address, end) })
+    }
+
+    /// Arms or disarms uninitialized-read halting on `processor`.
+    pub fn bp_uninitialized(&self, session: SessionId, processor: u32, space: Option<&str>, size: u32) -> Result<()> {
+        let f = entry!(self, bp_uninitialized);
+        let (sp, spl) = text(space);
+        self.status(unsafe { f(self.ctx, session, processor, sp, spl, size) }.into()).map(drop)
+    }
+
     /// Adds a memory watch; returns its id.
     pub fn watch_add(&self, session: SessionId, space: &str, address: u32, length: u32, kind: u32) -> Result<i64> {
         let f = entry!(self, watch_add);
@@ -255,6 +300,253 @@ impl SessionService {
     pub fn watch_list(&self, session: SessionId) -> Result<Value> {
         let f = entry!(self, watch_list);
         json("watch_list", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Reads the last `count` events recorded for memory watch `id` as JSON.
+    pub fn watch_events(&self, session: SessionId, id: u32, count: u32) -> Result<Value> {
+        let f = entry!(self, watch_events);
+        json("watch_events", &self.read(|o, l| unsafe { f(self.ctx, session, id, count, o, l) })?)
+    }
+
+    /// Reads hit-site summary counts for memory watch `id` as JSON.
+    pub fn watch_summary(&self, session: SessionId, id: u32) -> Result<Value> {
+        let f = entry!(self, watch_summary);
+        json("watch_summary", &self.read(|o, l| unsafe { f(self.ctx, session, id, o, l) })?)
+    }
+
+    /// Clears recorded events for memory watch `id`.
+    pub fn watch_clear(&self, session: SessionId, id: u32) -> Result<()> {
+        let f = entry!(self, watch_clear);
+        self.status(unsafe { f(self.ctx, session, id) }.into()).map(drop)
+    }
+
+    /// Adds a per-frame memory value logger; returns its id.
+    pub fn framelog_add(&self, session: SessionId, space: &str, address: u32, width: u32) -> Result<i64> {
+        let f = entry!(self, framelog_add);
+        self.status(unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, width) })
+    }
+
+    /// Removes a per-frame memory value logger by id.
+    pub fn framelog_remove(&self, session: SessionId, id: u32) -> Result<()> {
+        let f = entry!(self, framelog_remove);
+        self.status(unsafe { f(self.ctx, session, id) }.into()).map(drop)
+    }
+
+    /// Lists active per-frame memory value loggers as JSON.
+    pub fn framelog_list(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, framelog_list);
+        json("framelog_list", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Reads the last `count` samples for frame-log entry `id` as JSON.
+    pub fn framelog_samples(&self, session: SessionId, id: u32, count: u32) -> Result<Value> {
+        let f = entry!(self, framelog_samples);
+        json("framelog_samples", &self.read(|o, l| unsafe { f(self.ctx, session, id, count, o, l) })?)
+    }
+
+    /// Clears recorded samples for frame-log entry `id`.
+    pub fn framelog_clear(&self, session: SessionId, id: u32) -> Result<()> {
+        let f = entry!(self, framelog_clear);
+        self.status(unsafe { f(self.ctx, session, id) }.into()).map(drop)
+    }
+
+    /// Executes a `EMUSEN_SESSION_COVERAGE_*` operation on `processor`.
+    pub fn coverage_op(&self, session: SessionId, processor: u32, op: u32, args: &[u8]) -> Result<Vec<u8>> {
+        let f = entry!(self, coverage_op);
+        self.read(|o, l| unsafe { f(self.ctx, session, processor, op, args.as_ptr(), args.len(), o, l) })
+    }
+
+    /// Reads execution coverage status for `processor` as JSON.
+    pub fn coverage_status(&self, session: SessionId, processor: u32) -> Result<Value> {
+        json("coverage_status", &self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_STATUS, b"{}")?)
+    }
+
+    /// Queries coverage statistics and executed addresses over `[address, address + length)`.
+    pub fn coverage_query(&self, session: SessionId, processor: u32, address: u32, length: u32, limit: Option<u32>) -> Result<Value> {
+        let spec = match limit {
+            Some(lim) => serde_json::json!({ "address": address, "length": length, "limit": lim }),
+            None => serde_json::json!({ "address": address, "length": length }),
+        };
+        json("coverage_query", &self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_QUERY, to_json(&spec).as_bytes())?)
+    }
+
+    /// Arms or disarms execution coverage recording for `processor`.
+    pub fn coverage_set_armed(&self, session: SessionId, processor: u32, armed: bool) -> Result<()> {
+        let op = if armed { raw::EMUSEN_SESSION_COVERAGE_ARM } else { raw::EMUSEN_SESSION_COVERAGE_DISARM };
+        self.coverage_op(session, processor, op, b"{}").map(drop)
+    }
+
+    /// Clears execution coverage data for `processor`.
+    pub fn coverage_clear(&self, session: SessionId, processor: u32) -> Result<()> {
+        self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_CLEAR, b"{}").map(drop)
+    }
+
+    /// Snapshots a coverage mark baseline for `processor`.
+    pub fn coverage_mark(&self, session: SessionId, processor: u32) -> Result<()> {
+        self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_MARK, b"{}").map(drop)
+    }
+
+    /// Clears the saved coverage mark baseline for `processor`.
+    pub fn coverage_clear_mark(&self, session: SessionId, processor: u32) -> Result<()> {
+        self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_CLEAR_MARK, b"{}").map(drop)
+    }
+
+    /// Lists addresses executed since the saved coverage mark as JSON.
+    pub fn coverage_new_since_mark(&self, session: SessionId, processor: u32, address: u32, length: u32, limit: Option<u32>) -> Result<Value> {
+        let spec = match limit {
+            Some(lim) => serde_json::json!({ "address": address, "length": length, "limit": lim }),
+            None => serde_json::json!({ "address": address, "length": length }),
+        };
+        json("coverage_new_since_mark", &self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_NEW_SINCE_MARK, to_json(&spec).as_bytes())?)
+    }
+
+    /// Lists discovered coverage entry points for `processor` as JSON.
+    pub fn coverage_entry_points(&self, session: SessionId, processor: u32, limit: Option<u32>) -> Result<Value> {
+        let spec = match limit {
+            Some(lim) => serde_json::json!({ "limit": lim }),
+            None => serde_json::json!({}),
+        };
+        json("coverage_entry_points", &self.coverage_op(session, processor, raw::EMUSEN_SESSION_COVERAGE_ENTRY_POINTS, to_json(&spec).as_bytes())?)
+    }
+
+    /// Executes a `EMUSEN_SESSION_PROFILE_*` operation on `processor`.
+    pub fn profile_op(&self, session: SessionId, processor: u32, op: u32, args: &Value) -> Result<Vec<u8>> {
+        let f = entry!(self, profile_op);
+        let bytes = to_json(args);
+        self.read(|o, l| unsafe { f(self.ctx, session, processor, op, bytes.as_ptr(), bytes.len(), o, l) })
+    }
+
+    /// Reads exclusive profiler status for `processor` as JSON.
+    pub fn profile_status(&self, session: SessionId, processor: u32) -> Result<Value> {
+        json("profile_status", &self.profile_op(session, processor, raw::EMUSEN_SESSION_PROFILE_STATUS, &serde_json::json!({}))?)
+    }
+
+    /// Reads hottest profiled functions for `processor` as JSON.
+    pub fn profile_hottest(&self, session: SessionId, processor: u32, limit: Option<u32>) -> Result<Value> {
+        let spec = match limit {
+            Some(lim) => serde_json::json!({ "limit": lim }),
+            None => serde_json::json!({}),
+        };
+        json("profile_hottest", &self.profile_op(session, processor, raw::EMUSEN_SESSION_PROFILE_HOTTEST, &spec)?)
+    }
+
+    /// Arms or disarms exclusive profiling for `processor`.
+    pub fn profile_set_armed(&self, session: SessionId, processor: u32, armed: bool) -> Result<()> {
+        let op = if armed { raw::EMUSEN_SESSION_PROFILE_ARM } else { raw::EMUSEN_SESSION_PROFILE_DISARM };
+        self.profile_op(session, processor, op, &serde_json::json!({})).map(drop)
+    }
+
+    /// Clears accumulated exclusive profiler counts for `processor`.
+    pub fn profile_clear(&self, session: SessionId, processor: u32) -> Result<()> {
+        self.profile_op(session, processor, raw::EMUSEN_SESSION_PROFILE_CLEAR, &serde_json::json!({})).map(drop)
+    }
+
+    /// Resets the tracked call stack for `processor`.
+    pub fn profile_reset_stack(&self, session: SessionId, processor: u32) -> Result<()> {
+        self.profile_op(session, processor, raw::EMUSEN_SESSION_PROFILE_RESET_STACK, &serde_json::json!({})).map(drop)
+    }
+
+    /// Adds a single-byte memory freeze; returns its id.
+    pub fn freeze_add(&self, session: SessionId, space: &str, address: u32, value: u32) -> Result<i64> {
+        let f = entry!(self, freeze_add);
+        self.status(unsafe { f(self.ctx, session, space.as_ptr(), space.len(), address, value) })
+    }
+
+    /// Adds a 1-, 2-, or 4-byte memory freeze; falls back to byte freezes on pre-1.4 tables.
+    pub fn freeze_add_wide(&self, session: SessionId, space: &str, address: u32, value: u64, width: u32, big_endian: bool) -> Result<i64> {
+        if let Some(f) = slot!(self, freeze_add_wide) {
+            return self.status(unsafe {
+                f(self.ctx, session, space.as_ptr(), space.len(), address, value, width, u32::from(big_endian))
+            });
+        }
+        let max = match width {
+            1 => 0xFF,
+            2 => 0xFFFF,
+            4 => 0xFFFF_FFFF,
+            _ => return Err(crate::error::status(raw::EMUSEN_SVC_BAD_ARGUMENT, "freeze width must be 1, 2, or 4".into())),
+        };
+        if value > max {
+            return Err(crate::error::status(raw::EMUSEN_SVC_BAD_ARGUMENT, "freeze value exceeds width".into()));
+        }
+        let mut ids = Vec::with_capacity(width as usize);
+        for i in 0..width {
+            let shift = if big_endian { 8 * (width - 1 - i) } else { 8 * i };
+            let byte = ((value >> shift) & 0xFF) as u32;
+            match self.freeze_add(session, space, address.wrapping_add(i), byte) {
+                Ok(id) => ids.push(id),
+                Err(err) => {
+                    for prev in ids {
+                        let _ = self.freeze_remove(session, prev as u32);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(ids[0])
+    }
+
+    /// Removes a memory freeze by id.
+    pub fn freeze_remove(&self, session: SessionId, id: u32) -> Result<()> {
+        let f = entry!(self, freeze_remove);
+        self.status(unsafe { f(self.ctx, session, id) }.into()).map(drop)
+    }
+
+    /// Lists active memory freezes as JSON.
+    pub fn freeze_list(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, freeze_list);
+        json("freeze_list", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Clears all active memory freezes.
+    pub fn freeze_clear(&self, session: SessionId) -> Result<()> {
+        let f = entry!(self, freeze_clear);
+        self.status(unsafe { f(self.ctx, session) }.into()).map(drop)
+    }
+
+    /// Adds or replaces a symbol label at `address`.
+    pub fn label_add(&self, session: SessionId, address: u32, name: &str, comment: Option<&str>) -> Result<()> {
+        let f = entry!(self, label_add);
+        let (cp, cpl) = text(comment);
+        self.status(unsafe { f(self.ctx, session, address, name.as_ptr(), name.len(), cp, cpl) }.into()).map(drop)
+    }
+
+    /// Removes a symbol label by `name`, or by `address` when `name` is `None`.
+    pub fn label_remove(&self, session: SessionId, name: Option<&str>, address: u32) -> Result<()> {
+        let f = entry!(self, label_remove);
+        let (np, npl) = text(name);
+        self.status(unsafe { f(self.ctx, session, np, npl, address) }.into()).map(drop)
+    }
+
+    /// Lists all symbol labels as JSON.
+    pub fn label_list(&self, session: SessionId) -> Result<Value> {
+        let f = entry!(self, label_list);
+        json("label_list", &self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Looks up the symbol label at `address`; `None` when absent.
+    pub fn label_at(&self, session: SessionId, address: u32) -> Result<Option<Value>> {
+        let f = entry!(self, label_at);
+        self.read_absent(|o, l| unsafe { f(self.ctx, session, address, o, l) })?
+            .map(|b| json("label_at", &b))
+            .transpose()
+    }
+
+    /// Loads labels from label-file text; returns `{"added","errors"}`.
+    pub fn label_load(&self, session: SessionId, text: &str) -> Result<Value> {
+        let f = entry!(self, label_load);
+        json("label_load", &self.read(|o, l| unsafe { f(self.ctx, session, text.as_ptr(), text.len(), o, l) })?)
+    }
+
+    /// Exports labels as label-file text.
+    pub fn label_save(&self, session: SessionId) -> Result<String> {
+        let f = entry!(self, label_save);
+        string("label_save", self.read(|o, l| unsafe { f(self.ctx, session, o, l) })?)
+    }
+
+    /// Clears all symbol labels.
+    pub fn label_clear(&self, session: SessionId) -> Result<()> {
+        let f = entry!(self, label_clear);
+        self.status(unsafe { f(self.ctx, session) }.into()).map(drop)
     }
 
     /// Call stack frames for `processor` as JSON.
@@ -305,6 +597,13 @@ impl SessionService {
         json("evaluate", &self.read(|o, l| unsafe { f(self.ctx, session, processor, expr.as_ptr(), expr.len(), o, l) })?)
     }
 
+    /// Lists expression symbol names for `processor`, optionally filtered by substring.
+    pub fn symbols(&self, session: SessionId, processor: u32, filter: Option<&str>) -> Result<Value> {
+        let f = entry!(self, symbols);
+        let (fp, fpl) = text(filter);
+        json("symbols", &self.read(|o, l| unsafe { f(self.ctx, session, processor, fp, fpl, o, l) })?)
+    }
+
     /// Packed tile sheet `[w_le, h_le, rgba...]`; empty or 0x0 if unexposed.
     pub fn tile_sheet(&self, session: SessionId) -> Result<Option<Vec<u8>>> {
         let f = entry!(self, tile_sheet);
@@ -321,6 +620,17 @@ impl SessionService {
     pub fn audio_peek(&self, session: SessionId) -> Result<Option<Vec<u8>>> {
         let f = entry!(self, audio_peek);
         self.read_absent(|o, l| unsafe { f(self.ctx, session, o, l) })
+    }
+
+    /// Decoded `audio_peek` sample rate and PCM samples; `None` when absent or shorter than the header.
+    pub fn audio_peek_samples(&self, session: SessionId) -> Result<Option<AudioPeek>> {
+        let Some(bytes) = self.audio_peek(session)? else { return Ok(None) };
+        if bytes.len() < 4 {
+            return Ok(None);
+        }
+        let sample_rate = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let samples = bytes[4..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        Ok(Some(AudioPeek { sample_rate, samples }))
     }
 
     /// Run control, EMUSEN_SESSION_RUN_*; 0, or RUN_TO_ADDRESS's breakpoint id.
@@ -364,6 +674,39 @@ impl SessionService {
     pub fn telemetry(&self, session: SessionId, kind: u32) -> Result<Value> {
         let f = entry!(self, telemetry);
         json("telemetry", &self.read(|o, l| unsafe { f(self.ctx, session, kind, o, l) })?)
+    }
+
+    /// Structured hardware unit register snapshots (`EMUSEN_SESSION_TELEMETRY_UNITS`, 1.6+).
+    pub fn units(&self, session: SessionId) -> Result<Vec<UnitInfo>> {
+        let f = entry!(self, telemetry);
+        json("units", &self.read(|o, l| unsafe { f(self.ctx, session, raw::EMUSEN_SESSION_TELEMETRY_UNITS, o, l) })?)
+    }
+
+    /// Structured hardware unit register snapshots as raw JSON (`EMUSEN_SESSION_TELEMETRY_UNITS`, 1.6+).
+    pub fn units_json(&self, session: SessionId) -> Result<Value> {
+        self.telemetry(session, raw::EMUSEN_SESSION_TELEMETRY_UNITS)
+    }
+
+    /// Core telemetry counters (`EMUSEN_SESSION_TELEMETRY_COUNTERS`, 1.6+).
+    pub fn telemetry_counters(&self, session: SessionId) -> Result<Vec<TelemetryCounter>> {
+        let f = entry!(self, telemetry);
+        json("telemetry_counters", &self.read(|o, l| unsafe { f(self.ctx, session, raw::EMUSEN_SESSION_TELEMETRY_COUNTERS, o, l) })?)
+    }
+
+    /// Core telemetry counters as raw JSON (`EMUSEN_SESSION_TELEMETRY_COUNTERS`, 1.6+).
+    pub fn telemetry_counters_json(&self, session: SessionId) -> Result<Value> {
+        self.telemetry(session, raw::EMUSEN_SESSION_TELEMETRY_COUNTERS)
+    }
+
+    /// Core frame timing phases (`EMUSEN_SESSION_TELEMETRY_PHASES`, 1.6+).
+    pub fn telemetry_phases(&self, session: SessionId) -> Result<Vec<TelemetryPhase>> {
+        let f = entry!(self, telemetry);
+        json("telemetry_phases", &self.read(|o, l| unsafe { f(self.ctx, session, raw::EMUSEN_SESSION_TELEMETRY_PHASES, o, l) })?)
+    }
+
+    /// Core frame timing phases as raw JSON (`EMUSEN_SESSION_TELEMETRY_PHASES`, 1.6+).
+    pub fn telemetry_phases_json(&self, session: SessionId) -> Result<Value> {
+        self.telemetry(session, raw::EMUSEN_SESSION_TELEMETRY_PHASES)
     }
 
     /// The sound channels and whether each is muted, as JSON.

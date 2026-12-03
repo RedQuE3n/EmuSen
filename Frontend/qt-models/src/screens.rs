@@ -353,12 +353,16 @@ fn grid_origin_for(was: Shown, ask: &Ask) -> Shown {
     }
 }
 
-fn next_grid_origin(was: Shown, shown: Shown, ask: &Ask, current: Option<Shown>) -> Option<Shown> {
+fn is_fresh_grid_entry(was: Shown, shown: Shown, ask: &Ask) -> bool {
     let keep_origin = matches!(was, Shown::List | Shown::Search | Shown::SearchGrid | Shown::Game | Shown::Pause)
         || (was == Shown::Page && *ask == Ask::Back)
         || (was == Shown::HomeCard && matches!(ask, Ask::Back | Ask::Close));
+    shown == Shown::Grid && was != Shown::Grid && !keep_origin
+}
+
+fn next_grid_origin(was: Shown, shown: Shown, ask: &Ask, current: Option<Shown>) -> Option<Shown> {
     if shown == Shown::Grid && was != Shown::Grid {
-        if keep_origin { current } else { Some(grid_origin_for(was, ask)) }
+        if is_fresh_grid_entry(was, shown, ask) { Some(grid_origin_for(was, ask)) } else { current }
     } else if matches!(shown, Shown::Grid | Shown::List | Shown::Search | Shown::SearchGrid | Shown::Page | Shown::Game | Shown::Pause | Shown::HomeCard) {
         current
     } else {
@@ -367,8 +371,8 @@ fn next_grid_origin(was: Shown, shown: Shown, ask: &Ask, current: Option<Shown>)
 }
 
 /// Returns the destination screen and optional grid key when exiting Game/Pause.
-fn exit_origin(big_screen: bool, themed: bool, play_origin: Option<Shown>, play_origin_key: &str, play_started: bool, ask: &Ask) -> Option<(Shown, Option<String>)> {
-    if big_screen && !themed {
+fn exit_origin(big_screen: bool, eclipse: bool, themed: bool, play_origin: Option<Shown>, play_origin_key: &str, play_started: bool, ask: &Ask) -> Option<(Shown, Option<String>)> {
+    if big_screen && eclipse && !themed {
         if matches!(ask, Ask::Failed | Ask::Closed | Ask::Library) {
             let origin = play_origin.unwrap_or(Shown::Home);
             let key = (origin == Shown::Grid && !play_origin_key.is_empty()).then(|| play_origin_key.to_owned());
@@ -717,6 +721,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "powerAsked"]
         fn power_asked(self: Pin<&mut Screens>, key: QString);
+        /// Grid entered fresh from outside Game/Pause/Page/List/Search/HomeCard, so grid focus resets to row 0.
+        #[qsignal]
+        #[cxx_name = "gridEnteredFresh"]
+        fn grid_entered_fresh(self: Pin<&mut Screens>);
     }
 
     impl cxx_qt::Threading for Screens {}
@@ -1069,8 +1077,8 @@ impl qobject::Screens {
                 .map(|origin| (origin, None))
                 .or_else(|| step_for_face_at(self.big_screen, self.eclipse, self.themed, was, &current_key, &step_ask)),
             Shown::Search | Shown::SearchGrid if self.eclipse && self.search_origin == Some(Shown::Home) && step_ask == Ask::Back => Some((Shown::Home, None)),
-            Shown::Game | Shown::Pause if exit_origin(self.big_screen, self.themed, self.play_origin, &self.play_origin_key, self.play_started, &step_ask).is_some() => {
-                exit_origin(self.big_screen, self.themed, self.play_origin, &self.play_origin_key, self.play_started, &step_ask)
+            Shown::Game | Shown::Pause if exit_origin(self.big_screen, self.eclipse, self.themed, self.play_origin, &self.play_origin_key, self.play_started, &step_ask).is_some() => {
+                exit_origin(self.big_screen, self.eclipse, self.themed, self.play_origin, &self.play_origin_key, self.play_started, &step_ask)
             }
             _ if !self.big_screen && matches!(was, Shown::Tool | Shown::Cores | Shown::Themes | Shown::Debug) && step_ask == Ask::Back && self.tool_origin != Some(Shown::Page) => {
                 Some((library_of(self.themed), None))
@@ -1237,6 +1245,9 @@ impl qobject::Screens {
             self.as_mut().rust_mut().home_card_origin = screen_of(was);
             self.as_mut().home_card_origin_changed();
         }
+        if is_fresh_grid_entry(was, shown, &ask) {
+            self.as_mut().grid_entered_fresh();
+        }
         let screen = screen_of(shown);
         if self.shown != screen {
             self.as_mut().rust_mut().shown = screen;
@@ -1359,23 +1370,27 @@ mod tests {
 
     #[test]
     fn exit_origin_returns_to_launch_screen_and_grid_key_in_big_picture() {
-        // Launching from Home returns to Home on Quit, Back to Library, and Failed.
+        // Launching from Home returns to Home on Quit, Back to Library, and Failed in Eclipse Big Picture.
         for ask in [Ask::Closed, Ask::Library, Ask::Failed] {
-            assert_eq!(exit_origin(true, false, Some(Shown::Home), "", true, &ask), Some((Shown::Home, None)));
+            assert_eq!(exit_origin(true, true, false, Some(Shown::Home), "", true, &ask), Some((Shown::Home, None)));
         }
         // Launching from Grid("psx") returns to Grid("psx") on Quit, Back to Library, and Failed even after gameplay started.
         for ask in [Ask::Closed, Ask::Library, Ask::Failed] {
-            assert_eq!(exit_origin(true, false, Some(Shown::Grid), "psx", true, &ask), Some((Shown::Grid, Some("psx".to_owned()))));
+            assert_eq!(exit_origin(true, true, false, Some(Shown::Grid), "psx", true, &ask), Some((Shown::Grid, Some("psx".to_owned()))));
         }
         // Fallback when no origin was recorded returns to Home.
-        assert_eq!(exit_origin(true, false, None, "", true, &Ask::Closed), Some((Shown::Home, None)));
+        assert_eq!(exit_origin(true, true, false, None, "", true, &Ask::Closed), Some((Shown::Home, None)));
         // Non-exit asks (e.g. Menu) do not trigger exit_origin.
-        assert_eq!(exit_origin(true, false, Some(Shown::Grid), "psx", true, &Ask::Menu), None);
-        // Desktop mode and ES-DE keep existing close_origin semantics after playback starts.
-        assert_eq!(exit_origin(false, false, Some(Shown::Grid), "psx", true, &Ask::Closed), None);
-        assert_eq!(exit_origin(false, false, Some(Shown::Grid), "psx", true, &Ask::Library), None);
-        assert_eq!(exit_origin(true, true, Some(Shown::Esde), "", true, &Ask::Closed), None);
-        assert_eq!(exit_origin(true, true, Some(Shown::Esde), "", false, &Ask::Failed), Some((Shown::Esde, None)));
+        assert_eq!(exit_origin(true, true, false, Some(Shown::Grid), "psx", true, &Ask::Menu), None);
+        // Reference (!eclipse), Desktop (!big_screen), and ES-DE keep existing close_origin semantics after playback starts.
+        assert_eq!(exit_origin(true, false, false, Some(Shown::Grid), "psx", true, &Ask::Closed), None);
+        assert_eq!(exit_origin(true, false, false, Some(Shown::Grid), "psx", true, &Ask::Library), None);
+        assert_eq!(exit_origin(false, true, false, Some(Shown::Grid), "psx", true, &Ask::Closed), None);
+        assert_eq!(exit_origin(false, true, false, Some(Shown::Grid), "psx", true, &Ask::Library), None);
+        assert_eq!(exit_origin(true, true, true, Some(Shown::Esde), "", true, &Ask::Closed), None);
+        assert_eq!(exit_origin(true, true, true, Some(Shown::Esde), "", false, &Ask::Failed), Some((Shown::Esde, None)));
+        assert!(is_fresh_grid_entry(Shown::Consoles, Shown::Grid, &Ask::Open("all".into())));
+        assert!(!is_fresh_grid_entry(Shown::Pause, Shown::Grid, &Ask::Library));
     }
 
     #[test]

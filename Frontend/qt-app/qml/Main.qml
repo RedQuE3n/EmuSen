@@ -361,6 +361,7 @@ Window {
             onResumed: player.session.resume()
             // Start Console's row: the console starts with nothing in it, and its screen follows the session's start.
             onConsoleStarted: (key) => program.startConsoleFlow(key)
+            onGridEnteredFresh: games.resetFocus()
         }
         PowerModel {
             id: power

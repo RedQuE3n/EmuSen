@@ -132,6 +132,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "noteFavouriteToggle"]
         fn note_favourite_toggle(self: Pin<&mut GameModel>, path: &QString);
+        /// Resets focus to row 0 on fresh Grid entry even when the section key did not change.
+        #[qinvokable]
+        #[cxx_name = "resetFocus"]
+        fn reset_focus(self: Pin<&mut GameModel>);
         /// B on the grid: the search cleared, else the section's favourites; with neither, `passedBack`.
         #[qinvokable]
         fn back(self: Pin<&mut GameModel>);
@@ -535,6 +539,23 @@ impl qobject::GameModel {
             FocusAfterRead::Row(idx as i32)
         };
         self.as_mut().rust_mut().pending_focus = Some(next);
+    }
+
+    pub fn reset_focus(mut self: Pin<&mut Self>) {
+        let next = if self.rows.is_empty() { -1 } else { 0 };
+        let changed = {
+            let mut m = self.as_mut().rust_mut();
+            m.pending_focus = Some(FocusAfterRead::Row(0));
+            m.last_focused_path = m.rows.first().map(|g| g.path.clone());
+            let c = m.focused != next;
+            m.focused = next;
+            c
+        };
+        if changed {
+            self.as_mut().focused_changed();
+        } else {
+            self.said();
+        }
     }
 
     pub fn back(mut self: Pin<&mut Self>) {

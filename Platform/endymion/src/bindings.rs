@@ -514,12 +514,12 @@ pub fn map_of<'a>(gamepad: &'a GamepadBindings, profiles: &'a GamepadProfiles, c
     }
 }
 
-/// The gamepad button each PadButton is bound to for a player of a console, SDL's number or -1 for none, by the profiles'
-/// rules (EmuSen_Input.md §5.2, §10.5); `game` is the game's path, for a profile it names.
-pub fn bound(gamepad: &GamepadBindings, profiles: &GamepadProfiles, console: &str, player: i32, game: Option<&str>) -> [i32; crate::pad::BUTTONS] {
-    let mut out = [-1; crate::pad::BUTTONS];
+/// The gamepad input each PadControl is bound to (SDL 0..26, trigger/stick 30..39, or -1 for none).
+pub fn bound(gamepad: &GamepadBindings, profiles: &GamepadProfiles, console: &str, player: i32, game: Option<&str>) -> [i32; crate::pad::CONTROLS] {
+    let mut out = [-1; crate::pad::CONTROLS];
     let choice = choose(gamepad, profiles, console, player, resolve(profiles, console, game));
     if let Some(map) = map_of(gamepad, profiles, console, &choice) {
+        out[crate::pad::BUTTONS..crate::pad::CONTROLS].copy_from_slice(&crate::pad::DEFAULT_STICK_GAMEPAD);
         for (button, pad) in map {
             if let Some(slot) = usize::try_from(button.number()).ok().and_then(|b| out.get_mut(b)) {
                 *slot = pad.number();
@@ -549,7 +549,7 @@ pub fn models_in(tree: &Tree, console: &str) -> (GamepadBindings, GamepadProfile
 }
 
 /// `bound` from the two files in the config directory of `tree`, as a program starts with them, with what would not read.
-pub fn bound_in(tree: &Tree, console: &str, player: i32, game: Option<&str>) -> ([i32; crate::pad::BUTTONS], Vec<String>) {
+pub fn bound_in(tree: &Tree, console: &str, player: i32, game: Option<&str>) -> ([i32; crate::pad::CONTROLS], Vec<String>) {
     let (gamepad, profiles, said) = models_in(tree, console);
     (bound(&gamepad, &profiles, console, player, game), said)
 }
@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(bound(&gamepad, &profiles, "SNES", 2, Some("Zelda.sfc"))[button("A")], sdl("West"), "else player 1's of the profile");
         assert_eq!(bound(&gamepad, &profiles, "SNES", 2, Some("C:\\roms\\Mario.sfc"))[button("A")], sdl("North"), "a game that chose Default");
         assert_eq!(bound(&gamepad, &profiles, "NES", 1, None)[button("Start")], sdl("Start"), "a console with no file entry has its defaults");
-        assert_eq!(bound(&gamepad, &none, "Unknown", 1, None), [-1; crate::pad::BUTTONS], "a console never named binds nothing");
+        assert_eq!(bound(&gamepad, &none, "Unknown", 1, None), [-1; crate::pad::CONTROLS], "a console never named binds nothing");
         let chosen = |player, game| choose(&gamepad, &profiles, "SNES", player, resolve(&profiles, "SNES", game));
         let choice = |profile: &str, map_player| Choice { profile: profile.to_string(), map_player };
         assert_eq!(chosen(1, None), choice("Swapped", 1), "the console's chosen profile");

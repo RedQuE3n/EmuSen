@@ -75,8 +75,10 @@ Bindings are mapped by **physical button position** rather than vendor-printed l
 | `L` / `R` | `Q` / `W` | `LeftShoulder` / `RightShoulder` |
 | `Start` / `Select` | `Return` / `RightShift` | `Start` / `Back` |
 | `L2` / `R2` / `L3` / `R3` | `E` / `R` / `C` / `V` | Triggers / `LeftStick` / `RightStick` |
-| Left Stick (`Up`/`Down`/`Left`/`Right`) | `I` / `K` / `J` / `L` | Physical left stick axes |
-| Right Stick (`Up`/`Down`/`Left`/`Right`) | `T` / `G` / `F` / `H` | Physical right stick axes |
+| Left Stick (`Up`/`Down`/`Left`/`Right`) | `I` / `K` / `J` / `L` | Physical left stick axes (`LeftStickUp..LeftStickRight`, codes `32..35`) |
+| Right Stick (`Up`/`Down`/`Left`/`Right`) | `T` / `G` / `F` / `H` | Physical right stick axes (`RightStickUp..RightStickRight`, codes `36..39`) |
+
+Since Platform ABI 52 (`emusen_endymion_bindings_bound`), gamepad binding maps accept all 24 `PadControl` keys (16 buttons plus 8 stick directions) and bind them to SDL3 buttons (`0..26`), triggers (`LeftTrigger = 30`, `RightTrigger = 31`), or stick directions (`LeftStickUp..RightStickRight = 32..39`). Absent stick keys default to their matching physical stick axes (`32..39`) while keeping `PAD_DEFAULTS` at its 14-button on-disk shape; writing `"Invalid"` (`-1`) explicitly unbinds a stick direction. During gameplay (`Frontend/qt-endymion/src/game.rs`), each bound input evaluates proportional `0.0..=1.0` travel so default, swapped, or inverted stick bindings preserve full analog precision, while digital buttons bound to stick axes (such as N64 C-buttons) produce clean `-1.0`/`+1.0` deflection.
 
 ### 3.2 Profile Resolution Order
 

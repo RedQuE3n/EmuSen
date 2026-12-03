@@ -59,9 +59,10 @@ impl Chooser for Rule {
     fn choose(&self, gamepad: &Value, profiles: &Value, console: &str, player: u32, profile: Option<&str>, game: Option<&str>) -> Result<Choice, String> {
         endymion().choose(gamepad, profiles, console, player, profile, game)
     }
-    fn bound(&self, _: &str, _: u32) -> Result<[i32; 16], String> {
-        let mut out = [-1; 16];
+    fn bound(&self, _: &str, _: u32) -> Result<[i32; 24], String> {
+        let mut out = [-1; 24];
         out[1] = 2; // Y on West
+        out[16..24].copy_from_slice(&[32, 33, 34, 35, 36, 37, 38, 39]);
         Ok(out)
     }
     fn game_key(&self, path: &str) -> Result<String, String> {
@@ -278,11 +279,19 @@ fn qt_7_7_h_the_bindings_page_draws_the_consoles_controller_and_rebinds_resets_a
     view.heard_down(emusen_qt_models::settings_controllers::LEFT_TRIGGER_BIT);
     let own = &view.read.bindings.gamepad["Players"]["PlayStation"]["2"];
     assert!(own.is_object() && own.get("L2").is_none(), "{own}");
-    // A stick's direction has no button to bind.
+    // Stick directions default to their physical stick axis and can be rebound, unbound (Invalid), and reset.
     let at = view.drawn().unwrap().controls.iter().position(|c| c.ends_with('-')).unwrap();
     assert!(view.binding_focus(at));
-    assert_eq!(view.pane(0).lines[0], "Read from the pad's own stick, so it has no button to bind.");
-    assert!(!view.binding_accept());
+    assert_eq!(view.pane(0).lines[0], "Bound to the pad's Left Stick Up button.");
+    assert!(view.binding_accept());
+    assert_eq!(view.heard_down(1u64 << 36), Outcome::Bindings(vec![File::Gamepad]), "Right Stick Up captured");
+    assert_eq!(view.read.bindings.gamepad["Players"]["PlayStation"]["2"]["LeftStickUp"], 36);
+    assert_eq!(view.binding_act("clear"), Outcome::Bindings(vec![File::Gamepad]));
+    assert_eq!(view.read.bindings.gamepad["Players"]["PlayStation"]["2"]["LeftStickUp"], "Invalid");
+    assert_eq!(view.pane(0).lines[0], "Not bound to a button.");
+    assert_eq!(view.binding_act("reset"), Outcome::Bindings(vec![File::Gamepad]));
+    assert!(view.read.bindings.gamepad["Players"]["PlayStation"]["2"].get("LeftStickUp").is_none());
+    assert_eq!(view.pane(0).lines[0], "Bound to the pad's Left Stick Up button.");
     // The tester lights the bound button held on the player's pad, and B stops it.
     view.binding_shoulder(-1);
     view.binding_act("player");
@@ -423,7 +432,7 @@ impl Chooser for Failing {
         }
         endymion().choose(gamepad, profiles, console, player, profile, game)
     }
-    fn bound(&self, _: &str, _: u32) -> Result<[i32; 16], String> {
+    fn bound(&self, _: &str, _: u32) -> Result<[i32; 24], String> {
         Err("no files".into())
     }
     fn game_key(&self, path: &str) -> Result<String, String> {
@@ -444,7 +453,7 @@ impl Chooser for Wordless {
     fn choose(&self, gamepad: &Value, profiles: &Value, console: &str, player: u32, profile: Option<&str>, game: Option<&str>) -> Result<Choice, String> {
         endymion().choose(gamepad, profiles, console, player, profile, game)
     }
-    fn bound(&self, console: &str, player: u32) -> Result<[i32; 16], String> {
+    fn bound(&self, console: &str, player: u32) -> Result<[i32; 24], String> {
         Rule.bound(console, player)
     }
     fn game_key(&self, path: &str) -> Result<String, String> {
@@ -915,4 +924,132 @@ fn eclipse_v2_variant_focus_and_rebind_modal_payload() {
     let wiz = view.pad_board().unwrap();
     assert_eq!(wiz["rebindModal"]["open"], true);
     assert_eq!(wiz["rebindModal"]["wizardStep"], "Step 1 of 12");
+}
+
+#[test]
+fn eclipse_stick_c_button_trigger_rebinding_and_region_labels() {
+    let mut view = view();
+    view.read.consoles.consoles.push(console(
+        "N64",
+        "Nintendo 64",
+        1996,
+        pad(&[0, 3, 4, 5, 6, 7, 8, 10, 11, 12], &[0, 1, 2, 3], &["n64.pad", "n64.pad", "n64.pad", "n64.pad"]),
+        true,
+    ));
+    view.read.bindings.gamepad["Consoles"]["N64"] = view.read.bindings.pad_defaults.clone();
+    view.choose_section(0);
+    assert_eq!(view.choose(index(&view, "bindings")), Outcome::Opened);
+
+    // PlayStation uses DualShock region labels (Cross, Triangle, L1, Left stick up) and every row is bindable.
+    assert!(view.binding_console("PlayStation"));
+    let psx = view.pad_board().unwrap();
+    let psx_rows = psx["controlsList"].as_array().unwrap();
+    assert!(psx_rows.iter().all(|r| r["bindable"] == true), "all 24 PSX controls bindable");
+    assert_eq!(psx_rows.iter().find(|r| r["id"] == "B").unwrap()["label"], "Cross");
+    assert_eq!(psx_rows.iter().find(|r| r["id"] == "X").unwrap()["label"], "Triangle");
+    assert_eq!(psx_rows.iter().find(|r| r["id"] == "L").unwrap()["label"], "L1");
+    let left_up = psx_rows.iter().find(|r| r["id"] == "LeftY-").unwrap();
+    assert_eq!(left_up["label"], "Left stick up");
+    assert_eq!(left_up["bound"], "Left Stick Up");
+
+    // N64 uses drawing region labels (Z, C Up..C Right, Stick Up..Stick Right) and supports rebinding C-Up to North or Left Trigger.
+    assert!(view.binding_console("N64"));
+    let n64 = view.pad_board().unwrap();
+    let n64_rows = n64["controlsList"].as_array().unwrap();
+    assert_eq!(n64_rows.iter().find(|r| r["id"] == "L2").unwrap()["label"], "Z");
+    let c_up_idx = n64_rows.iter().position(|r| r["id"] == "RightY-").expect("N64 C-Up");
+    assert_eq!(n64_rows[c_up_idx]["label"], "C Up");
+    assert_eq!(n64_rows[c_up_idx]["bound"], "Right Stick Up");
+    assert_eq!(n64_rows.iter().find(|r| r["id"] == "LeftY-").unwrap()["label"], "Stick Up");
+
+    assert!(view.binding_focus(c_up_idx));
+    assert!(view.binding_accept());
+    let modal = view.pad_board().unwrap();
+    assert_eq!(modal["rebindModal"]["controlLabel"], "C Up");
+    assert_eq!(modal["rebindModal"]["currentBinding"], "Right Stick Up");
+    assert_eq!(view.heard_down(1u64 << 3), Outcome::Bindings(vec![File::Gamepad]));
+    assert_eq!(view.read.bindings.gamepad["Consoles"]["N64"]["RightStickUp"], 3);
+    assert_eq!(view.pad_board().unwrap()["controlsList"][c_up_idx]["bound"], "North");
+
+    // Rebind C-Up to Left Trigger (bit 30), then unbind to Invalid, then reset back to default Right Stick Up.
+    assert!(view.binding_accept());
+    assert_eq!(view.heard_down(settings_controllers::LEFT_TRIGGER_BIT), Outcome::Bindings(vec![File::Gamepad]));
+    assert_eq!(view.read.bindings.gamepad["Consoles"]["N64"]["RightStickUp"], 30);
+    assert_eq!(view.pad_board().unwrap()["controlsList"][c_up_idx]["bound"], "Left Trigger");
+
+    assert_eq!(view.binding_act(emusen_qt_models::help::CLEAR), Outcome::Bindings(vec![File::Gamepad]));
+    assert_eq!(view.read.bindings.gamepad["Consoles"]["N64"]["RightStickUp"], "Invalid");
+    assert_eq!(view.pad_board().unwrap()["controlsList"][c_up_idx]["bound"], "Unbound");
+
+    assert_eq!(view.binding_act(emusen_qt_models::help::RESET), Outcome::Bindings(vec![File::Gamepad]));
+    assert!(view.read.bindings.gamepad["Consoles"]["N64"].get("RightStickUp").is_none());
+    assert_eq!(view.pad_board().unwrap()["controlsList"][c_up_idx]["bound"], "Right Stick Up");
+}
+
+#[test]
+fn eclipse_lt_rt_player_cycling_and_left_right_sidebar_navigation() {
+    let mut view = view();
+    view.read.consoles.consoles.push(console(
+        "N64",
+        "Nintendo 64",
+        1996,
+        pad(&[0, 3, 4, 5, 6, 7, 8, 10, 11, 12], &[0, 1, 2, 3], &["n64.pad", "n64.pad", "n64.pad", "n64.pad"]),
+        true,
+    ));
+    view.choose_section(0);
+    assert_eq!(view.choose(index(&view, "bindings")), Outcome::Opened);
+    assert!(view.binding_console("N64"));
+
+    // LT/RT cycles 1 -> 2 -> 3 -> 4 -> 1 and reverses 1 -> 4 cleanly.
+    assert_eq!(view.pad_board().unwrap()["players"][0]["number"], 1);
+    assert_eq!(view.pad_board().unwrap()["players"][0]["tabLabel"], "Player 1");
+    assert_eq!(view.pad_board().unwrap()["ui"]["helpPlayer"], "Player");
+    for expected in [2, 3, 4, 1] {
+        assert!(view.binding_step_player(1));
+        assert_eq!(view.pad_board().unwrap()["players"][expected - 1]["active"], true);
+    }
+    assert!(view.binding_step_player(-1));
+    assert_eq!(view.pad_board().unwrap()["players"][3]["active"], true);
+
+    // Left enters SideNav, Up/Down walks interactive sidebar items, Accept activates, Right returns to Main.
+    assert!(!view.binding_in_side());
+    assert!(view.binding_focus_side());
+    assert!(view.binding_in_side());
+    let side0 = view.pad_board().unwrap();
+    assert_eq!(side0["sideFocused"], true);
+    assert_eq!(side0["sideNav"][1]["focused"], true);
+    assert_eq!(side0["controlsList"][0]["focused"], false);
+
+    // Step up to Players subview (index 0), activate, then Right back to Main and step seats.
+    assert!(view.binding_side_step(-1));
+    assert_eq!(view.pad_board().unwrap()["sideNav"][0]["focused"], true);
+    assert_eq!(view.binding_side_accept(), Outcome::Shown);
+    assert_eq!(view.pad_board().unwrap()["subIndex"], 0);
+    assert!(view.binding_focus_main());
+    assert_eq!(view.pad_board().unwrap()["playersSeats"][0]["focused"], true);
+    assert_eq!(view.binding_sub_step(0, 1), Outcome::Shown);
+    assert_eq!(view.pad_board().unwrap()["playersSeats"][1]["focused"], true);
+
+    // Return to SideNav -> Hotkeys (index 2) -> Main -> walk + cycle chord.
+    assert!(view.binding_focus_side());
+    assert!(view.binding_side_step(1));
+    assert!(view.binding_side_step(1));
+    assert_eq!(view.binding_side_accept(), Outcome::Shown);
+    assert_eq!(view.pad_board().unwrap()["subIndex"], 2);
+    assert!(view.binding_focus_main());
+    assert_eq!(view.pad_board().unwrap()["hotkeysList"][0]["focused"], true);
+    assert_eq!(view.binding_sub_step(0, 1), Outcome::Shown);
+    assert_eq!(view.pad_board().unwrap()["hotkeysList"][1]["focused"], true);
+    assert_eq!(view.binding_sub_step(1, 0), Outcome::Shown);
+
+    // Return to SideNav -> Tester (index 3) -> Main -> step cursor & trigger rumble.
+    assert!(view.binding_focus_side());
+    assert!(view.binding_side_step(1));
+    assert_eq!(view.binding_side_accept(), Outcome::Shown);
+    assert_eq!(view.pad_board().unwrap()["subIndex"], 3);
+    assert!(view.binding_focus_main());
+    assert_eq!(view.binding_sub_step(0, 1), Outcome::Shown);
+    assert_eq!(view.pad_board().unwrap()["tester"]["focusedIndex"], 1);
+    assert_eq!(view.binding_sub_accept(), Outcome::Shown);
+    assert!(view.pad_board().unwrap()["tester"]["lastRumbleTest"].as_str().unwrap().contains("Strong"));
 }

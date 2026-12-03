@@ -38,6 +38,7 @@ FocusScope {
     readonly property bool fromCard: canvas.board.fromCard === true
     readonly property bool capturing: canvas.board.capturing === true
     readonly property bool wizardActive: canvas.board.wizard === true
+    readonly property bool sideFocused: canvas.board.sideFocused === true
     readonly property var sideNavItems: canvas.board.sideNav ?? []
     readonly property var playersList: canvas.board.players ?? []
     readonly property var seatsList: canvas.board.playersSeats ?? []
@@ -233,14 +234,8 @@ FocusScope {
 
         Connections {
             target: Kit.PadRouter
-            enabled: canvas.inputs && canvas.settings.bindingsShown && !canvas.settings.listeningPad && !canvas.settings.testing
+            enabled: canvas.inputs && canvas.settings.bindingsShown && !canvas.settings.listeningPad
             function onPressed(button, repeat, jump) { canvas.settings.bindingPadButton(button, repeat) }
-        }
-
-        Connections {
-            target: Kit.PadRouter
-            enabled: canvas.inputs && canvas.settings.bindingsShown && canvas.settings.testing
-            function onPressed(button, repeat, jump) { canvas.settings.padPressed(button) }
         }
         Timer {
             interval: 16
@@ -355,11 +350,13 @@ FocusScope {
 
                 Flickable {
                     id: sideFlick
+                    objectName: "ctrlSidebarFlick"
                     anchors.fill: parent
                     anchors.margins: 16 * root.px
                     contentHeight: sideCol.height
                     clip: true
                     readonly property string trackedConsole: canvas.consoleKey
+                    readonly property int trackedSideCursor: canvas.sideFocused ? (canvas.board.sideCursor ?? 0) : -1
                     onTrackedConsoleChanged: {
                         const list = canvas.board.allConsoles ?? []
                         const idx = list.findIndex((c) => c.key === sideFlick.trackedConsole)
@@ -368,6 +365,24 @@ FocusScope {
                         const maxY = Math.max(0, sideFlick.contentHeight - sideFlick.height)
                         if (top < sideFlick.contentY) sideFlick.contentY = Math.max(0, top)
                         else if (top + 36 * root.px > sideFlick.contentY + sideFlick.height) sideFlick.contentY = Math.min(maxY, top + 36 * root.px - sideFlick.height)
+                    }
+                    onTrackedSideCursorChanged: {
+                        if (sideFlick.trackedSideCursor < 0) return
+                        const kind = canvas.board.sideFocusedKind ?? 0
+                        const idx = canvas.board.sideFocusedIdx ?? 0
+                        let targetItem = sideCol
+                        let offsetY = 0
+                        let itemH = 40 * root.px
+                        if (kind === 1) { targetItem = sideNavCol; offsetY = idx * 46 * root.px; itemH = 40 * root.px }
+                        else if (kind === 2) { targetItem = sideModeRow; offsetY = 0; itemH = 34 * root.px }
+                        else if (kind === 3) { targetItem = sideProfCol; offsetY = idx * 40 * root.px; itemH = 34 * root.px }
+                        else if (kind === 4) { targetItem = sideProfActions; offsetY = 0; itemH = 30 * root.px }
+                        else if (kind === 5) { targetItem = sidePlayerFlow; offsetY = Math.floor(idx / 4) * 40 * root.px; itemH = 34 * root.px }
+                        else if (kind === 6) { targetItem = consoleListCol; offsetY = idx * 40 * root.px; itemH = 36 * root.px }
+                        const top = targetItem.mapToItem(sideCol, 0, offsetY).y
+                        const maxY = Math.max(0, sideFlick.contentHeight - sideFlick.height)
+                        if (top < sideFlick.contentY) sideFlick.contentY = Math.max(0, top)
+                        else if (top + itemH > sideFlick.contentY + sideFlick.height) sideFlick.contentY = Math.min(maxY, top + itemH - sideFlick.height)
                     }
 
                     Column {
@@ -403,6 +418,7 @@ FocusScope {
                         CardLine { unit: root.px; boardLine: true; text: canvas.ui.setupHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
 
                         Column {
+                            id: sideNavCol
                             width: parent.width
                             spacing: 6 * root.px
                             Repeater {
@@ -412,12 +428,13 @@ FocusScope {
                                     required property int index
                                     required property var modelData
                                     readonly property bool active: navBtn.modelData.active === true
+                                    readonly property bool focused: navBtn.modelData.focused === true
                                     objectName: "ctrlNav." + navBtn.index
                                     width: parent.width
                                     height: 40 * root.px
                                     radius: 12 * root.px
-                                    color: navBtn.active ? Kit.Tokens.surfaceRaised : "transparent"
-                                    border.width: navBtn.active ? 1 * root.px : 0
+                                    color: (navBtn.active || navBtn.focused) ? Kit.Tokens.surfaceRaised : "transparent"
+                                    border.width: navBtn.focused ? 2 * root.px : (navBtn.active ? 1 * root.px : 0)
                                     border.color: Kit.Tokens.accent
                                     opacity: canvas.fromCard && !navBtn.active ? 0.45 : 1.0
 
@@ -428,8 +445,8 @@ FocusScope {
                                         boardLine: true
                                         text: navBtn.modelData.label ?? ""
                                         size: 14
-                                        weight: navBtn.active ? Font.Bold : Font.DemiBold
-                                        color: navBtn.active ? Kit.Tokens.text : Kit.Tokens.muted
+                                        weight: (navBtn.active || navBtn.focused) ? Font.Bold : Font.DemiBold
+                                        color: (navBtn.active || navBtn.focused) ? Kit.Tokens.text : Kit.Tokens.muted
                                     }
 
                                     MouseArea {
@@ -452,6 +469,7 @@ FocusScope {
 
                             // Gamepad / Keyboard Mode Toggle
                             Row {
+                                id: sideModeRow
                                 width: parent.width
                                 spacing: 6 * root.px
                                 Rectangle {
@@ -460,6 +478,8 @@ FocusScope {
                                     height: 34 * root.px
                                     radius: 17 * root.px
                                     color: !canvas.keysMode ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                    border.width: canvas.board.modePadFocused === true ? 2 * root.px : 0
+                                    border.color: canvas.board.modePadFocused === true ? (!canvas.keysMode ? Kit.Tokens.text : Kit.Tokens.accent) : "transparent"
                                     CardLine {
                                         anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.gamepadTab ?? ""; size: 13
                                         weight: Font.Bold; color: !canvas.keysMode ? Kit.Tokens.overAccent : Kit.Tokens.text
@@ -472,6 +492,8 @@ FocusScope {
                                     height: 34 * root.px
                                     radius: 17 * root.px
                                     color: canvas.keysMode ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                    border.width: canvas.board.modeKeyFocused === true ? 2 * root.px : 0
+                                    border.color: canvas.board.modeKeyFocused === true ? (canvas.keysMode ? Kit.Tokens.text : Kit.Tokens.accent) : "transparent"
                                     CardLine {
                                         anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.keyboardTab ?? ""; size: 13
                                         weight: Font.Bold; color: canvas.keysMode ? Kit.Tokens.overAccent : Kit.Tokens.text
@@ -486,54 +508,60 @@ FocusScope {
                                 width: parent.width
                                 spacing: 6 * root.px
                                 CardLine { unit: root.px; boardLine: true; text: canvas.ui.profileHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
-                                Repeater {
-                                    model: canvas.profilesList
-                                    Rectangle {
-                                        id: profRow
-                                        required property int index
-                                        required property var modelData
-                                        objectName: "ctrlProfile." + profRow.index
-                                        width: parent.width
-                                        height: 34 * root.px
-                                        radius: 10 * root.px
-                                        color: profRow.modelData.active === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
-                                        border.width: profRow.modelData.active === true ? 1 * root.px : 0
-                                        border.color: Kit.Tokens.accent
+                                Column {
+                                    id: sideProfCol
+                                    width: parent.width
+                                    spacing: 6 * root.px
+                                    Repeater {
+                                        model: canvas.profilesList
+                                        Rectangle {
+                                            id: profRow
+                                            required property int index
+                                            required property var modelData
+                                            objectName: "ctrlProfile." + profRow.index
+                                            width: parent.width
+                                            height: 34 * root.px
+                                            radius: 10 * root.px
+                                            color: (profRow.modelData.active === true || profRow.modelData.focused === true) ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                            border.width: profRow.modelData.focused === true ? 2 * root.px : (profRow.modelData.active === true ? 1 * root.px : 0)
+                                            border.color: Kit.Tokens.accent
 
-                                        Row {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 10 * root.px
-                                            anchors.rightMargin: 10 * root.px
-                                            spacing: 6 * root.px
-                                            CardLine {
-                                                width: parent.width - 66 * root.px
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                elide: Text.ElideRight
-                                                unit: root.px
-                                                boardLine: true
-                                                text: profRow.modelData.name ?? ""
-                                                size: 13
-                                                weight: profRow.modelData.active === true ? Font.Bold : Font.Normal
-                                                color: Kit.Tokens.text
+                                            Row {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 10 * root.px
+                                                anchors.rightMargin: 10 * root.px
+                                                spacing: 6 * root.px
+                                                CardLine {
+                                                    width: parent.width - 66 * root.px
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    elide: Text.ElideRight
+                                                    unit: root.px
+                                                    boardLine: true
+                                                    text: profRow.modelData.name ?? ""
+                                                    size: 13
+                                                    weight: profRow.modelData.active === true ? Font.Bold : Font.Normal
+                                                    color: Kit.Tokens.text
+                                                }
+                                                CardLine {
+                                                    visible: profRow.modelData.isDefault === true
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    unit: root.px
+                                                    boardLine: true
+                                                    text: canvas.ui.startsBadge ?? ""
+                                                    size: 11
+                                                    color: Kit.Tokens.accent
+                                                }
                                             }
-                                            CardLine {
-                                                visible: profRow.modelData.isDefault === true
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                unit: root.px
-                                                boardLine: true
-                                                text: canvas.ui.startsBadge ?? ""
-                                                size: 11
-                                                color: Kit.Tokens.accent
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: canvas.settings.bindingSetProfile(profRow.modelData.name ?? "")
                                             }
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: canvas.settings.bindingSetProfile(profRow.modelData.name ?? "")
                                         }
                                     }
                                 }
                                 Row {
+                                    id: sideProfActions
                                     width: parent.width
                                     spacing: 6 * root.px
                                     Rectangle {
@@ -541,9 +569,9 @@ FocusScope {
                                         width: (parent.width - 12 * root.px) / 3
                                         height: 30 * root.px
                                         radius: 10 * root.px
-                                        color: ThemeInk.rowSurface
-                                        border.width: 1 * root.px
-                                        border.color: ThemeInk.hairline
+                                        color: canvas.board.newProfileFocused === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                        border.width: canvas.board.newProfileFocused === true ? 2 * root.px : 1 * root.px
+                                        border.color: canvas.board.newProfileFocused === true ? Kit.Tokens.accent : ThemeInk.hairline
                                         CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.newBtn ?? ""; size: 12; color: Kit.Tokens.text }
                                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingNewProfile() }
                                     }
@@ -579,6 +607,7 @@ FocusScope {
                                 spacing: 6 * root.px
                                 CardLine { unit: root.px; boardLine: true; text: canvas.ui.seatHeading ?? ""; size: 12; weight: Font.Bold; color: ThemeInk.dim }
                                 Flow {
+                                    id: sidePlayerFlow
                                     width: parent.width
                                     spacing: 6 * root.px
                                     Repeater {
@@ -592,8 +621,8 @@ FocusScope {
                                             height: 34 * root.px
                                             radius: 10 * root.px
                                             color: pBtn.modelData.active === true ? Kit.Tokens.accent : ThemeInk.rowSurface
-                                            border.width: pBtn.modelData.active === true ? 0 : 1 * root.px
-                                            border.color: ThemeInk.hairline
+                                            border.width: pBtn.modelData.focused === true ? 2 * root.px : (pBtn.modelData.active === true ? 0 : 1 * root.px)
+                                            border.color: pBtn.modelData.focused === true ? (pBtn.modelData.active === true ? Kit.Tokens.text : Kit.Tokens.accent) : ThemeInk.hairline
                                             CardLine {
                                                 anchors.centerIn: parent
                                                 unit: root.px
@@ -630,8 +659,8 @@ FocusScope {
                                         width: parent.width
                                         height: 36 * root.px
                                         radius: 10 * root.px
-                                        color: cBtn.modelData.active === true ? Kit.Tokens.surfaceRaised : "transparent"
-                                        border.width: cBtn.modelData.active === true ? 1 * root.px : 0
+                                        color: (cBtn.modelData.active === true || cBtn.modelData.focused === true) ? Kit.Tokens.surfaceRaised : "transparent"
+                                        border.width: cBtn.modelData.focused === true ? 2 * root.px : (cBtn.modelData.active === true ? 1 * root.px : 0)
                                         border.color: Kit.Tokens.accent
                                         Row {
                                             anchors.fill: parent
@@ -683,32 +712,78 @@ FocusScope {
                 width: root.mainW
                 height: parent.height
 
-                // Live Telemetry Strip (shown on Mapping sub-view)
-                Row {
-                    id: telemetryBar
+                // Live Telemetry Strip + Player 1..N Segmented Pill Bar (Mapping sub-view)
+                Item {
+                    id: mappingTopStrip
                     visible: canvas.subIndex === 1
                     width: parent.width
                     height: 38 * root.px
-                    spacing: 10 * root.px
 
-                    Rectangle {
-                        width: connLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
-                        color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
-                        CardLine {
-                            id: connLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
-                            text: canvas.ui.connectedPill ?? ""
-                            size: 13; color: Kit.Tokens.text
+                    Row {
+                        id: telemetryBar
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10 * root.px
+
+                        Rectangle {
+                            width: connLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
+                            color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                            CardLine {
+                                id: connLbl; anchors.centerIn: parent; unit: root.px; boardLine: true
+                                text: canvas.ui.connectedPill ?? ""
+                                size: 13; color: Kit.Tokens.text
+                            }
+                        }
+                        Rectangle {
+                            width: prmLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
+                            color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                            CardLine { id: prmLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.promptsPill ?? ""; size: 13; color: ThemeInk.dim }
+                        }
+                        Rectangle {
+                            width: dzLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
+                            color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                            CardLine { id: dzLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.deadzonePill ?? ""; size: 13; color: ThemeInk.dim }
                         }
                     }
-                    Rectangle {
-                        width: prmLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
-                        color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
-                        CardLine { id: prmLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.promptsPill ?? ""; size: 13; color: ThemeInk.dim }
-                    }
-                    Rectangle {
-                        width: dzLbl.implicitWidth + 24 * root.px; height: 34 * root.px; radius: 17 * root.px
-                        color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: ThemeInk.hairline
-                        CardLine { id: dzLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.deadzonePill ?? ""; size: 13; color: ThemeInk.dim }
+
+                    Row {
+                        id: ctrlPlayerTabs
+                        objectName: "ctrlPlayerTabs"
+                        visible: !canvas.keysMode && canvas.playersList.length > 0
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6 * root.px
+
+                        Repeater {
+                            model: canvas.playersList
+                            Rectangle {
+                                id: pTab
+                                required property int index
+                                required property var modelData
+                                objectName: "ctrlPlayerTab." + (pTab.modelData.number ?? pTab.modelData.player ?? (pTab.index + 1))
+                                width: pTabLbl.implicitWidth + 24 * root.px
+                                height: 34 * root.px
+                                radius: 17 * root.px
+                                color: pTab.modelData.active === true ? Kit.Tokens.accent : ThemeInk.rowSurface
+                                border.width: pTab.modelData.active === true ? 0 : 1 * root.px
+                                border.color: ThemeInk.hairline
+                                CardLine {
+                                    id: pTabLbl
+                                    anchors.centerIn: parent
+                                    unit: root.px
+                                    boardLine: true
+                                    text: pTab.modelData.tabLabel ?? ""
+                                    size: 13
+                                    weight: Font.Bold
+                                    color: pTab.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: canvas.settings.bindingPlayer(pTab.modelData.number ?? pTab.modelData.player ?? 1)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -816,9 +891,9 @@ FocusScope {
                                         width: (seatsGrid.width - 14 * root.px) / 2
                                         height: 112 * root.px
                                         radius: 16 * root.px
-                                        color: ThemeInk.rowSurface
-                                        border.width: sCard.modelData.pressed === true ? 2 * root.px : 1 * root.px
-                                        border.color: sCard.modelData.pressed === true ? Kit.Tokens.accent : ThemeInk.hairline
+                                        color: sCard.modelData.focused === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                        border.width: (sCard.modelData.focused === true || sCard.modelData.pressed === true) ? 2 * root.px : 1 * root.px
+                                        border.color: (sCard.modelData.focused === true || sCard.modelData.pressed === true) ? Kit.Tokens.accent : ThemeInk.hairline
 
                                         Column {
                                             anchors.fill: parent
@@ -937,9 +1012,9 @@ FocusScope {
                                         width: parent.width
                                         height: 58 * root.px
                                         radius: 14 * root.px
-                                        color: hkRow.modelData.listening === true ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
-                                        border.width: hkRow.modelData.listening === true ? 2 * root.px : 1 * root.px
-                                        border.color: hkRow.modelData.listening === true ? Kit.Tokens.accent : ThemeInk.hairline
+                                        color: (hkRow.modelData.listening === true || hkRow.modelData.focused === true) ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                        border.width: (hkRow.modelData.listening === true || hkRow.modelData.focused === true) ? 2 * root.px : 1 * root.px
+                                        border.color: (hkRow.modelData.listening === true || hkRow.modelData.focused === true) ? Kit.Tokens.accent : ThemeInk.hairline
 
                                         Row {
                                             anchors.fill: parent
@@ -1320,7 +1395,9 @@ FocusScope {
                                 Rectangle {
                                     objectName: "ctrlTesterSeatBtn"
                                     width: tsLbl.implicitWidth + 24 * root.px; height: 38 * root.px; radius: 19 * root.px
-                                    color: ThemeInk.rowSurface; border.width: 1 * root.px; border.color: Kit.Tokens.accent
+                                    color: (canvas.testerInfo.focusedIndex ?? -1) === 0 ? Kit.Tokens.surfaceRaised : ThemeInk.rowSurface
+                                    border.width: (canvas.testerInfo.focusedIndex ?? -1) === 0 ? 2 * root.px : 1 * root.px
+                                    border.color: Kit.Tokens.accent
                                     CardLine { id: tsLbl; anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.testerInfo.seatLabel ?? ""; size: 14; weight: Font.Bold; color: Kit.Tokens.text }
                                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: canvas.settings.bindingStepTesterSeat() }
                                 }
@@ -1448,7 +1525,9 @@ FocusScope {
                                     Rectangle {
                                         objectName: "ctrlRumbleStrong"
                                         width: parent.width; height: 46 * root.px; radius: 12 * root.px
-                                        color: Kit.Tokens.surfaceRaised; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                        color: Kit.Tokens.surfaceRaised
+                                        border.width: (canvas.testerInfo.focusedIndex ?? -1) === 1 ? 2 * root.px : 1 * root.px
+                                        border.color: (canvas.testerInfo.focusedIndex ?? -1) === 1 ? Kit.Tokens.accent : ThemeInk.hairline
                                         opacity: canvas.testerInfo.rumbleEnabled === true ? 1.0 : 0.45
                                         CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.strongMotorBtn ?? ""; size: 13; weight: Font.DemiBold; color: Kit.Tokens.text }
                                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; enabled: canvas.testerInfo.rumbleEnabled === true; onClicked: canvas.settings.bindingTestRumble(canvas.ui.strongKey ?? "") }
@@ -1457,7 +1536,9 @@ FocusScope {
                                     Rectangle {
                                         objectName: "ctrlRumbleWeak"
                                         width: parent.width; height: 46 * root.px; radius: 12 * root.px
-                                        color: Kit.Tokens.surfaceRaised; border.width: 1 * root.px; border.color: ThemeInk.hairline
+                                        color: Kit.Tokens.surfaceRaised
+                                        border.width: (canvas.testerInfo.focusedIndex ?? -1) === 2 ? 2 * root.px : 1 * root.px
+                                        border.color: (canvas.testerInfo.focusedIndex ?? -1) === 2 ? Kit.Tokens.accent : ThemeInk.hairline
                                         opacity: canvas.testerInfo.rumbleEnabled === true ? 1.0 : 0.45
                                         CardLine { anchors.centerIn: parent; unit: root.px; boardLine: true; text: canvas.ui.weakMotorBtn ?? ""; size: 13; weight: Font.DemiBold; color: Kit.Tokens.text }
                                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; enabled: canvas.testerInfo.rumbleEnabled === true; onClicked: canvas.settings.bindingTestRumble(canvas.ui.weakKey ?? "") }
@@ -1538,6 +1619,14 @@ FocusScope {
                     secondButton: Kit.Pad.PageDown
                     label: canvas.ui.helpConsole ?? ""
                     onTriggered: canvas.settings.shoulder(1)
+                }
+                FooterPrompt {
+                    objectName: "help-Player"
+                    visible: canvas.subIndex === 1 && !canvas.keysMode && canvas.playersList.length > 1
+                    button: Kit.Pad.First
+                    secondButton: Kit.Pad.Last
+                    label: canvas.ui.helpPlayer ?? ""
+                    onTriggered: canvas.settings.bindingStepPlayer(1)
                 }
             }
         }

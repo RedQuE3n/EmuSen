@@ -46,7 +46,7 @@ Every Platform C header follows the same pull-only design rules established by `
    - Lent Serenity readback pixel pointers, released back to the pool when the caller returns the readback handle.
 5. **Negative status codes + thread-local `last_error`:** Any return `< 0` is a typed status code. "Absent" statuses (`EMUSEN_PLATFORM_ABSENT`, `EMUSEN_SVC_ABSENT`) are normal answers rather than errors. Detailed failure text is fetched immediately on the same thread via the header's `*_last_error` export.
 6. **Upfront version checks:** Clients must call the header's version symbol before resolving or calling any other export.
-   - `emusen_platform.h` is an **internal exact-match ABI** (`EMUSEN_PLATFORM_ABI_VERSION = 50`): frontend and platform must come from the same commit.
+   - `emusen_platform.h` is an **internal exact-match ABI** (`EMUSEN_PLATFORM_ABI_VERSION = 52`): frontend and platform must come from the same commit.
    - All service and frontend headers use packed `(MAJOR << 16) | MINOR` stability: within a major version, functions, size-prefixed struct fields, open enum values, and JSON keys are strictly additive.
 7. **Single SQLite instance:** `emusen_library.h` accepts a caller-lent SQLite handle so every library database connection inside one process shares one SQLite library copy and lock table.
 8. **Zero unwinding:** Panics write the configured crash log and abort rather than unwinding across C stack frames.
@@ -57,7 +57,7 @@ Every Platform C header follows the same pull-only design rules established by `
 
 | # | Header Path | Version | Stability | Export / Service Role |
 |---:|---|---|---|---|
-| 1 | `Platform/include/emusen_platform.h` | `50` | Exact build match | Core platform cdylib exports (~268 functions) covering Galaxia, Endymion, Serenity, disc sets, file services, HTTP client, tool jobs, and shell hosting. |
+| 1 | `Platform/include/emusen_platform.h` | `52` | Exact build match | Core platform cdylib exports (~269 functions) covering Galaxia, host telemetry, Endymion 24-control bindings, Serenity, disc sets, file services, HTTP client, tool jobs, and shell hosting. |
 | 2 | `Platform/crystal/include/emusen_crystal.h` | `2.1` | Stable major `2` | Frontend emulation API owned by `Platform/crystal`: runtime, system/engine catalog, content routing, sessions, frame execution, input/rumble, speed/rewind, save states, settings, firmware, save-media cards, cheat codecs, recorder, events, and `emusen_session_v1`. |
 | 3 | `Platform/crystal/include/emusen_session.h` | `1.3` | Stable major `1` | `emusen.session` function table handed out by Crystal for debuggers and shell modules: run/pause/step, memory spaces, registers, disassembly, breakpoints/watchpoints, call/write/read logs, coverage, profiler, hardware counters, labels, cheats, and telemetry. |
 | 4 | `Platform/library/include/emusen_library.h` | `1.4` | Stable major `1` | Game library database (`games.db`) API (11 exports) using a lent SQLite instance: JSON queries (`get`, `games`), library mutations, background scanning, reclaim jobs, progress polling, and cancellation. |
@@ -67,14 +67,14 @@ Every Platform C header follows the same pull-only design rules established by `
 | 8 | `Platform/dianash/include/dianash.h` | `1.1` | Stable major `1` | Host API for creating, configuring, submitting lines to, draining output/requests from, and destroying a DianaSh shell instance. |
 | 9 | `Platform/dianash/include/dianash_module.h` | `1.1` | Stable major `1` | Loadable DianaSh command-module ABI (`dianash_module_*`) defining module manifests, argument/stdin reading, answer formatting, and host service lookups. |
 
-### 3.1 Functional Sections of `emusen_platform.h` (ABI v50)
+### 3.1 Functional Sections of `emusen_platform.h` (ABI v52)
 
 `Platform/include/emusen_platform.h` groups its exports into clear functional blocks:
 
-- **Galaxia:** Directory tree (`tree`), save-library naming, atomic files, game packages, mapped files, config files & models (`appsettings.json`, `audio.json`, `graphics.json`, `consoles.json`), frontend settings rows, host battery level, error log, and "did you mean" suggestions.
+- **Galaxia:** Directory tree (`tree`), save-library naming, atomic files, game packages, mapped files, config files & models (`appsettings.json`, `audio.json`, `graphics.json`, `consoles.json`), frontend settings rows, host battery level, host/process telemetry (`emusen_sys_telemetry_snapshot`), error log, and "did you mean" suggestions.
 - **Library & Patch Tools:** Async tool job runner (`emusen_tool_job_*`), scraping lifecycle (`emusen_scraping_open`), soft IPS/BPS/UPS patching, and disc-set parsing (`emusen-disc`).
 - **File & Network Services:** System pack metadata & debugger tables (`emusen-systems`), firmware lookup (`emusen-firmware`), card manager (`emusen-savemedia`), `.cht` cheat lists (`emusen-cheats`), and HTTP client (`emusen-net`).
-- **Endymion:** Logic half (`LinearResampler`, `DynamicRateControl`, `PortRouter`, `PlayerSlots`), four JSONC binding files, and device half (SDL3 audio streams, playback devices, UI sounds, gamepads, simulated pads, rumble).
+- **Endymion:** Logic half (`LinearResampler`, `DynamicRateControl`, `PortRouter`, `PlayerSlots`), four JSONC binding files (widened in ABI 52 so `emusen_endymion_bindings_bound` returns all 24 `PadControl` inputs including triggers and stick directions), and device half (SDL3 audio streams, playback devices, UI sounds, gamepads, simulated pads, rumble).
 - **Serenity:** Shader presets/sources, GLSL-to-SPIR-V compiler, reflection, SQLite SPIR-V cache, Vulkan device/chain/lend/ring, `DisplayClock` frame pacing, and built-in CRT/LCD filter preset generation.
 
 ---

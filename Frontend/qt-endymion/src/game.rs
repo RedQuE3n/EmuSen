@@ -16,8 +16,15 @@ use crate::seats::{Ask, Came, Connected, Player, Seats};
 pub const PLAYERS: usize = 8;
 /// PadButton's count, the RetroPad's sixteen.
 const BUTTONS: u32 = 16;
-/// PadAxis's LeftX (a game reading it hears a stick, not the d-pad), copied from its owner, the core ABI's EMUSEN_AXIS_LEFT_X, until the platform interface exports it (R-20261112-19).
+/// PadControl's count: 16 buttons plus 8 stick directions (ABI 52).
+const CONTROLS: usize = 24;
+/// Canonical PadAxis indices matching emusen_core.h.
 const LEFT_X: u32 = 0;
+const LEFT_Y: u32 = 1;
+const RIGHT_X: u32 = 2;
+const RIGHT_Y: u32 = 3;
+const LEFT_TRIGGER: u32 = 4;
+const RIGHT_TRIGGER: u32 = 5;
 
 /// What a running game asks of the pads: its console and game, for the bindings; its ports; the axes it reads, by PadAxis.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -327,18 +334,37 @@ impl GamePads {
     }
 }
 
-/// What the reader keeps between ticks for the game: the wants it has bound and each player's bound buttons.
+/// What the reader keeps between ticks for the game: the wants it has bound and each player's bound controls.
 #[derive(Default)]
 pub struct GameReading {
     want_serial: u64,
     want: Option<Want>,
-    bound: [[i32; BUTTONS as usize]; PLAYERS],
+    bound: [[i32; CONTROLS]; PLAYERS],
     seats: [Option<u64>; PLAYERS],
     read: Read,
     /// The motor levels last sent each player's pad.
     sent: [Motors; PLAYERS],
     /// The hotkeys' serial last read; none before the first tick.
     hotkeys_serial: Option<u64>,
+}
+
+/// Proportional travel (0.0..=1.0) of any bound gamepad input code (SDL 0..26, trigger 30..31, stick 32..39).
+fn bound_travel(pads: &Pads, key: u64, code: i32) -> Result<f64> {
+    match code {
+        c if c < 0 => Ok(0.0),
+        0..=26 => Ok(if pads.pressed(key, 0, code)? { 1.0 } else { 0.0 }),
+        30 => Ok(pads.axis(key, consts::AXIS_PAD, LEFT_TRIGGER)?.clamp(0.0, 1.0)),
+        31 => Ok(pads.axis(key, consts::AXIS_PAD, RIGHT_TRIGGER)?.clamp(0.0, 1.0)),
+        32 => Ok((-pads.axis(key, consts::AXIS_PAD, LEFT_Y)?).clamp(0.0, 1.0)),
+        33 => Ok(pads.axis(key, consts::AXIS_PAD, LEFT_Y)?.clamp(0.0, 1.0)),
+        34 => Ok((-pads.axis(key, consts::AXIS_PAD, LEFT_X)?).clamp(0.0, 1.0)),
+        35 => Ok(pads.axis(key, consts::AXIS_PAD, LEFT_X)?.clamp(0.0, 1.0)),
+        36 => Ok((-pads.axis(key, consts::AXIS_PAD, RIGHT_Y)?).clamp(0.0, 1.0)),
+        37 => Ok(pads.axis(key, consts::AXIS_PAD, RIGHT_Y)?.clamp(0.0, 1.0)),
+        38 => Ok((-pads.axis(key, consts::AXIS_PAD, RIGHT_X)?).clamp(0.0, 1.0)),
+        39 => Ok(pads.axis(key, consts::AXIS_PAD, RIGHT_X)?.clamp(0.0, 1.0)),
+        _ => Ok(0.0),
+    }
 }
 
 impl GameReading {
@@ -383,16 +409,30 @@ impl GameReading {
         read.axes.clear();
         read.axes.resize(players * want.axes.len(), 0.0);
         read.seated = 0;
+        let stick_deadzone = pads.setting(consts::SETTING_STICK_DEADZONE)?.clamp(0.05, 0.95);
         for (player, key) in self.seats.iter().enumerate().take(players) {
             let Some(key) = *key else { continue };
             read.seated |= 1 << player;
             for button in 0..BUTTONS {
-                if pads.pressed(key, button, self.bound[player][button as usize])? {
+                let code = self.bound[player][button as usize];
+                let down = match code {
+                    30..=31 => bound_travel(pads, key, code)? >= 0.5,
+                    32..=39 => bound_travel(pads, key, code)? > stick_deadzone,
+                    _ => pads.pressed(key, button, code)?,
+                };
+                if down {
                     read.held[player] |= 1 << button;
                 }
             }
             for (k, &axis) in want.axes.iter().enumerate() {
-                read.axes[player * want.axes.len() + k] = pads.axis(key, consts::AXIS_PAD, axis)?;
+                let value = match axis {
+                    LEFT_X => (bound_travel(pads, key, self.bound[player][19])? - bound_travel(pads, key, self.bound[player][18])?).clamp(-1.0, 1.0),
+                    LEFT_Y => (bound_travel(pads, key, self.bound[player][17])? - bound_travel(pads, key, self.bound[player][16])?).clamp(-1.0, 1.0),
+                    RIGHT_X => (bound_travel(pads, key, self.bound[player][23])? - bound_travel(pads, key, self.bound[player][22])?).clamp(-1.0, 1.0),
+                    RIGHT_Y => (bound_travel(pads, key, self.bound[player][21])? - bound_travel(pads, key, self.bound[player][20])?).clamp(-1.0, 1.0),
+                    _ => pads.axis(key, consts::AXIS_PAD, axis)?,
+                };
+                read.axes[player * want.axes.len() + k] = value;
             }
         }
         let mut state = game.state();
@@ -475,4 +515,76 @@ pub fn hotkeys_of(platform: &emusen_platform_client::Platform) -> Result<Vec<(St
 /// A binding file's model this program cannot use, said as the platform client says a shape it cannot read.
 fn unread(call: &'static str, words: impl Into<String>) -> Error {
     Error::Shape { call, words: words.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emusen_client_fixture::{library, World};
+    use emusen_platform_client::pads::{SimPad, SimSet};
+    use emusen_platform_client::Platform;
+
+    fn tick(pads: &Pads, hand: &GamePads, reading: &mut GameReading) -> Read {
+        let events = pads.poll().unwrap();
+        pads.update().unwrap();
+        hand.keep_seats(pads, &events).unwrap();
+        reading.read(pads, hand).unwrap();
+        let mut out = Read::default();
+        assert!(hand.take(&mut out));
+        out
+    }
+
+    #[test]
+    fn proportional_analog_sticks_swap_invert_c_buttons_and_unbound() {
+        let _world = World::new("game-analog-sticks");
+        let p = Platform::load(library()).unwrap();
+        let set = SimSet::new(&p).unwrap();
+        let pad = SimPad::new(&p, None).unwrap();
+        set.connect(&pad).unwrap();
+        let pads = Pads::simulated(&p, &set).unwrap();
+        let opened = pads.start().unwrap();
+        let hand = GamePads::default();
+        hand.keep_seats(&pads, &opened).unwrap();
+        hand.set_owned(true);
+        hand.want(Some(Want { console: "N64".into(), game: None, ports: 1, axes: vec![LEFT_X, LEFT_Y, RIGHT_X, RIGHT_Y] }));
+        let mut reading = GameReading::default();
+        let _ = tick(&pads, &hand, &mut reading);
+
+        // Default [32..39] preserves fractional analog values.
+        pad.set_axis(0, 0.37).unwrap();
+        pad.set_axis(1, -0.64).unwrap();
+        let r = tick(&pads, &hand, &mut reading);
+        assert!((r.axes[0] - 0.37).abs() < 0.001, "left x: {}", r.axes[0]);
+        assert!((r.axes[1] - (-0.64)).abs() < 0.001, "left y: {}", r.axes[1]);
+
+        // Swapped and inverted sticks preserve fractional travel, C-buttons on face buttons give +-1.0, unbound gives 0.0.
+        let mut model = p.bindings_load(files::GAMEPAD, &["N64"]).unwrap();
+        model["Consoles"]["N64"]["LeftStickLeft"] = "RightStickRight".into();
+        model["Consoles"]["N64"]["LeftStickRight"] = "RightStickLeft".into();
+        model["Consoles"]["N64"]["LeftStickUp"] = "Invalid".into();
+        model["Consoles"]["N64"]["LeftStickDown"] = "Invalid".into();
+        model["Consoles"]["N64"]["RightStickUp"] = "North".into();
+        model["Consoles"]["N64"]["RightStickDown"] = "West".into();
+        model["Consoles"]["N64"]["A"] = "LeftTrigger".into();
+        p.bindings_save(files::GAMEPAD, &model).unwrap();
+        hand.rebind();
+
+        pad.set_axis(0, 0.0).unwrap();
+        pad.set_axis(1, 0.85).unwrap();
+        pad.set_axis(2, 0.42).unwrap();
+        pad.set_axis(4, 0.75).unwrap();
+        pad.press(3, true).unwrap();
+        let r = tick(&pads, &hand, &mut reading);
+        assert!((r.axes[0] - (-0.42)).abs() < 0.001, "inverted swapped left x: {}", r.axes[0]);
+        assert_eq!(r.axes[1], 0.0, "unbound left y yields 0.0");
+        assert_eq!(r.axes[3], -1.0, "C-Up on North gives -1.0 on RIGHT_Y");
+        assert_ne!(r.held[0] & (1 << 8), 0, "A bound to LeftTrigger fires when pulled");
+
+        pad.press(3, false).unwrap();
+        pad.press(2, true).unwrap();
+        pad.set_axis(4, 0.2).unwrap();
+        let r = tick(&pads, &hand, &mut reading);
+        assert_eq!(r.axes[3], 1.0, "C-Down on West gives +1.0 on RIGHT_Y");
+        assert_eq!(r.held[0] & (1 << 8), 0, "A bound to LeftTrigger releases below 0.5");
+    }
 }

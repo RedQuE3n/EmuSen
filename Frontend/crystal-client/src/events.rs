@@ -22,8 +22,8 @@ pub enum Event {
     Run {
         session: SessionId,
         op: String,
-        #[serde(default)]
-        processor: Option<u32>,
+        #[serde(default, deserialize_with = "crate::shapes::deserialize_opt_processor")]
+        processor: Option<String>,
         #[serde(default)]
         address: Option<u64>,
     },
@@ -118,5 +118,23 @@ impl Subscription {
 impl Drop for Subscription {
     fn drop(&mut self) {
         unsafe { self.rt.lib().emusen_crystal_unsubscribe(self.sub.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Event;
+
+    #[test]
+    fn run_event_accepts_string_integer_null_and_absent_processor() {
+        let named: Event = serde_json::from_str(r#"{"kind":"run","session":1,"op":"halted","processor":"cpu","address":32768}"#).unwrap();
+        assert_eq!(named, Event::Run { session: 1, op: "halted".into(), processor: Some("cpu".into()), address: Some(32768) });
+        let indexed: Event = serde_json::from_str(r#"{"kind":"run","session":1,"op":"halted","processor":0,"address":32768}"#).unwrap();
+        assert_eq!(indexed, Event::Run { session: 1, op: "halted".into(), processor: Some("0".into()), address: Some(32768) });
+        let nulled: Event = serde_json::from_str(r#"{"kind":"run","session":1,"op":"halted","processor":null,"address":32768}"#).unwrap();
+        assert_eq!(nulled, Event::Run { session: 1, op: "halted".into(), processor: None, address: Some(32768) });
+        let absent: Event = serde_json::from_str(r#"{"kind":"run","session":1,"op":"paused"}"#).unwrap();
+        assert_eq!(absent, Event::Run { session: 1, op: "paused".into(), processor: None, address: None });
+        assert!(serde_json::from_str::<Event>(r#"{"kind":"run","session":1,"op":"halted","processor":-1,"address":32768}"#).is_err());
     }
 }

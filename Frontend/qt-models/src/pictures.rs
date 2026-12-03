@@ -103,21 +103,33 @@ pub(crate) fn rgba_to_qimage(rgba: Vec<u8>, width: i32, height: i32) -> QImage {
 
 /// The picture on show, its repeated rows written out (Mistress's `CurrentPicture`); none where none is read back.
 fn now(runtime: &Runtime, session: SessionId) -> Option<(Vec<u8>, i32, i32)> {
-    let shown = runtime.session_info(session).ok()?.picture;
+    let mut shown = runtime.session_info(session).ok()?.picture;
+    let mut len = checked_rgba_len(shown.width, shown.height)?;
+    let mut rgba = vec![0u8; len];
+    let mut copied = runtime.picture_copy(session, &mut rgba).ok()?;
+    if copied == 0 {
+        return None;
+    }
+    if copied != rgba.len() {
+        shown = runtime.session_info(session).ok()?.picture;
+        len = checked_rgba_len(shown.width, shown.height)?;
+        if copied < rgba.len() && copied == len {
+            rgba.truncate(len);
+        } else {
+            rgba.resize(len, 0);
+            copied = runtime.picture_copy(session, &mut rgba).ok()?;
+            if copied != len {
+                return None;
+            }
+        }
+    }
     let (width, height, repeat) = (shown.width, shown.height, shown.row_repeat.max(1));
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let row = width as usize * 4;
-    let mut rgba = vec![0u8; row * height as usize];
-    if runtime.picture_copy(session, &mut rgba).ok()? < rgba.len() {
-        return None;
-    }
     if repeat == 1 {
         return Some((rgba, width, height));
     }
+    let row = width as usize * 4;
     let tall: Vec<u8> = rgba.chunks_exact(row).flat_map(|r| std::iter::repeat_n(r, repeat as usize).flatten().copied()).collect();
-    Some((tall, width, height * repeat))
+    Some((tall, width, height.checked_mul(repeat)?))
 }
 
 /// The picture on show written to `path` as a PNG (Mistress's `WritePicture`); false where none is read back or written.

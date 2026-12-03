@@ -114,10 +114,17 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     ] {
         assert!(!scene.object(control).is_null(), "DebugEclipse mounts {control}");
     }
-    for tab in ["tiles", "memory", "cpu", "breakpoints", "cli"] {
+    for tab in ["tiles", "memory", "cpu", "breakpoints", "audio", "units", "cli"] {
         unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from(tab));
         scene.wait(40);
         assert_eq!(scene.property("debugWorkbench", "activeTab"), tab);
+        if tab == "audio" || tab == "units" {
+            let notice = if tab == "audio" { "debugEclipseAudioEmpty" } else { "debugEclipseUnitsEmpty" };
+            let tree = scene.tree();
+            let idx = tree.find_named(notice).unwrap_or_else(|| panic!("missing {notice}")) as usize;
+            let n = &tree.nodes[idx];
+            assert!(n.w > 100.0, "{notice} width={} <= 100.0", n.w);
+        }
     }
 
     // Exercise LT/RT sub-tab cycling on CPU tool (cpu -> breakpoints -> profile).

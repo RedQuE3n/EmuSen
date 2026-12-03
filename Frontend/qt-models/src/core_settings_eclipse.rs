@@ -164,12 +164,20 @@ pub fn filter_core_rows(rows: Vec<SettingRow>, media_keys: &HashSet<String>) -> 
         .collect()
 }
 
+fn explicit_category(r: &SettingRow) -> Option<&str> {
+    r.category
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .or_else(|| r.group.as_deref().map(str::trim).filter(|g| !g.is_empty()))
+}
+
 /// Assigns each visible row to a category in schema order, extracting common prefixes when ungrouped rows exceed 8.
 pub fn categorize_rows(rows: &[&SettingRow]) -> Vec<(String, Vec<usize>)> {
     let ungrouped_indices: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.group.as_deref().map(str::trim).is_none_or(str::is_empty))
+        .filter(|(_, r)| explicit_category(r).is_none())
         .map(|(i, _)| i)
         .collect();
 
@@ -185,7 +193,7 @@ pub fn categorize_rows(rows: &[&SettingRow]) -> Vec<(String, Vec<usize>)> {
     let mut order: Vec<String> = Vec::new();
     let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (idx, row) in rows.iter().enumerate() {
-        let cat = if let Some(g) = row.group.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
+        let cat = if let Some(g) = explicit_category(row) {
             g.to_owned()
         } else if ungrouped_indices.len() > PREFIX_THRESHOLD {
             match prefix_of(&row.label).filter(|p| prefix_counts.get(*p).copied().unwrap_or(0) >= 2) {

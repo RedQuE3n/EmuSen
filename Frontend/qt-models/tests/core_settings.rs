@@ -31,21 +31,26 @@ fn preserves_explicit_categories_and_filters_engine_media_and_shown_with() {
     r_hidden.group = Some("Video".to_owned());
     r_hidden.shown_with = Some(ShownWith { key: "scale".into(), value: "4x".into() });
 
+    let mut r_console = row("region", "Region");
+    r_console.group = None;
+    r_console.category = Some("Console".to_owned());
+    r_console.effect = Some("accurate".to_owned());
+
     let engine = row("Engine", "Core");
     let media = row("Card1", "Slot 1");
 
     let mut media_keys = HashSet::new();
     media_keys.insert("Card1".to_owned());
 
-    let filtered = filter_core_rows(vec![engine, media, r_video, r_audio, r_hidden], &media_keys);
+    let filtered = filter_core_rows(vec![engine, media, r_video, r_audio, r_console, r_hidden], &media_keys);
     let keys: Vec<&str> = filtered.iter().map(|r| r.key.as_str()).collect();
-    assert_eq!(keys, vec!["scale", "reverb", "pgxp_cull"], "Engine and media rows are filtered out");
+    assert_eq!(keys, vec!["scale", "reverb", "region", "pgxp_cull"], "Engine and media rows are filtered out");
 
     let mut state = CoreSettingsState::default();
     state.schema = filtered;
     let (tabs, rows) = state.build_view();
     let names: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
-    assert_eq!(names, vec!["Video", "Audio"]);
+    assert_eq!(names, vec!["Video", "Audio", "Console"]);
     assert_eq!(rows.len(), 1, "unmet shown_with row is hidden");
     assert_eq!(rows[0].key, "scale");
 

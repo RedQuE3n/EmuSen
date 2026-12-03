@@ -928,8 +928,12 @@ impl SettingsView {
                     self.file_control(c).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_default()
                 } else {
                     self.file_control(c)
-                        .and_then(|w| choice.as_ref().and_then(|choice| self.read.bindings.bound(&b.console, choice, &w)))
-                        .map(|w| pad_words(&w))
+                        .and_then(|w| {
+                            let bound = choice.as_ref().and_then(|ch| self.read.bindings.bound(&b.console, ch, &w))?;
+                            (!controllers::is_button(c) && pad_words(&bound) == pad_words(&w))
+                                .then(String::new)
+                                .or_else(|| Some(pad_words(&bound)))
+                        })
                         .unwrap_or_default()
                 }
             })

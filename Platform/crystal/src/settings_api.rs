@@ -41,6 +41,7 @@ pub struct Row {
     pub choices: Vec<String>,
     choice_labels: Vec<String>,
     group: Option<String>,
+    category: Option<String>,
     effect: String,
     note: Note,
     shown_with: Option<(String, String)>,
@@ -70,6 +71,7 @@ fn row_of(s: &SettingDesc, note: Note) -> Option<Row> {
         choices,
         choice_labels: labels,
         group: group_of(s),
+        category: s.category.as_ref().map(|c| c.trim()).filter(|c| !c.is_empty()).map(str::to_string),
         effect: s.effect.clone(),
         note,
         shown_with: None,
@@ -77,13 +79,11 @@ fn row_of(s: &SettingDesc, note: Note) -> Option<Row> {
     })
 }
 
-/// Preserves an explicit category first, falling back to Enhancements for uncategorised enhancements.
+/// Grouping rule matching Page::Console inline headings while `category` carries raw core categories.
 fn group_of(s: &SettingDesc) -> Option<String> {
-    if let Some(cat) = s.category.as_ref().map(|c| c.trim()).filter(|c| !c.is_empty()) {
-        return Some(cat.to_string());
-    }
     match s.effect.as_str() {
         "enhancement" => Some("Enhancements".to_string()),
+        "unrated" => s.category.clone(),
         _ => None,
     }
 }
@@ -141,6 +141,7 @@ fn medium_rows(tree: &Tree, m: &SaveMedium) -> Vec<Row> {
         choices: vec![crate::media::PER_GAME.to_string(), crate::media::SHARED.to_string(), crate::media::NAMED.to_string()],
         choice_labels: vec!["Per game".to_string(), "Shared".to_string(), "Named".to_string()],
         group: None,
+        category: None,
         effect: String::new(),
         note: Note::None,
         shown_with: None,
@@ -158,6 +159,7 @@ fn medium_rows(tree: &Tree, m: &SaveMedium) -> Vec<Row> {
             choices: names.clone(),
             choice_labels: Vec::new(),
             group: None,
+            category: None,
             effect: String::new(),
             note: if slot > 0 { Note::SameName { medium: Box::new(m.clone()), slot } } else { Note::None },
             shown_with: Some((m.mode_key(), crate::media::NAMED.to_string())),
@@ -183,6 +185,7 @@ pub fn schema(rt: &Runtime, catalog: &Catalog, discovery: &Discovery, tree: &Tre
             choices: engines.iter().map(|e| e.engine_name().to_string()).collect(),
             choice_labels: Vec::new(),
             group: None,
+            category: None,
             effect: String::new(),
             note: Note::None,
             shown_with: None,
@@ -202,6 +205,7 @@ pub fn schema(rt: &Runtime, catalog: &Catalog, discovery: &Discovery, tree: &Tre
             choices: crate::firmware::Preference::CHOICES.iter().map(|c| c.to_string()).collect(),
             choice_labels: crate::firmware::Preference::LABELS.iter().map(|c| c.to_string()).collect(),
             group: None,
+            category: None,
             effect: String::new(),
             note: Note::None,
             shown_with: None,
@@ -259,6 +263,9 @@ pub fn schema_json(rows: &[Row], tree: &Tree, console: Option<&str>) -> String {
             j.str_value(c);
         }
         j.end_array().str_or_null("group", r.group.as_deref());
+        if let Some(cat) = r.category.as_deref() {
+            j.str("category", cat);
+        }
         if !r.effect.is_empty() {
             j.str("effect", &r.effect);
         }
@@ -587,10 +594,10 @@ mod tests {
     }
 
     #[test]
-    fn group_of_preserves_explicit_categories_and_falls_back_for_enhancements() {
-        assert_eq!(group_of(&desc("accurate", Some("Console"))), Some("Console".to_string()));
-        assert_eq!(group_of(&desc("compromise", Some("Console"))), Some("Console".to_string()));
-        assert_eq!(group_of(&desc("enhancement", Some("Video"))), Some("Video".to_string()));
+    fn group_of_matches_heading_rules_while_row_preserves_explicit_category() {
+        assert_eq!(group_of(&desc("accurate", Some("Console"))), None);
+        assert_eq!(group_of(&desc("compromise", Some("Console"))), None);
+        assert_eq!(group_of(&desc("enhancement", Some("Video"))), Some("Enhancements".to_string()));
         assert_eq!(group_of(&desc("unrated", Some("Audio"))), Some("Audio".to_string()));
         assert_eq!(group_of(&desc("enhancement", None)), Some("Enhancements".to_string()));
         assert_eq!(group_of(&desc("enhancement", Some("  "))), Some("Enhancements".to_string()));
@@ -598,7 +605,8 @@ mod tests {
         assert_eq!(group_of(&desc("compromise", None)), None);
 
         let row = row_of(&desc("accurate", Some("Console")), Note::None).expect("row");
-        assert_eq!(row.group.as_deref(), Some("Console"));
+        assert_eq!(row.group, None);
+        assert_eq!(row.category.as_deref(), Some("Console"));
         assert_eq!(row.effect, "accurate");
     }
 }

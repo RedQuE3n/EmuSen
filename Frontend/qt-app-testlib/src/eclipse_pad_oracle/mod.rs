@@ -237,6 +237,10 @@ pub fn oracle(backend: &str) {
         });
         sdl.axis(pad, 3, 0);
         settle(scene);
+        // Inline row Reset pill restores the default stick input rather than clearing to Unbound.
+        let (rx, ry) = centre(scene, &format!("ctrlRowReset.{stick_idx}"));
+        scene.click(rx, ry);
+        until(scene, "row Reset pill restores Left Stick Up", |s| pad_meta(s)["controlsList"][stick_idx]["bound"].as_str() == Some("Left Stick Up"));
         press(scene, sdl, pad, PadControl::West);
         until(scene, "stick cleared to Unbound", |s| pad_meta(s)["controlsList"][stick_idx]["bound"].as_str() == Some("Unbound"));
         press(scene, sdl, pad, PadControl::North);
@@ -256,13 +260,29 @@ pub fn oracle(backend: &str) {
         sdl.axis(pad, 4, 0);
         settle(scene);
 
-        // Left D-pad moves focus into Left Sidebar, Up/Down walks sidebar items, Right returns to Main pane.
+        // Left D-pad moves focus into Left Sidebar, activates Tester, drives rumble via pad, and returns to Mapping.
         press(scene, sdl, pad, PadControl::Left);
         until(scene, "Left enters SideNav", |s| pad_meta(s)["sideFocused"].as_bool() == Some(true) && pad_meta(s)["sideNav"][1]["focused"].as_bool() == Some(true));
         press(scene, sdl, pad, PadControl::Down);
         until(scene, "Down walks SideNav to Hotkeys", |s| pad_meta(s)["sideNav"][2]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "Down walks SideNav to Tester", |s| pad_meta(s)["sideNav"][3]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "South opens Tester subview", |s| shown(s, "ctrlTesterView") && s.property("settingsModel", "testing") == "true");
+        press(scene, sdl, pad, PadControl::Right);
+        until(scene, "Right enters Tester Main pane", |s| pad_meta(s)["sideFocused"].as_bool() == Some(false) && pad_meta(s)["tester"]["focusedIndex"].as_i64() == Some(0));
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "Down focuses Strong motor", |s| pad_meta(s)["tester"]["focusedIndex"].as_i64() == Some(1));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "South triggers Strong motor pulse", |s| pad_meta(s)["tester"]["lastRumbleTest"].as_str().is_some_and(|t| t.contains("Strong")));
+        press(scene, sdl, pad, PadControl::Left);
+        until(scene, "Left exits Tester Main to SideNav", |s| pad_meta(s)["sideFocused"].as_bool() == Some(true) && pad_meta(s)["sideNav"][3]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::Up);
+        until(scene, "Up walks SideNav back to Hotkeys", |s| pad_meta(s)["sideNav"][2]["focused"].as_bool() == Some(true));
         press(scene, sdl, pad, PadControl::Up);
         until(scene, "Up walks SideNav back to Mapping", |s| pad_meta(s)["sideNav"][1]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "South returns to Mapping subview", |s| shown(s, "ctrlMappingView") && s.property("settingsModel", "testing") == "false");
         press(scene, sdl, pad, PadControl::Right);
         until(scene, "Right returns to Main pane", |s| pad_meta(s)["sideFocused"].as_bool() == Some(false));
 
@@ -312,8 +332,13 @@ pub fn oracle(backend: &str) {
         scene.click(kx, ky);
         until(scene, "Keyboard mode active", |s| s.property("settingsModel", "bindingsKeys") == "true");
         picture(scene, &format!("eclipse-pad-keys-1920x1200-{backend}.png"));
+        let key_focus_before = pad_meta(scene)["focus"].as_i64();
         press(scene, sdl, pad, PadControl::South);
         until(scene, "listening for key", |s| s.property("settingsModel", "listening") == "true" && s.property("settingsModel", "listeningPad") == "false");
+        // Pad D-pad presses do not move focus behind keyboard listening.
+        press(scene, sdl, pad, PadControl::Down);
+        settle(scene);
+        assert_eq!(pad_meta(scene)["focus"].as_i64(), key_focus_before, "pad press ignored while listening for key");
         scene.key(0x4b, 0);
         until(scene, "rebound to K", |s| s.property("settingsModel", "listening") == "false" && pad_meta(s)["detailLine2"].as_str() == Some("Bound to the key K."));
         press(scene, sdl, pad, PadControl::West);

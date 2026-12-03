@@ -2121,6 +2121,12 @@ impl qobject::SettingsModel {
         if !self.view.binding_open() {
             return false;
         }
+        if self.view.listening() && !self.view.listening_pad() {
+            if !repeat && ui == UiButton::Back {
+                self.back();
+            }
+            return true;
+        }
         if !repeat && matches!(ui, UiButton::PageUp | UiButton::PageDown) && self.view.binding_on_mapping() {
             let by = if ui == UiButton::PageUp { -1 } else { 1 };
             return self.shoulder(by);
@@ -2564,10 +2570,10 @@ impl qobject::SettingsModel {
     }
 
     pub fn tester_button(mut self: Pin<&mut Self>, button: qobject::PadButton, down: bool, swap: bool) -> bool {
-        let back = emusen_kit_qt::kinds::ui_button(button).map(|b| b.swapped(swap)) == Some(emusen_kit_core::input::UiButton::Back);
-        if back && self.view.themed_settings && self.view.eclipse {
+        if self.view.themed_settings && self.view.eclipse {
             return true;
         }
+        let back = emusen_kit_qt::kinds::ui_button(button).map(|b| b.swapped(swap)) == Some(emusen_kit_core::input::UiButton::Back);
         let held = back && down && self.view.testing();
         if back && self.tester_back != held {
             self.as_mut().rust_mut().tester_back = held;

@@ -234,13 +234,13 @@ FocusScope {
 
         Connections {
             target: Kit.PadRouter
-            enabled: canvas.inputs && canvas.settings.bindingsShown && !canvas.settings.listeningPad
+            enabled: canvas.inputs && canvas.settings.bindingsShown && !canvas.settings.listeningPad && !canvas.settings.typing
             function onPressed(button, repeat, jump) { canvas.settings.bindingPadButton(button, repeat) }
         }
         Timer {
             interval: 16
             repeat: true
-            running: canvas.inputs && canvas.settings.bindingsShown && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
+            running: canvas.inputs && canvas.settings.bindingsShown && !canvas.settings.typing && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
             onTriggered: Kit.PadRouter.pump()
         }
         // Automatically cancels pad rebind capture after 5 seconds without input.
@@ -772,7 +772,7 @@ FocusScope {
                                     anchors.centerIn: parent
                                     unit: root.px
                                     boardLine: true
-                                    text: pTab.modelData.tabLabel ?? ""
+                                    text: canvas.playersList.length > 4 ? (pTab.modelData.short ?? pTab.modelData.tabLabel ?? "") : (pTab.modelData.tabLabel ?? "")
                                     size: 13
                                     weight: Font.Bold
                                     color: pTab.modelData.active === true ? Kit.Tokens.overAccent : Kit.Tokens.text
@@ -1241,6 +1241,7 @@ FocusScope {
                                                     spacing: 6 * root.px
 
                                                     Rectangle {
+                                                        objectName: "ctrlRowReset." + cRow.index
                                                         visible: cRow.modelData.bindable === true
                                                         width: 58 * root.px; height: 28 * root.px; radius: 14 * root.px
                                                         color: Kit.Tokens.surface; border.width: 1 * root.px; border.color: ThemeInk.hairline
@@ -1249,7 +1250,7 @@ FocusScope {
                                                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                                             onClicked: {
                                                                 canvas.settings.bindingFocus(cRow.index)
-                                                                canvas.settings.act(canvas.ui.clearAct ?? "")
+                                                                canvas.settings.act(canvas.ui.resetAct ?? "")
                                                             }
                                                         }
                                                     }

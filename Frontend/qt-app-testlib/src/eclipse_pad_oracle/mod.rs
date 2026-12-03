@@ -49,6 +49,19 @@ fn pad_meta(scene: &mut Scene<'_>) -> serde_json::Value {
     serde_json::from_str(&scene.property("settingsModel", "bindingsPad")).expect("bindingsPad JSON")
 }
 
+fn grab_both_aspects(scene: &mut Scene<'_>, prefix: &str, backend: &str) {
+    let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for (width, height) in [(1920, 1200), (1920, 1080)] {
+        scene.resize(width, height);
+        scene.wait(300);
+        let path = std::path::Path::new(&folder).join(format!("{prefix}-{width}x{height}-{backend}.png"));
+        assert!(scene.grab(&path.display().to_string()), "{} is grabbed", path.display());
+    }
+    scene.resize(1280, 800);
+    scene.wait(200);
+}
+
 fn check_workspace_sizes(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
     for (width, height) in SIZES {
         scene.resize(width, height);
@@ -72,11 +85,16 @@ fn check_workspace_sizes(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
             "ctrlDetailHeading",
             "ctrlWizardBtn",
             "ctrlResetAllBtn",
+            "ctrlFooterHelp",
+            "ctrlHelpLbRb",
         ] {
             if !shown(scene, req) {
                 differences.push(format!("{at_size}: {req} is not drawn"));
             }
         }
+        assert!(!shown(scene, "ctrlBackBtn"), "{at_size}: ctrlBackBtn must not be drawn");
+        let foot = tree.nodes.iter().rev().find(|n| n.name == "ctrlFooterHelp" && n.visible).unwrap_or_else(|| panic!("{at_size}: ctrlFooterHelp missing"));
+        assert!(foot.x + foot.w <= f64::from(width) - 32.0, "{at_size}: ctrlFooterHelp right {} exceeds {}", foot.x + foot.w, f64::from(width) - 32.0);
         if let (Some(nav), Some(view)) = (got.get("ctrlSideNav"), got.get("ctrlMappingView")) {
             if view.x <= nav.right() {
                 differences.push(format!("{at_size}: ctrlMappingView x={} overlaps ctrlSideNav right={}", view.x, nav.right()));
@@ -93,6 +111,16 @@ fn check_workspace_sizes(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
 
 fn with_pad_world(tag: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad, &str)) {
     std::env::set_var("LC_ALL", "en_US.UTF-8");
+    let _kwin = if std::env::var_os("EMUSEN_QT_GPU").is_some() {
+        let kwin = emusen_qt_test::compositor::Compositor::start(1920, 1200);
+        kwin.watch(300);
+        std::env::set_var("QT_QUICK_BACKEND", "rhi");
+        std::env::set_var("QSG_RHI_BACKEND", "vulkan");
+        std::env::set_var("QSG_RENDER_LOOP", "threaded");
+        Some(kwin)
+    } else {
+        None
+    };
     let world = emusen_client_fixture::World::new(tag);
     let game_path = world.dir("Roms/snes").join("Hero.sfc");
     std::fs::write(&game_path, vec![0u8; 4096]).unwrap();
@@ -147,6 +175,9 @@ fn with_pad_world(tag: &str, f: impl FnOnce(&mut Scene<'_>, &Sdl, &VirtualPad, &
     let game_str = game_path.display().to_string();
     f(&mut scene, &sdl, &pad, &game_str);
     sdl.detach(pad);
+    drop(scene);
+    drop(harness);
+    drop(_kwin);
 }
 
 pub fn oracle(backend: &str) {
@@ -165,21 +196,47 @@ pub fn oracle(backend: &str) {
         assert_eq!(meta["controlsList"].as_array().map(|a| a.len()), Some(12), "SNES lists 12 controls");
         assert_eq!(read(&scene.tree(), "ctrlConsoleHeading", "text"), "Super Nintendo");
         check_workspace_sizes(scene, &mut differences);
-        picture(scene, &format!("eclipse-pad-buttons-1920x1200-{backend}.png"));
+        grab_both_aspects(scene, "eclipse-pad-buttons", backend);
+
+        // D-Pad steps focus sequentially down 0..3 and back up 3..0.
+        assert_eq!(pad_meta(scene)["focus"].as_i64(), Some(0));
+        for expected in 1..=3 {
+            press(scene, sdl, pad, PadControl::Down);
+            until(scene, "Down steps focus", |s| pad_meta(s)["focus"].as_i64() == Some(expected));
+        }
+        for expected in (0..=2).rev() {
+            press(scene, sdl, pad, PadControl::Up);
+            until(scene, "Up steps focus", |s| pad_meta(s)["focus"].as_i64() == Some(expected));
+        }
+
+        // RB and LB cycle consoles cleanly between Super Nintendo and PlayStation.
+        press(scene, sdl, pad, PadControl::RightShoulder);
+        until(scene, "RB cycles to PlayStation", |s| read(&s.tree(), "ctrlConsoleHeading", "text") == "PlayStation");
+        press(scene, sdl, pad, PadControl::LeftShoulder);
+        until(scene, "LB cycles back to Super Nintendo", |s| read(&s.tree(), "ctrlConsoleHeading", "text") == "Super Nintendo");
 
         // Rebind via pad, cancel with Escape, rebind to West, clear via X, and reset via Y.
         let orig_heading = read(&scene.tree(), "ctrlDetailHeading", "text");
         press(scene, sdl, pad, PadControl::South);
         until(scene, "pad listen starts", |s| s.property("settingsModel", "listeningPad") == "true");
+        assert!(shown(scene, "ctrlRebindPopup"), "South opens rebind popup");
+        let popup_tree = scene.tree();
+        assert!(!read(&popup_tree, "ctrlRebindMapping", "text").is_empty(), "rebind popup names control");
+        let cur_bind = read(&popup_tree, "ctrlRebindCurrent", "text");
+        assert!(!cur_bind.is_empty() && cur_bind != "Press Input…", "rebind popup shows current binding: {cur_bind:?}");
+        grab_both_aspects(scene, "eclipse-pad-rebind", backend);
         scene.key(0x0100_0000, 0);
         until(scene, "Escape cancels listen", |s| s.property("settingsModel", "listeningPad") == "false");
+        assert!(!shown(scene, "ctrlRebindPopup"), "Escape closes rebind popup");
         assert_eq!(read(&scene.tree(), "ctrlDetailHeading", "text"), orig_heading, "cancel leaves binding untouched");
 
         press(scene, sdl, pad, PadControl::South);
         until(scene, "pad listen starts again", |s| s.property("settingsModel", "listeningPad") == "true");
+        assert!(shown(scene, "ctrlRebindPopup"), "rebind popup shown before West capture");
         let west = emusen_qt_endymion::reading::sdl_button(PadControl::West).unwrap();
         sdl.press(pad, west, true);
         until(scene, "rebound via West", |s| s.property("settingsModel", "listening") == "false");
+        assert!(!shown(scene, "ctrlRebindPopup"), "West capture closes rebind popup immediately");
         sdl.press(pad, west, false);
         settle(scene);
         press(scene, sdl, pad, PadControl::West);

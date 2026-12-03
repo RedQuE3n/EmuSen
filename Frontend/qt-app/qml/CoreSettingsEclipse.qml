@@ -126,6 +126,7 @@ Kit.NormalizedCanvas {
                     }
 
                     CoreSymbol {
+                        visible: !canvas.coreSettings.isLibretro && resolvedMark.length > 0
                         anchors.verticalCenter: parent.verticalCenter
                         name: canvas.coreSettings.coreName
                         libretro: canvas.coreSettings.isLibretro

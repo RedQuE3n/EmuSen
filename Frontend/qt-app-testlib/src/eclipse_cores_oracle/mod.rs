@@ -126,7 +126,10 @@ fn write_subpage_world(dir: &std::path::Path) -> PathBuf {
         },
         "schema": {
             "PlayStation/SwanStation": [
-                { "key": "swan_renderer", "label": "Renderer", "kind": "choice", "default": "vulkan", "choices": ["vulkan", "software"], "choice_labels": ["Vulkan", "Software"], "group": "Video" }
+                { "key": "swan_renderer", "label": "Renderer", "kind": "choice", "default": "vulkan", "choices": ["vulkan", "software"], "choice_labels": ["Vulkan", "Software"], "group": "Video", "effect": "accurate", "hint": "Hardware Vulkan renderer for crisp scaling, or cycle-accurate Software renderer." },
+                { "key": "swan_scale", "label": "Internal Resolution", "kind": "choice", "default": "1x", "choices": ["1x", "2x", "4x"], "choice_labels": ["1x Native", "2x (480p)", "4x (960p)"], "group": "Video", "effect": "enhancement", "hint": "Renders 3D polygons at a higher internal resolution while preserving 2D UI sharpness." },
+                { "key": "swan_pgxp", "label": "PGXP Geometry Correction", "kind": "switch", "default": "false", "group": "Enhancements", "effect": "enhancement", "hint": "Stabilizes PlayStation 3D vertex wobble using sub-pixel precision.", "note": "May cause minor glitches in a small number of titles." },
+                { "key": "swan_spu_interp", "label": "SPU Interpolation", "kind": "choice", "default": "gaussian", "choices": ["nearest", "linear", "gaussian"], "choice_labels": ["Nearest", "Linear", "Gaussian"], "group": "Audio", "effect": "accurate", "hint": "Gaussian matches authentic PlayStation SPU hardware sound." }
             ]
         },
         "firmware": {
@@ -464,6 +467,29 @@ pub fn cores(backend: &str) {
         scene.wait(150);
         let core_url = emusen_qt_models::folders::url_of("/home/player/Cores/libretro/swanstation");
         assert_eq!(folders_caught(&mut scene), [fw_url, core_url]);
+
+        // Options on #72 opens full-screen CoreSettingsEclipse with populated categories and hints.
+        for _ in 0..5 {
+            scene.pad(UiButton::Up);
+            scene.wait(50);
+        }
+        scene.pad(UiButton::Accept);
+        wait_for(&mut scene, "coreSettingsEclipseCanvas", "visible", "true", 3000);
+        assert_eq!(scene.property("coreSettingsModel", "caller"), "cores");
+        let cats: Value = serde_json::from_str(&scene.property("coreSettingsModel", "categoriesJson")).unwrap();
+        let rows: Value = serde_json::from_str(&scene.property("coreSettingsModel", "rowsJson")).unwrap();
+        assert!(cats.as_array().is_some_and(|a| a.len() >= 2), "categories populated: {cats}");
+        assert!(rows.as_array().is_some_and(|a| !a.is_empty()), "rows populated: {rows}");
+        scene.resize(1920, 1200);
+        scene.wait(250);
+        picture(&mut scene, &format!("core-options-1920x1200-{backend}.png"));
+        scene.resize(1920, 1080);
+        scene.wait(250);
+        picture(&mut scene, &format!("core-options-1920x1080-{backend}.png"));
+        scene.resize(1280, 800);
+        scene.wait(150);
+        scene.pad(UiButton::Back);
+        wait_for(&mut scene, "coreSettingsLoader", "active", "false", 2000);
         scene.assert_quiet();
     }
 

@@ -782,12 +782,15 @@ Window {
             onFocusChanged: program.settleFocus()
             onLoaded: program.settleFocus()
             onActiveChanged: if (!active) program.settleFocus()
-            sourceComponent: CoreSettingsEclipse {
-                coreSettings: coreSettingsModel
-                padFamily: program.padFamily
-                battery: machineBattery.level
-                clockText: clock.shortTime
-                splashShown: program.splashShown
+            sourceComponent: FocusScope {
+                CoreSettingsEclipse {
+                    focus: true
+                    coreSettings: coreSettingsModel
+                    padFamily: program.padFamily
+                    battery: machineBattery.level
+                    clockText: clock.shortTime
+                    splashShown: program.splashShown
+                }
             }
         }
         Loader {

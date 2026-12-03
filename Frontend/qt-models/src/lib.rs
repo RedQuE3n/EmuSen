@@ -20,6 +20,7 @@ pub mod console_list;
 pub mod consoles;
 pub mod consoles_source;
 pub mod controllers;
+pub mod core_settings_eclipse;
 pub mod debug_pictures;
 pub mod debug_workbench;
 pub mod debug_workbench_model;

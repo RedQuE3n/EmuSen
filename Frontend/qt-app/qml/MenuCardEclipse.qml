@@ -386,7 +386,7 @@ FocusScope {
                             objectName: "quickStateStrip"
                             visible: root.isPauseRoot && (root.quickStrip?.visible ?? false)
                             x: 0
-                            y: 60 * root.unit
+                            y: 56 * root.unit
                             width: pauseRootArea.width
                             spacing: 6 * root.unit
                             property int stripSlot: 0
@@ -625,8 +625,8 @@ FocusScope {
                                 y: pRow.index === 0
                                     ? 0
                                     : (pRow.index === 1 || pRow.index === 2
-                                        ? quickStateStrip.y + quickStateStrip.height + 10 * root.unit
-                                        : quickStateStrip.y + quickStateStrip.height + 64 * root.unit + (pRow.index - 3) * 64 * root.unit)
+                                        ? quickStateStrip.y + quickStateStrip.height + 8 * root.unit
+                                        : quickStateStrip.y + quickStateStrip.height + 58 * root.unit + (pRow.index - 3) * 58 * root.unit)
                                 width: (pRow.index === 1 || pRow.index === 2) ? (pauseRootArea.width - 8 * root.unit) / 2 : pauseRootArea.width
                                 unit: root.unit
                                 pixelScale: root.pixelScale

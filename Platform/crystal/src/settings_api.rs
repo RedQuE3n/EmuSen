@@ -41,6 +41,8 @@ pub struct Row {
     pub choices: Vec<String>,
     choice_labels: Vec<String>,
     group: Option<String>,
+    category: Option<String>,
+    effect: String,
     note: Note,
     shown_with: Option<(String, String)>,
     /// Held by the engine for now, its note saying why, `CoreSetting.Locked`.
@@ -69,13 +71,15 @@ fn row_of(s: &SettingDesc, note: Note) -> Option<Row> {
         choices,
         choice_labels: labels,
         group: group_of(s),
+        category: s.category.as_ref().map(|c| c.trim()).filter(|c| !c.is_empty()).map(str::to_string),
+        effect: s.effect.clone(),
         note,
         shown_with: None,
         locked: false,
     })
 }
 
-/// An enhancement in its own group, a hosted core's unrated option in its category's, `CoreSettingDescriptor.Group`.
+/// Grouping rule matching Page::Console inline headings while `category` carries raw core categories.
 fn group_of(s: &SettingDesc) -> Option<String> {
     match s.effect.as_str() {
         "enhancement" => Some("Enhancements".to_string()),
@@ -137,6 +141,8 @@ fn medium_rows(tree: &Tree, m: &SaveMedium) -> Vec<Row> {
         choices: vec![crate::media::PER_GAME.to_string(), crate::media::SHARED.to_string(), crate::media::NAMED.to_string()],
         choice_labels: vec!["Per game".to_string(), "Shared".to_string(), "Named".to_string()],
         group: None,
+        category: None,
+        effect: String::new(),
         note: Note::None,
         shown_with: None,
         locked: false,
@@ -153,6 +159,8 @@ fn medium_rows(tree: &Tree, m: &SaveMedium) -> Vec<Row> {
             choices: names.clone(),
             choice_labels: Vec::new(),
             group: None,
+            category: None,
+            effect: String::new(),
             note: if slot > 0 { Note::SameName { medium: Box::new(m.clone()), slot } } else { Note::None },
             shown_with: Some((m.mode_key(), crate::media::NAMED.to_string())),
             locked: false,
@@ -177,6 +185,8 @@ pub fn schema(rt: &Runtime, catalog: &Catalog, discovery: &Discovery, tree: &Tre
             choices: engines.iter().map(|e| e.engine_name().to_string()).collect(),
             choice_labels: Vec::new(),
             group: None,
+            category: None,
+            effect: String::new(),
             note: Note::None,
             shown_with: None,
             locked: false,
@@ -195,6 +205,8 @@ pub fn schema(rt: &Runtime, catalog: &Catalog, discovery: &Discovery, tree: &Tre
             choices: crate::firmware::Preference::CHOICES.iter().map(|c| c.to_string()).collect(),
             choice_labels: crate::firmware::Preference::LABELS.iter().map(|c| c.to_string()).collect(),
             group: None,
+            category: None,
+            effect: String::new(),
             note: Note::None,
             shown_with: None,
             locked: false,
@@ -251,6 +263,12 @@ pub fn schema_json(rows: &[Row], tree: &Tree, console: Option<&str>) -> String {
             j.str_value(c);
         }
         j.end_array().str_or_null("group", r.group.as_deref());
+        if let Some(cat) = r.category.as_deref() {
+            j.str("category", cat);
+        }
+        if !r.effect.is_empty() {
+            j.str("effect", &r.effect);
+        }
         match &r.note {
             Note::None => {}
             Note::Engine(note) => {
@@ -549,5 +567,46 @@ impl Runtime {
         let _ = std::fs::write(&marker, format!("{copied} engine choice(s) copied from {} on {day}\n", games_db.display()));
         drop(tree);
         copied
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desc(effect: &str, category: Option<&str>) -> SettingDesc {
+        SettingDesc {
+            key: "region".to_string(),
+            label: "Region".to_string(),
+            help: "Console video region.".to_string(),
+            kind: "choice".to_string(),
+            default: "auto".to_string(),
+            min: 0,
+            max: 0,
+            choices: vec!["auto".to_string(), "ntsc".to_string()],
+            choice_labels: vec!["Auto".to_string(), "NTSC".to_string()],
+            create_scope: false,
+            effect: effect.to_string(),
+            cost: None,
+            hidden: false,
+            category: category.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn group_of_matches_heading_rules_while_row_preserves_explicit_category() {
+        assert_eq!(group_of(&desc("accurate", Some("Console"))), None);
+        assert_eq!(group_of(&desc("compromise", Some("Console"))), None);
+        assert_eq!(group_of(&desc("enhancement", Some("Video"))), Some("Enhancements".to_string()));
+        assert_eq!(group_of(&desc("unrated", Some("Audio"))), Some("Audio".to_string()));
+        assert_eq!(group_of(&desc("enhancement", None)), Some("Enhancements".to_string()));
+        assert_eq!(group_of(&desc("enhancement", Some("  "))), Some("Enhancements".to_string()));
+        assert_eq!(group_of(&desc("accurate", None)), None);
+        assert_eq!(group_of(&desc("compromise", None)), None);
+
+        let row = row_of(&desc("accurate", Some("Console")), Note::None).expect("row");
+        assert_eq!(row.group, None);
+        assert_eq!(row.category.as_deref(), Some("Console"));
+        assert_eq!(row.effect, "accurate");
     }
 }

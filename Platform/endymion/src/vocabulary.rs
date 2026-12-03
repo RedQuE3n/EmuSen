@@ -119,12 +119,12 @@ const CONTROL_WORDS: &[(&str, i32)] = &[
     ("RightStickRight", 23),
 ];
 
-/// `PadButton`, Galaxia's generic pad's buttons in libretro's RetroPad order: the controls' first `pad::BUTTONS`.
+/// `PadButton`: all 24 `PadControl` words accepted as gamepad binding map keys (keeping `WHAT = "PadButton"`).
 pub enum PadButtons {}
 
 impl Vocabulary for PadButtons {
     const WHAT: &'static str = "PadButton";
-    const WORDS: &'static [(&'static str, i32)] = CONTROL_WORDS.split_at(crate::pad::BUTTONS).0;
+    const WORDS: &'static [(&'static str, i32)] = CONTROL_WORDS;
 }
 
 /// `PadControl`: a button or a stick's direction.
@@ -135,7 +135,7 @@ impl Vocabulary for PadControls {
     const WORDS: &'static [(&'static str, i32)] = CONTROL_WORDS;
 }
 
-/// A gamepad's buttons by SDL3's `SDL_GamepadButton`, named as the files have always named them.
+/// A gamepad's inputs: SDL3's `SDL_GamepadButton` (0..26) plus triggers (30..31) and stick directions (32..39).
 pub enum GamepadButtons {}
 
 impl Vocabulary for GamepadButtons {
@@ -145,7 +145,9 @@ impl Vocabulary for GamepadButtons {
         ("LeftStick", 7), ("RightStick", 8), ("LeftShoulder", 9), ("RightShoulder", 10), ("DPadUp", 11), ("DPadDown", 12),
         ("DPadLeft", 13), ("DPadRight", 14), ("Misc1", 15), ("RightPaddle1", 16), ("LeftPaddle1", 17), ("RightPaddle2", 18),
         ("LeftPaddle2", 19), ("Touchpad", 20), ("Misc2", 21), ("Misc3", 22), ("Misc4", 23), ("Misc5", 24), ("Misc6", 25),
-        ("Count", 26),
+        ("Count", 26), ("LeftTrigger", 30), ("RightTrigger", 31), ("LeftStickUp", 32), ("LeftStickDown", 33),
+        ("LeftStickLeft", 34), ("LeftStickRight", 35), ("RightStickUp", 36), ("RightStickDown", 37),
+        ("RightStickLeft", 38), ("RightStickRight", 39),
     ];
 }
 

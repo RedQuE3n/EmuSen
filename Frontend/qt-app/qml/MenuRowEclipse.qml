@@ -36,7 +36,7 @@ Kit.Walkable {
     readonly property bool isPrimaryAction: root.compactDrawer && (root.rowMeta?.isPrimaryAction ?? false)
     readonly property bool isCompactPair: root.compactDrawer && (root.rowMeta?.isCompactPair ?? false)
     readonly property bool hasDesc: root.description.length > 0 && !root.continueCard && !root.isCompactPair
-    readonly property real boxHeightPx: root.continueCard ? 96 : (root.compactDrawer ? (root.isCompactPair ? 44 : (root.hasDesc ? 58 : (root.isPrimaryAction ? 52 : (root.current ? 52 : 48)))) : (root.current ? 60 : 56))
+    readonly property real boxHeightPx: root.continueCard ? 96 : (root.compactDrawer ? (root.isCompactPair ? 44 : (root.hasDesc ? 54 : (root.isPrimaryAction ? 52 : (root.current ? 52 : 48)))) : (root.current ? 60 : 56))
     readonly property real boxH: root.boxHeightPx * root.unit
     readonly property real pillRadius: (root.continueCard ? 18 : 14) * root.unit
     readonly property bool showGlow: root.current

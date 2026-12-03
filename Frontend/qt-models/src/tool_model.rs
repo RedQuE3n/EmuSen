@@ -264,6 +264,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "cheatsMasterToggled"]
         fn cheats_master_toggled(self: Pin<&mut ToolModel>, on: bool);
+        /// Eclipse Cores asked to open full-screen Core Settings for a console/core pair.
+        #[qsignal]
+        #[cxx_name = "coreOptionsAsked"]
+        fn core_options_asked(self: Pin<&mut ToolModel>, system: QString, core_name: QString);
     }
 
     impl cxx_qt::Initialize for ToolModel {}
@@ -640,10 +644,13 @@ impl qobject::ToolModel {
             }
             return;
         }
-        match host.as_deref().map(|k| (k, k.strip_prefix(crate::tools::cores::OPEN_FOLDER))) {
-            Some((_, Some(path))) => self.as_mut().open_folder(QString::from(path)),
-            Some((key, None)) => self.as_mut().host_asked(QString::from(key)),
-            None => {}
+        if let Some(rest) = host.as_deref().and_then(|k| k.strip_prefix(crate::tools::cores::CORE_OPTIONS_PREFIX)) {
+            let (sys, core) = rest.split_once(':').unwrap_or((rest, ""));
+            self.as_mut().core_options_asked(QString::from(sys), QString::from(core));
+        } else if let Some(path) = host.as_deref().and_then(|k| k.strip_prefix(crate::tools::cores::OPEN_FOLDER)) {
+            self.as_mut().open_folder(QString::from(path));
+        } else if let Some(key) = host.as_deref() {
+            self.as_mut().host_asked(QString::from(key));
         }
     }
 

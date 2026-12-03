@@ -62,6 +62,8 @@ pub mod qobject {
         #[qproperty(QString, list_facts, cxx_name = "listFacts", READ, NOTIFY)]
         /// Whether the sort needs the scraper's facts (Year, Rating), which the library then reads (LibraryModel.byFacts).
         #[qproperty(bool, by_facts, cxx_name = "byFacts", READ, NOTIFY)]
+        /// Whether favourites are sorted before non-favourites in the grid.
+        #[qproperty(bool, favourites_first, cxx_name = "favouritesFirst")]
         /// How many times `collections` was read into its rows: once for each change of it, never for a focus or a read.
         #[qproperty(i32, collections_read, cxx_name = "collectionsRead", READ, NOTIFY)]
         type GameModel = super::GameModelRust;
@@ -126,6 +128,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "listAct"]
         fn list_act(self: Pin<&mut GameModel>, action: &QString) -> i32;
+        /// Records the next focus target before toggling favourite status on `path`.
+        #[qinvokable]
+        #[cxx_name = "noteFavouriteToggle"]
+        fn note_favourite_toggle(self: Pin<&mut GameModel>, path: &QString);
+        /// Resets focus to row 0 on fresh Grid entry even when the section key did not change.
+        #[qinvokable]
+        #[cxx_name = "resetFocus"]
+        fn reset_focus(self: Pin<&mut GameModel>);
         /// B on the grid: the search cleared, else the section's favourites; with neither, `passedBack`.
         #[qinvokable]
         fn back(self: Pin<&mut GameModel>);
@@ -162,8 +172,13 @@ pub fn cover_url(file: &str) -> String {
     }
 }
 
+/// Target focus resolved once the next async read replaces `rows`.
+enum FocusAfterRead {
+    Row(i32),
+    Path { path: String, fallback_row: usize },
+}
+
 /// The model's state: the games as given and as read.
-#[derive(Default)]
 pub struct GameModelRust {
     games: QString,
     /// A game's path the list leaves out: the suspended game, which Continue holds, on Home's shelf.
@@ -183,6 +198,7 @@ pub struct GameModelRust {
     count_line: QString,
     list_facts: QString,
     by_facts: bool,
+    favourites_first: bool,
     /// The sort, global as Mistress's is, and the sections narrowed to their favourites, each keeping its own.
     sort: usize,
     favourites_in: std::collections::HashSet<String>,
@@ -199,6 +215,42 @@ pub struct GameModelRust {
     collections_read: i32,
     /// What the last read found: the section's count and each letter's first row in the shown list.
     read: Read,
+    pending_focus: Option<FocusAfterRead>,
+    last_focused_path: Option<String>,
+}
+
+impl Default for GameModelRust {
+    fn default() -> Self {
+        GameModelRust {
+            games: QString::default(),
+            leave_out: QString::default(),
+            count: 0,
+            revision: 0,
+            rows: Vec::new(),
+            asked: 0,
+            section: QString::default(),
+            section_name: QString::default(),
+            search: QString::default(),
+            focused: 0,
+            startable: QString::default(),
+            collections: QString::default(),
+            count_line: QString::default(),
+            list_facts: QString::default(),
+            by_facts: false,
+            favourites_first: true,
+            sort: 0,
+            favourites_in: std::collections::HashSet::new(),
+            not_played_in: std::collections::HashSet::new(),
+            quick_filter_in: std::collections::HashMap::new(),
+            collection_in: std::collections::HashMap::new(),
+            genre_in: std::collections::HashMap::new(),
+            listed: Vec::new(),
+            collections_read: 0,
+            read: Read::default(),
+            pending_focus: None,
+            last_focused_path: None,
+        }
+    }
 }
 
 /// What a read finds beside the rows, off the GUI thread.
@@ -216,12 +268,33 @@ impl cxx_qt::Initialize for qobject::GameModel {
     fn initialize(mut self: Pin<&mut Self>) {
         self.as_mut().on_games_changed(|model| model.read()).release();
         self.as_mut().on_leave_out_changed(|model| model.read()).release();
-        self.as_mut().on_section_changed(|model| model.read()).release();
+        self.as_mut()
+            .on_section_changed(|mut model| {
+                {
+                    let mut m = model.as_mut().rust_mut();
+                    m.pending_focus = Some(FocusAfterRead::Row(0));
+                    m.last_focused_path = None;
+                }
+                model.read();
+            })
+            .release();
         self.as_mut().on_section_name_changed(|model| model.said()).release();
-        self.as_mut().on_search_changed(|model| model.read()).release();
+        self.as_mut()
+            .on_search_changed(|mut model| {
+                model.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
+                model.read();
+            })
+            .release();
+        self.as_mut().on_favourites_first_changed(|model| model.read()).release();
         self.as_mut().on_startable_changed(|model| model.said()).release();
         self.as_mut().on_collections_changed(|model| model.collections_given()).release();
-        self.on_focused_changed(|model| model.said()).release();
+        self.on_focused_changed(|mut model| {
+            if let Some(path) = model.at(model.focused).map(|g| g.path.clone()) {
+                model.as_mut().rust_mut().last_focused_path = Some(path);
+            }
+            model.said();
+        })
+        .release();
     }
 }
 
@@ -334,7 +407,7 @@ impl qobject::GameModel {
                 (rows, Read { all, letters: Vec::new(), choices: Vec::new(), genres: Vec::new() })
             } else {
                 let shown = crate::listing::shown(&rows, &section, &listing);
-                let letters = crate::listing::letter_rows(&shown);
+                let letters = crate::listing::letter_rows_for(&shown, &section, &listing);
                 let choices = crate::listing::choices(&rows, &section, &collections);
                 let genres = crate::listing::genres(&rows);
                 (shown, Read { all: rows.len(), letters, choices, genres })
@@ -351,6 +424,7 @@ impl qobject::GameModel {
         let quick = self.quick_filter_in.get(&section).map(String::as_str).unwrap_or("");
         crate::listing::Listing {
             sort: self.sort,
+            favourites_first: self.favourites_first,
             favourites_only: self.favourites_in.contains(&section),
             not_played: self.not_played_in.contains(&section),
             packaged_only: quick == crate::listing::PACKAGED,
@@ -382,6 +456,7 @@ impl qobject::GameModel {
                     self.as_mut().rust_mut().by_facts = by_facts;
                     self.as_mut().by_facts_changed();
                 }
+                self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
                 self.read();
                 0
             }
@@ -398,6 +473,7 @@ impl qobject::GameModel {
                 self.as_mut().rust_mut().not_played_in.remove(&section);
                 self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.as_mut().rust_mut().favourites_in.insert(section);
+                self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
                 self.read();
                 0
             }
@@ -406,6 +482,7 @@ impl qobject::GameModel {
                 self.as_mut().rust_mut().favourites_in.remove(&section);
                 self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.as_mut().rust_mut().not_played_in.insert(section);
+                self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
                 self.read();
                 0
             }
@@ -414,6 +491,7 @@ impl qobject::GameModel {
                 self.as_mut().rust_mut().favourites_in.remove(&section);
                 self.as_mut().rust_mut().not_played_in.remove(&section);
                 self.as_mut().rust_mut().quick_filter_in.insert(section, key.to_owned());
+                self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
                 self.read();
                 0
             }
@@ -422,6 +500,7 @@ impl qobject::GameModel {
                 self.as_mut().rust_mut().not_played_in.remove(&section);
                 self.as_mut().rust_mut().favourites_in.remove(&section);
                 self.as_mut().rust_mut().quick_filter_in.remove(&section);
+                self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
                 self.read();
                 0
             }
@@ -430,10 +509,52 @@ impl qobject::GameModel {
                 self.as_mut().rust_mut().not_played_in.remove(&section);
                 self.as_mut().rust_mut().quick_filter_in.remove(&section);
                 self.as_mut().rust_mut().collection_in.insert(section, key.to_owned());
+                self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
                 self.read();
                 0
             }
             _ => self.focused,
+        }
+    }
+
+    pub fn note_favourite_toggle(mut self: Pin<&mut Self>, path: &QString) {
+        let path = path.to_string();
+        let Some(idx) = self.rows.iter().position(|g| g.path == path) else { return };
+        let listing = self.listing();
+        let sec = self.section.to_string();
+        let next = if !self.rows[idx].favourite
+            && listing.favourites_first
+            && sec != crate::library::FAVOURITES
+            && sec != crate::library::RECENT
+            && !listing.favourites_only
+        {
+            if idx + 1 < self.rows.len() {
+                FocusAfterRead::Path { path: self.rows[idx + 1].path.clone(), fallback_row: idx + 1 }
+            } else if idx > 0 {
+                FocusAfterRead::Path { path: self.rows[idx - 1].path.clone(), fallback_row: idx }
+            } else {
+                FocusAfterRead::Row(0)
+            }
+        } else {
+            FocusAfterRead::Row(idx as i32)
+        };
+        self.as_mut().rust_mut().pending_focus = Some(next);
+    }
+
+    pub fn reset_focus(mut self: Pin<&mut Self>) {
+        let next = if self.rows.is_empty() { -1 } else { 0 };
+        let changed = {
+            let mut m = self.as_mut().rust_mut();
+            m.pending_focus = Some(FocusAfterRead::Row(0));
+            m.last_focused_path = m.rows.first().map(|g| g.path.clone());
+            let c = m.focused != next;
+            m.focused = next;
+            c
+        };
+        if changed {
+            self.as_mut().focused_changed();
+        } else {
+            self.said();
         }
     }
 
@@ -447,6 +568,7 @@ impl qobject::GameModel {
             | self.as_mut().rust_mut().collection_in.remove(&section).is_some()
             | self.as_mut().rust_mut().genre_in.remove(&section).is_some()
         {
+            self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
             self.read();
         } else {
             self.passed_back();
@@ -532,6 +654,7 @@ impl qobject::GameModel {
         } else {
             self.as_mut().rust_mut().genre_in.insert(section, next);
         }
+        self.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
         self.read();
         true
     }
@@ -573,17 +696,49 @@ impl qobject::GameModel {
         if self.asked != asked {
             return;
         }
+        let next_focused = if rows.is_empty() {
+            let _ = self.as_mut().rust_mut().pending_focus.take();
+            -1
+        } else {
+            match self.as_mut().rust_mut().pending_focus.take() {
+                Some(FocusAfterRead::Row(r)) => r.clamp(0, rows.len() as i32 - 1),
+                Some(FocusAfterRead::Path { path, fallback_row }) => {
+                    rows.iter().position(|g| g.path == path).unwrap_or_else(|| fallback_row.min(rows.len() - 1)) as i32
+                }
+                None => {
+                    if let Some(idx) = self.last_focused_path.as_deref().and_then(|p| rows.iter().position(|g| g.path == p)) {
+                        idx as i32
+                    } else if self.focused < 0 {
+                        0
+                    } else {
+                        self.focused.clamp(0, rows.len() as i32 - 1)
+                    }
+                }
+            }
+        };
         self.as_mut().rust_mut().read = read;
         let count = rows.len() as i32;
+        let count_changed = self.count != count;
+        let focused_changed = self.focused != next_focused;
+        let revision = self.revision.wrapping_add(1);
         self.as_mut().begin_reset_model();
         self.as_mut().rust_mut().rows = rows;
         self.as_mut().end_reset_model();
-        if self.count != count {
-            self.as_mut().rust_mut().count = count;
+        {
+            let mut m = self.as_mut().rust_mut();
+            m.count = count;
+            m.focused = next_focused;
+            m.revision = revision;
+            if let Some(row) = usize::try_from(next_focused).ok().and_then(|i| m.rows.get(i)) {
+                m.last_focused_path = Some(row.path.clone());
+            }
+        }
+        if count_changed {
             self.as_mut().count_changed();
         }
-        let revision = self.revision.wrapping_add(1);
-        self.as_mut().rust_mut().revision = revision;
+        if focused_changed {
+            self.as_mut().focused_changed();
+        }
         self.as_mut().revision_changed();
         self.said();
     }

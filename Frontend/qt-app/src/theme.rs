@@ -341,7 +341,10 @@ pub struct ThemeFeedRust {
     facts_for: RefCell<String>,
     facts_worker: RefCell<Option<(Sender<FactsRequest>, std::thread::JoinHandle<()>)>>,
     library_gen: Cell<u64>,
+    library_rev: Cell<i32>,
     browse_key: RefCell<Option<(i32, u64, i32, String, i64)>>,
+    rebuilding_browse: Cell<bool>,
+    in_hand: Rc<RefCell<String>>,
     shown_section: QString,
     splash_shown: bool,
     splash_time: f64,
@@ -393,7 +396,10 @@ impl Default for ThemeFeedRust {
             facts_for: RefCell::new(String::new()),
             facts_worker: RefCell::new(None),
             library_gen: Cell::new(0),
+            library_rev: Cell::new(-1),
             browse_key: RefCell::new(None),
+            rebuilding_browse: Cell::new(false),
+            in_hand: Rc::new(RefCell::new(String::new())),
             shown_section: QString::default(),
             splash_shown: false,
             splash_time: 0.0,
@@ -495,7 +501,7 @@ pub fn carried(action: &Action, suspended: Option<&str>, rows: &[&str]) -> Optio
 struct Sink {
     feed: Rc<Cell<*mut qobject::ThemeFeed>>,
     /// The game the theme's focus is on, which the help's Y turns a favourite.
-    in_hand: String,
+    in_hand: Rc<RefCell<String>>,
     /// The Settings row to return to when leaving a page's aside chips (Scraping, R-20261116-22).
     chip_return: i32,
 }
@@ -504,10 +510,14 @@ impl ActionSink for Sink {
     fn act(&mut self, action: &Action) -> bool {
         // Safety: the cell holds the feed while it lives and null after; the theme's engine runs on the feed's thread.
         let Some(feed) = (unsafe { self.feed.get().as_mut() }) else { return false };
-        // Settings actions: X default/clear/check, Consoles Y filter, and LT/RT section stepping.
-        if matches!(action, Action::Act(key) if matches!(key.as_str(), help::DEFAULT | help::CLEAR | help::CHECK | help::CONSOLES_FILTER | help::CONSOLES_LETTER_BACK | help::CONSOLES_LETTER_ON | help::SETTINGS_SECTION_BACK | help::SETTINGS_SECTION_ON)) {
+        if matches!(action, Action::Focus(_)) && feed.rebuilding_browse.get() {
+            return false;
+        }
+        // Settings actions: X default/clear/check, Consoles Y filter, LT/RT section stepping, and Core Options.
+        if matches!(action, Action::Act(key) if matches!(key.as_str(), help::DEFAULT | help::CLEAR | help::CHECK | help::CONSOLES_FILTER | help::CONSOLES_LETTER_BACK | help::CONSOLES_LETTER_ON | help::SETTINGS_SECTION_BACK | help::SETTINGS_SECTION_ON | "coreOptions")) {
             let settings = feed.settings_taken().then(|| unsafe { feed.settings.as_mut() }).flatten().map(|m| unsafe { Pin::new_unchecked(m) });
             return settings.is_some_and(|s| match action {
+                Action::Act(key) if key == "coreOptions" => s.open_core_options(),
                 Action::Act(key) if key == help::DEFAULT => {
                     let row = (*s.focused()).max(s.view().firmware_need_count() as i32);
                     s.to_default(row)
@@ -562,19 +572,22 @@ impl ActionSink for Sink {
             Carried::Acted(key) => feed.as_mut().acted(QString::from(key.as_str())),
             Carried::Focused(game) => {
                 feed.as_mut().focused(QString::from(game.as_str()));
-                self.in_hand = game;
+                *self.in_hand.borrow_mut() = game;
             }
             Carried::Selected(index) => feed.as_mut().selected(index),
             Carried::Listed(key) => feed.as_mut().listed(QString::from(key.as_str())),
             Carried::Page(game) => {
                 feed.as_mut().focused(QString::from(game.as_str()));
                 feed.as_mut().acted(QString::from(help::GAME_PAGE));
-                self.in_hand = game;
+                *self.in_hand.borrow_mut() = game;
             }
             Carried::Favourite(game) => {
-                let game = if game.is_empty() { self.in_hand.clone() } else { game };
+                let game = if game.is_empty() { self.in_hand.borrow().clone() } else { game };
                 if game.is_empty() {
                     return false;
+                }
+                if let Some(games) = feed.section.as_ref().and_then(|s| unsafe { (s.games as *mut GameModel).as_mut() }) {
+                    unsafe { Pin::new_unchecked(games) }.note_favourite_toggle(&QString::from(game.as_str()));
                 }
                 feed.as_mut().favourite(QString::from(game.as_str()));
             }
@@ -1054,6 +1067,7 @@ impl qobject::ThemeFeed {
         self.library_gen.set(self.library_gen.get().wrapping_add(1));
         self.browse_key.borrow_mut().take();
         let (Some(library), Some(engine)) = (self.library(), self.engine()) else { return };
+        self.library_rev.set(*library.revision());
         let filter = unsafe { self.host.as_ref() }.map(|h| h.media_filter());
         if let Some(mut view) = host::library(engine) {
             view.as_mut().set_url_filter(filter);
@@ -1121,6 +1135,9 @@ impl qobject::ThemeFeed {
         let Some(section) = self.section.clone() else { return };
         // Safety: the grid's model is the window's, alive as long as the feed.
         let (Some(games), Some(library)) = (unsafe { section.games.as_ref() }, self.library()) else { return };
+        if *library.revision() != self.library_rev.get() {
+            self.feed_library();
+        }
         let Some(engine) = self.engine() else { return };
         let host_gen = unsafe { self.host.as_ref() }.map_or(-1, |h| *h.generation());
         let open = (section.searching, section.typing, section.list_open);
@@ -1136,14 +1153,19 @@ impl qobject::ThemeFeed {
         let cache_key = (host_gen, self.library_gen.get(), *games.revision(), section.key.clone(), self.now);
         let rebuild = *self.browse_key.borrow() != Some(cache_key.clone());
         let focused = usize::try_from(*games.focused()).ok().and_then(|i| games.rows().get(i)).map(|g| g.path.clone()).unwrap_or_default();
+        if !focused.is_empty() && self.shown_section.to_string() != screens::SECTIONS[0].key {
+            *self.in_hand.borrow_mut() = focused.clone();
+        }
         self.ask_facts(library, focused);
         if let Some(mut browse) = host::browse(engine) {
             if rebuild {
                 let mut rows = view::games(library.view(), games.rows(), self.at());
                 view::map_game_urls(&mut rows, &|u| self.thumb_or_url(u));
                 let (filters, letters, genres) = (view::filters(games.choices()), view::letters(&letters), view::genres(games.genres()));
+                self.rebuilding_browse.set(true);
                 browse.as_mut().show_games(rows);
                 browse.as_mut().show_listing(filters, letters, genres);
+                self.rebuilding_browse.set(false);
                 *self.browse_key.borrow_mut() = Some(cache_key);
             }
             browse.show(&facts);
@@ -1681,7 +1703,7 @@ impl qobject::ThemeFeed {
     }
 
     pub fn attach(self: Pin<&mut Self>) {
-        let sink = Sink { feed: self.me.clone(), in_hand: String::new(), chip_return: 0 };
+        let sink = Sink { feed: self.me.clone(), in_hand: self.in_hand.clone(), chip_return: 0 };
         if let Some(actions) = self.engine().and_then(host::actions) {
             actions.set_sink(Some(Box::new(sink)));
         }

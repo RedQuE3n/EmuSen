@@ -985,14 +985,28 @@ FocusScope {
                     }
 
                     // Inline Core Options section.
-                    CardLine {
-                        unit: root.unit
-                        boardLine: true
-                        text: root.inspector?.optionsHeading ?? ""
-                        size: 13
-                        weight: Font.DemiBold
-                        spacing: 1.4
-                        color: Kit.Tokens.muted
+                    Item {
+                        width: parent.width
+                        height: 36 * root.unit
+                        CardLine {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: root.inspector?.optionsHeading ?? ""
+                            size: 13
+                            weight: Font.DemiBold
+                            spacing: 1.4
+                            color: Kit.Tokens.muted
+                        }
+                        CoreActionPill {
+                            objectName: "inspectorCoreOptionsBtn"
+                            visible: (root.inspector?.key ?? "").length > 0
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            label: root.labels?.coreOptionsBtn ?? ""
+                            onTriggered: root.tool.eclipseActCode(13, root.inspector?.key ?? "")
+                        }
                     }
 
                     CardLine {

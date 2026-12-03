@@ -63,6 +63,8 @@ pub mod qobject {
         #[qproperty(QString, selected_key, cxx_name = "selectedKey", READ, NOTIFY)]
         #[qproperty(QString, problem, READ, NOTIFY)]
         #[qproperty(bool, loading, READ, NOTIFY)]
+        #[qproperty(i32, revision, READ, NOTIFY)]
+        #[qproperty(bool, favourites_first, cxx_name = "favouritesFirst", READ, NOTIFY)]
         #[qproperty(QString, platform_library, cxx_name = "platformLibrary")]
         #[qproperty(QString, splash_worlds, cxx_name = "splashWorlds", READ, NOTIFY)]
         #[qproperty(i32, splash_planets, cxx_name = "splashPlanets", READ, NOTIFY)]
@@ -280,6 +282,8 @@ pub struct LibraryModelRust {
     selected_key: QString,
     problem: QString,
     loading: bool,
+    revision: i32,
+    favourites_first: bool,
     platform_library: QString,
     splash_worlds: QString,
     splash_planets: i32,
@@ -324,6 +328,8 @@ impl Default for LibraryModelRust {
             selected_key: QString::default(),
             problem: QString::default(),
             loading: false,
+            revision: 0,
+            favourites_first: true,
             platform_library: QString::default(),
             splash_worlds: QString::default(),
             splash_planets: 0,
@@ -478,24 +484,49 @@ impl qobject::LibraryModel {
             let now = settings.as_ref().ok().map(|s| crate::esde_shelves::settings_of(s).themed);
             let _ = qt.queue(move |model| match (was, now, settings) {
                 (true, Some(true), Ok(settings)) => model.restyled(settings),
-                (false, Some(false), _) => {}
+                (false, Some(false), Ok(settings)) => model.apply_settings(settings),
+                (false, Some(false), Err(_)) => {}
                 _ => model.refresh(),
             });
         });
+    }
+
+    /// Updates cached settings and `favouritesFirst` when staying off ES-DE theme mode.
+    fn apply_settings(mut self: Pin<&mut Self>, settings: serde_json::Value) {
+        let fav_first = favourites_first_of(&settings);
+        let fav_changed = self.favourites_first != fav_first;
+        {
+            let mut m = self.as_mut().rust_mut();
+            m.view.catalog.settings = settings;
+            if fav_changed {
+                m.favourites_first = fav_first;
+            }
+        }
+        if fav_changed {
+            self.favourites_first_changed();
+        }
     }
 
     /// The ES-DE view's settings as `restyle` read them, the theme staying the look.
     fn restyled(mut self: Pin<&mut Self>, settings: serde_json::Value) {
         let esde = crate::esde_shelves::settings_of(&settings);
         let changed = esde.text != self.view.esde_settings.text;
+        let fav_first = favourites_first_of(&settings);
+        let fav_changed = self.favourites_first != fav_first;
         {
             let mut m = self.as_mut().rust_mut();
             let m = &mut *m;
             if changed {
                 m.esde_settings = QString::from(esde.text.as_str());
             }
+            if fav_changed {
+                m.favourites_first = fav_first;
+            }
             m.view.esde_settings = esde;
             m.view.catalog.settings = settings;
+        }
+        if fav_changed {
+            self.as_mut().favourites_first_changed();
         }
         self.announce_esde([changed, false, false, false]);
     }
@@ -960,6 +991,11 @@ impl qobject::LibraryModel {
         self.as_mut().announce_esde(changed);
         self.as_mut().show_loading(false);
         self.as_mut().publish();
+        if rows_change {
+            let next_rev = self.revision.wrapping_add(1);
+            self.as_mut().rust_mut().revision = next_rev;
+            self.as_mut().revision_changed();
+        }
         self.as_mut().maybe_fetch_packs();
         if rows_change {
             self.metadata_changed();
@@ -1085,11 +1121,21 @@ impl qobject::LibraryModel {
             self.as_mut().rust_mut().selected_key = key;
             self.as_mut().selected_key_changed();
         }
+        let favourites_first = favourites_first_of(&self.view.catalog.settings);
+        if self.favourites_first != favourites_first {
+            self.as_mut().rust_mut().favourites_first = favourites_first;
+            self.as_mut().favourites_first_changed();
+        }
         if self.problem != problem {
             self.as_mut().rust_mut().problem = problem;
             self.problem_changed();
         }
     }
+}
+
+/// Reads `BigPictureCollections.FavoritesFirst` from settings JSON, defaulting to true.
+fn favourites_first_of(settings: &serde_json::Value) -> bool {
+    settings.get("BigPictureCollections").and_then(|c| c.get("FavoritesFirst")).and_then(|v| v.as_bool()).unwrap_or(true)
 }
 
 /// Base URL for the curated Eclipse console slice artwork pack.

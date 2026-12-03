@@ -73,12 +73,16 @@ fn check_workspace_sizes(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
         for req in [
             "controllersBoard",
             "ctrlSideNav",
+            "ctrlSidebarFlick",
             "ctrlNav.0",
             "ctrlNav.1",
             "ctrlNav.2",
             "ctrlNav.3",
             "ctrlModePad",
             "ctrlModeKey",
+            "ctrlPlayerTabs",
+            "ctrlPlayerTab.1",
+            "ctrlPlayerTab.2",
             "ctrlMappingView",
             "ctrlConsoleHeading",
             "ctrlPadDrawing",
@@ -87,6 +91,7 @@ fn check_workspace_sizes(scene: &mut Scene<'_>, differences: &mut Vec<String>) {
             "ctrlResetAllBtn",
             "ctrlFooterHelp",
             "ctrlHelpLbRb",
+            "help-Player",
         ] {
             if !shown(scene, req) {
                 differences.push(format!("{at_size}: {req} is not drawn"));
@@ -212,8 +217,74 @@ pub fn oracle(backend: &str) {
         // RB and LB cycle consoles cleanly between Super Nintendo and PlayStation.
         press(scene, sdl, pad, PadControl::RightShoulder);
         until(scene, "RB cycles to PlayStation", |s| read(&s.tree(), "ctrlConsoleHeading", "text") == "PlayStation");
+
+        // Stick rebinding on PlayStation: focus LeftY- (row 16), tilt Right Stick Up to rebind, clear via X, reset via Y.
+        let psx_meta = pad_meta(scene);
+        let stick_idx = psx_meta["controlsList"].as_array().unwrap().iter().position(|r| r["id"] == "LeftY-").expect("PSX LeftY- row");
+        assert_eq!(psx_meta["controlsList"][stick_idx]["label"].as_str(), Some("Left stick up"));
+        assert_eq!(psx_meta["controlsList"][stick_idx]["bound"].as_str(), Some("Left Stick Up"));
+        assert_eq!(psx_meta["controlsList"][stick_idx]["bindable"].as_bool(), Some(true));
+        for step in 1..=stick_idx {
+            press(scene, sdl, pad, PadControl::Down);
+            until(scene, "Down steps to stick row", |s| pad_meta(s)["focus"].as_i64() == Some(step as i64));
+        }
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "stick rebind popup opens", |s| s.property("settingsModel", "listeningPad") == "true");
+        sdl.axis(pad, 3, -30000);
+        until(scene, "Right Stick Up captured onto Left stick up", |s| {
+            s.property("settingsModel", "listeningPad") == "false"
+                && pad_meta(s)["controlsList"][stick_idx]["bound"].as_str() == Some("Right Stick Up")
+        });
+        sdl.axis(pad, 3, 0);
+        settle(scene);
+        // Inline row Reset pill restores the default stick input rather than clearing to Unbound.
+        let (rx, ry) = centre(scene, &format!("ctrlRowReset.{stick_idx}"));
+        scene.click(rx, ry);
+        until(scene, "row Reset pill restores Left Stick Up", |s| pad_meta(s)["controlsList"][stick_idx]["bound"].as_str() == Some("Left Stick Up"));
+        press(scene, sdl, pad, PadControl::West);
+        until(scene, "stick cleared to Unbound", |s| pad_meta(s)["controlsList"][stick_idx]["bound"].as_str() == Some("Unbound"));
+        press(scene, sdl, pad, PadControl::North);
+        until(scene, "stick reset to Left Stick Up", |s| pad_meta(s)["controlsList"][stick_idx]["bound"].as_str() == Some("Left Stick Up"));
+
         press(scene, sdl, pad, PadControl::LeftShoulder);
         until(scene, "LB cycles back to Super Nintendo", |s| read(&s.tree(), "ctrlConsoleHeading", "text") == "Super Nintendo");
+
+        // RT and LT cycle Player 1..2 with ctrlPlayerTabs and help-Player footer prompt visible.
+        assert!(shown(scene, "ctrlPlayerTabs") && shown(scene, "help-Player"), "Player tabs and LT/RT footer shown");
+        sdl.axis(pad, 5, 28000);
+        until(scene, "RT advances to Player 2", |s| pad_meta(s)["players"][1]["active"].as_bool() == Some(true));
+        sdl.axis(pad, 5, 0);
+        settle(scene);
+        sdl.axis(pad, 4, 28000);
+        until(scene, "LT returns to Player 1", |s| pad_meta(s)["players"][0]["active"].as_bool() == Some(true));
+        sdl.axis(pad, 4, 0);
+        settle(scene);
+
+        // Left D-pad moves focus into Left Sidebar, activates Tester, drives rumble via pad, and returns to Mapping.
+        press(scene, sdl, pad, PadControl::Left);
+        until(scene, "Left enters SideNav", |s| pad_meta(s)["sideFocused"].as_bool() == Some(true) && pad_meta(s)["sideNav"][1]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "Down walks SideNav to Hotkeys", |s| pad_meta(s)["sideNav"][2]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "Down walks SideNav to Tester", |s| pad_meta(s)["sideNav"][3]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "South opens Tester subview", |s| shown(s, "ctrlTesterView") && s.property("settingsModel", "testing") == "true");
+        press(scene, sdl, pad, PadControl::Right);
+        until(scene, "Right enters Tester Main pane", |s| pad_meta(s)["sideFocused"].as_bool() == Some(false) && pad_meta(s)["tester"]["focusedIndex"].as_i64() == Some(0));
+        press(scene, sdl, pad, PadControl::Down);
+        until(scene, "Down focuses Strong motor", |s| pad_meta(s)["tester"]["focusedIndex"].as_i64() == Some(1));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "South triggers Strong motor pulse", |s| pad_meta(s)["tester"]["lastRumbleTest"].as_str().is_some_and(|t| t.contains("Strong")));
+        press(scene, sdl, pad, PadControl::Left);
+        until(scene, "Left exits Tester Main to SideNav", |s| pad_meta(s)["sideFocused"].as_bool() == Some(true) && pad_meta(s)["sideNav"][3]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::Up);
+        until(scene, "Up walks SideNav back to Hotkeys", |s| pad_meta(s)["sideNav"][2]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::Up);
+        until(scene, "Up walks SideNav back to Mapping", |s| pad_meta(s)["sideNav"][1]["focused"].as_bool() == Some(true));
+        press(scene, sdl, pad, PadControl::South);
+        until(scene, "South returns to Mapping subview", |s| shown(s, "ctrlMappingView") && s.property("settingsModel", "testing") == "false");
+        press(scene, sdl, pad, PadControl::Right);
+        until(scene, "Right returns to Main pane", |s| pad_meta(s)["sideFocused"].as_bool() == Some(false));
 
         // Rebind via pad, cancel with Escape, rebind to West, clear via X, and reset via Y.
         let orig_heading = read(&scene.tree(), "ctrlDetailHeading", "text");
@@ -261,8 +332,13 @@ pub fn oracle(backend: &str) {
         scene.click(kx, ky);
         until(scene, "Keyboard mode active", |s| s.property("settingsModel", "bindingsKeys") == "true");
         picture(scene, &format!("eclipse-pad-keys-1920x1200-{backend}.png"));
+        let key_focus_before = pad_meta(scene)["focus"].as_i64();
         press(scene, sdl, pad, PadControl::South);
         until(scene, "listening for key", |s| s.property("settingsModel", "listening") == "true" && s.property("settingsModel", "listeningPad") == "false");
+        // Pad D-pad presses do not move focus behind keyboard listening.
+        press(scene, sdl, pad, PadControl::Down);
+        settle(scene);
+        assert_eq!(pad_meta(scene)["focus"].as_i64(), key_focus_before, "pad press ignored while listening for key");
         scene.key(0x4b, 0);
         until(scene, "rebound to K", |s| s.property("settingsModel", "listening") == "false" && pad_meta(s)["detailLine2"].as_str() == Some("Bound to the key K."));
         press(scene, sdl, pad, PadControl::West);

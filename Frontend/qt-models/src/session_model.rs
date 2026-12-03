@@ -294,6 +294,11 @@ pub mod qobject {
         #[cxx_name = "setConsoleSetting"]
         fn set_console_setting(self: Pin<&mut SessionModel>, key: &QString, value: &QString);
 
+        /// Applies a core setting to the live session in console or game scope and refreshes pause facts.
+        #[qinvokable]
+        #[cxx_name = "changeSetting"]
+        fn change_setting(self: Pin<&mut SessionModel>, scope_game: bool, key: &QString, value: &QString) -> bool;
+
         /// The game's cheat at `index` of its list switched in the running game at once and saved to the list; the
         /// card's facts read again.
         #[qinvokable]
@@ -752,6 +757,20 @@ impl qobject::SessionModel {
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| self.console.to_string());
         (path, title, console)
+    }
+
+    /// Returns the active crystal runtime handle and session id when a game is open.
+    pub fn active_runtime_session(&self) -> Option<(Runtime, u32)> {
+        Some((self.runtime.clone()?, self.opened?))
+    }
+
+    /// Applies or clears a setting on the live session in console or game scope.
+    pub fn apply_core_setting(&self, scope_game: bool, key: &str, value: Option<&str>) -> Result<(), String> {
+        let (Some(runtime), Some(session)) = (self.runtime.clone(), self.opened) else {
+            return Err("No active session".to_owned());
+        };
+        let scope = if scope_game { emusen_crystal_client::Scope::Game } else { emusen_crystal_client::Scope::Console };
+        runtime.settings_set(session, scope, None, key, value).map_err(|e| e.to_string())
     }
 
     fn set_status(mut self: Pin<&mut Self>, words: String) {
@@ -1911,6 +1930,24 @@ impl qobject::SessionModel {
             self.as_mut().notice_changed();
         }
         self.read_card_facts();
+    }
+
+    pub fn change_setting(mut self: Pin<&mut Self>, scope_game: bool, key: &QString, value: &QString) -> bool {
+        let val = value.to_string();
+        let opt = (!val.is_empty()).then_some(val.as_str());
+        match self.apply_core_setting(scope_game, &key.to_string(), opt) {
+            Ok(()) => {
+                self.read_card_facts();
+                true
+            }
+            Err(e) => {
+                self.as_mut().rust_mut().notice_attention = true;
+                self.as_mut().notice_attention_changed();
+                self.as_mut().rust_mut().notice = QString::from(format!("{key} was not changed: {e}").as_str());
+                self.as_mut().notice_changed();
+                false
+            }
+        }
     }
 
     pub fn swap_players(mut self: Pin<&mut Self>) {

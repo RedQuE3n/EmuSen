@@ -375,6 +375,8 @@ pub const CHEAT_SEARCH: &str = "cheatSearch";
 pub const MANAGE_CHEATS: &str = "manageCheats";
 /// Eclipse's System Telemetry & Dynamic Core Debug entry in Pause -> Game Options.
 pub const SYSTEM_DEBUG: &str = "systemDebug";
+/// Eclipse's full-screen Core Options entry in Pause Quick Menu and Game Options.
+pub const CORE_OPTIONS: &str = "coreOptions";
 /// A row of Display's or Sound's page, each found by its place on the page.
 pub const SETTING: &str = "setting";
 
@@ -492,6 +494,8 @@ pub enum Outcome {
     CheatSearch,
     /// Eclipse System & Debug workbench opened while paused.
     SystemDebug,
+    /// Eclipse full-screen Core Settings opened while paused.
+    CoreOptions,
     /// Display's or Sound's page turned to, for Settings to read its rows for the running console.
     SettingsPage { page: CardPage, console: String },
     /// A row of Display's or Sound's page stepped (`by` ±1) or chosen (`by` 0), for Settings to carry out.
@@ -707,6 +711,8 @@ impl Card {
                     if let Some(last) = rows.last_mut() {
                         last.section_end = true;
                     }
+                } else {
+                    rows.push(Row { opens: true, ..row(CORE_OPTIONS, "Core Options", String::new()) });
                 }
                 rows.push(Row { opens: true, ..row(OPTIONS, "Game Options", String::new()) });
                 rows.push(Row { opens: true, ..row(LEAVE, "Leave", String::new()) });
@@ -748,6 +754,7 @@ impl Card {
                     rows.push(Row { opens: true, ..row(MEMORY_CARDS, "Memory Cards", String::new()) });
                 }
                 if self.eclipse {
+                    rows.push(Row { opens: true, ..row(CORE_OPTIONS, "Core Options", String::new()) });
                     rows.push(Row { opens: true, ..row(SYSTEM_DEBUG, "System & Debug", String::new()) });
                 }
                 rows
@@ -1017,6 +1024,7 @@ impl Card {
                 Outcome::Shown
             }
             SYSTEM_DEBUG if self.eclipse && self.page == Page::Options => Outcome::SystemDebug,
+            CORE_OPTIONS if self.eclipse => Outcome::CoreOptions,
             MEMORY_CARD if self.page == Page::Cards => self.open_drawer(self.current),
             CHANGE_DISC if self.facts.discs.can_change => {
                 self.turn(Page::Disc, 0);
@@ -1613,6 +1621,7 @@ impl Card {
                         SCREENSHOT => std::borrow::Cow::Borrowed("Save current frame to Game Media"),
                         CHANGE_DISC => std::borrow::Cow::Borrowed("Swap discs, insert another game, or eject"),
                         SWAP => std::borrow::Cow::Borrowed("Swap controller assignments for Player 1 and 2"),
+                        CORE_OPTIONS => std::borrow::Cow::Borrowed("Configure active core settings, categories & hints"),
                         OPTIONS => std::borrow::Cow::Borrowed("Cheats, Controllers, Display Levers, Sound"),
                         LEAVE => std::borrow::Cow::Borrowed("Back to Library, Restart, or Quit EmuSen"),
                         _ => std::borrow::Cow::Borrowed(""),

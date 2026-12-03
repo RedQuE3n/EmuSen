@@ -11,7 +11,8 @@
  * downloaded is installed here too, and a .cht read answers a game's own list (EmuSen_RustPlatform.md, section 56); since
  * 49 the emusen.scrape service 2.1 makes one of a game's own pictures its cover (EmuSen_Backend.md, section 30.6); since
  * 50 Galaxia reads the machine's battery (EmuSen_RustPlatform.md, section 58); since 51 Galaxia snapshots host hardware
- * and process resource telemetry. The rules are argued in EmuSen_RustPlatform.md, section 3, and are the core ABI's (emusen_core.h) one layer up:
+ * and process resource telemetry; since 52 Endymion's gamepad bindings cover all 24 PadControls (buttons, triggers, and
+ * stick directions). The rules are argued in EmuSen_RustPlatform.md, section 3, and are the core ABI's (emusen_core.h) one layer up:
  *
  *  - The host calls and the library returns. The library never calls the host: what the C# reports through a
  *    delegate is returned to it, as a status, as words or as queued diagnostics.
@@ -46,7 +47,7 @@
 extern "C" {
 #endif
 
-#define EMUSEN_PLATFORM_ABI_VERSION 51u
+#define EMUSEN_PLATFORM_ABI_VERSION 52u
 
 /* Statuses. Zero and above is success: a count or a length. */
 #define EMUSEN_PLATFORM_NULL (-1)            /* a null pointer where one was required */
@@ -937,7 +938,7 @@ int64_t emusen_endymion_pad_controls_for(const uint32_t *buttons, size_t buttons
 
 /* The four files, in the config directory, by number. */
 #define EMUSEN_ENDYMION_BINDINGS_KEYS 0u     /* keybindings.json: by console, a pad control to a keyboard key */
-#define EMUSEN_ENDYMION_BINDINGS_GAMEPAD 1u  /* gamepadbindings.json: by console, and by player past the first, a pad button to a gamepad's */
+#define EMUSEN_ENDYMION_BINDINGS_GAMEPAD 1u  /* gamepadbindings.json: by console, and by player past the first, a pad control to a gamepad input */
 #define EMUSEN_ENDYMION_BINDINGS_PROFILES 2u /* gamepadprofiles.json: by console, named sets of gamepad maps by player */
 #define EMUSEN_ENDYMION_BINDINGS_HOTKEYS 3u  /* hotkeybindings.json: an emulator action to a keyboard key */
 
@@ -968,11 +969,12 @@ int32_t emusen_endymion_bindings_save(uint32_t which, const uint8_t *document, s
 int64_t emusen_endymion_bindings_defaults(uint32_t which, uint8_t *out, size_t len);
 
 /*
- * Since 43. The gamepad button each PadButton is bound to for a player (1 to 8) of a console, SDL's number or -1 for none,
- * into up to cap values of out, by the profiles' rules: the game's own profile where it names one that exists (the game
- * known by its file's name without the extension), else the console's chosen profile, else the console's maps; a player
- * with no map of their own plays with player 1's. game is the game's path, or null. The files are read as load reads
- * them, a file that will not read queued as a diagnostic. Returns the count of PadButtons, or BAD_ARGUMENT for a player.
+ * Since 43 (widened to 24 PadControls in 52). The gamepad input each PadControl is bound to for a player (1 to 8) of a
+ * console, SDL's button number (0..26), trigger/stick code (30..39), or -1 for none, into up to cap values of out (out
+ * holds at least 24 ints), by the profiles' rules: the game's own profile where it names one that exists (the game known
+ * by its file's name without the extension), else the console's chosen profile, else the console's maps; a player with no
+ * map of their own plays with player 1's. game is the game's path, or null. The files are read as load reads them, a file
+ * that will not read queued as a diagnostic. Returns the count of PadControls (24), or a negative error code.
  */
 int64_t emusen_endymion_bindings_bound(const uint8_t *console, size_t console_len, int32_t player, const uint8_t *game, size_t game_len, int32_t *out,
                                        size_t cap);

@@ -60,6 +60,7 @@ fn main() {
             "src/sys_telemetry.rs",
             "src/debug_pictures.rs",
             "src/debug_workbench_model.rs",
+            "src/core_settings_eclipse.rs",
         ])
         .include_dir("cpp")
         .cpp_files(["cpp/session_pictures.cpp", "cpp/debug_pictures.cpp", "cpp/folders.cpp", "cpp/short_time.cpp", "cpp/json_variant.cpp"])

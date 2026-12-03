@@ -302,6 +302,8 @@ pub struct SettingRow {
     pub choices: Option<Vec<String>>,
     pub choice_labels: Option<Vec<String>>,
     pub group: Option<String>,
+    pub category: Option<String>,
+    pub effect: Option<String>,
     pub note: Option<String>,
     pub shown_with: Option<ShownWith>,
     /// The running engine holds the value, its note saying why.

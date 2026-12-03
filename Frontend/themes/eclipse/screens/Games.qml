@@ -850,6 +850,7 @@ ThemeScreen {
                             onHeightChanged: listCells.placeRows()
                             onWidthChanged: listCells.placeRows()
                             onOriginYChanged: listCells.placeRows()
+                            onVisibleChanged: if (listCells.visible) listCells.placeRows()
                             onCountChanged: {
                                 if (listCells.firstRow > listCells.lastFirst)
                                     listCells.firstRow = listCells.lastFirst

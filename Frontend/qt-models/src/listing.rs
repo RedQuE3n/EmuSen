@@ -118,6 +118,7 @@ impl Sort {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     pub sort: usize,
+    pub favourites_first: bool,
     pub favourites_only: bool,
     pub not_played: bool,
     pub packaged_only: bool,
@@ -259,6 +260,9 @@ pub fn shown(games: &[GameRow], section: &str, listing: &Listing) -> Vec<GameRow
         Sort::PlayTime => out.sort_by_key(|g| Reverse(g.play_seconds)),
         Sort::PlayTimeAsc => out.sort_by(|a, b| (a.play_seconds == 0, a.play_seconds).cmp(&(b.play_seconds == 0, b.play_seconds))),
     }
+    if listing.favourites_first && section != FAVOURITES && section != RECENT && !listing.favourites_only {
+        out.sort_by_key(|g| !g.favourite);
+    }
     out
 }
 
@@ -368,6 +372,56 @@ pub fn letter_rows(shown: &[GameRow]) -> Vec<(String, usize)> {
         }
     }
     out
+}
+
+/// First letters of shown games ordered for the A-Z rail, pinning favourite-only letters cleanly when favourites sort first.
+pub fn letter_rows_for(shown: &[GameRow], section: &str, listing: &Listing) -> Vec<(String, usize)> {
+    let split = listing.favourites_first
+        && section != FAVOURITES
+        && section != RECENT
+        && !listing.favourites_only
+        && shown.iter().any(|g| g.favourite)
+        && shown.iter().any(|g| !g.favourite);
+    if !split {
+        return letter_rows(shown);
+    }
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for (row, g) in shown.iter().enumerate().filter(|(_, g)| !g.favourite) {
+        let l = letter(&g.title);
+        if !out.iter().any(|(seen, _)| *seen == l) {
+            out.push((l, row));
+        }
+    }
+    let mut fav_only: Vec<(String, usize)> = Vec::new();
+    for (row, g) in shown.iter().enumerate().filter(|(_, g)| g.favourite) {
+        let l = letter(&g.title);
+        if !out.iter().any(|(seen, _)| *seen == l) && !fav_only.iter().any(|(seen, _)| *seen == l) {
+            fav_only.push((l, row));
+        }
+    }
+    fn order_key(l: &str) -> (u8, &str) {
+        (if l == "#" { 0 } else { 1 }, l)
+    }
+    match Sort::at(listing.sort) {
+        Sort::Name => {
+            for (l, row) in fav_only {
+                let pos = out.iter().position(|(seen, _)| order_key(seen) > order_key(&l)).unwrap_or(out.len());
+                out.insert(pos, (l, row));
+            }
+            out
+        }
+        Sort::NameDesc => {
+            for (l, row) in fav_only {
+                let pos = out.iter().position(|(seen, _)| order_key(seen) < order_key(&l)).unwrap_or(out.len());
+                out.insert(pos, (l, row));
+            }
+            out
+        }
+        _ => {
+            fav_only.extend(out);
+            fav_only
+        }
+    }
 }
 
 /// The row of the first game under the letter a step of Jump to reaches from `here`.

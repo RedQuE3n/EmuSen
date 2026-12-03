@@ -172,7 +172,7 @@ impl Chooser for Endymion {
         }
     }
 
-    fn bound(&self, console: &str, player: u32) -> Result<[i32; 16], String> {
+    fn bound(&self, console: &str, player: u32) -> Result<[i32; 24], String> {
         self.0.bindings_bound(console, player as i32, None).map_err(words)
     }
 

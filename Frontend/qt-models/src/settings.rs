@@ -796,6 +796,21 @@ impl SettingsView {
         self.page().and_then(Page::console).and_then(|c| self.read.consoles.console(c))
     }
 
+    /// Resolves the open or focused console and its active engine for Eclipse Core Options.
+    pub fn active_console_core(&self, focused: usize) -> Option<(String, String)> {
+        let c = self.console().or_else(|| {
+            if self.page().is_none() && self.section_keys().get(self.section).map(String::as_str) == Some("consoles") {
+                self.listed_consoles().get(focused).copied()
+            } else {
+                None
+            }
+        })?;
+        if !c.runs() {
+            return None;
+        }
+        Some((c.console.clone(), c.engine()))
+    }
+
     pub(crate) fn console_word(&self, name: &str) -> String {
         self.description["consoles"]["words"][name].as_str().unwrap_or_default().to_owned()
     }

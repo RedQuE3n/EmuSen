@@ -31,10 +31,9 @@ impl Platform {
         self.status(unsafe { self.lib.emusen_endymion_bindings_save(which, document.as_ptr(), document.len()) }.into()).map(drop)
     }
 
-    /// The gamepad button each PadButton is bound to for a player of a console, SDL's number or -1, by the profiles' rules;
-    /// `game` is the game's path, for a profile it names (since interface 43).
-    pub fn bindings_bound(&self, console: &str, player: i32, game: Option<&str>) -> Result<[i32; 16]> {
-        let mut out = [-1i32; 16];
+    /// The gamepad input each PadControl (24) is bound to for a player of a console, or -1 for none (widened in interface 52).
+    pub fn bindings_bound(&self, console: &str, player: i32, game: Option<&str>) -> Result<[i32; 24]> {
+        let mut out = [-1i32; 24];
         let (g, gl) = crate::out::text(game);
         self.status(unsafe {
             self.lib.emusen_endymion_bindings_bound(console.as_ptr(), console.len(), player, g, gl, out.as_mut_ptr(), out.len())

@@ -249,6 +249,15 @@ pub mod qobject {
         #[qsignal]
         fn left(self: Pin<&mut SettingsModel>);
 
+        /// Eclipse Core Options requested from Settings > Consoles for `(system, coreName)`.
+        #[qinvokable]
+        #[cxx_name = "openCoreOptions"]
+        fn open_core_options(self: Pin<&mut SettingsModel>) -> bool;
+
+        #[qsignal]
+        #[cxx_name = "coreOptionsAsked"]
+        fn core_options_asked(self: Pin<&mut SettingsModel>, system: QString, core_name: QString);
+
         /// Settings closed after a value was saved through Galaxia: what the library reads from the settings may have changed.
         #[qsignal]
         fn saved(self: Pin<&mut SettingsModel>);
@@ -354,10 +363,15 @@ pub mod qobject {
         #[cxx_name = "bindingAccept"]
         fn binding_accept(self: Pin<&mut SettingsModel>);
 
-        /// Selects a player seat (`1..=2`) on Eclipse Controller bindings.
+        /// Selects a player seat (`1..=N`) on Eclipse Controller bindings.
         #[qinvokable]
         #[cxx_name = "bindingPlayer"]
         fn binding_player(self: Pin<&mut SettingsModel>, player: i32) -> bool;
+
+        /// Cycles player seat forward (+1) or backward (-1) across 1..=N on Controller bindings.
+        #[qinvokable]
+        #[cxx_name = "bindingStepPlayer"]
+        fn binding_step_player(self: Pin<&mut SettingsModel>, by: i32) -> bool;
 
         /// Switches Eclipse bindings or Keyboard keys directly to `console`.
         #[qinvokable]
@@ -833,7 +847,7 @@ pub struct SettingsModelRust {
     /// The page's question waiting for typed words.
     typed_for: Option<crate::settings_controllers::Typed>,
     /// Each pad's buttons at the last read of the seats, so a press listened for is the one newly down.
-    pressed: Vec<(u64, u32)>,
+    pressed: Vec<(u64, u64)>,
     /// A value saved since Settings opened, told as `saved` when it closes.
     saved_since_open: bool,
 }
@@ -1378,6 +1392,9 @@ impl qobject::SettingsModel {
             return true;
         }
         let outcome = self.as_mut().rust_mut().view.choose(index);
+        if self.view.listening_pad() {
+            self.as_mut().snapshot_pressed();
+        }
         self.outcome(outcome)
     }
 
@@ -1451,6 +1468,9 @@ impl qobject::SettingsModel {
     }
 
     pub fn choose_inline_pill(mut self: Pin<&mut Self>, index: i32) -> bool {
+        if index == 0 && matches!(self.view.page(), Some(crate::settings::Page::Console(_))) {
+            return self.open_core_options();
+        }
         let outcome = self.as_mut().rust_mut().view.handle_inline_pill(index);
         if outcome == Outcome::Shown {
             self.shown(true);
@@ -1925,6 +1945,14 @@ impl qobject::SettingsModel {
         opened
     }
 
+    pub fn open_core_options(self: Pin<&mut Self>) -> bool {
+        let Some((console, core)) = self.view.active_console_core(self.focused.max(0) as usize) else {
+            return false;
+        };
+        self.core_options_asked(QString::from(console.as_str()), QString::from(core.as_str()));
+        true
+    }
+
         pub fn card_open(mut self: Pin<&mut Self>, page: &QString, console: &QString) {
         let Some(page) = crate::settings_card::CardPage::of(&page.to_string()) else { return };
         self.as_mut().rust_mut().view.card_open(page, &console.to_string());
@@ -1982,12 +2010,35 @@ impl qobject::SettingsModel {
         self.outcome(outcome);
     }
 
+    /// Encodes a connected pad's buttons (0..31) and stick deflections past 0.55 (32..=39) into one u64 mask.
+    fn pad_mask(p: &emusen_qt_endymion::seats::Connected) -> u64 {
+        let mut m = u64::from(p.buttons);
+        const T: f64 = 0.55;
+        if p.axes[1] < -T { m |= 1u64 << 32; }
+        if p.axes[1] > T { m |= 1u64 << 33; }
+        if p.axes[0] < -T { m |= 1u64 << 34; }
+        if p.axes[0] > T { m |= 1u64 << 35; }
+        if p.axes[3] < -T { m |= 1u64 << 36; }
+        if p.axes[3] > T { m |= 1u64 << 37; }
+        if p.axes[2] < -T { m |= 1u64 << 38; }
+        if p.axes[2] > T { m |= 1u64 << 39; }
+        m
+    }
+
+    /// Snapshots currently held buttons and sticks so listening requires a fresh press or tilt.
+    fn snapshot_pressed(mut self: Pin<&mut Self>) {
+        // SAFETY: the address is PadReader.gamePads, whose reader outlives the screens.
+        let Some(pads) = (unsafe { emusen_qt_endymion::game::GamePads::at(self.game_pads) }) else { return };
+        let now: Vec<(u64, u64)> = pads.connected().iter().map(|p| (p.key, Self::pad_mask(p))).collect();
+        self.as_mut().rust_mut().pressed = now;
+    }
+
     pub fn seats_changed(mut self: Pin<&mut Self>) {
         // SAFETY: the address is PadReader.gamePads, whose reader outlives the screens.
         let Some(pads) = (unsafe { emusen_qt_endymion::game::GamePads::at(self.game_pads) }) else { return };
         let seated = crate::settings_controllers::Seated { players: pads.players(), pads: pads.connected(), deadzone: pads.stick_deadzone() };
         let before = std::mem::take(&mut self.as_mut().rust_mut().pressed);
-        let now: Vec<(u64, u32)> = seated.pads.iter().map(|p| (p.key, p.buttons)).collect();
+        let now: Vec<(u64, u64)> = seated.pads.iter().map(|p| (p.key, Self::pad_mask(p))).collect();
         self.as_mut().rust_mut().pressed = now.clone();
         let fresh = now.iter().find_map(|(key, mask)| {
             let was = before.iter().find(|(k, _)| k == key).map_or(0, |(_, m)| *m);
@@ -2030,14 +2081,22 @@ impl qobject::SettingsModel {
 
     pub fn binding_accept(mut self: Pin<&mut Self>) {
         if self.as_mut().rust_mut().view.binding_accept() {
-            // The buttons held as listening starts are not the press listened for.
-            self.as_mut().seats_changed();
+            // Snapshot held buttons and sticks so listening requires a fresh input.
+            self.as_mut().snapshot_pressed();
             self.shown(false);
         }
     }
 
     pub fn binding_player(mut self: Pin<&mut Self>, player: i32) -> bool {
         let changed = self.as_mut().rust_mut().view.binding_player(player.max(0) as u32);
+        if changed {
+            self.shown(false);
+        }
+        changed
+    }
+
+    pub fn binding_step_player(mut self: Pin<&mut Self>, by: i32) -> bool {
+        let changed = self.as_mut().rust_mut().view.binding_step_player(by);
         if changed {
             self.shown(false);
         }
@@ -2082,9 +2141,51 @@ impl qobject::SettingsModel {
         if !self.view.binding_open() {
             return false;
         }
-        if !repeat && matches!(ui, UiButton::PageUp | UiButton::PageDown) {
+        if self.view.listening() && !self.view.listening_pad() {
+            if !repeat && ui == UiButton::Back {
+                self.back();
+            }
+            return true;
+        }
+        if !repeat && matches!(ui, UiButton::PageUp | UiButton::PageDown) && self.view.binding_on_mapping() {
             let by = if ui == UiButton::PageUp { -1 } else { 1 };
             return self.shoulder(by);
+        }
+        if !repeat && matches!(ui, UiButton::First | UiButton::Last) {
+            let by = if ui == UiButton::First { -1 } else { 1 };
+            if self.view.binding_on_mapping() && !self.bindings_keys {
+                return self.binding_step_player(by);
+            }
+            if self.view.binding_sub() == "tester" {
+                return self.binding_step_tester_seat();
+            }
+        }
+        if self.view.binding_in_side() {
+            match ui {
+                UiButton::Up | UiButton::Down => {
+                    let dy = if ui == UiButton::Up { -1 } else { 1 };
+                    if self.as_mut().rust_mut().view.binding_side_step(dy) {
+                        self.shown(false);
+                    }
+                    return true;
+                }
+                UiButton::Right => {
+                    if self.as_mut().rust_mut().view.binding_focus_main() {
+                        self.shown(false);
+                    }
+                    return true;
+                }
+                UiButton::Left => return true,
+                UiButton::Accept if !repeat => {
+                    let outcome = self.as_mut().rust_mut().view.binding_side_accept();
+                    return self.outcome(outcome);
+                }
+                UiButton::Back if !repeat => {
+                    self.back();
+                    return true;
+                }
+                _ => return true,
+            }
         }
         if self.view.binding_on_mapping() {
             match ui {
@@ -2095,15 +2196,33 @@ impl qobject::SettingsModel {
                     }
                     return true;
                 }
-                UiButton::Left | UiButton::Right => return true,
-                UiButton::Accept if !repeat => {
-                    if self.as_mut().rust_mut().view.binding_accept() {
-                        self.as_mut().seats_changed();
+                UiButton::Left => {
+                    if self.as_mut().rust_mut().view.binding_focus_side() {
                         self.shown(false);
                     }
                     return true;
                 }
-                _ => {}
+                UiButton::Right => return true,
+                UiButton::Accept if !repeat => {
+                    if self.as_mut().rust_mut().view.binding_accept() {
+                        self.as_mut().snapshot_pressed();
+                        self.shown(false);
+                    }
+                    return true;
+                }
+                UiButton::Back if !repeat => {
+                    self.back();
+                    return true;
+                }
+                UiButton::Search if !repeat => {
+                    let outcome = self.as_mut().rust_mut().view.binding_act(crate::help::RESET);
+                    return self.outcome(outcome);
+                }
+                UiButton::Screensaver if !repeat => {
+                    let outcome = self.as_mut().rust_mut().view.binding_act(crate::help::CLEAR);
+                    return self.outcome(outcome);
+                }
+                _ => return false,
             }
         }
         let dir = match ui {
@@ -2114,40 +2233,28 @@ impl qobject::SettingsModel {
             _ => None,
         };
         if let Some((dx, dy)) = dir {
-            if self.as_mut().rust_mut().view.binding_step(dx, dy) {
-                self.shown(false);
-            }
-            return true;
+            let outcome = self.as_mut().rust_mut().view.binding_sub_step(dx, dy);
+            return self.outcome(outcome);
         }
         if repeat {
             return false;
         }
         match ui {
             UiButton::Accept => {
-                let (changed, started) = self.as_mut().rust_mut().view.binding_enter();
-                if started {
-                    self.as_mut().seats_changed();
-                    self.shown(false);
-                } else if changed {
-                    self.shown(false);
-                }
-                true
+                let outcome = self.as_mut().rust_mut().view.binding_sub_accept();
+                self.outcome(outcome)
             }
             UiButton::Back => {
                 self.back();
                 true
             }
             UiButton::Search => {
-                let outcome = self.as_mut().rust_mut().view.binding_act(crate::help::RESET);
+                let outcome = self.as_mut().rust_mut().view.binding_sub_act(crate::help::RESET);
                 self.outcome(outcome)
             }
             UiButton::Screensaver => {
-                let outcome = self.as_mut().rust_mut().view.binding_act(crate::help::CLEAR);
+                let outcome = self.as_mut().rust_mut().view.binding_sub_act(crate::help::CLEAR);
                 self.outcome(outcome)
-            }
-            UiButton::First | UiButton::Last if !self.bindings_keys => {
-                let by = if ui == UiButton::First { -1 } else { 1 };
-                self.shoulder(by)
             }
             _ => false,
         }
@@ -2203,7 +2310,7 @@ impl qobject::SettingsModel {
     pub fn binding_start_wizard(mut self: Pin<&mut Self>) -> bool {
         let started = self.as_mut().rust_mut().view.binding_start_wizard();
         if started {
-            self.as_mut().seats_changed();
+            self.as_mut().snapshot_pressed();
             self.shown(false);
         }
         started
@@ -2483,10 +2590,10 @@ impl qobject::SettingsModel {
     }
 
     pub fn tester_button(mut self: Pin<&mut Self>, button: qobject::PadButton, down: bool, swap: bool) -> bool {
-        let back = emusen_kit_qt::kinds::ui_button(button).map(|b| b.swapped(swap)) == Some(emusen_kit_core::input::UiButton::Back);
-        if back && self.view.themed_settings && self.view.eclipse {
+        if self.view.themed_settings && self.view.eclipse {
             return true;
         }
+        let back = emusen_kit_qt::kinds::ui_button(button).map(|b| b.swapped(swap)) == Some(emusen_kit_core::input::UiButton::Back);
         let held = back && down && self.view.testing();
         if back && self.tester_back != held {
             self.as_mut().rust_mut().tester_back = held;

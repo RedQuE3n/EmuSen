@@ -32,6 +32,7 @@ Cores {
     // Cheats changed on disk for a game path, or master cheats switch changed.
     signal cheatsChanged(string path)
     signal cheatsMasterToggled(bool on)
+    signal coreOptionsAsked(string system, string coreName)
     visible: toolScreen.screens.shown === toolScreen.shownAs
     tool: toolModel
     inputs: visible && !toolScreen.splashShown
@@ -45,6 +46,7 @@ Cores {
         onLibraryChanged: toolScreen.libraryChanged()
         onCheatsChanged: (path) => toolScreen.cheatsChanged(path)
         onCheatsMasterToggled: (on) => toolScreen.cheatsMasterToggled(on)
+        onCoreOptionsAsked: (system, coreName) => toolScreen.coreOptionsAsked(system, coreName)
     }
     Connections {
         target: toolModel

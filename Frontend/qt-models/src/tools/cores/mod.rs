@@ -22,6 +22,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 /// The console's setting naming its engine.
 pub use crate::consoles::ENGINE_KEY;
+/// Host key prefix for opening Eclipse full-screen Core Settings (`core-options:<console>:<engine>`).
+pub const CORE_OPTIONS_PREFIX: &str = "core-options:";
 
 /// What the host opens for Cores; a destination it has not got is not offered. The big screen has no file manager, so
 /// Open Folder is the desktop form's (stage 6).
@@ -1106,6 +1108,11 @@ impl Source for Cores {
                 Effect::Done
             }
             (DETAILS, Some(row)) => Effect::Page(format!("{} · details", row.name), self.details(&row)),
+            (OPTIONS, Some(row)) if self.eclipse.enabled => {
+                let console = self.eclipse.focused_console.clone().or_else(|| row.consoles.first().cloned()).unwrap_or_default();
+                let engine = row.engine.clone().unwrap_or_else(|| row.name.clone());
+                Effect::Host(format!("{CORE_OPTIONS_PREFIX}{console}:{engine}"))
+            }
             (OPTIONS, Some(row)) => Effect::Page(format!("{} · Options", row.name), self.options(&row)),
             (FIRMWARE, Some(row)) => Effect::Page(format!("{} · Firmware", row.name), self.firmware_rows(&row)),
             (ROLL_BACK, Some(row)) => match self.kept_build(&row) {

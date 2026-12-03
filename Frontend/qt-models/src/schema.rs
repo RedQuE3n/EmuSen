@@ -54,7 +54,7 @@ pub fn to_json(rows: &[SettingRow]) -> serde_json::Value {
     rows.iter()
         .map(|r| {
             serde_json::json!({ "key": r.key, "label": r.label, "hint": r.hint, "kind": r.kind, "default": r.default, "min": r.min, "max": r.max,
-                                "choices": r.choices, "choice_labels": r.choice_labels, "group": r.group, "note": r.note,
+                                "choices": r.choices, "choice_labels": r.choice_labels, "group": r.group, "category": r.category, "effect": r.effect, "note": r.note,
                                 "shown_with": r.shown_with.as_ref().map(|w| serde_json::json!({ "key": w.key, "value": w.value })) })
         })
         .collect()

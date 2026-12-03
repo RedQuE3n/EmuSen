@@ -773,7 +773,7 @@ impl SettingsView {
     /// The focused control of the bindings page.
     fn focused_control(&self) -> Option<String> {
         let b = self.binding.as_ref()?;
-        self.controls_of(&b.console).get(b.focus).cloned()
+        self.variant_controls(&b.console, &b.variant).get(b.focus).cloned()
     }
 
     /// A button's pad binding in words; L2 and R2 are always their trigger as well (EmuSen_Input.md §7.3).
@@ -1003,7 +1003,7 @@ impl SettingsView {
 
     /// A control focused by the pointer.
     pub fn binding_focus(&mut self, index: usize) -> bool {
-        let count = self.binding.as_ref().map(|b| self.controls_of(&b.console).len()).unwrap_or(0);
+        let count = self.binding.as_ref().map(|b| self.variant_controls(&b.console, &b.variant).len()).unwrap_or(0);
         match self.binding.as_mut().filter(|b| !b.capturing && !b.testing && index < count) {
             Some(b) => {
                 b.focus = index;
@@ -1012,6 +1012,25 @@ impl SettingsView {
             }
             None => false,
         }
+    }
+
+    /// Whether the Controllers workspace is currently on the Button & Key Mapping sub-view.
+    pub fn binding_on_mapping(&self) -> bool {
+        self.binding.as_ref().is_some_and(|b| !b.testing && (b.sub.is_empty() || b.sub == "bindings"))
+    }
+
+    /// Steps focus sequentially across the displayed variant mapping rows (`-1` up, `+1` down).
+    pub fn binding_list_step(&mut self, dy: i32) -> bool {
+        let Some(b) = self.binding.as_ref().filter(|b| !b.capturing && !b.testing) else { return false };
+        let count = self.variant_controls(&b.console, &b.variant).len();
+        let next = if dy < 0 {
+            b.focus.checked_sub(1)
+        } else if dy > 0 && b.focus + 1 < count {
+            Some(b.focus + 1)
+        } else {
+            None
+        };
+        next.is_some_and(|idx| self.binding_focus(idx))
     }
 
     /// Directional move on Eclipse pad pages, stepping into `#12` header pills above top controls.
@@ -1901,22 +1920,25 @@ impl SettingsView {
             .iter()
             .map(|(k, lbl)| json!({ "key": *k, "label": *lbl, "active": b.variant == *k }))
             .collect();
+        let group_of = |c: &str| {
+            if c.starts_with("Up") || c.starts_with("Down") || c.starts_with("Left") && !c.starts_with("LeftX") && !c.starts_with("LeftY") || c.starts_with("Right") && !c.starts_with("RightX") && !c.starts_with("RightY") {
+                "D-Pad"
+            } else if matches!(c, "Start" | "Select" | "Mode" | "Guide") {
+                "System"
+            } else if matches!(c, "L" | "R" | "L1" | "R1" | "L2" | "R2" | "Z") {
+                "Shoulders & Triggers"
+            } else if c.starts_with("LeftX") || c.starts_with("LeftY") || c.starts_with("RightX") || c.starts_with("RightY") || c == "L3" || c == "R3" {
+                "Analog Sticks"
+            } else {
+                "Face Buttons"
+            }
+        };
         let control_rows: Vec<Value> = controls
             .iter()
             .enumerate()
             .map(|(i, c)| {
                 let name = self.control_words(c);
-                let group = if c.starts_with("Up") || c.starts_with("Down") || c.starts_with("Left") && !c.starts_with("LeftX") && !c.starts_with("LeftY") || c.starts_with("Right") && !c.starts_with("RightX") && !c.starts_with("RightY") {
-                    "D-Pad"
-                } else if matches!(c.as_str(), "Start" | "Select" | "Mode" | "Guide") {
-                    "System"
-                } else if matches!(c.as_str(), "L" | "R" | "L1" | "R1" | "L2" | "R2" | "Z") {
-                    "Shoulders & Triggers"
-                } else if c.starts_with("LeftX") || c.starts_with("LeftY") || c.starts_with("RightX") || c.starts_with("RightY") || c == "L3" || c == "R3" {
-                    "Analog Sticks"
-                } else {
-                    "Face Buttons"
-                };
+                let group = group_of(c);
                 let bound = if b.keys {
                     if b.capturing && i == b.focus {
                         "Press Key…".to_owned()
@@ -2114,16 +2136,38 @@ impl SettingsView {
             "strongKey": "Strong",
             "weakKey": "Weak",
             "clearAct": "clear",
+            "resetAct": "reset",
             "guideModeKey": "__mode__",
             "helpBack": "Back",
             "helpNav": "Navigate",
             "helpRebind": "Rebind",
             "helpClear": "Clear",
+            "helpReset": "Reset",
+            "helpConsole": "Console",
         });
         let mut ui_map = match ui_a { Value::Object(m) => m, _ => unreachable!() };
         if let Value::Object(m) = ui_b { ui_map.extend(m); }
         let control = controls.get(b.focus).cloned().unwrap_or_default();
         let name = self.control_words(&control);
+        let current_binding = if b.keys {
+            self.file_control(&control).and_then(|w| self.read.bindings.key(&b.console, &w)).unwrap_or_else(|| "Unbound".to_owned())
+        } else if controllers::is_button(&control) {
+            self.bound_pad(&b, &control).unwrap_or_else(|| "Unbound".to_owned())
+        } else {
+            "Stick".to_owned()
+        };
+        let rebind_modal = json!({
+            "open": b.capturing,
+            "console": &cname,
+            "controlLabel": &name,
+            "controlGroup": group_of(&control),
+            "currentLabel": "Current Binding",
+            "currentBinding": current_binding,
+            "prompt": if b.keys { "Press the new key on your keyboard…" } else { "Press the new button or trigger on your controller…" },
+            "hint": if b.keys { "Press Escape to keep the current binding." } else { "Waiting 5 seconds or pressing Escape keeps the current binding." },
+            "cancelBtn": "Cancel",
+            "wizardStep": if b.wizard { format!("Step {} of {}", b.focus + 1, controls.len()) } else { String::new() },
+        });
         let (detail_heading, detail_subline, detail_counter, detail_line1, detail_line2, detail_muted, detail_conflict) = if controls.is_empty() {
             (fill(&self.cw("no_controls"), &[("console", &cname)]), String::new(), String::new(), String::new(), String::new(), String::new(), String::new())
         } else if !b.keys {
@@ -2226,6 +2270,7 @@ impl SettingsView {
             "detailLine2": detail_line2,
             "detailMuted": detail_muted,
             "detailConflict": detail_conflict,
+            "rebindModal": rebind_modal,
             "whole": whole,
         }) {
             out.extend(rest);

@@ -2082,6 +2082,30 @@ impl qobject::SettingsModel {
         if !self.view.binding_open() {
             return false;
         }
+        if !repeat && matches!(ui, UiButton::PageUp | UiButton::PageDown) {
+            let by = if ui == UiButton::PageUp { -1 } else { 1 };
+            return self.shoulder(by);
+        }
+        if self.view.binding_on_mapping() {
+            match ui {
+                UiButton::Up | UiButton::Down => {
+                    let dy = if ui == UiButton::Up { -1 } else { 1 };
+                    if self.as_mut().rust_mut().view.binding_list_step(dy) {
+                        self.shown(false);
+                    }
+                    return true;
+                }
+                UiButton::Left | UiButton::Right => return true,
+                UiButton::Accept if !repeat => {
+                    if self.as_mut().rust_mut().view.binding_accept() {
+                        self.as_mut().seats_changed();
+                        self.shown(false);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let dir = match ui {
             UiButton::Left => Some((-1, 0)),
             UiButton::Right => Some((1, 0)),
@@ -2120,14 +2144,6 @@ impl qobject::SettingsModel {
             UiButton::Screensaver => {
                 let outcome = self.as_mut().rust_mut().view.binding_act(crate::help::CLEAR);
                 self.outcome(outcome)
-            }
-            UiButton::PageUp | UiButton::PageDown => {
-                let by = if ui == UiButton::PageUp { -1 } else { 1 };
-                if self.bindings_keys {
-                    self.shoulder(by)
-                } else {
-                    self.binding_page_step(by)
-                }
             }
             UiButton::First | UiButton::Last if !self.bindings_keys => {
                 let by = if ui == UiButton::First { -1 } else { 1 };

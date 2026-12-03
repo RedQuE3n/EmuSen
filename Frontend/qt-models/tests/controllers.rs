@@ -845,3 +845,74 @@ fn eclipse_v2_controllers_3col_workspace_4_players_variants_wizard_hotkeys_teste
     assert!(view.binding_toggle_all_seats());
     assert_eq!(view.pad_board().unwrap()["playersSeats"].as_array().unwrap().len(), 8);
 }
+
+#[test]
+fn eclipse_v2_variant_focus_and_rebind_modal_payload() {
+    let mut view = view();
+    view.read.consoles.consoles.push(console(
+        "Genesis",
+        "Sega Genesis",
+        1988,
+        pad(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], &[], &["md.6btn", "md.6btn"]),
+        false,
+    ));
+    view.choose_section(0);
+    assert_eq!(view.choose(index(&view, "bindings")), Outcome::Opened);
+
+    // Genesis 3-button variant clamps focus to displayed variant rows and maps focused_control accordingly.
+    assert!(view.binding_console("Genesis"));
+    assert!(view.binding_set_variant("md3"));
+    let md3 = view.pad_board().unwrap();
+    let md3_rows = md3["controlsList"].as_array().unwrap();
+    let md3_count = md3_rows.len();
+    assert!(md3_count > 0 && md3_count < 12);
+    assert!(!view.binding_focus(md3_count));
+    assert!(view.binding_focus(md3_count - 1));
+    let md3_last = view.pad_board().unwrap();
+    let expected_md3_label = md3_last["controlsList"][md3_count - 1]["label"].as_str().unwrap().to_owned();
+    assert_eq!(md3_last["rebindModal"]["controlLabel"], expected_md3_label);
+    assert!(view.binding_accept());
+    let md3_cap = view.pad_board().unwrap();
+    assert_eq!(md3_cap["rebindModal"]["open"], true);
+    assert_eq!(md3_cap["rebindModal"]["controlLabel"], expected_md3_label);
+    assert!(view.back_taken());
+
+    // PlayStation Digital variant clamps focus and reports the matching row in rebindModal.
+    assert!(view.binding_console("PlayStation"));
+    assert!(view.binding_set_variant("psx_digital"));
+    let psx = view.pad_board().unwrap();
+    let psx_count = psx["controlsList"].as_array().unwrap().len();
+    assert!(psx_count > 0 && psx_count < 20);
+    assert!(!view.binding_focus(psx_count));
+    assert!(view.binding_focus(psx_count - 1));
+    let psx_last = view.pad_board().unwrap();
+    let expected_psx_label = psx_last["controlsList"][psx_count - 1]["label"].as_str().unwrap().to_owned();
+    assert_eq!(psx_last["rebindModal"]["controlLabel"], expected_psx_label);
+    assert!(view.binding_accept());
+    assert_eq!(view.pad_board().unwrap()["rebindModal"]["open"], true);
+    assert!(view.back_taken());
+
+    // SNES rebindModal exposes prior binding while capturing and wizard step during Step-Through wizard.
+    assert!(view.binding_console("SNES"));
+    let idle = view.pad_board().unwrap();
+    assert_eq!(idle["ui"]["helpReset"], "Reset");
+    assert_eq!(idle["ui"]["helpConsole"], "Console");
+    assert_eq!(idle["rebindModal"]["open"], false);
+    assert_eq!(idle["rebindModal"]["console"], "Super Nintendo");
+    assert_eq!(idle["rebindModal"]["wizardStep"], "");
+    let prior = idle["rebindModal"]["currentBinding"].as_str().unwrap().to_owned();
+    assert!(!prior.is_empty() && prior != "Press Input…");
+
+    assert!(view.binding_accept());
+    let cap = view.pad_board().unwrap();
+    assert_eq!(cap["rebindModal"]["open"], true);
+    assert_eq!(cap["rebindModal"]["controlLabel"], idle["controlsList"][0]["label"]);
+    assert_eq!(cap["rebindModal"]["currentBinding"], prior);
+    assert_eq!(cap["rebindModal"]["wizardStep"], "");
+    assert!(view.back_taken());
+
+    assert!(view.binding_start_wizard());
+    let wiz = view.pad_board().unwrap();
+    assert_eq!(wiz["rebindModal"]["open"], true);
+    assert_eq!(wiz["rebindModal"]["wizardStep"], "Step 1 of 12");
+}

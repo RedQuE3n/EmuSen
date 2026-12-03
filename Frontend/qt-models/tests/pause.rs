@@ -403,12 +403,16 @@ fn eclipse_pause_card_breadcrumbs_dividers_subtitle_help_and_slot_when() {
     assert_eq!(first_ends[5], ("Speed".into(), false));
     assert_eq!(first_ends[6], ("Take Screenshot".into(), true));
     assert_eq!(first_ends[7], ("Change Disc".into(), false));
+    assert_eq!(first_ends[8], ("Core Options".into(), false));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Paused · PlayStation");
     assert_eq!(c.subtitle(), "");
     c.focus(at(&c, "Load State"));
     assert_eq!(c.help(), Screen::Pause, "Eclipse Pause keeps 4-entry bar on Save/Load");
-    assert_eq!(c.position_line(), "3 of 10");
+    assert_eq!(c.position_line(), "3 of 11");
     assert_eq!(c.pane().kind, PaneKind::None, "Eclipse 2.0 keeps Pause inside left drawer without floating pane");
+    let root_labels = c.drawer_labels_for("PlayStation");
+    assert_eq!(root_labels["rowMeta"][8]["description"], "Configure active core settings, categories & hints");
+    assert_eq!(c.choose(at(&c, "Core Options")), Outcome::CoreOptions);
     c.open_load_slots();
     let labels = c.drawer_labels_for("PlayStation");
     let grid = labels["slotsGrid"].as_array().expect("8-slot grid");
@@ -422,13 +426,16 @@ fn eclipse_pause_card_breadcrumbs_dividers_subtitle_help_and_slot_when() {
     assert_eq!(labels_fb["slotsGrid"][0]["when"], "Sun 8 Nov, 21:41");
     c.back();
 
-    // #35 Game Options: 6 rows with Cheats, Memory Cards, and Eclipse System & Debug.
+    // #35 Game Options: 7 rows with Cheats, Memory Cards, Core Options, and Eclipse System & Debug.
     c.choose(at(&c, "Game Options"));
     assert_eq!(c.breadcrumb_for("Tower Set", "PlayStation"), "Paused · PlayStation · Tower Set");
-    assert_eq!(c.position_line(), "1 of 6");
+    assert_eq!(c.position_line(), "1 of 7");
     assert_eq!(c.help(), Screen::PausePage);
-    assert_eq!(c.rows().last().map(|r| r.key), Some(pause::SYSTEM_DEBUG));
-    assert_eq!(c.choose(c.rows().len() - 1), Outcome::SystemDebug);
+    let opts = c.rows();
+    assert_eq!(opts[opts.len() - 2].key, pause::CORE_OPTIONS);
+    assert_eq!(opts[opts.len() - 1].key, pause::SYSTEM_DEBUG);
+    assert_eq!(c.choose(opts.len() - 2), Outcome::CoreOptions);
+    assert_eq!(c.choose(opts.len() - 1), Outcome::SystemDebug);
     c.back();
 
     // #36 Leave and #37 Ask: divider after Back to Library, subtitle under heading on Ask.
@@ -664,7 +671,7 @@ fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
     };
     let rows = c.rows();
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["Resume", "Save State", "Load State", "Rewind", "Cheat Search", "Speed", "Take Screenshot", "Game Options", "Leave"]);
+    assert_eq!(labels, ["Resume", "Save State", "Load State", "Rewind", "Cheat Search", "Speed", "Take Screenshot", "Core Options", "Game Options", "Leave"]);
     let cs = rows.iter().find(|r| r.key == pause::CHEAT_SEARCH).unwrap();
     assert_eq!(cs.value, "Search");
     assert!(cs.opens);

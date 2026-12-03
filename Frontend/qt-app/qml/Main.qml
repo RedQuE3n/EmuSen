@@ -114,7 +114,7 @@ Window {
     readonly property bool pauseShown: screens.shown === Screens.Pause
     property bool debugOpen: false
     readonly property bool bigDebugShown: program.bigScreen && (program.debugOpen || screens.shown === Screens.Debug)
-    readonly property bool debugShortcutReady: !program.splashShown && !launch.asking && !launch.marqueeShown && !resumeDialog.sheetOpen && !player.session.resumeAsked && !settingsModel.typing && !settingsModel.listening && !settingsModel.listeningPad && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.savesShown && !program.rewindOverlayOpen && !program.cheatSearchOpen && !debugWorkbench.cliTyping
+    readonly property bool debugShortcutReady: !program.splashShown && !launch.asking && !launch.marqueeShown && !resumeDialog.sheetOpen && !player.session.resumeAsked && !settingsModel.typing && !settingsModel.listening && !settingsModel.listeningPad && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.savesShown && !program.rewindOverlayOpen && !program.cheatSearchOpen && !coreSettingsModel.open && !debugWorkbench.cliTyping
     property bool rewindOverlayOpen: false
     property bool cheatSearchOpen: false
     property bool closingFromOverlay: false
@@ -155,6 +155,8 @@ Window {
             program.rewindOverlayOpen = false
             program.cheatSearchOpen = false
             cheatSearchModel.close()
+            if (coreSettingsModel.open && coreSettingsModel.live)
+                coreSettingsModel.close()
         }
     }
     readonly property bool desktopOverlayShown: !program.bigScreen && (screens.shown === Screens.Page || screens.shown === Screens.Tool || screens.shown === Screens.Cores || screens.shown === Screens.Themes)
@@ -255,6 +257,8 @@ Window {
                 shell.forceActiveFocus()
         } else if (settingsThemeTypingScope.active && settingsThemeTypingScope.focus) {
             settingsThemeTypingScope.forceActiveFocus()
+        } else if (coreSettingsLoader.active && coreSettingsLoader.focus) {
+            coreSettingsLoader.forceActiveFocus()
         } else if (debugLoader.active && debugLoader.focus) {
             debugLoader.forceActiveFocus()
         } else if (player.focus) {
@@ -420,7 +424,7 @@ Window {
                     referenceHost.feed.push(button, false)
                     Kit.PadRouter.push(button, false)
                 }
-                settingsModel.listeningPad ? undefined : settingsModel.testing ? (settingsModel.testerButton(button, down, Kit.PadRouter.swapAcceptBack) ? Kit.PadRouter.push(button, down) : undefined) : (launch.marqueeShown || settingsModel.savesShown) ? Kit.PadRouter.push(button, down) : (!(settingsModel.typing || screens.shown === Screens.Search) && down && noticePresenter.takePad(button)) ? undefined : program.themeHost?.holdsFocus ? program.themeHost.feed.push(button, down) : referenceHost.holdsFocus ? referenceHost.feed.push(button, down) : Kit.PadRouter.push(button, down)
+                settingsModel.listeningPad ? undefined : settingsModel.testing ? (settingsModel.testerButton(button, down, Kit.PadRouter.swapAcceptBack) ? Kit.PadRouter.push(button, down) : undefined) : (launch.marqueeShown || settingsModel.savesShown || coreSettingsModel.open) ? Kit.PadRouter.push(button, down) : (!(settingsModel.typing || screens.shown === Screens.Search) && down && noticePresenter.takePad(button)) ? undefined : program.themeHost?.holdsFocus ? program.themeHost.feed.push(button, down) : referenceHost.holdsFocus ? referenceHost.feed.push(button, down) : Kit.PadRouter.push(button, down)
             }
             onSeatsChanged: settingsModel.seatsChanged()
             // A pad come or gone, told where Controller notices is on, over a game too (EmuSen_Input.md §8.13.5).
@@ -537,7 +541,7 @@ Window {
         GameModel {
             id: games
             objectName: "gridGames"
-            games: library.loading || library.revision < 0 ? "" : library.gamesOf(screens.key)
+            games: (library.loading && library.revision === 0) || library.revision < 0 ? "" : library.gamesOf(screens.key)
             section: screens.key
             sectionName: library.headingOf(screens.key)
             favouritesFirst: library.favouritesFirst
@@ -758,6 +762,34 @@ Window {
                 }
             }
         }
+        CoreSettingsModel {
+            id: coreSettingsModel
+            objectName: "coreSettingsModel"
+            platformLibrary: program.platformLibrary
+            cores: library.cores
+            world: screens.shown === Screens.Settings ? settingsModel.world : program.coresWorld
+            session: player.session
+            onClosed: (caller) => program.settleFocus()
+        }
+        Loader {
+            id: coreSettingsLoader
+            objectName: "coreSettingsLoader"
+            anchors.fill: parent
+            z: 2
+            active: program.bigScreen && coreSettingsModel.open && !program.splashShown
+            visible: active
+            focus: active
+            onFocusChanged: program.settleFocus()
+            onLoaded: program.settleFocus()
+            onActiveChanged: if (!active) program.settleFocus()
+            sourceComponent: CoreSettingsEclipse {
+                coreSettings: coreSettingsModel
+                padFamily: program.padFamily
+                battery: machineBattery.level
+                clockText: clock.shortTime
+                splashShown: program.splashShown
+            }
+        }
         Loader {
             id: desktopShell
             objectName: "desktopShellLoader"
@@ -853,7 +885,7 @@ Window {
                 variant: Kit.Tokens.variant
                 tone: Kit.Tokens.tone
                 swap: Kit.PadRouter.swapAcceptBack
-                inputs: !program.splashShown && !program.desktopOverlayShown && !launch.marqueeShown && !settingsModel.savesShown
+                inputs: !program.splashShown && !program.desktopOverlayShown && !launch.marqueeShown && !settingsModel.savesShown && !coreSettingsModel.open
                 splashShown: program.splashShown
                 splashLayer: splashLayer
                 splashLeading: program.led && program.splashShown
@@ -1007,6 +1039,7 @@ Window {
             onOpenFolder: (path) => folders.open(path)
             onChooseFolder: (key, start) => folders.choose(key, start)
             onThemeUsed: (folder) => program.theme = folder
+            onCoreOptionsAsked: (system, coreName) => coreSettingsModel.openForConsole(system)
             onThemeRestyled: (esde) => {
                 program.esdeChosen = program.esdeChosen && esde
                 library.restyle()
@@ -1041,7 +1074,7 @@ Window {
             anchors.fill: parent
             // The chosen theme's Settings stands in its place where the theme draws one (EmuSen_Qt.md §3.2, `Settings`).
             active: program.bigScreen && screens.shown === Screens.Settings && !(program.themeHost?.settings ?? false) && !(screens.eclipse && screens.settingsShadersTool)
-            focus: active
+            focus: active && !coreSettingsModel.open
             onActiveChanged: if (!active) program.settleFocus()
             // Opened again on the row it was left on, which the model holds, before the frame's own row is written back.
             onLoaded: {
@@ -1271,7 +1304,7 @@ Window {
             id: coresLoader
             anchors.fill: parent
             active: screens.shown === Screens.Cores
-            focus: active
+            focus: active && !coreSettingsModel.open
             onActiveChanged: if (!active) program.settleFocus()
             onLoaded: {
                 if (focus) program.settleFocus()
@@ -1297,6 +1330,7 @@ Window {
                     consoleCounts: library.loading ? "" : library.settingsFacts("")
                     // Open Folder on a firmware page, through the program's one action for it (EmuSen_Qt.md §7.7.E).
                     onOpenFolder: (path) => folders.open(path)
+                    onCoreOptionsAsked: (system, coreName) => coreSettingsModel.openForCore(system, coreName)
                     onSaid: (words) => program.said(words, true, false)
                 }
             }
@@ -1341,6 +1375,7 @@ Window {
                     }
                     onCheatsMasterToggled: (on) => player.session.setMasterCheats(on)
                     onOpenFolder: (path) => folders.open(path)
+                    onCoreOptionsAsked: (system, coreName) => coreSettingsModel.openForCore(system, coreName)
                     onSaid: (words) => program.said(words, true, false)
                 }
             }
@@ -1437,8 +1472,8 @@ Window {
             padFamily: program.padFamily
             pauseShown: program.pauseShown
             gameShown: program.gameShown
-            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || program.closingFromOverlay || settingsModel.typing
-            instantClose: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || program.closingFromOverlay || settingsModel.typing
+            overlayHidden: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || coreSettingsModel.open || program.closingFromOverlay || settingsModel.typing
+            instantClose: program.rewindOverlayOpen || program.cheatSearchOpen || program.bigDebugShown || coreSettingsModel.open || program.closingFromOverlay || settingsModel.typing
             cheatSearchHits: cheatSearchModel.hitCount
             cheatSearchFrozen: cheatSearchModel.frozenCount
             cheatSearchActive: cheatSearchModel.hasSearch
@@ -1456,6 +1491,10 @@ Window {
             }
             onSystemDebugAsked: {
                 program.debugOpen = true
+                program.settleFocus()
+            }
+            onCoreOptionsAsked: {
+                coreSettingsModel.openLive(pauseScreen.pauseModel.system, player.session.activeCore, player.session.game, library.titleOf(player.session.game))
                 program.settleFocus()
             }
         }

@@ -513,10 +513,11 @@ impl ActionSink for Sink {
         if matches!(action, Action::Focus(_)) && feed.rebuilding_browse.get() {
             return false;
         }
-        // Settings actions: X default/clear/check, Consoles Y filter, and LT/RT section stepping.
-        if matches!(action, Action::Act(key) if matches!(key.as_str(), help::DEFAULT | help::CLEAR | help::CHECK | help::CONSOLES_FILTER | help::CONSOLES_LETTER_BACK | help::CONSOLES_LETTER_ON | help::SETTINGS_SECTION_BACK | help::SETTINGS_SECTION_ON)) {
+        // Settings actions: X default/clear/check, Consoles Y filter, LT/RT section stepping, and Core Options.
+        if matches!(action, Action::Act(key) if matches!(key.as_str(), help::DEFAULT | help::CLEAR | help::CHECK | help::CONSOLES_FILTER | help::CONSOLES_LETTER_BACK | help::CONSOLES_LETTER_ON | help::SETTINGS_SECTION_BACK | help::SETTINGS_SECTION_ON | "coreOptions")) {
             let settings = feed.settings_taken().then(|| unsafe { feed.settings.as_mut() }).flatten().map(|m| unsafe { Pin::new_unchecked(m) });
             return settings.is_some_and(|s| match action {
+                Action::Act(key) if key == "coreOptions" => s.open_core_options(),
                 Action::Act(key) if key == help::DEFAULT => {
                     let row = (*s.focused()).max(s.view().firmware_need_count() as i32);
                     s.to_default(row)

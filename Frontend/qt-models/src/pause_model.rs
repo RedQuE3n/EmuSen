@@ -319,6 +319,10 @@ pub mod qobject {
         fn system_debug_asked(self: Pin<&mut PauseModel>);
 
         #[qsignal]
+        #[cxx_name = "coreOptionsAsked"]
+        fn core_options_asked(self: Pin<&mut PauseModel>);
+
+        #[qsignal]
         #[cxx_name = "shadersAsked"]
         fn shaders_asked(self: Pin<&mut PauseModel>);
     }
@@ -649,6 +653,7 @@ impl qobject::PauseModel {
             }
             Outcome::CheatSearch => self.as_mut().cheat_search_asked(),
             Outcome::SystemDebug => self.as_mut().system_debug_asked(),
+            Outcome::CoreOptions => self.as_mut().core_options_asked(),
             Outcome::SettingsPage { page, console } => {
                 self.as_mut().turned();
                 self.settings_page_asked(QString::from(page.key()), QString::from(console.as_str()));

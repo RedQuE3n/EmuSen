@@ -256,7 +256,7 @@ FocusScope {
     Line {
         objectName: "asideMeta"
         unit: root.unit
-        visible: !root.isConsoles && !root.isTools && text.length > 0
+        visible: !root.isConsoles && !root.isTools && Settings.cardPlanet < -2 && text.length > 0
         width: root.width
         text: Settings.boardMeta
         color: Tokens.muted
@@ -367,6 +367,34 @@ FocusScope {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: Actions.settingsChoose(Settings.focused)
+        }
+    }
+    // Console page Core Options button opening full-screen Eclipse Core Settings.
+    Rectangle {
+        objectName: "consoleCoreOptionsBtn"
+        visible: !root.isConsoles && !root.isTools && Settings.cardPlanet >= -2 && Settings.boardMeta.length > 0
+        width: root.width
+        height: 50 * root.unit
+        radius: 25 * root.unit
+        color: coreOptsHover.hovered ? Tokens.accent : own.facesGround
+        border.width: 2 * root.unit
+        border.color: Tokens.accent
+        HoverHandler {
+            id: coreOptsHover
+            cursorShape: Qt.PointingHandCursor
+        }
+        Line {
+            unit: root.unit
+            anchors.centerIn: parent
+            text: Settings.boardMeta
+            color: coreOptsHover.hovered ? Tokens.overAccent : Tokens.text
+            size: 18
+            weight: Tokens.weightTitle
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: Actions.act("coreOptions")
         }
     }
     // Tools Hub Open CTA and Quick Actions.

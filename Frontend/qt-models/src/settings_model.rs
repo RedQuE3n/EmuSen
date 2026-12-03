@@ -249,6 +249,15 @@ pub mod qobject {
         #[qsignal]
         fn left(self: Pin<&mut SettingsModel>);
 
+        /// Eclipse Core Options requested from Settings > Consoles for `(system, coreName)`.
+        #[qinvokable]
+        #[cxx_name = "openCoreOptions"]
+        fn open_core_options(self: Pin<&mut SettingsModel>) -> bool;
+
+        #[qsignal]
+        #[cxx_name = "coreOptionsAsked"]
+        fn core_options_asked(self: Pin<&mut SettingsModel>, system: QString, core_name: QString);
+
         /// Settings closed after a value was saved through Galaxia: what the library reads from the settings may have changed.
         #[qsignal]
         fn saved(self: Pin<&mut SettingsModel>);
@@ -1923,6 +1932,14 @@ impl qobject::SettingsModel {
         let opened = self.as_mut().rust_mut().view.open_console(&console.to_string());
         self.draw();
         opened
+    }
+
+    pub fn open_core_options(self: Pin<&mut Self>) -> bool {
+        let Some((console, core)) = self.view.active_console_core(self.focused.max(0) as usize) else {
+            return false;
+        };
+        self.core_options_asked(QString::from(console.as_str()), QString::from(core.as_str()));
+        true
     }
 
         pub fn card_open(mut self: Pin<&mut Self>, page: &QString, console: &QString) {

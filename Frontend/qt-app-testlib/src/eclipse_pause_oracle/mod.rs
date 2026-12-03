@@ -245,6 +245,7 @@ pub fn pause(backend: &str) {
             ("Speed".into(), "100%".into()),
             ("Take Screenshot".into(), "Capture".into()),
             ("Change Disc".into(), "".into()),
+            ("Core Options".into(), "".into()),
             ("Game Options".into(), "".into()),
             ("Leave".into(), "".into()),
         ]
@@ -256,10 +257,14 @@ pub fn pause(backend: &str) {
     let strip_box = root_boxes.get("quickStateStrip").expect("Quick State Strip visible");
     let save_box = root_boxes.get("cardRow.1").expect("Save State row visible");
     let load_box = root_boxes.get("cardRow.2").expect("Load State row visible");
+    let leave_box = root_boxes.get("cardRow.10").expect("Leave row visible");
+    let footer_box = root_boxes.get("pauseDrawerFooter").expect("pauseDrawerFooter visible");
     assert!(resume_box.y + resume_box.h <= strip_box.y + 1.0, "Resume must appear above Quick State Strip");
     assert!(strip_box.y + strip_box.h <= save_box.y + 1.0, "Quick State Strip must appear above Save/Load pair");
     assert!((save_box.y - load_box.y).abs() <= 2.0 && save_box.x + save_box.w <= load_box.x + 1.0, "Save/Load must sit 2-up side-by-side");
+    assert!(leave_box.y + leave_box.h <= footer_box.y + 1.0, "Leave row must fit cleanly above pauseDrawerFooter");
     assert_eq!(read(&scene.tree(), "rowDesc.3", "text"), "Preview captured states & scrub timeline");
+    assert_eq!(read(&scene.tree(), "rowDesc.8", "text"), "Configure active core settings, categories & hints");
     picture(&mut scene, &format!("pause-1920x1200-{backend}.png"));
 
     // Save State opens 2-up 8-slot grid inside the left drawer; Load State does the same.
@@ -316,6 +321,17 @@ pub fn pause(backend: &str) {
     scene.wait(150);
     assert_eq!(scene.property("pause", "title"), "Tower Set");
 
+    // Core Options opens full-screen CoreSettingsEclipse over Pause and Back returns cleanly to Pause.
+    scene.pad(UiButton::Down);
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "coreSettingsEclipseCanvas", "visible", "true", 3000);
+    assert_eq!(scene.property("screens", "shown"), "Pause");
+    assert_eq!(scene.property("coreSettingsModel", "caller"), "pause");
+    assert_eq!(scene.property("coreSettingsModel", "scope"), "game");
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "coreSettingsLoader", "active", "false", 2000);
+    assert_eq!(scene.property("pause", "title"), "Tower Set");
+
     // Game Options subpage stays inside the left drawer.
     scene.pad(UiButton::Down);
     scene.pad(UiButton::Accept);
@@ -329,6 +345,7 @@ pub fn pause(backend: &str) {
             ("Display".into(), "".into()),
             ("Sound".into(), "".into()),
             ("Memory Cards".into(), "".into()),
+            ("Core Options".into(), "".into()),
             ("System & Debug".into(), "".into()),
         ]
     );
@@ -343,7 +360,7 @@ pub fn pause(backend: &str) {
     scene.wait(100);
 
     // System & Debug opens from Game Options over the paused session and Back returns cleanly to Pause.
-    for _ in 0..5 {
+    for _ in 0..6 {
         scene.pad(UiButton::Down);
     }
     scene.pad(UiButton::Accept);
@@ -352,7 +369,7 @@ pub fn pause(backend: &str) {
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "debugLoader", "active", "false", 2000);
     assert_eq!(scene.property("pause", "title"), "Game Options");
-    for _ in 0..5 {
+    for _ in 0..6 {
         scene.pad(UiButton::Up);
     }
     scene.wait(60);
@@ -447,7 +464,7 @@ pub fn pause(backend: &str) {
     no_cheats.cheats.clear();
     assert!(scene.set_property("pause", "facts", &no_cheats.to_json()));
     scene.wait(80);
-    assert_eq!(card_words(&mut scene).len(), 5, "Game Options hides Cheats when none exist");
+    assert_eq!(card_words(&mut scene).len(), 6, "Game Options hides Cheats when none exist");
     assert!(scene.set_property("pause", "facts", &facts.to_json()));
     scene.pad(UiButton::Back);
     scene.wait(150);
@@ -495,6 +512,45 @@ pub fn pause(backend: &str) {
     scene.pad(UiButton::Back);
     scene.wait(100);
     assert_eq!(scene.property("pause", "current"), "3", "B returns to Quit EmuSen row");
+
+    // Launching from Home returns to Home on Back to Library; launching from Grid returns to exact Grid key and row.
+    for _ in 0..3 {
+        scene.pad(UiButton::Up);
+    }
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Home", 3000);
+
+    let lib_key = QString::from("library");
+    let psx_key = QString::from("psx");
+    let home_obj = theme_object(&mut scene, "homeScreen");
+    assert!(emusen_theme_qt::host::actions(object(home_obj)).expect("Actions").open_section(&lib_key));
+    wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
+    let cons_obj = theme_object(&mut scene, "consolesScreen");
+    assert!(emusen_theme_qt::host::actions(object(cons_obj)).expect("Actions").open_console(&psx_key));
+    wait_for(&mut scene, "screens", "shown", "Grid", 3000);
+    wait_for(&mut scene, "screens", "key", "psx", 3000);
+    until(&mut scene, 5, "grid loaded 4 psx games", |s| s.property("gridGames", "count") == "4");
+    assert!(scene.set_property("gridGames", "focused", "2"));
+    scene.wait(100);
+    let ninth_path = world.root.join("Roms/psx/Ninth Lantern.cue").to_string_lossy().into_owned();
+    let grid_obj = theme_object(&mut scene, "gridScreen");
+    assert!(emusen_theme_qt::host::actions(object(grid_obj)).expect("Actions").play(&QString::from(&ninth_path)));
+    wait_for(&mut scene, "screens", "shown", "Game", 5000);
+    scene.wait(100);
+    scene.pad(UiButton::Guide);
+    wait_for(&mut scene, "screens", "shown", "Pause", 5000);
+    wait_for(&mut scene, "cardCanvas", "slide", "0", 3000);
+    scene.wait(120);
+    // Navigate to Leave -> Back to Library -> returns directly to Grid("psx") on row 2.
+    for _ in 0..10 {
+        scene.pad(UiButton::Down);
+    }
+    scene.pad(UiButton::Accept);
+    scene.wait(150);
+    scene.pad(UiButton::Accept);
+    wait_for(&mut scene, "screens", "shown", "Grid", 3000);
+    assert_eq!(scene.property("screens", "key"), "psx", "Back to Library from Grid-launched game keeps console key");
+    assert_eq!(scene.property("gridGames", "focused"), "2", "Back to Library preserves exact focused game row");
 
     scene.assert_quiet();
     sdl.detach(pad);

@@ -509,6 +509,11 @@ impl Cores {
                 }
                 Effect::Done
             }
+            ("eclipseCoreOptions", Some(r)) => {
+                let target_console = if !console.is_empty() { console } else { r.consoles.first().cloned().unwrap_or_default() };
+                let engine = r.engine.clone().unwrap_or_else(|| r.name.clone());
+                Effect::Host(format!("{}{target_console}:{engine}", super::CORE_OPTIONS_PREFIX))
+            }
             (DEFAULT, Some(r)) if r.engine.is_some() && !r.awaits_approval() && !self.is_default_on(&console, &r) => {
                 self.make_default(&r.key, &format!("console:{console}"));
                 Effect::Done
@@ -1120,6 +1125,7 @@ impl Cores {
             "verifyHashBtn": "Verify Hash",
             "rollbackBtn": "Roll Back\u{2026}",
             "openFolderBtn": "Open Folder",
+            "coreOptionsBtn": "All Options \u{203a}",
             "firmwareHeading": "FIRMWARE / BIOS",
             "checkAgainBtn": "Check Again",
             "installedHeading": "On this machine",
@@ -1199,6 +1205,7 @@ impl Cores {
             10 => self.eclipse_action(ECLIPSE_OPEN_FW_FOLDER, key),
             11 => self.eclipse_action(APPROVE, key),
             12 => self.eclipse_action(super::UPDATE_ALL, None),
+            13 => self.eclipse_action("eclipseCoreOptions", key),
             _ => Effect::Done,
         }
     }

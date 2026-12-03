@@ -212,6 +212,7 @@ pub struct GameModelRust {
     /// What the last read found: the section's count and each letter's first row in the shown list.
     read: Read,
     pending_focus: Option<FocusAfterRead>,
+    last_focused_path: Option<String>,
 }
 
 impl Default for GameModelRust {
@@ -243,6 +244,7 @@ impl Default for GameModelRust {
             collections_read: 0,
             read: Read::default(),
             pending_focus: None,
+            last_focused_path: None,
         }
     }
 }
@@ -264,7 +266,11 @@ impl cxx_qt::Initialize for qobject::GameModel {
         self.as_mut().on_leave_out_changed(|model| model.read()).release();
         self.as_mut()
             .on_section_changed(|mut model| {
-                model.as_mut().rust_mut().pending_focus = Some(FocusAfterRead::Row(0));
+                {
+                    let mut m = model.as_mut().rust_mut();
+                    m.pending_focus = Some(FocusAfterRead::Row(0));
+                    m.last_focused_path = None;
+                }
                 model.read();
             })
             .release();
@@ -278,7 +284,13 @@ impl cxx_qt::Initialize for qobject::GameModel {
         self.as_mut().on_favourites_first_changed(|model| model.read()).release();
         self.as_mut().on_startable_changed(|model| model.said()).release();
         self.as_mut().on_collections_changed(|model| model.collections_given()).release();
-        self.on_focused_changed(|model| model.said()).release();
+        self.on_focused_changed(|mut model| {
+            if let Some(path) = model.at(model.focused).map(|g| g.path.clone()) {
+                model.as_mut().rust_mut().last_focused_path = Some(path);
+            }
+            model.said();
+        })
+        .release();
     }
 }
 
@@ -673,7 +685,9 @@ impl qobject::GameModel {
                     rows.iter().position(|g| g.path == path).unwrap_or_else(|| fallback_row.min(rows.len() - 1)) as i32
                 }
                 None => {
-                    if self.focused < 0 {
+                    if let Some(idx) = self.last_focused_path.as_deref().and_then(|p| rows.iter().position(|g| g.path == p)) {
+                        idx as i32
+                    } else if self.focused < 0 {
                         0
                     } else {
                         self.focused.clamp(0, rows.len() as i32 - 1)
@@ -694,6 +708,9 @@ impl qobject::GameModel {
             m.count = count;
             m.focused = next_focused;
             m.revision = revision;
+            if let Some(row) = usize::try_from(next_focused).ok().and_then(|i| m.rows.get(i)) {
+                m.last_focused_path = Some(row.path.clone());
+            }
         }
         if count_changed {
             self.as_mut().count_changed();

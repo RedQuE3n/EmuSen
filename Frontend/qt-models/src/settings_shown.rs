@@ -717,6 +717,9 @@ impl SettingsView {
                         muted.push(format!("{} can be chosen here too; this is the same setting as Cores' Make Default.", join_and(&others)));
                     }
                     out.muted = muted;
+                    if console.runs() {
+                        out.meta = "Core Options \u{203a}".to_owned();
+                    }
                 } else if rows.get(focused).is_some_and(|r| r.id == "reset") {
                     out.sentence = out.sentence.replace("the engine's rows", "the core's rows").replace("the engine holds", "the core holds");
                 }

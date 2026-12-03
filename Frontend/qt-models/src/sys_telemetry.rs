@@ -279,6 +279,13 @@ pub fn format_summary_pill(snap: &SysTelemetrySnapshot) -> String {
     format!("Host CPU {host_cpu} · EmuSen 1-Core {core_pct} · RSS {rss} · VRAM {vram}")
 }
 
+/// Formats a concise telemetry pill (`CPU <x>% · <y> MiB`) for compact headers without truncation.
+pub fn format_compact_pill(snap: &SysTelemetrySnapshot) -> String {
+    let host_cpu = format_pct(snap.cpu()["total_pct"].as_f64());
+    let rss = snap.process_memory().and_then(|m| m["rss_bytes"].as_u64()).map_or_else(|| "N/A".to_owned(), format_bytes);
+    format!("CPU {host_cpu} · {rss}")
+}
+
 /// Projects a raw `SysTelemetrySnapshot` into a QML-ready JSON document containing all pre-formatted labels.
 pub fn project_telemetry_view(snap: &SysTelemetrySnapshot) -> Value {
     let hmem = snap.host_memory();
@@ -400,6 +407,7 @@ pub fn project_telemetry_view(snap: &SysTelemetrySnapshot) -> Value {
 
     json!({
         "summaryPill": format_summary_pill(snap),
+        "compactPill": format_compact_pill(snap),
         "labels": {
             "hostHeading": "This Machine",
             "processHeading": "EmuSen Usage",

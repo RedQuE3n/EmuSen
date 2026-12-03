@@ -11,6 +11,34 @@ use emusen_qt_models::debug_workbench_model::qobject::DebugWorkbenchModel;
 use emusen_qt_models::desktop::qobject::DesktopModel;
 use emusen_qt_models::screens::qobject::Screens;
 use emusen_qt_models::session_model::qobject::SessionModel;
+use std::path::Path;
+
+fn grab_debug_shot(scene: &mut emusen_qt_test::Scene<'_>, name: &str) {
+    if let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        scene.wait(120);
+        let path = Path::new(&folder).join(name);
+        assert!(scene.grab(&path.display().to_string()), "grabbed {}", path.display());
+    }
+}
+
+fn assert_no_horizontal_overflow(scene: &mut emusen_qt_test::Scene<'_>, win_w: f64, label: &str) {
+    let tree = scene.tree();
+    for obj in [
+        "debugEclipseTopStrip",
+        "debugEclipseBodyRow",
+        "debugEclipseLeftRail",
+        "debugEclipseCenterStage",
+        "debugEclipseInspector",
+        "debugEclipseMiniScreen",
+        "debugEclipseHelpBar",
+    ] {
+        let idx = tree.find_named(obj).unwrap_or_else(|| panic!("{label}: missing {obj}")) as usize;
+        let n = &tree.nodes[idx];
+        assert!(n.x >= -1.0, "{label}: {obj} x={} < 0", n.x);
+        assert!(n.x + n.w <= win_w + 1.5, "{label}: {obj} right={} > {win_w}", n.x + n.w);
+    }
+}
 
 #[test]
 fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
@@ -62,10 +90,19 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     let after: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
     assert!(after["frame"].as_u64().unwrap_or(0) > f0);
 
-    // Verify interactive debugger controls are instantiated and tab switching works cleanly.
+    // Verify 3-column Eclipse 2.0 zero-overflow geometry at 1280x800, 1920x1200, and 1920x1080 + capture verification PNGs.
+    assert_no_horizontal_overflow(&mut scene, 1280.0, "1280x800-telemetry");
+    assert_eq!(scene.property("debugEclipseSetRegRow", "visible"), "false", "Set Reg gated when writableRegisters is false");
+
+    // Verify interactive debugger controls are instantiated and tab/sub-tab/zone/HexPad flows work cleanly.
     for control in [
         "debugEclipseStepOverBtn",
         "debugEclipseStepOutBtn",
+        "debugEclipseLiveBtn",
+        "debugEclipseLeftRail",
+        "debugEclipseMiniScreen",
+        "debugEclipseCenterStage",
+        "debugEclipseInspector",
         "debugEclipseBppBar",
         "debugEclipseMemSpaces",
         "debugEclipseMemAddrInput",
@@ -82,6 +119,59 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
         scene.wait(40);
         assert_eq!(scene.property("debugWorkbench", "activeTab"), tab);
     }
+
+    // Exercise LT/RT sub-tab cycling on CPU tool (cpu -> breakpoints -> profile).
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cpu"));
+    scene.wait(60);
+    scene.pad(UiButton::Last);
+    wait_for(&mut scene, "debugWorkbench", "activeTab", "breakpoints", 1000);
+    scene.pad(UiButton::First);
+    wait_for(&mut scene, "debugWorkbench", "activeTab", "cpu", 1000);
+
+    // Exercise Zone D-Pad navigation (Zone 0 Rail -> Zone 1 Stage -> Zone 2 Inspector -> back to Zone 0).
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_focus_zone(0);
+    scene.wait(40);
+    scene.pad(UiButton::Right);
+    wait_for(&mut scene, "debugWorkbench", "focusZone", "1", 1000);
+    scene.pad(UiButton::Right);
+    wait_for(&mut scene, "debugWorkbench", "focusZone", "2", 1000);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "debugWorkbench", "focusZone", "1", 1000);
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "debugWorkbench", "focusZone", "0", 1000);
+
+    // Capture 1920x1200 CPU & Memory+HexPad & 1920x1080 Telemetry & 1280x800 PPU screenshots + zero-overflow checks.
+    scene.resize(1920, 1200);
+    scene.wait(180);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cpu"));
+    scene.wait(100);
+    assert_no_horizontal_overflow(&mut scene, 1920.0, "1920x1200-cpu");
+    grab_debug_shot(&mut scene, "debug-cpu-1920x1200.png");
+
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("memory"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_memory_cursor(2);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.open_hex_pad(&QString::from("memPoke"), &QString::from("A5"));
+    wait_for(&mut scene, "debugEclipseHexPad", "visible", "true", 1000);
+    scene.resize(1280, 800);
+    scene.wait(180);
+    assert_no_horizontal_overflow(&mut scene, 1280.0, "1280x800-mem-hexpad");
+    grab_debug_shot(&mut scene, "debug-mem-hexpad-1280x800.png");
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "debugEclipseHexPad", "visible", "false", 1000);
+
+    scene.resize(1920, 1080);
+    scene.wait(180);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("telemetry"));
+    scene.wait(100);
+    assert_no_horizontal_overflow(&mut scene, 1920.0, "1920x1080-telemetry");
+    grab_debug_shot(&mut scene, "debug-telemetry-1920x1080.png");
+
+    scene.resize(1280, 800);
+    scene.wait(150);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cli"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_focus_zone(0);
+    scene.wait(60);
+
     assert!(scene.set_property("debugWorkbench", "cliTyping", "true"));
     wait_for(&mut scene, "debugEclipseCliKeyboard", "visible", "true", 1000);
     wait_for(&mut scene, "debugEclipseCliKeyboard", "activeFocus", "true", 1000);
@@ -97,7 +187,7 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     scene.pad(UiButton::PageDown);
     wait_for(&mut scene, "debugWorkbench", "cliTyping", "false", 1000);
 
-    // RB steps dynamic tab bar cleanly; Back closes DebugEclipse.
+    // RB steps dynamic tool rail cleanly; Back from Zone 0 closes DebugEclipse.
     scene.pad(UiButton::PageDown);
     scene.wait(80);
     assert_ne!(scene.property("debugWorkbench", "activeTab"), "cli");
@@ -121,6 +211,13 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     unsafe { Pin::new_unchecked(&mut *dm_ptr) }.open_settings_tool(6);
     wait_for(&mut scene, "desktopDebug", "visible", "true", 2000);
     assert_eq!(scene.property("desktopModel", "view"), "3");
+    {
+        let tree = scene.tree();
+        let tb = tree.find_named("desktopDebugToolbar").expect("desktopDebugToolbar") as usize;
+        let n = &tree.nodes[tb];
+        assert!(n.x + n.w <= 1281.5, "desktopDebugToolbar right={} > 1280", n.x + n.w);
+    }
+    grab_debug_shot(&mut scene, "debug-desktop-1280x800.png");
     scene.key(0x0100_0000, 0);
     wait_for(&mut scene, "desktopModel", "view", "2", 2000);
 

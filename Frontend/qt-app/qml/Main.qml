@@ -114,7 +114,7 @@ Window {
     readonly property bool pauseShown: screens.shown === Screens.Pause
     property bool debugOpen: false
     readonly property bool bigDebugShown: program.bigScreen && (program.debugOpen || screens.shown === Screens.Debug)
-    readonly property bool debugShortcutReady: !program.splashShown && !launch.asking && !launch.marqueeShown && !resumeDialog.sheetOpen && !player.session.resumeAsked && !settingsModel.typing && !settingsModel.listening && !settingsModel.listeningPad && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.savesShown && !program.rewindOverlayOpen && !program.cheatSearchOpen && !coreSettingsModel.open && !debugWorkbench.cliTyping
+    readonly property bool debugShortcutReady: !program.splashShown && !launch.asking && !launch.marqueeShown && !resumeDialog.sheetOpen && !player.session.resumeAsked && !settingsModel.typing && !settingsModel.listening && !settingsModel.listeningPad && !settingsModel.bindingsShown && !settingsModel.shadersShown && !settingsModel.savesShown && !program.rewindOverlayOpen && !program.cheatSearchOpen && !coreSettingsModel.open && !debugWorkbench.cliTyping && !debugWorkbench.hexPadOpen
     property bool rewindOverlayOpen: false
     property bool cheatSearchOpen: false
     property bool closingFromOverlay: false
@@ -708,14 +708,8 @@ Window {
             telemetry: sysTelemetry
             open: program.bigDebugShown || (!program.bigScreen && (desktopModel.view === 3 || desktopModel.debugDocked || screens.shown === Screens.Debug))
         }
-        Connections {
-            target: player.session
-            enabled: debugWorkbench.open
-            function onRunningChanged() { debugWorkbench.refresh() }
-            function onPausedChanged() { debugWorkbench.refresh() }
-        }
         Timer {
-            interval: 1000
+            interval: 200
             repeat: true
             running: debugWorkbench.open && debugWorkbench.autoRefresh
             onTriggered: debugWorkbench.refresh()

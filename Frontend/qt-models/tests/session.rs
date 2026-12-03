@@ -146,8 +146,26 @@ fn a_game_s_pictures_are_drawn_in_place_paced_and_paused() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(picture.counts().handed.load(Ordering::Relaxed), handed, "a paused game hands nothing over");
     assert_eq!(session.sounded(), sounded, "a paused game plays no sound");
+    // Waking a paused session via `request_step_once` runs one frame, reports `DebugStepped`, and stays paused.
+    session.request_step_once();
+    let mut stepped_ok = false;
+    let step_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < step_deadline {
+        if let Ok(Report::DebugStepped) = told.recv_timeout(Duration::from_millis(20)) {
+            stepped_ok = true;
+            break;
+        }
+    }
+    assert!(stepped_ok, "request_step_once must emit Report::DebugStepped while paused");
+    assert!(session.paused(), "session remains paused after step_once");
+    let after_step = picture.counts().handed.load(Ordering::Relaxed);
+    assert_eq!(after_step, handed + 1, "step_once hands over exactly one frame");
+    assert_eq!(session.sounded(), sounded, "step_once drains audio without playing");
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(picture.counts().handed.load(Ordering::Relaxed), after_step, "paused session stays still after step_once");
+
     session.set_paused(false);
-    wait_until("a resumed game hands frames over again", || picture.counts().handed.load(Ordering::Relaxed) > handed);
+    wait_until("a resumed game hands frames over again", || picture.counts().handed.load(Ordering::Relaxed) > after_step);
 
     drop(session);
     assert!(told.try_iter().any(|r| r == Report::Closed));

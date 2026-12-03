@@ -5,6 +5,7 @@ use cxx_qt_lib::QString;
 use emusen_client_fixture::{library, World};
 use emusen_crystal_client::{Api, Config, Open, Runtime};
 use emusen_qt_models::debug_pictures::{debug_picture, Buffers};
+use emusen_qt_models::debug_workbench::{dispatch_diag_op, DebugSource, LiveDebugSource};
 use emusen_qt_models::debug_workbench_model::qobject::DebugWorkbenchModel;
 use emusen_qt_models::session_model::qobject::SessionModel;
 use emusen_qt_test::Harness;
@@ -108,11 +109,42 @@ Window {
     let after: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
     assert!(after["frame"].as_u64().unwrap_or(0) > f0);
 
-    // Verify `image://debug/` provider resolves cached atlas and live `frame`, and rejects unknown kind.
+    // Verify `image://debug/` provider resolves cached atlas, tilemap render, sprite cell slicing, and rejects unknown kind.
     let bufs: Buffers = Arc::new(Mutex::new(HashMap::new()));
     bufs.lock().unwrap().insert("tile_atlas".into(), (vec![255u8; 64 * 4], 8, 8));
+    bufs.lock().unwrap().insert("tilemap_render".into(), (vec![128u8; 16 * 16 * 4], 16, 16));
+    bufs.lock().unwrap().insert("sprite_atlas".into(), (vec![200u8; 256 * 16 * 4], 256, 16));
     assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "tile_atlas").is_some());
+    assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "tilemap_render").is_some());
+    let sp0 = debug_picture(&bufs, Some(&runtime), Some(sid), "sprite/0").expect("sprite/0 sliced from sprite_atlas");
+    assert_eq!((sp0.1, sp0.2, sp0.0.len()), (16, 16, 16 * 16 * 4));
     assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "unknown_kind").is_none());
+
+    // Verify Memory cursor selection updates Object Inspector probe and HexPad seek/poke flow.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("memory"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_memory_cursor(4);
+    let mem_view: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    assert_eq!(mem_view["inspector"]["kind"], "memory");
+    assert_eq!(mem_view["inspector"]["addr"], 4);
+    assert!(!scene.property("debugModel", "memoryRowsJson").is_empty());
+
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.open_hex_pad(&QString::from("memSeek"), &QString::from(""));
+    assert_eq!(scene.property("debugModel", "hexPadOpen"), "true");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.hex_pad_press(1);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.hex_pad_press(0);
+    assert_eq!(scene.property("debugModel", "hexPadValue"), "10");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.hex_pad_press(19);
+    assert_eq!(scene.property("debugModel", "hexPadOpen"), "false");
+    let sought: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    assert_eq!(sought["memoryAddrHex"], "000010");
+
+    // Verify CLI clears draft on submit and recalls history with Up/Down.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_cli_draft(QString::from("sysinfo"));
+    assert_eq!(scene.property("debugModel", "cliDraft"), "sysinfo");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_cli(&QString::from("sysinfo"));
+    assert!(scene.property("debugModel", "cliDraft").is_empty());
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.recall_cli_history(-1);
+    assert_eq!(scene.property("debugModel", "cliDraft"), "sysinfo");
 
     // Step tabs and verify activeTab changes cleanly.
     let start_tab = scene.property("debugModel", "activeTab");
@@ -121,6 +153,7 @@ Window {
 
     // Exercise CLI virtual keyboard toggle and audio D-pad cursor navigation.
     unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cli"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_focus_zone(1);
     assert_eq!(scene.property("debugModel", "cliTyping"), "false");
     assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0004, 0));
     assert_eq!(scene.property("debugModel", "cliTyping"), "true");
@@ -130,6 +163,63 @@ Window {
     unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("audio"));
     assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0015, 0));
     assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0013, 0));
+
+    // Exercise SessionService v1.6 wrappers (freezes, labels, coverage, profiler, units, phases, counters, audio_peek_samples).
+    {
+        let svc = runtime.session_service(sid, 0).unwrap();
+        let src = LiveDebugSource { service: &svc, session: sid };
+        let fid = src.freeze_add(space_name, 0, 0x5A).unwrap();
+        assert!(src.freezes().unwrap().as_array().is_some_and(|a| !a.is_empty()));
+        src.freeze_remove(fid as u32).unwrap();
+
+        src.label_add(0x0010, "ResetVec", Some("entry")).unwrap();
+        assert!(src.labels().unwrap().as_array().is_some_and(|a| a.iter().any(|l| l["name"] == "ResetVec")));
+        src.label_remove(Some("ResetVec"), 0x0010).unwrap();
+
+        let _ = src.coverage_status(0).unwrap();
+        let _ = src.profile_status(0).unwrap();
+        let _ = src.profile_hottest(0, 8).unwrap();
+        let _ = src.units_json().unwrap();
+        let _ = src.telemetry_phases().unwrap();
+        let _ = src.telemetry_counters().unwrap();
+        let _ = src.audio_peek_samples().unwrap();
+
+        // Confirm dispatch_diag_op calls real SessionService coverage/profile methods (never returns stub error).
+        for (kind, act) in [("coverage", "arm"), ("coverage", "disarm"), ("coverage", "clear"), ("profile", "arm"), ("profile", "disarm"), ("profile", "clear")] {
+            if let Err(err) = dispatch_diag_op(&svc, sid, 0, kind, act) {
+                assert!(!err.contains("require SessionService v1.6"), "unexpected stub error: {err}");
+            }
+        }
+    }
+
+    // Verify Telemetry tab exposes v1.6 corePhases (with ms/percentText) and coreCounters tiles.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("telemetry"));
+    let tel_view: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    let phases = tel_view["corePhases"].as_array().unwrap();
+    assert!(phases.iter().all(|p| p["name"].is_string() && p["percentText"].is_string() && p["ms"].is_f64()));
+    let counters = tel_view["coreCounters"].as_array().unwrap();
+    assert!(!counters.is_empty(), "expected v1.6 TELEMETRY_COUNTERS from V1TestCore");
+    assert!(counters.iter().all(|c| c["label"].is_string() && c["valueText"].is_string()));
+
+    // Verify queued runControl("pause") + runControl("resume") round-trip without re-entrant aliasing.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_control(&QString::from("pause"));
+    scene.wait(60);
+    assert!(scene.property("debugModel", "problem").is_empty());
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_control(&QString::from("resume"));
+    scene.wait(60);
+    assert!(scene.property("debugModel", "problem").is_empty());
+
+    // Verify removeBreakpoint removes a data breakpoint by id without adding a code breakpoint.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("breakpoints"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.add_data_breakpoint(&QString::from(space_name), &QString::from("12"), &QString::from("write"));
+    let bp_added: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    let code_before = bp_added["breakpoints"]["code"].as_array().map_or(0, Vec::len);
+    let data_bps = bp_added["breakpoints"]["data"].as_array().cloned().unwrap_or_default();
+    let id = data_bps.first().and_then(|b| b["id"].as_i64()).expect("data breakpoint added");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.remove_breakpoint(id as i32);
+    let bp_after: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    assert_eq!(bp_after["breakpoints"]["code"].as_array().map_or(0, Vec::len), code_before);
+    assert!(bp_after["breakpoints"]["data"].as_array().map_or(true, Vec::is_empty));
 
     // Verify clearSessionIf / clearTelemetryIf cleanly detach matching peer pointers and refresh view.
     let tel_ptr = scene.object("telemetry");

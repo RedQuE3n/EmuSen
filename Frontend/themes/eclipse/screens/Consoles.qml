@@ -470,64 +470,6 @@ ThemeScreen {
                     }
                 }
             }
-            // Clickable bottom footer prompt supporting single or paired pad glyphs.
-            component FooterPrompt: Row {
-                id: prompt
-                required property string label
-                required property int button
-                property int secondButton: -1
-                property bool lead: false
-                readonly property alias wordsItem: promptWords
-                signal triggered()
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: prompt.secondButton >= 0 ? 7 * root.px : 8 * root.px
-                TapHandler {
-                    onTapped: prompt.triggered()
-                }
-                Glyph {
-                    anchors.verticalCenter: parent.verticalCenter
-                    unit: root.px
-                    button: prompt.button
-                    family: Device.family
-                    lead: prompt.lead
-                    leads: prompt.lead
-                    side: prompt.lead ? 26 : 24
-                    leadLetterSize: 13.5
-                    letterSize: 13
-                    leadWeight: Font.Bold
-                    boxSide: 24
-                    boxRadius: 6
-                    boxPadding: 7
-                    wordSize: 12
-                    ring: Tokens.muted
-                    ink: Tokens.text
-                    leadFill: Tokens.accent
-                    leadInk: Tokens.overAccent
-                }
-                Glyph {
-                    visible: prompt.secondButton >= 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    unit: root.px
-                    button: prompt.secondButton >= 0 ? prompt.secondButton : PadGlyph.PageDown
-                    family: Device.family
-                    leads: false
-                    boxSide: 24
-                    boxRadius: 6
-                    boxPadding: 7
-                    wordSize: 12
-                    ring: Tokens.muted
-                    ink: Tokens.text
-                }
-                Line {
-                    id: promptWords
-                    anchors.verticalCenter: parent.verticalCenter
-                    unit: root.px
-                    text: prompt.label
-                    color: prompt.lead ? Tokens.textStrong : Tokens.text
-                    size: 15
-                    weight: Font.Normal
-                }
-            }
             Board {
                 id: board
                 designHeight: canvas.designHeight
@@ -1111,6 +1053,7 @@ ThemeScreen {
                                 FooterPrompt {
                                     objectName: "help-OpenConsole"
                                     wordsItem.objectName: "helpWords-OpenConsole"
+                                    unit: root.px
                                     button: PadGlyph.Accept
                                     lead: true
                                     label: Words.consolesOpenConsole
@@ -1124,6 +1067,7 @@ ThemeScreen {
                                 FooterPrompt {
                                     objectName: "help-Options"
                                     wordsItem.objectName: "helpWords-Options"
+                                    unit: root.px
                                     button: PadGlyph.Screensaver
                                     label: root.shown !== null ? Words.consolesConsoleSettings : Words.consolesRandomGame
                                     onTriggered: root.invoked(root.optionsAction)
@@ -1131,6 +1075,7 @@ ThemeScreen {
                                 FooterPrompt {
                                     objectName: "help-Sort"
                                     wordsItem.objectName: "helpWords-Sort"
+                                    unit: root.px
                                     button: PadGlyph.Search
                                     label: Words.consolesSortConsoles
                                     onTriggered: root.invoked(root.sortAction)
@@ -1138,6 +1083,7 @@ ThemeScreen {
                                 FooterPrompt {
                                     objectName: "help-JumpSystem"
                                     wordsItem.objectName: "helpWords-JumpSystem"
+                                    unit: root.px
                                     button: PadGlyph.First
                                     secondButton: PadGlyph.Last
                                     label: Words.consolesJumpSystem
@@ -1151,6 +1097,7 @@ ThemeScreen {
                                 FooterPrompt {
                                     objectName: "help-SwitchTab"
                                     wordsItem.objectName: "helpWords-SwitchTab"
+                                    unit: root.px
                                     button: PadGlyph.PageUp
                                     secondButton: PadGlyph.PageDown
                                     label: Words.homeSwitchTab

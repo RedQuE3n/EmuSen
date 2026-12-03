@@ -55,6 +55,7 @@
         <file alias="parts/EclipseLandscape.qml">../themes/eclipse/parts/EclipseLandscape.qml</file>
         <file alias="parts/GamesInk.qml">../themes/eclipse/parts/GamesInk.qml</file>
         <file alias="parts/FieldInk.qml">../themes/eclipse/parts/FieldInk.qml</file>
+        <file alias="parts/FooterPrompt.qml">../themes/eclipse/parts/FooterPrompt.qml</file>
         <file alias="parts/Glyph.qml">../themes/eclipse/parts/Glyph.qml</file>
         <file alias="parts/HelpLine.qml">../themes/eclipse/parts/HelpLine.qml</file>
         <file alias="parts/Ink.qml">../themes/eclipse/parts/Ink.qml</file>

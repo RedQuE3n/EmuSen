@@ -89,6 +89,16 @@ fn qt_3_4_eclipse_rhi_smoke_renders_all_screens_and_overlays_on_vulkan() {
     scene.pad(UiButton::Accept);
     wait_for(&mut scene, "screens", "shown", "Grid", 3000);
     check_rhi(&mut scene, "Games", Some("gridCanvas"), &["gamesBackdrop"], &[(260.0, 600.0), (1200.0, 500.0)]);
+    if let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        let at = std::path::Path::new(&folder);
+        assert!(scene.grab(&at.join("games-rhi-1920x1200.png").display().to_string()), "games-rhi-1920x1200.png grabbed");
+        scene.resize(1920, 1080);
+        scene.wait(400);
+        assert!(scene.grab(&at.join("games-rhi-1920x1080.png").display().to_string()), "games-rhi-1920x1080.png grabbed");
+        scene.resize(1920, 1200);
+        scene.wait(300);
+    }
     scene.pad(UiButton::Back);
     wait_for(&mut scene, "screens", "shown", "Consoles", 3000);
 

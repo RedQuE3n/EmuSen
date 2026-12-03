@@ -33,6 +33,9 @@ Item {
     readonly property string panelNotice: root.view.panelNotice ?? ""
     readonly property string problemText: root.debugModel.problem.length > 0 ? root.debugModel.problem : root.telemetry.problem
 
+    EclipseListModel { id: deskDisasmModel; rows: root.debugModel.disasmRowsJson }
+    EclipseListModel { id: deskCliModel; rows: root.debugModel.cliRowsJson }
+
     Rectangle {
         anchors.fill: parent
         color: Kit.Tokens.voidFill
@@ -60,14 +63,20 @@ Item {
 
                 Rectangle {
                     Layout.preferredHeight: Math.round(26 * root.px)
+                    Layout.preferredWidth: Math.min(Math.round(180 * root.px), sysBadgeTxt.implicitWidth + Math.round(18 * root.px))
+                    Layout.maximumWidth: Math.round(180 * root.px)
                     radius: height / 2
                     color: ThemeInk.surfaceRaised
                     border.width: 1
                     border.color: ThemeInk.coronaSoft
-                    implicitWidth: sysBadgeTxt.implicitWidth + Math.round(18 * root.px)
+                    clip: true
                     Text {
                         id: sysBadgeTxt
-                        anchors.centerIn: parent
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.margins: Math.round(9 * root.px)
+                        elide: Text.ElideRight
                         text: root.view.headerBadge ?? ""
                         color: ThemeInk.corona
                         font.family: Kit.Tokens.faceCode
@@ -243,18 +252,18 @@ Item {
                 }
 
                 Rectangle {
-                    visible: !root.dockedMode && (root.telemetry.summaryPill.length > 0)
+                    visible: !root.dockedMode && ((root.tel.compactPill ?? "").length > 0)
                     Layout.preferredHeight: Math.round(26 * root.px)
+                    Layout.preferredWidth: telPillTxt.implicitWidth + Math.round(18 * root.px)
                     radius: height / 2
                     color: ThemeInk.surfaceRaised
                     border.width: 1
                     border.color: ThemeInk.hairline
-                    implicitWidth: telPillTxt.implicitWidth + Math.round(16 * root.px)
                     Text {
                         id: telPillTxt
                         objectName: "desktopDebugTelemetryPill"
                         anchors.centerIn: parent
-                        text: root.telemetry.summaryPill
+                        text: root.tel.compactPill ?? ""
                         color: ThemeInk.muted
                         font.family: Kit.Tokens.faceCode
                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
@@ -1149,45 +1158,95 @@ Item {
                             font.pixelSize: Math.max(10, Math.round(11 * root.px))
                         }
                     }
-                    Flickable {
+                    Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        contentWidth: tmGrid.implicitWidth
-                        contentHeight: tmGrid.implicitHeight
                         clip: true
-                        Grid {
-                            id: tmGrid
-                            columns: Math.max(1, root.view.tilemap?.gridCols ?? 8)
-                            spacing: Math.round(6 * root.px)
-                            Repeater {
-                                model: root.view.tilemap?.cells ?? []
-                                delegate: Rectangle {
-                                    id: tmCell
-                                    required property var modelData
-                                    width: Math.round(96 * root.px)
-                                    height: Math.round(48 * root.px)
-                                    radius: Math.round(6 * root.px)
-                                    color: ThemeInk.surfaceRaised
-                                    border.width: 1
-                                    border.color: ThemeInk.hairline
-                                    ColumnLayout {
-                                        anchors.centerIn: parent
-                                        spacing: 2
-                                        Text {
-                                            text: tmCell.modelData.addrHex ?? ""
-                                            color: ThemeInk.corona
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: Math.max(9, Math.round(10 * root.px))
+
+                        Item {
+                            id: deskTmRender
+                            visible: (root.view.tilemapImageUrl ?? "").length > 0
+                            readonly property real mapW: Math.max(1, root.view.tilemap?.pixelW ?? 256)
+                            readonly property real mapH: Math.max(1, root.view.tilemap?.pixelH ?? 256)
+                            readonly property real fitScale: Math.min((parent.width - 16) / mapW, (parent.height - 16) / mapH)
+                            anchors.centerIn: parent
+                            width: mapW * fitScale
+                            height: mapH * fitScale
+
+                            Image {
+                                anchors.fill: parent
+                                smooth: false
+                                cache: false
+                                source: root.view.tilemapImageUrl ?? ""
+                            }
+                            Rectangle {
+                                readonly property real sx: (((root.view.tilemap?.scrollX ?? 0) % deskTmRender.mapW) + deskTmRender.mapW) % deskTmRender.mapW
+                                readonly property real sy: (((root.view.tilemap?.scrollY ?? 0) % deskTmRender.mapH) + deskTmRender.mapH) % deskTmRender.mapH
+                                x: sx * deskTmRender.fitScale
+                                y: sy * deskTmRender.fitScale
+                                width: Math.min(deskTmRender.width - x, (root.view.tilemap?.viewportW ?? 256) * deskTmRender.fitScale)
+                                height: Math.min(deskTmRender.height - y, (root.view.tilemap?.viewportH ?? 224) * deskTmRender.fitScale)
+                                color: "transparent"
+                                border.width: 2
+                                border.color: ThemeInk.success
+                            }
+                            Rectangle {
+                                x: (root.view.tilemap?.cursorCol ?? 0) * 8 * deskTmRender.fitScale
+                                y: (root.view.tilemap?.cursorRow ?? 0) * 8 * deskTmRender.fitScale
+                                width: 8 * deskTmRender.fitScale
+                                height: 8 * deskTmRender.fitScale
+                                color: "transparent"
+                                border.width: 2
+                                border.color: ThemeInk.corona
+                            }
+                            TapHandler {
+                                onTapped: (pt) => root.debugModel.probeTilemap(
+                                    Math.floor(pt.position.x / (8 * deskTmRender.fitScale)),
+                                    Math.floor(pt.position.y / (8 * deskTmRender.fitScale))
+                                )
+                            }
+                        }
+
+                        Flickable {
+                            visible: (root.view.tilemapImageUrl ?? "").length === 0
+                            anchors.fill: parent
+                            contentWidth: tmGrid.implicitWidth
+                            contentHeight: tmGrid.implicitHeight
+                            clip: true
+                            Grid {
+                                id: tmGrid
+                                columns: Math.max(1, root.view.tilemap?.gridCols ?? 8)
+                                spacing: Math.round(6 * root.px)
+                                Repeater {
+                                    model: root.view.tilemap?.cells ?? []
+                                    delegate: Rectangle {
+                                        id: tmCell
+                                        required property var modelData
+                                        width: Math.round(96 * root.px)
+                                        height: Math.round(48 * root.px)
+                                        radius: Math.round(6 * root.px)
+                                        color: ThemeInk.surfaceRaised
+                                        border.width: 1
+                                        border.color: ThemeInk.hairline
+                                        ColumnLayout {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            Text {
+                                                text: tmCell.modelData.addrHex ?? ""
+                                                color: ThemeInk.corona
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                            }
+                                            Text {
+                                                text: tmCell.modelData.text ?? ""
+                                                color: ThemeInk.text
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                            }
                                         }
-                                        Text {
-                                            text: tmCell.modelData.text ?? ""
-                                            color: ThemeInk.text
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                        TapHandler {
+                                            onTapped: root.debugModel.probeTilemap(tmCell.modelData.col ?? 0, tmCell.modelData.row ?? 0)
                                         }
-                                    }
-                                    TapHandler {
-                                        onTapped: root.debugModel.probeTilemap(tmCell.modelData.col ?? 0, tmCell.modelData.row ?? 0)
                                     }
                                 }
                             }
@@ -1687,6 +1746,7 @@ Item {
                         }
                         Item { Layout.fillWidth: true }
                         Rectangle {
+                            visible: root.view.writableRegisters ?? false
                             Layout.preferredWidth: Math.round(70 * root.px)
                             Layout.preferredHeight: Math.round(26 * root.px)
                             radius: Math.round(5 * root.px)
@@ -1706,6 +1766,7 @@ Item {
                             }
                         }
                         Rectangle {
+                            visible: root.view.writableRegisters ?? false
                             Layout.preferredWidth: Math.round(90 * root.px)
                             Layout.preferredHeight: Math.round(26 * root.px)
                             radius: Math.round(5 * root.px)
@@ -1726,6 +1787,7 @@ Item {
                             }
                         }
                         Rectangle {
+                            visible: root.view.writableRegisters ?? false
                             Layout.preferredHeight: Math.round(26 * root.px)
                             radius: Math.round(5 * root.px)
                             color: Kit.Tokens.accent
@@ -1754,26 +1816,27 @@ Item {
                             Layout.fillHeight: true
                             clip: true
                             spacing: Math.round(3 * root.px)
-                            model: root.view.disasm ?? []
+                            model: deskDisasmModel
                             delegate: Rectangle {
                                 id: disRow
-                                required property var modelData
+                                required property int index
+                                required property var item
                                 width: ListView.view.width
                                 height: Math.round(24 * root.px)
-                                color: ThemeInk.surfaceRaised
+                                color: (disRow.item.isPc ?? false) ? ThemeInk.attentionFill : ThemeInk.surfaceRaised
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: Math.round(8 * root.px)
                                     anchors.rightMargin: Math.round(8 * root.px)
                                     spacing: Math.round(8 * root.px)
                                     Text {
-                                        text: disRow.modelData.addrHex ?? ""
+                                        text: disRow.item.addrHex ?? ""
                                         color: ThemeInk.corona
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                     }
                                     Text {
-                                        text: disRow.modelData.mnemonic ?? ""
+                                        text: disRow.item.mnemonic ?? ""
                                         color: ThemeInk.textStrong
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
@@ -1782,11 +1845,14 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
-                                        text: disRow.modelData.operands ?? ""
+                                        text: disRow.item.operands ?? ""
                                         color: ThemeInk.text
                                         font.family: Kit.Tokens.faceCode
                                         font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                     }
+                                }
+                                TapHandler {
+                                    onTapped: root.debugModel.selectDisasmRow(disRow.index)
                                 }
                             }
                         }
@@ -1996,7 +2062,7 @@ Item {
                         Layout.fillHeight: true
                         clip: true
                         spacing: Math.round(4 * root.px)
-                        model: root.view.breakpoints?.code ?? []
+                        model: root.view.breakpoints?.all ?? []
                         delegate: Rectangle {
                             id: bpItemRow
                             required property var modelData
@@ -2021,7 +2087,7 @@ Item {
                                     font.family: Kit.Tokens.faceInterface
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                     TapHandler {
-                                        onTapped: root.debugModel.toggleBreakpoint(bpItemRow.modelData.addrHex ?? "")
+                                        onTapped: root.debugModel.removeBreakpoint(bpItemRow.modelData.id ?? -1)
                                     }
                                 }
                             }
@@ -2137,20 +2203,22 @@ Item {
                     spacing: Math.round(8 * root.px)
 
                     ListView {
+                        id: deskCliList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
                         spacing: Math.round(6 * root.px)
-                        model: root.view.cliHistory ?? []
+                        model: deskCliModel
+                        onCountChanged: deskCliList.positionViewAtEnd()
                         delegate: Rectangle {
                             id: cliEntry
-                            required property var modelData
+                            required property var item
                             width: ListView.view.width
                             height: cliCol.implicitHeight + Math.round(14 * root.px)
                             radius: Math.round(8 * root.px)
                             color: ThemeInk.surfaceRaised
                             border.width: 1
-                            border.color: (cliEntry.modelData.ok ?? true) ? ThemeInk.hairline : ThemeInk.error
+                            border.color: (cliEntry.item.ok ?? true) ? ThemeInk.hairline : ThemeInk.error
                             ColumnLayout {
                                 id: cliCol
                                 anchors.left: parent.left
@@ -2160,7 +2228,7 @@ Item {
                                 spacing: Math.round(4 * root.px)
                                 Text {
                                     Layout.fillWidth: true
-                                    text: cliEntry.modelData.command ?? ""
+                                    text: cliEntry.item.command ?? ""
                                     color: ThemeInk.corona
                                     font.family: Kit.Tokens.faceCode
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
@@ -2169,8 +2237,8 @@ Item {
                                 Text {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WrapAnywhere
-                                    text: cliEntry.modelData.output ?? ""
-                                    color: (cliEntry.modelData.ok ?? true) ? ThemeInk.text : ThemeInk.error
+                                    text: cliEntry.item.output ?? ""
+                                    color: (cliEntry.item.ok ?? true) ? ThemeInk.text : ThemeInk.error
                                     font.family: Kit.Tokens.faceCode
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                 }
@@ -2200,6 +2268,10 @@ Item {
                                 font.family: Kit.Tokens.faceCode
                                 font.pixelSize: Math.max(11, Math.round(12 * root.px))
                                 background: Item {}
+                                text: root.debugModel.cliDraft
+                                onTextEdited: root.debugModel.cliDraft = cliInput.text
+                                Keys.onUpPressed: root.debugModel.recallCliHistory(-1)
+                                Keys.onDownPressed: root.debugModel.recallCliHistory(1)
                                 onAccepted: root.debugModel.runCli(cliInput.text)
                             }
                         }

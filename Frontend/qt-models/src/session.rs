@@ -11,7 +11,7 @@ use emusen_platform_client::audio::GameSound;
 use emusen_platform_client::pace::DisplayClock;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,10 @@ pub enum Report {
     Rate { fps: f64 },
     /// The game's own cheat list, given to the session before its first frame; none where it has none.
     Cheats(Option<crate::cheats::Given>),
+    /// One paused single-step frame completed on the frame thread.
+    DebugStepped,
+    /// Core hit a breakpoint or debug halt while running freely.
+    DebugHalted,
 }
 
 /// What the model asks of the frame thread.
@@ -63,6 +67,19 @@ struct Control {
     played: AtomicBool,
     /// Set by `save_for_power(true)` once resume state is already saved so drop does not save a second time.
     skip_exit_save: AtomicBool,
+    /// Requests one frame execution while paused so debugger steps run on the owning frame thread.
+    step_once: AtomicBool,
+    /// Sequence and condvar waking a paused frame thread immediately on step, resume, or stop.
+    wake: Mutex<u64>,
+    wake_cv: Condvar,
+}
+
+impl Control {
+    fn notify(&self) {
+        let mut seq = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+        *seq = seq.wrapping_add(1);
+        self.wake_cv.notify_all();
+    }
 }
 
 /// What the game hears and plays through, each when the window has it: the game's side of the pads and the sound player;
@@ -154,7 +171,17 @@ impl Session {
     }
 
     pub fn set_paused(&self, paused: bool) {
+        self.control.step_once.store(false, Ordering::Release);
         self.control.paused.store(paused, Ordering::Relaxed);
+        if !paused {
+            self.control.notify();
+        }
+    }
+
+    /// Wakes a paused frame thread to execute one frame and report `Report::DebugStepped`.
+    pub fn request_step_once(&self) {
+        self.control.step_once.store(true, Ordering::Release);
+        self.control.notify();
     }
 
     /// While Rewind is held the game steps back through its history in place of running (EmuSen_Qt.md §7.7.H6).
@@ -202,6 +229,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.control.stop.store(true, Ordering::Relaxed);
+        self.control.notify();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -277,15 +305,21 @@ fn run(
             }
         }
         was_held = held;
-        if held {
+        let stepping = control.step_once.swap(false, Ordering::AcqRel) && held;
+        if held && !stepping {
             (ran, counted) = (0, Instant::now());
             handoff.set_running(false);
-            seen = handoff.wait_swap(seen, SWAP_BOUND);
+            let guard = control.wake.lock().unwrap_or_else(PoisonError::into_inner);
+            let target = *guard;
+            let _ = control.wake_cv.wait_timeout_while(guard, SWAP_BOUND, |seq| {
+                *seq == target && !stop.load(Ordering::Relaxed) && paused.load(Ordering::Relaxed) && !control.step_once.load(Ordering::Acquire)
+            });
+            seen = handoff.swaps();
             next = Instant::now();
             continue;
         }
-        handoff.set_running(true);
-        let rewinding = control.rewinding.load(Ordering::Relaxed);
+        handoff.set_running(!stepping);
+        let rewinding = !stepping && control.rewinding.load(Ordering::Relaxed);
         if rewinding {
             // Rewind held takes the frame's place: a step back every `held_step` frames, nothing heard of the pads.
             info.rendered = 0;
@@ -307,9 +341,11 @@ fn run(
             }
         } else {
             (rewound, rewind_said) = (0, false);
-            if let Some(Err(words)) = input.as_mut().map(|input| input.frame(runtime, session)) {
-                *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(words);
-                break;
+            if !stepping {
+                if let Some(Err(words)) = input.as_mut().map(|input| input.frame(runtime, session)) {
+                    *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(words);
+                    break;
+                }
             }
             if let Err(e) = runtime.frame(session, &mut info) {
                 *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(e.to_string());
@@ -318,11 +354,13 @@ fn run(
         }
         played = true;
         control.played.store(true, Ordering::Relaxed);
-        ran += 1;
-        let since = counted.elapsed();
-        if since >= RATE_EVERY {
-            report(Report::Rate { fps: f64::from(ran) / since.as_secs_f64() });
-            (ran, counted) = (0, Instant::now());
+        if !stepping {
+            ran += 1;
+            let since = counted.elapsed();
+            if since >= RATE_EVERY {
+                report(Report::Rate { fps: f64::from(ran) / since.as_secs_f64() });
+                (ran, counted) = (0, Instant::now());
+            }
         }
         let mut handed = false;
         if info.rendered != 0 && info.width > 0 && info.height > 0 && take_picture(runtime, session, &info, &mut frame) {
@@ -345,10 +383,21 @@ fn run(
             }
         }
         // A speed whose sound is not played (turbo, unthrottled) drains it and drops it, as the runtime's frame says.
-        let playing = if info.play_audio != 0 && !rewinding { sound.as_mut() } else { None };
+        let playing = if info.play_audio != 0 && !rewinding && !stepping { sound.as_mut() } else { None };
         if let Err(words) = play_sound(runtime, session, &mut audio, playing, &control.sounded) {
             *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(words);
             break;
+        }
+        if stepping {
+            report(Report::DebugStepped);
+            next = Instant::now();
+            continue;
+        }
+        if info.rendered == 0 && !rewinding && core_halted(runtime, session) {
+            control.paused.store(true, Ordering::Relaxed);
+            report(Report::DebugHalted);
+            next = Instant::now();
+            continue;
         }
         let sync = control.sync.load(Ordering::Relaxed);
         let locks = clock.saw(handoff.swaps(), handoff.last_swap()).and_then(|()| Ok(sync && clock.locks(info.frame_interval_ns)?));
@@ -396,6 +445,12 @@ fn run(
         Some(words) => report(Report::Failed(words)),
         None => report(Report::Closed),
     }
+}
+
+/// Checks whether the session service reports a core breakpoint or debug halt.
+fn core_halted(runtime: &Runtime, session: SessionId) -> bool {
+    let Ok(svc) = runtime.session_service(session, emusen_crystal_client::service_flags::READ_ONLY) else { return false };
+    svc.info_json(session).ok().and_then(|v| v["halted"].as_bool()).unwrap_or(false)
 }
 
 /// The picture's shape as shown, width over height: the runtime's display aspect, which the systems table's shape and

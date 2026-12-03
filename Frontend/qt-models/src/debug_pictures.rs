@@ -52,17 +52,56 @@ impl DebugImageSource {
     }
 }
 
+/// Sprite atlas cell dimensions and column count used for per-sprite thumbnail slicing.
+pub const SPRITE_CELL_SIZE: i32 = 16;
+pub const SPRITE_ATLAS_COLS: i32 = 16;
+
+fn slice_sprite_cell(atlas: &[u8], atlas_w: i32, atlas_h: i32, index: usize) -> Option<(Vec<u8>, i32, i32)> {
+    if atlas_w < SPRITE_CELL_SIZE || atlas_h < SPRITE_CELL_SIZE {
+        return None;
+    }
+    let cols = (atlas_w / SPRITE_CELL_SIZE).max(1) as usize;
+    let rows = (atlas_h / SPRITE_CELL_SIZE).max(1) as usize;
+    let cx = index % cols;
+    let cy = index / cols;
+    if cy >= rows {
+        return None;
+    }
+    let cell = SPRITE_CELL_SIZE as usize;
+    let mut out = vec![0u8; cell * cell * 4];
+    let stride = atlas_w as usize * 4;
+    let src_x = cx * cell * 4;
+    let src_y = cy * cell;
+    for y in 0..cell {
+        let src_off = (src_y + y) * stride + src_x;
+        let dst_off = y * cell * 4;
+        if src_off + cell * 4 > atlas.len() {
+            return None;
+        }
+        out[dst_off..dst_off + cell * 4].copy_from_slice(&atlas[src_off..src_off + cell * 4]);
+    }
+    Some((out, SPRITE_CELL_SIZE, SPRITE_CELL_SIZE))
+}
+
 /// Resolves a debug picture by `<kind>` from cached buffers or live `SessionService` calls.
 pub fn debug_picture(buffers: &Buffers, runtime: Option<&Runtime>, session: Option<SessionId>, what: &str) -> Option<(Vec<u8>, i32, i32)> {
-    if let Some(hit) = buffers.lock().unwrap_or_else(PoisonError::into_inner).get(what).cloned() {
-        return Some(hit);
+    {
+        let guard = buffers.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(hit) = guard.get(what) {
+            return Some(hit.clone());
+        }
+        if let Some(idx_str) = what.strip_prefix("sprite/") {
+            if let (Ok(idx), Some((rgba, w, h))) = (idx_str.parse::<usize>(), guard.get("sprite_atlas")) {
+                return slice_sprite_cell(rgba, *w, *h, idx);
+            }
+        }
     }
     let (rt, sid) = (runtime?, session?);
     let svc = rt.session_service(sid, READ_ONLY).ok()?;
     match what {
         "tile_sheet" => unpack_rgba(svc.tile_sheet(sid).ok()??),
         "palette_swatch" => unpack_rgba(svc.palette_swatch(sid).ok()??),
-        "frame" => pictures::picture(rt, sid, "now"),
+        "frame" | "live_frame" => pictures::picture(rt, sid, "now"),
         _ => what.strip_prefix("gfx/").and_then(|v| unpack_rgba(svc.gfx_view(sid, v).ok()??)),
     }
 }

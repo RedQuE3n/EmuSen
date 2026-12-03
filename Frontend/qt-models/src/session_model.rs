@@ -371,6 +371,11 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "pickSlotAsked"]
         fn pick_slot_asked(self: Pin<&mut SessionModel>);
+
+        /// Emitted after a paused single-step frame or breakpoint halt completes on the frame thread.
+        #[qsignal]
+        #[cxx_name = "debugStepped"]
+        fn debug_stepped(self: Pin<&mut SessionModel>);
     }
 
     impl cxx_qt::Threading for SessionModel {}
@@ -1064,6 +1069,13 @@ impl qobject::SessionModel {
     /// Shared handle to the currently open `(Runtime, SessionId)` for debug providers and workbench models.
     pub fn shown_handle(&self) -> Shown {
         self.shown.clone()
+    }
+
+    /// Wakes the paused frame thread to execute one debug step frame; returns false when no frame thread is live.
+    pub fn request_debug_step(&self) -> bool {
+        let Some(session) = &self.session else { return false };
+        session.request_step_once();
+        true
     }
 
     fn set_slot0_picture(&self, path: Option<String>) {
@@ -1774,6 +1786,17 @@ impl qobject::SessionModel {
             Report::Device(device) => self.as_mut().heard_device(device),
             Report::Rate { fps } => self.as_mut().set_fps(fps),
             Report::Cheats(given) => self.as_mut().rust_mut().cheats = given,
+            Report::DebugStepped => {
+                if self.paused {
+                    self.as_mut().read_card_facts();
+                }
+                self.debug_stepped();
+            }
+            Report::DebugHalted => {
+                self.as_mut().set_paused(true);
+                self.as_mut().read_card_facts();
+                self.debug_stepped();
+            }
         }
     }
 

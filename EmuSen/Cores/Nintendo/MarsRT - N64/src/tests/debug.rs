@@ -402,3 +402,273 @@ fn a_state_loaded_keeps_the_tables_and_the_stack() {
     assert_eq!(m.run_frame_debug(true, false), stop::DEPTH);
     assert_eq!(pc(&m), ENTRY + 8);
 }
+
+#[test]
+fn v120_set_register_enforces_read_only_and_masks_units() {
+    use crate::ffi::{Core, host};
+    use emusen_native::core::{Core as AbiCore, status};
+
+    let mut c = Core::new(load(&COUNT_FOREVER));
+    assert_eq!(c.debug_set_register(0, 1, 0x1234), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(0, 35, 99), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(1, 2, 0x99), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(host::AI_UNIT, 3, 0), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(host::MI_UNIT, 1, 0), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(host::MI_UNIT, 2, 0), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(host::RDP_UNIT, 2, 0), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(host::COP0_UNIT, 1, 0), Err(status::READ_ONLY));
+    assert_eq!(c.debug_set_register(999, 0, 0), Err(status::NOT_SUPPORTED));
+
+    c.debug_set_register(0, 3, 0x1122_3344_5566_7788).unwrap();
+    assert_eq!(c.debug_registers(0).unwrap()[3] as u64, 0x1122_3344_5566_7788);
+    c.debug_set_register(1, 3, 0xFFFF_FFFF_1234_5678).unwrap();
+    assert_eq!(c.debug_registers(1).unwrap()[3] as u64, 0x1234_5678);
+    c.debug_set_register(host::VI_UNIT, 15, 0xFFFF_FFFF_0020_0000).unwrap();
+    let vi = c.debug_registers(host::VI_UNIT).unwrap();
+    assert_eq!((vi[1] as u32, vi[15] as u32), (0x0020_0000, 0x0020_0000));
+    c.debug_set_register(host::MI_UNIT, 3, 0xFF).unwrap();
+    assert_eq!(c.debug_registers(host::MI_UNIT).unwrap()[3], 0x3F);
+    c.debug_set_register(host::RSP_UNIT, 4, 0xFFFF).unwrap();
+    assert_eq!(c.debug_registers(host::RSP_UNIT).unwrap()[4], 0xFFC);
+
+    let names: Vec<String> = c.units().into_iter().map(|u| u.name).collect();
+    for expected in ["VI", "AI", "PI", "SI", "MI", "RI", "RDP", "RSP", "COP0"] {
+        assert!(names.iter().any(|n| n == expected), "missing unit {expected}");
+    }
+}
+
+#[test]
+fn v120_disassemble_ex_decodes_mips64_and_rsp_and_rejects_bad_flags() {
+    use crate::ffi::Core;
+    use emusen_native::core::{Core as AbiCore, status};
+    use emusen_native::debug::disasm;
+
+    let mut c = Core::new(load(&COUNT_FOREVER));
+    let cpu = c.debug_disassemble_ex(0, space::DMEM, 0x40, 4, disasm::MIPS64).unwrap();
+    assert_eq!(cpu.len(), 4);
+    assert_eq!(cpu[0].mnemonic, "lui");
+    assert_eq!(cpu[1].mnemonic, "lw");
+    assert_eq!(cpu[2].mnemonic, "addiu");
+    assert_eq!(cpu[3].mnemonic, "sw");
+    assert_eq!(c.debug_disassemble_ex(0, space::DMEM, 0x40, 1, disasm::THUMB).unwrap_err(), status::NOT_SUPPORTED);
+    let rsp = c.debug_disassemble_ex(1, space::IMEM, 0, 2, disasm::AUTO).unwrap();
+    assert_eq!(rsp.len(), 2);
+    assert_eq!(c.debug_disassemble_ex(1, space::IMEM, 0, 1, disasm::MIPS64).unwrap_err(), status::NOT_SUPPORTED);
+}
+
+#[test]
+fn v120_debug_reads_halts_before_load_and_watches_exclude_fetches() {
+    use crate::ffi::Core;
+    use emusen_native::core::Core as AbiCore;
+    use emusen_native::debug::{flag, range, run};
+
+    let mut c = Core::new(load(&COUNT_FOREVER));
+    c.machine.bus.rdram.put_be32(0x10_0000, 0x1122_3344);
+    c.debug_hooks().unwrap().configure(flag::READS, i32::MIN, -1);
+    assert!(c.debug_hooks().unwrap().set_ranges(range::READ_WATCH, &[space::DMEM, 0x40, 0x57, space::RDRAM, 0x10_0000, 0x10_0003]));
+    assert!(c.debug_hooks().unwrap().set_ranges(range::READ_BREAK, &[space::RDRAM, 0x10_0000, 0x10_0000]));
+
+    let mut detail = 0u64;
+    let why = c.debug_run_frame(0, &mut detail).unwrap();
+    assert_eq!(why, stop::READ);
+    assert_eq!(pc(&c.machine), ENTRY + 4);
+    assert_eq!(c.machine.cpu.gpr[8], 0);
+    assert!(c.debug_hooks().unwrap().reads_log.iter().all(|r| r.space != space::DMEM));
+    assert!(c.debug_hooks().unwrap().reads_log.iter().any(|r| r.kind == range::READ_BREAK && r.value == 0x11));
+    c.debug_hooks().unwrap().reads_log.clear();
+
+    c.debug_hooks().unwrap().set_ranges(range::READ_BREAK, &[]);
+    let why2 = c.debug_run_frame(run::UNCHECKED | run::CONTINUE, &mut detail).unwrap();
+    assert_eq!(why2, stop::FRAME);
+    assert!(c.debug_hooks().unwrap().reads_log.iter().any(|r| r.kind == range::READ_WATCH && r.space == space::RDRAM && r.address == 0x10_0003));
+    assert!(c.debug_hooks().unwrap().reads_log.iter().all(|r| r.space != space::DMEM));
+}
+
+#[test]
+fn v120_trace_captures_memory_regs_rsp_and_stops_on_ring_full() {
+    use crate::ffi::Core;
+    use emusen_native::core::{Core as AbiCore, TraceRecord};
+    use emusen_native::debug::{run, trace_cfg, trace_rec};
+
+    let mut c = Core::new(load(&COUNT_FOREVER));
+    c.machine.bus.sp.processor.start(0);
+    c.machine.cpu.hooks.shared.capacity = 12;
+    c.debug_set_trace(0b11, trace_cfg::CLEAR | trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+
+    let mut detail = 0u64;
+    let why = c.debug_run_frame(0, &mut detail).unwrap();
+    assert_ne!(why & stop::RING, 0);
+    let waiting = c.debug_trace_waiting().unwrap();
+    assert!(waiting >= 12);
+    let mut recs = vec![TraceRecord::default(); waiting];
+    let drained = c.debug_trace_drain(&mut recs).unwrap();
+    assert_eq!(drained, waiting);
+    assert_eq!(c.debug_trace_waiting().unwrap(), 0);
+    assert!(recs.iter().any(|r| r.processor == 0 && r.reg_count == 8 && (r.flags & trace_rec::MEM_READ != 0)));
+    assert!(recs.iter().any(|r| r.processor == 0 && (r.flags & trace_rec::MEM_WRITE != 0)));
+    assert!(recs.iter().any(|r| r.processor == 1 && r.insn_len == 4));
+
+    assert_ne!(c.debug_run_frame(run::CONTINUE, &mut detail).unwrap() & stop::RING, 0);
+    c.debug_set_trace(0, 0).unwrap();
+    assert_eq!(c.debug_run_frame(run::CONTINUE, &mut detail).unwrap(), stop::FRAME, "disarmed trace with full ring must not wedge");
+    c.debug_set_trace(0, trace_cfg::CLEAR).unwrap();
+}
+
+#[test]
+fn v120_events_raster_halt_is_non_retriggering_and_checks_bounds() {
+    use crate::ffi::Core;
+    use emusen_native::core::{Core as AbiCore, status};
+    use emusen_native::debug::{hw_event, hw_events, raster, run};
+    use emusen_native::ffi::StateMachine;
+
+    let program = [0x3C04A440u32, 0x34080020, 0xAC880018, 0x1000FFFF, 0];
+    let bytes: Vec<u8> = program.iter().flat_map(|w| w.to_be_bytes()).collect();
+    let mut c = Core::new(load(&bytes));
+    let rp = c.debug_raster().unwrap();
+    assert_eq!((rp.total_scanlines, rp.dots_per_scanline), (16, 64));
+
+    assert_eq!(c.debug_set_events(0, raster::NONE, 5), Err(status::NOT_SUPPORTED));
+    assert_eq!(c.debug_set_events(0, raster::ANY, raster::NONE), Err(status::NOT_SUPPORTED));
+
+    let before_hit = c.machine.save_state_vec(false).unwrap();
+    c.debug_set_events(hw_event::PPU_WRITE, 4, 16).unwrap();
+    let mut detail = 0u64;
+    let why = c.debug_run_frame(0, &mut detail).unwrap();
+    assert_eq!(why, stop::SCANLINE | stop::DOT);
+    assert_eq!((detail >> 32) as i32, 4);
+    assert!((detail as u32) >= 16);
+    assert!(!c.debug_events(hw_events::CURRENT_FRAME).unwrap().is_empty());
+
+    let why2 = c.debug_run_frame(run::CONTINUE, &mut detail).unwrap();
+    assert_eq!(why2, stop::FRAME);
+    assert!(!c.debug_events(hw_events::LAST_FRAME).unwrap().is_empty());
+
+    c.load_state(&before_hit).unwrap();
+    assert_eq!(c.debug_run_frame(0, &mut detail).unwrap(), stop::SCANLINE | stop::DOT, "load_state must clear last_raster_hit");
+    assert_eq!(c.debug_run_frame(run::CONTINUE, &mut detail).unwrap(), stop::FRAME);
+
+    assert_eq!(c.debug_set_events(0, 16, raster::NONE), Ok(()));
+    assert_eq!(c.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+    assert_eq!(c.debug_set_events(0, 2, 64), Ok(()));
+    assert_eq!(c.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+
+    c.debug_set_events(0, raster::ANY, 20).unwrap();
+    let why3 = c.debug_run_frame(0, &mut detail).unwrap();
+    assert_eq!(why3, stop::DOT);
+    let sl_first = (detail >> 32) as i32;
+    let why4 = c.debug_run_frame(run::CONTINUE, &mut detail).unwrap();
+    assert_eq!(why4, stop::DOT);
+    assert_ne!((detail >> 32) as i32, sl_first);
+}
+
+#[test]
+fn v120_cdl_tracks_exec_data_targets_and_supports_set_or() {
+    use crate::ffi::Core;
+    use emusen_native::core::{Core as AbiCore, status};
+    use emusen_native::debug::{cdl, cdl_cfg, cdl_write};
+
+    let mut c = Core::new(load(&COUNT_FOREVER));
+    c.machine.bus.vi.registers[0] = 2;
+    c.machine.bus.vi.registers[1] = 0x0002_0000;
+    c.machine.bus.vi.registers[2] = 320;
+    c.machine.bus.rdram.put_be32(0x1000, 0x1234_5678);
+    c.machine.bus.ai_write32(0x00, 0x1000);
+    c.machine.bus.ai_write32(0x10, 0x200);
+    c.machine.bus.ai_write32(0x08, 1);
+    c.machine.bus.ai_write32(0x04, 64);
+
+    assert_eq!(c.debug_set_cdl(space::CPU, cdl_cfg::ARM), Err(status::NOT_SUPPORTED));
+    c.debug_set_cdl(space::DMEM, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+    c.debug_set_cdl(space::RDRAM, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+
+    let mut detail = 0u64;
+    assert_eq!(c.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+    let dmem = c.debug_cdl_read(space::DMEM).unwrap();
+    assert_ne!(dmem[0x40] & (cdl::EXEC_OPCODE as u8), 0);
+    assert_ne!(dmem[0x41] & (cdl::EXEC_OPERAND as u8), 0);
+    assert_ne!(dmem[0x44] & (cdl::JUMP_TARGET as u8), 0);
+    let rdram = c.debug_cdl_read(space::RDRAM).unwrap();
+    assert_ne!(rdram[0x10_0000] & (cdl::DATA_READ as u8), 0);
+    assert_ne!(rdram[0x10_0000] & (cdl::DATA_WRITE as u8), 0);
+    assert_ne!(rdram[0x02_0000] & (cdl::DRAWN_PPU as u8), 0);
+    assert_ne!(rdram[0x1000] & (cdl::PCM_AUDIO as u8), 0);
+
+    assert_eq!(c.debug_cdl_write(space::DMEM, 0, &[0x40], cdl_write::SET).unwrap(), 1);
+    assert_eq!(c.debug_cdl_write(space::DMEM, 0, &[0x80], cdl_write::OR).unwrap(), 1);
+    assert_eq!(c.debug_cdl_read(space::DMEM).unwrap()[0], 0xC0);
+
+    let cop0 = c.units().into_iter().find(|u| u.name == "COP0").unwrap();
+    let wired_idx = cop0.registers.iter().position(|(n, b)| n == "WIRED" && *b == 32).unwrap() as u32;
+    let cfg_idx = cop0.registers.iter().position(|(n, b)| n == "CONFIG" && *b == 32).unwrap() as u32;
+    let cmp_idx = cop0.registers.iter().position(|(n, b)| n == "COMPARE" && *b == 32).unwrap() as u32;
+    let cause_idx = cop0.registers.iter().position(|(n, b)| n == "CAUSE" && *b == 32).unwrap() as u32;
+    c.debug_set_register(cop0.id, wired_idx, 0xFFFF).unwrap();
+    assert_eq!(c.debug_registers(cop0.id).unwrap()[wired_idx as usize], 0x3F);
+    c.debug_set_register(cop0.id, cfg_idx, 0).unwrap();
+    assert_ne!(c.debug_registers(cop0.id).unwrap()[cfg_idx as usize], 0);
+    c.debug_set_register(cop0.id, cause_idx, crate::cpu::cop0::CAUSE_INTERRUPT_TIMER).unwrap();
+    c.debug_set_register(cop0.id, cmp_idx, 0x1_0000_1234).unwrap();
+    assert_eq!(c.debug_registers(cop0.id).unwrap()[cmp_idx as usize], 0x1234);
+    assert_eq!(c.debug_registers(cop0.id).unwrap()[cause_idx as usize] as u64 & crate::cpu::cop0::CAUSE_INTERRUPT_TIMER, 0);
+}
+
+#[test]
+fn v120_mutes_phases_load_state_preservation_and_invariance() {
+    use crate::ffi::Core;
+    use emusen_native::core::Core as AbiCore;
+    use emusen_native::debug::{cdl_cfg, hw_event, raster, trace_cfg};
+    use emusen_native::ffi::StateMachine;
+
+    let mut plain = Core::new(load(&COUNT_FOREVER));
+    let mut muted = Core::new(load(&COUNT_FOREVER));
+    let mut debugged = Core::new(load(&COUNT_FOREVER));
+    for core in [&mut plain, &mut muted, &mut debugged] {
+        core.machine.bus.rdram.put_be32(0x1000, 0x1234_5678);
+        core.machine.bus.ai_write32(0x00, 0x1000);
+        core.machine.bus.ai_write32(0x10, 0x200);
+        core.machine.bus.ai_write32(0x08, 1);
+        core.machine.bus.ai_write32(0x04, 64);
+    }
+    muted.set_mutes(0b11).unwrap();
+    debugged.debug_set_trace(1, trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+    debugged.debug_set_events(hw_event::PPU_WRITE, raster::NONE, raster::NONE).unwrap();
+    debugged.debug_set_cdl(space::RDRAM, cdl_cfg::ARM).unwrap();
+
+    let mut d = 0u64;
+    AbiCore::advance(&mut plain, &mut d).unwrap();
+    AbiCore::advance(&mut muted, &mut d).unwrap();
+    assert_eq!(debugged.debug_run_frame(0, &mut d).unwrap(), stop::FRAME);
+
+    assert_eq!(plain.phases().len(), 5);
+    assert!(plain.phases()[0] > 0);
+    let sp = plain.machine.save_state_vec(false).unwrap();
+    let sm = muted.machine.save_state_vec(false).unwrap();
+    let sd = debugged.machine.save_state_vec(false).unwrap();
+    assert_eq!(sp, sm, "mutes must not alter serialized state");
+    assert_eq!(sp, sd, "v1.20 debug hooks must not alter serialized state");
+    assert_eq!(plain.state_size(), muted.state_size());
+
+    let mut peek_plain = vec![0i16; plain.audio_buffered()];
+    let mut peek_muted = vec![0i16; muted.audio_buffered()];
+    plain.peek_audio(&mut peek_plain);
+    muted.peek_audio(&mut peek_muted);
+    assert!(!peek_plain.is_empty());
+    assert!(peek_plain.iter().any(|&s| s != 0));
+    assert!(peek_muted.iter().all(|&s| s == 0));
+
+    muted.set_mutes(0b01).unwrap();
+    let frames_avail = muted.audio_buffered() / 2;
+    let mut half_muted = vec![0i16; frames_avail * 2];
+    muted.drain_audio(&mut half_muted, frames_avail);
+    assert!(half_muted.chunks_exact(2).all(|p| p[0] == 0));
+    assert!(half_muted.chunks_exact(2).any(|p| p[1] != 0));
+
+    debugged.load_state(&sp).unwrap();
+    assert_eq!(debugged.machine.cpu.hooks.trace_mask, 1);
+    assert_eq!(debugged.machine.cpu.hooks.event_categories, hw_event::PPU_WRITE);
+    assert!(debugged.machine.cpu.hooks.cdl_armed[space::RDRAM as usize]);
+
+    AbiCore::present(&mut plain).unwrap();
+    AbiCore::present(&mut debugged).unwrap();
+    assert_eq!(plain.frame(), debugged.frame());
+}

@@ -93,6 +93,8 @@ pub struct Spu {
     pub next_tick: u64,
     /// The samples made and not yet taken by the host; not machine state.
     pub out: SampleQueue,
+    /// Non-serialized host channel mute bitmask (bits 0..24 = voices, 24 = CD, 25 = reverb).
+    pub mutes: u32,
 }
 
 impl Default for Spu {
@@ -124,6 +126,7 @@ impl Spu {
             next_slot: 0,
             next_tick: CYCLES_PER_SAMPLE,
             out: SampleQueue::with_capacity(emusen_native::samples::DEFAULT_LIMIT),
+            mutes: 0,
         }
     }
 
@@ -398,6 +401,8 @@ impl Spu {
         let non = self.regs[reg::NON] as u32 | (self.regs[reg::NON + 1] as u32) << 16;
         let eon = self.regs[reg::EON] as u32 | (self.regs[reg::EON + 1] as u32) << 16;
         let (mut dry, mut wet) = ([0i32; 2], [0i32; 2]);
+        let mutes = self.mutes;
+        let mut muted_dry = [0i32; 2];
         let mut previous = 0i16;
         for n in 0..VOICES {
             let v = &mut self.voices[n];
@@ -410,6 +415,10 @@ impl Spu {
             let lr = v.volumes();
             dry[0] += lr[0];
             dry[1] += lr[1];
+            if mutes & (1u32 << n) != 0 {
+                muted_dry[0] += lr[0];
+                muted_dry[1] += lr[1];
+            }
             if eon & 1 << n != 0 {
                 wet[0] += lr[0];
                 wet[1] += lr[1];
@@ -420,9 +429,11 @@ impl Spu {
         self.put(0xC00 + capture, v3, &mut watch, capturing);
         self.capture = (self.capture + 1) & 0x1FF;
 
+        let mut cd_scaled = [0i32; 2];
         if a & attr::CD_IN != 0 {
             for (s, &c) in cd.iter().enumerate() {
                 let c = c as i32 * self.regs[reg::AVOL + s] as i16 as i32 >> 15;
+                cd_scaled[s] = c;
                 dry[s] += c;
                 if a & attr::CD_REVERB != 0 {
                     wet[s] += c;
@@ -433,9 +444,14 @@ impl Spu {
         let evol = [self.regs[reg::EVOL], self.regs[reg::EVOL + 1]];
         let rev = self.reverb.tick(&mut self.ram, &mut watch, &reverb_regs, evol, self.regs[reg::ESA], a & attr::REVERB != 0, wet);
         let on = a & (attr::ENABLE | attr::UNMUTE) == attr::ENABLE | attr::UNMUTE;
+        let cd_muted = mutes & (1 << 24) != 0;
+        let rev_muted = mutes & (1 << 25) != 0;
         let mut frame = [0i16; 2];
         for s in 0..2 {
-            let mut mix = if on { dry[s] + rev[s] } else if a & attr::CD_IN != 0 { cd[s] as i32 * self.regs[reg::AVOL + s] as i16 as i32 >> 15 } else { 0 };
+            let host_cd = if cd_muted { 0 } else { cd_scaled[s] };
+            let host_dry = dry[s] - muted_dry[s] - if cd_muted { cd_scaled[s] } else { 0 };
+            let host_rev = if rev_muted { 0 } else { rev[s] };
+            let mut mix = if on { host_dry + host_rev } else if a & attr::CD_IN != 0 { host_cd } else { 0 };
             mix = mix.clamp(-0x8000, 0x7FFF);
             sweep(&mut self.main[s], self.regs[reg::MVOL + s]);
             frame[s] = (mix * self.main[s].level as i32 >> 15).clamp(-0x8000, 0x7FFF) as i16;

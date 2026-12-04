@@ -177,7 +177,24 @@ fn open_disc(image: &[u8], files: &[emusen_native::abi::File<'_>]) -> Result<(cr
 pub use crate::cdrom::DRIVE;
 
 impl Core for Machine {
-    const CAPABILITIES: u64 = caps::RESET | caps::AXES | caps::BATTERY_DIRTY | caps::DEBUG | caps::DEBUG_STACK | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE | caps::DEBUG_READS | caps::MEDIA | caps::BORROW;
+    const CAPABILITIES: u64 = caps::RESET
+        | caps::PHASES
+        | caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::AXES
+        | caps::BATTERY_DIRTY
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::MEDIA
+        | caps::BORROW
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         Info {
@@ -269,7 +286,13 @@ impl Core for Machine {
             region: Some(if self.pal() { Region::Pal } else { Region::Ntsc }),
             frame_rate: self.frame_rate(),
             video: Video { base_width: WIDTH, base_height: self.height(), max_width: MAX_WIDTH, max_height: MAX_HEIGHT, aspect: (4, 3), formats: vec![pixel::RGBA8888] },
-            audio: Audio { rate: AUDIO_RATE, channels: Vec::new() },
+            audio: Audio {
+                rate: AUDIO_RATE,
+                channels: (0..24)
+                    .map(|n| format!("Voice {n}"))
+                    .chain(["CD Audio".into(), "Reverb".into()])
+                    .collect(),
+            },
             ports: self.host_ports().into_iter().map(|(p, kind)| Port { port: p, controller: kind.map(Into::into) }).collect(),
             spaces: std::iter::once(Space { read_only: true, reports_stores: true, reports_loads: true, view: true, ..Space::new(R3000BUS_ID, "R3000BUS") })
                 .chain(SPACES.iter().map(|&(id, name, _, read_only)| Space { read_only, cheats: id == RAM_ID, reports_stores: id == RAM_ID || id == SCRATCH_ID, reports_loads: id == RAM_ID || id == SCRATCH_ID, ..Space::new(id, name) }))
@@ -280,7 +303,7 @@ impl Core for Machine {
             ],
             battery: (0..2).filter(|&n| self.card_in(n).is_some()).map(|n| Battery::removable(CARD_FILES[n], CARD_SUFFIXES[n])).collect(),
             state: StateFormat { format: "DMND".into(), version: STATE_VERSION as i64, loads_from: crate::state::LOADS_FROM.iter().map(|&v| v as i64).collect() },
-            phases: Vec::new(),
+            phases: vec!["cpu".into(), "spu".into()],
             patches: None,
             skip_rendering_state_neutral: false,
             firmware: vec![(
@@ -324,8 +347,9 @@ impl Core for Machine {
         }
     }
 
-    fn debug_run_frame(&mut self, flags: u32, _detail: &mut u64) -> Result<u32, i32> {
+    fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
         let why = self.run_frame_debug(flags);
+        *detail = self.debug.stop_detail;
         if why == 0 {
             self.report_cards();
         }
@@ -336,14 +360,34 @@ impl Core for Machine {
         self.debug.stopped
     }
 
+    fn units(&self) -> Vec<Unit> {
+        Machine::units(self)
+    }
+
     emusen_native::debug_forwarders!(processor, processor != R3000);
 
     fn set_options(&mut self, flags: u32) {
         self.skip = flags & emusen_native::core::flags::OPTION_SKIP_RENDERING != 0;
     }
 
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        Machine::debug_set_register(self, processor, index, value)
+    }
+
     fn frame_count(&self) -> i64 {
         self.frames
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        Machine::debug_disassemble_ex(self, processor, space, address, count, flags)
+    }
+
+    fn phases(&self) -> Vec<i64> {
+        self.phases.to_vec()
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        Machine::debug_set_trace(self, processor_mask, flags)
     }
 
     fn frame_info(&self) -> FrameInfo {
@@ -351,24 +395,65 @@ impl Core for Machine {
         FrameInfo { aspect_num: 4, aspect_den: 3, ..FrameInfo::rgba(d.width as i32, d.height as i32) }
     }
 
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.debug.trace_log.len())
+    }
+
     fn frame(&mut self) -> &[u8] {
         self.board.gpu.display.frame()
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        Ok(Machine::debug_trace_drain(self, out))
     }
 
     fn audio_rate(&self) -> i32 {
         AUDIO_RATE
     }
 
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        Machine::debug_set_events(self, categories, stop_scanline, stop_dot)
+    }
+
     fn audio_buffered(&self) -> usize {
         self.board.spu.out.len()
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        Machine::debug_events(self, which)
     }
 
     fn drain_audio(&mut self, out: &mut [i16], max_frames: usize) -> usize {
         self.board.spu.out.drain(out, max_frames)
     }
 
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Ok(self.board.video.raster_pos(self.board.now, self.frames as u64, !self.board.gpu.display.blanked))
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        Machine::debug_set_cdl(self, space, flags)
+    }
+
     fn set_audio_limit(&mut self, samples: usize) {
         self.board.spu.out.set_limit(samples);
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        Machine::debug_cdl_read(self, space)
+    }
+
+    fn peek_audio(&self, out: &mut [i16]) -> usize {
+        self.board.spu.out.peek(out)
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        Machine::debug_cdl_write(self, space, address, data, mode)
+    }
+
+    fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
+        self.board.spu.mutes = mask;
+        Ok(())
     }
 
     fn set_buttons(&mut self, port: u32, mask: u32, changed: u32) -> Result<(), i32> {

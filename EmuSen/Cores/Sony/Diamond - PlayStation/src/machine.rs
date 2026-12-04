@@ -80,6 +80,8 @@ pub struct Machine {
     pub idle: crate::idle::Idle,
     /// The runs the plain frame steps in, which the debugger's never does (Diamond_Speed.md §13.1).
     pub runs: Runs,
+    /// Last frame phase durations in nanoseconds: [cpu, spu].
+    pub phases: [i64; 2],
 }
 
 /// The run lever: whether the plain frame's steps are made in runs between events, every how many runs one is checked
@@ -151,6 +153,7 @@ impl Machine {
             debug: crate::debugger::Debugger::new(),
             idle: crate::idle::Idle::default(),
             runs: Runs::default(),
+            phases: [0; 2],
         }
     }
 
@@ -202,6 +205,7 @@ impl Machine {
         m.board.cdrom = crate::cdrom::Cdrom::powered(c.disc.take(), c.lid_open, self.config.market);
         m.board.cdrom.trace = c.trace;
         std::mem::swap(&mut m.board.spu.out, &mut self.board.spu.out);
+        m.board.spu.mutes = self.board.spu.mutes;
         m.board.schedule();
         m.disc_print = self.disc_print;
         (m.frames, m.skip, m.card_reported, m.cards_apart, m.idle, m.runs) = (self.frames, self.skip, self.card_reported, self.cards_apart, self.idle.clone(), self.runs);
@@ -319,6 +323,7 @@ impl Machine {
     /// frame's loop is the one it was.
     #[inline(never)]
     fn advance_in<T: Through>(&mut self) {
+        let t0 = std::time::Instant::now();
         self.board.field_done = false;
         self.idle.reset();
         if !self.idle.on {
@@ -350,7 +355,10 @@ impl Machine {
                 }
             }
         }
+        let t1 = std::time::Instant::now();
         self.board.sync_spu();
+        let t2 = std::time::Instant::now();
+        self.phases = [t1.duration_since(t0).as_nanos() as i64, t2.duration_since(t1).as_nanos() as i64];
         self.frames += 1;
         self.debug.open = false;
     }

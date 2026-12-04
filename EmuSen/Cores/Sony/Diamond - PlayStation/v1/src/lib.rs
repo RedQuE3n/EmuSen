@@ -286,6 +286,10 @@ impl Core for Diamond {
         self.machine.frame_count()
     }
 
+    fn phases(&self) -> Vec<i64> {
+        self.machine.phases()
+    }
+
     fn frame_info(&self) -> FrameInfo {
         match self.renderer_ref() {
             Some(r) => {
@@ -334,6 +338,14 @@ impl Core for Diamond {
 
     fn set_audio_limit(&mut self, samples: usize) {
         self.machine.set_audio_limit(samples);
+    }
+
+    fn peek_audio(&self, out: &mut [i16]) -> usize {
+        self.machine.peek_audio(out)
+    }
+
+    fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
+        self.machine.set_mutes(mask)
     }
 
     fn set_buttons(&mut self, port: u32, mask: u32, changed: u32) -> Result<(), i32> {
@@ -422,6 +434,54 @@ impl Core for Diamond {
         Core::debug_disassemble(&mut self.machine, processor, space, address, count)
     }
 
+    fn units(&self) -> Vec<Unit> {
+        Core::units(&self.machine)
+    }
+
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        Core::debug_set_register(&mut self.machine, processor, index, value)
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        Core::debug_disassemble_ex(&mut self.machine, processor, space, address, count, flags)
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        Core::debug_set_trace(&mut self.machine, processor_mask, flags)
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Core::debug_trace_waiting(&self.machine)
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        Core::debug_trace_drain(&mut self.machine, out)
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        Core::debug_set_events(&mut self.machine, categories, stop_scanline, stop_dot)
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        Core::debug_events(&self.machine, which)
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Core::debug_raster(&self.machine)
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        Core::debug_set_cdl(&mut self.machine, space, flags)
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        Core::debug_cdl_read(&self.machine, space)
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        Core::debug_cdl_write(&mut self.machine, space, address, data, mode)
+    }
+
     fn battery_files(system: &str) -> Option<Vec<Battery>> {
         Machine::battery_files(system)
     }
@@ -439,7 +499,28 @@ impl Core for Diamond {
     }
 }
 
-emusen_native::core_exports!(Diamond; reset, axes, debug, debug_stack, debug_registers, debug_disassemble, debug_reads, media, settings, setting_notes, device_picture);
+emusen_native::core_exports!(
+    Diamond;
+    reset,
+    phases,
+    audio_peek,
+    mutes,
+    axes,
+    debug,
+    debug_stack,
+    debug_registers,
+    debug_disassemble,
+    debug_reads,
+    debug_set_register,
+    debug_disassemble_ex,
+    debug_trace,
+    debug_events,
+    debug_cdl,
+    media,
+    settings,
+    setting_notes,
+    device_picture
+);
 
 #[cfg(test)]
 mod tests;

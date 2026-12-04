@@ -91,27 +91,94 @@ impl Cpu {
     fn step_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus) {
         self.current_pc = self.pc;
         self.in_delay_slot = self.branch_pending;
-        if self.step_body::<HOOKED>(bus).is_err() {
+        if HOOKED {
+            let trace_cpu = self.hooks.trace_mask & 1 != 0;
+            let pre = if trace_cpu {
+                self.hooks.begin_step_trace();
+                let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+                let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
+                let (reg_count, reg_indices, regs) = snapshot_trace_regs(self.hooks.trace_flags, 1, |r| self.gpr[r]);
+                Some((bus.cycles as u64, self.pc, rp.scanline, rp.dot, reg_count, reg_indices, regs))
+            } else {
+                None
+            };
+            let fetched = match self.step_body::<true>(bus) {
+                Ok(insn) => Some(insn),
+                Err(_) => {
+                    let is_irq = self.run.fault.code == code::INTERRUPT;
+                    self.enter_exception();
+                    if is_irq {
+                        self.hooks.step_ctrl_flags |= crate::cpu::hooks::trace_rec::INTERRUPT;
+                        if self.hooks.event_categories & crate::cpu::hooks::hw_event::IRQ != 0 {
+                            let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+                            let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
+                            self.hooks.push_hw_event(crate::cpu::hooks::hw_event::IRQ, rp.scanline, rp.dot, self.pc as u32, self.cop0[CAUSE] as u32, self.current_pc as u32, 0, 0xFF, 0);
+                        }
+                    }
+                    if self.hooks.cdl_any {
+                        self.mark_cdl_target(bus, self.pc, crate::cpu::hooks::cdl::SUB_ENTRY as u8);
+                    }
+                    bus.tick(1);
+                    None
+                }
+            };
+            if let Some((cycle, pc, scanline, dot, reg_count, reg_indices, regs)) = pre {
+                let (insn_len, insn_bytes) = match fetched {
+                    Some(w) => {
+                        let b = w.to_be_bytes();
+                        (4u8, [b[0], b[1], b[2], b[3], 0, 0, 0, 0])
+                    }
+                    None => (0u8, [0u8; 8]),
+                };
+                let rec = emusen_native::core::TraceRecord {
+                    size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
+                    flags: self.hooks.step_mem_flags | self.hooks.step_ctrl_flags,
+                    cycle,
+                    pc,
+                    mem_addr: self.hooks.step_mem_addr,
+                    mem_value: self.hooks.step_mem_value,
+                    scanline,
+                    dot,
+                    disasm_flags: crate::cpu::hooks::disasm::MIPS64,
+                    processor: 0,
+                    insn_len,
+                    reg_count,
+                    mem_space: self.hooks.step_mem_space,
+                    insn_bytes,
+                    reg_indices,
+                    regs,
+                };
+                self.hooks.trace_log.push_back(rec);
+            }
+            return;
+        }
+        if self.step_body::<false>(bus).is_err() {
             self.enter_exception();
             bus.tick(1);
         }
     }
 
     #[inline(always)]
-    fn step_body<const HOOKED: bool>(&mut self, bus: &mut MemoryBus) -> Exec {
+    fn step_body<const HOOKED: bool>(&mut self, bus: &mut MemoryBus) -> Exec<u32> {
         let asserted = bus.mi.asserted();
         if self.run.recheck || asserted != self.run.asserted_seen {
             self.check_interrupts(asserted)?;
         }
-        let instruction = self.fetch_instruction(bus)?;
+        let instruction = self.fetch_instruction::<HOOKED>(bus)?;
         self.branch_pending = false;
         self.pc = self.next_pc;
         self.next_pc = self.pc.wrapping_add(4);
         self.execute::<HOOKED>(bus, instruction)?;
+        if HOOKED && self.hooks.cdl_any && self.hooks.pending_target_cdl != 0 {
+            let bits = self.hooks.pending_target_cdl;
+            self.hooks.pending_target_cdl = 0;
+            self.mark_cdl_target(bus, self.next_pc, bits);
+        }
+        let ticks = 1 + self.extra_cycles as i64;
         if HOOKED {
-            bus.tick_traced(1 + self.extra_cycles as i64);
+            self.tick_bus_hooked(bus, ticks);
         } else {
-            bus.tick(1 + self.extra_cycles as i64);
+            bus.tick(ticks);
         }
         self.extra_cycles = 0;
         self.instructions += 1;
@@ -124,17 +191,22 @@ impl Cpu {
             self.timer_reached(bus);
         }
         self.last_count = bus.count();
-        Ok(())
+        Ok(instruction)
     }
 
     #[inline(always)]
-    fn fetch_instruction(&mut self, bus: &mut MemoryBus) -> Exec<u32> {
+    fn fetch_instruction<const HOOKED: bool>(&mut self, bus: &mut MemoryBus) -> Exec<u32> {
         let pc = self.pc;
         if pc & 3 != 0 {
             return Err(self.raise(code::ADDRESS_ERROR_LOAD, pc));
         }
         if pc.wrapping_sub(KERNEL_DIRECT_BASE) < KERNEL_DIRECT_SIZE && self.run.mode == Mode::Kernel {
             let physical = (pc as u32) & 0x1FFF_FFFF;
+            if HOOKED && self.hooks.cdl_any {
+                if let Some((sp, off)) = physical_space(bus, physical) {
+                    self.hooks.mark_cdl_exec(sp as usize, off as usize);
+                }
+            }
             if (physical as usize) < bus.rdram.len() {
                 if bus.dp.read_marked(physical) {
                     bus.dp.wait_read(physical, 4, site::FETCH);
@@ -145,6 +217,11 @@ impl Cpu {
         }
         let access = self.mirrored(pc, 4);
         let physical = self.translate_access(access, pc, false)?;
+        if HOOKED && self.hooks.cdl_any {
+            if let Some((sp, off)) = physical_space(bus, physical) {
+                self.hooks.mark_cdl_exec(sp as usize, off as usize);
+            }
+        }
         Ok(bus.read32(physical))
     }
 
@@ -235,12 +312,22 @@ impl Cpu {
         match op {
             0x00 => return self.special::<HOOKED>(bus, i),
             0x01 => return self.regimm::<HOOKED>(i),
-            0x02 => self.branch(self.jump_target(i)),
+            0x02 => {
+                if HOOKED {
+                    self.hooks.step_ctrl_flags |= crate::cpu::hooks::trace_rec::BRANCH_TAKEN;
+                    self.hooks.pending_target_cdl |= crate::cpu::hooks::cdl::JUMP_TARGET as u8;
+                }
+                self.branch(self.jump_target(i));
+            }
             0x03 => {
                 self.write(31, self.next_pc);
                 let target = self.jump_target(i);
-                if HOOKED && self.hooks.calls {
-                    self.hooks.note_call(self.current_pc, target);
+                if HOOKED {
+                    if self.hooks.calls {
+                        self.hooks.note_call(self.current_pc, target);
+                    }
+                    self.hooks.step_ctrl_flags |= crate::cpu::hooks::trace_rec::BRANCH_TAKEN | crate::cpu::hooks::trace_rec::CALL;
+                    self.hooks.pending_target_cdl |= crate::cpu::hooks::cdl::SUB_ENTRY as u8;
                 }
                 self.branch(target);
             }
@@ -265,31 +352,31 @@ impl Cpu {
             0x17 => self.branch_if::<HOOKED>(self.read(rs(i)) as i64 > 0, i, true, false),
             0x18 => return self.add_immediate64(i, true),
             0x19 => return self.add_immediate64(i, false),
-            0x1A => return self.load_double_left(bus, i),
-            0x1B => return self.load_double_right(bus, i),
-            0x20 => return self.load(bus, i, 1, true),
-            0x21 => return self.load(bus, i, 2, true),
-            0x22 => return self.load_word_left(bus, i),
-            0x23 => return self.load(bus, i, 4, true),
-            0x24 => return self.load(bus, i, 1, false),
-            0x25 => return self.load(bus, i, 2, false),
-            0x26 => return self.load_word_right(bus, i),
-            0x27 => return self.load(bus, i, 4, false),
+            0x1A => return self.load_double_left_in::<HOOKED>(bus, i),
+            0x1B => return self.load_double_right_in::<HOOKED>(bus, i),
+            0x20 => return self.load_in::<HOOKED>(bus, i, 1, true),
+            0x21 => return self.load_in::<HOOKED>(bus, i, 2, true),
+            0x22 => return self.load_word_left_in::<HOOKED>(bus, i),
+            0x23 => return self.load_in::<HOOKED>(bus, i, 4, true),
+            0x24 => return self.load_in::<HOOKED>(bus, i, 1, false),
+            0x25 => return self.load_in::<HOOKED>(bus, i, 2, false),
+            0x26 => return self.load_word_right_in::<HOOKED>(bus, i),
+            0x27 => return self.load_in::<HOOKED>(bus, i, 4, false),
             0x2F => return self.cache(i),
-            0x31 => return self.load_cop1(bus, i, false),
-            0x35 => return self.load_cop1(bus, i, true),
-            0x39 => _ = self.store_cop1(bus, i, false)?,
-            0x3D => _ = self.store_cop1(bus, i, true)?,
-            0x30 => return self.load_linked(bus, i, 4),
-            0x34 => return self.load_linked(bus, i, 8),
-            0x37 => return self.load(bus, i, 8, false),
+            0x31 => return self.load_cop1_in::<HOOKED>(bus, i, false),
+            0x35 => return self.load_cop1_in::<HOOKED>(bus, i, true),
+            0x39 => _ = self.store_cop1_in::<HOOKED>(bus, i, false)?,
+            0x3D => _ = self.store_cop1_in::<HOOKED>(bus, i, true)?,
+            0x30 => return self.load_linked_in::<HOOKED>(bus, i, 4),
+            0x34 => return self.load_linked_in::<HOOKED>(bus, i, 8),
+            0x37 => return self.load_in::<HOOKED>(bus, i, 8, false),
             0x28 => _ = self.store::<HOOKED>(bus, i, 1)?,
             0x29 => _ = self.store::<HOOKED>(bus, i, 2)?,
-            0x2A => _ = self.store_word_left(bus, i)?,
+            0x2A => _ = self.store_word_left_in::<HOOKED>(bus, i)?,
             0x2B => _ = self.store::<HOOKED>(bus, i, 4)?,
-            0x2C => _ = self.store_double_left(bus, i)?,
-            0x2D => _ = self.store_double_right(bus, i)?,
-            0x2E => _ = self.store_word_right(bus, i)?,
+            0x2C => _ = self.store_double_left_in::<HOOKED>(bus, i)?,
+            0x2D => _ = self.store_double_right_in::<HOOKED>(bus, i)?,
+            0x2E => _ = self.store_word_right_in::<HOOKED>(bus, i)?,
             0x38 => _ = self.store_conditional::<HOOKED>(bus, i, 4)?,
             0x3C => _ = self.store_conditional::<HOOKED>(bus, i, 8)?,
             0x3F => _ = self.store::<HOOKED>(bus, i, 8)?,
@@ -451,8 +538,12 @@ impl Cpu {
         }
         if taken {
             let target = self.pc.wrapping_add((signed_immediate(i) << 2) as u64);
-            if HOOKED && link && self.hooks.calls {
-                self.hooks.note_call(self.current_pc, target);
+            if HOOKED {
+                if link && self.hooks.calls {
+                    self.hooks.note_call(self.current_pc, target);
+                }
+                self.hooks.step_ctrl_flags |= crate::cpu::hooks::trace_rec::BRANCH_TAKEN | if link { crate::cpu::hooks::trace_rec::CALL } else { 0 };
+                self.hooks.pending_target_cdl |= if link { crate::cpu::hooks::cdl::SUB_ENTRY } else { crate::cpu::hooks::cdl::JUMP_TARGET } as u8;
             }
             self.branch(target);
             return;
@@ -478,12 +569,23 @@ impl Cpu {
             self.write(rd(i), self.next_pc);
         }
         // A `jalr` is a call and a `jr` through `ra` a return, the conventions `bt` reads (Mars_Debug.md §2).
-        if HOOKED && self.hooks.calls {
-            if link {
-                self.hooks.note_call(self.current_pc, target);
-            } else if rs(i) == 31 {
-                self.hooks.return_after_slot = true;
+        if HOOKED {
+            if self.hooks.calls {
+                if link {
+                    self.hooks.note_call(self.current_pc, target);
+                } else if rs(i) == 31 {
+                    self.hooks.return_after_slot = true;
+                }
             }
+            self.hooks.step_ctrl_flags |= crate::cpu::hooks::trace_rec::BRANCH_TAKEN
+                | if link {
+                    crate::cpu::hooks::trace_rec::CALL
+                } else if rs(i) == 31 {
+                    crate::cpu::hooks::trace_rec::RETURN
+                } else {
+                    0
+                };
+            self.hooks.pending_target_cdl |= if link { crate::cpu::hooks::cdl::SUB_ENTRY } else { crate::cpu::hooks::cdl::JUMP_TARGET } as u8;
         }
         self.branch(target);
     }
@@ -504,6 +606,11 @@ impl Cpu {
 
     #[inline(always)]
     pub(crate) fn load(&mut self, bus: &mut MemoryBus, i: u32, size: u32, signed: bool) -> Exec {
+        self.load_in::<false>(bus, i, size, signed)
+    }
+
+    #[inline(always)]
+    pub(crate) fn load_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32, size: u32, signed: bool) -> Exec {
         let address = self.effective_address(i);
         self.require_alignment(address, size, code::ADDRESS_ERROR_LOAD)?;
         let physical = self.translate_access(self.mirrored(address, size), address, false)?;
@@ -515,6 +622,9 @@ impl Cpu {
         } else {
             bus.load(physical, size)
         };
+        if HOOKED {
+            self.report_load(bus, physical, size, raw);
+        }
         let value = if !signed {
             raw
         } else {
@@ -541,14 +651,14 @@ impl Cpu {
                 bus.dp.wait_write(physical, size, site::STORE);
             }
             bus.rdram.write(physical, value, size);
-            if HOOKED && self.hooks.writes {
-                self.report_store(bus, physical, size);
+            if HOOKED {
+                self.report_store_hooked(bus, physical, size, value);
             }
             return Ok(physical);
         }
         bus.store(physical, value, size);
-        if HOOKED && self.hooks.writes {
-            self.report_store(bus, physical, size);
+        if HOOKED {
+            self.report_store_hooked(bus, physical, size, value);
         }
         Ok(THROUGH_BUS)
     }
@@ -575,8 +685,8 @@ impl Cpu {
     }
 
     /// `LoadLinked`: the load arms the link; the address is taken again after the load, as C# takes it.
-    pub(crate) fn load_linked(&mut self, bus: &mut MemoryBus, i: u32, size: u32) -> Exec {
-        self.load(bus, i, size, size == 4)?;
+    pub(crate) fn load_linked_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32, size: u32) -> Exec {
+        self.load_in::<HOOKED>(bus, i, size, size == 4)?;
         self.linked_flag = true;
         let address = self.effective_address(i);
         let physical = self.translate(address, false)?;
@@ -599,23 +709,29 @@ impl Cpu {
         Ok(())
     }
 
-    pub(crate) fn load_word_left(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
+    pub(crate) fn load_word_left_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (access & 3) as u32 * 8;
         let physical = self.translate_access(access & !3, address, false)?;
         let word = bus.read32(physical);
+        if HOOKED {
+            self.report_load(bus, physical, 4, word as u64);
+        }
         let kept = if shift == 0 { 0 } else { (self.read(rt(i)) as u32) & ((1u32 << shift) - 1) };
         self.write32(rt(i), (word << shift) | kept);
         Ok(())
     }
 
-    pub(crate) fn load_word_right(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
+    pub(crate) fn load_word_right_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (3 - (access & 3) as u32) * 8;
         let physical = self.translate_access(access & !3, address, false)?;
         let word = bus.read32(physical);
+        if HOOKED {
+            self.report_load(bus, physical, 4, word as u64);
+        }
         let previous = self.read(rt(i));
         let merged = (word >> shift) | ((previous as u32) & !(0xFFFF_FFFFu32 >> shift));
         if shift == 0 {
@@ -626,65 +742,103 @@ impl Cpu {
         Ok(())
     }
 
-    pub(crate) fn load_double_left(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
+    pub(crate) fn load_double_left_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (access & 7) as u32 * 8;
         let physical = self.translate_access(access & !7, address, false)?;
         let value = bus.read64(physical);
+        if HOOKED {
+            self.report_load(bus, physical, 8, value);
+        }
         let kept = if shift == 0 { 0 } else { self.read(rt(i)) & ((1u64 << shift) - 1) };
         self.write(rt(i), (value << shift) | kept);
         Ok(())
     }
 
-    pub(crate) fn load_double_right(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
+    pub(crate) fn load_double_right_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (7 - (access & 7) as u32) * 8;
         let physical = self.translate_access(access & !7, address, false)?;
         let value = bus.read64(physical);
+        if HOOKED {
+            self.report_load(bus, physical, 8, value);
+        }
         let kept = self.read(rt(i)) & !(u64::MAX >> shift);
         self.write(rt(i), (value >> shift) | kept);
         Ok(())
     }
 
     pub(crate) fn store_word_left(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
+        self.store_word_left_in::<false>(bus, i)
+    }
+
+    pub(crate) fn store_word_left_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (access & 3) as u32 * 8;
         let physical = self.translate_access(access & !3, address, true)?;
         let kept = bus.read32(physical) & !(0xFFFF_FFFFu32 >> shift);
-        bus.write32(physical, kept | ((self.read(rt(i)) as u32) >> shift));
+        let word = kept | ((self.read(rt(i)) as u32) >> shift);
+        bus.write32(physical, word);
+        if HOOKED {
+            self.report_store_hooked(bus, physical, 4, word as u64);
+        }
         Ok(landed(bus, physical))
     }
 
     pub(crate) fn store_word_right(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
+        self.store_word_right_in::<false>(bus, i)
+    }
+
+    pub(crate) fn store_word_right_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (3 - (access & 3) as u32) * 8;
         let physical = self.translate_access(access & !3, address, true)?;
         let kept = if shift == 0 { 0 } else { bus.read32(physical) & ((1u32 << shift) - 1) };
-        bus.write32(physical, kept | ((self.read(rt(i)) as u32) << shift));
+        let word = kept | ((self.read(rt(i)) as u32) << shift);
+        bus.write32(physical, word);
+        if HOOKED {
+            self.report_store_hooked(bus, physical, 4, word as u64);
+        }
         Ok(landed(bus, physical))
     }
 
     pub(crate) fn store_double_left(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
+        self.store_double_left_in::<false>(bus, i)
+    }
+
+    pub(crate) fn store_double_left_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (access & 7) as u32 * 8;
         let physical = self.translate_access(access & !7, address, true)?;
         let kept = bus.read64(physical) & !(u64::MAX >> shift);
-        bus.write64(physical, kept | (self.read(rt(i)) >> shift));
+        let val = kept | (self.read(rt(i)) >> shift);
+        bus.write64(physical, val);
+        if HOOKED {
+            self.report_store_hooked(bus, physical, 8, val);
+        }
         Ok(landed(bus, physical))
     }
 
     pub(crate) fn store_double_right(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
+        self.store_double_right_in::<false>(bus, i)
+    }
+
+    pub(crate) fn store_double_right_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32) -> Exec<u32> {
         let address = self.effective_address(i);
         let access = self.mirrored(address, 1);
         let shift = (7 - (access & 7) as u32) * 8;
         let physical = self.translate_access(access & !7, address, true)?;
         let kept = if shift == 0 { 0 } else { bus.read64(physical) & ((1u64 << shift) - 1) };
-        bus.write64(physical, kept | (self.read(rt(i)) << shift));
+        let val = kept | (self.read(rt(i)) << shift);
+        bus.write64(physical, val);
+        if HOOKED {
+            self.report_store_hooked(bus, physical, 8, val);
+        }
         Ok(landed(bus, physical))
     }
 
@@ -830,6 +984,10 @@ impl Cpu {
 
     /// `LoadCop1`.
     pub(crate) fn load_cop1(&mut self, bus: &mut MemoryBus, i: u32, wide: bool) -> Exec {
+        self.load_cop1_in::<false>(bus, i, wide)
+    }
+
+    pub(crate) fn load_cop1_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32, wide: bool) -> Exec {
         self.require_cop1()?;
         let size = if wide { 8 } else { 4 };
         let address = self.effective_address(i);
@@ -837,9 +995,15 @@ impl Cpu {
         let physical = self.translate_access(self.mirrored(address, size), address, false)?;
         if wide {
             let value = bus.read64(physical);
+            if HOOKED {
+                self.report_load(bus, physical, 8, value);
+            }
             self.write_fpu_wide(rt(i), value);
         } else {
             let value = bus.read32(physical);
+            if HOOKED {
+                self.report_load(bus, physical, 4, value as u64);
+            }
             self.write_fpu_word(rt(i), value);
         }
         Ok(())
@@ -847,18 +1011,286 @@ impl Cpu {
 
     /// `StoreCop1`: through the bus, never the direct path.
     pub(crate) fn store_cop1(&mut self, bus: &mut MemoryBus, i: u32, wide: bool) -> Exec<u32> {
+        self.store_cop1_in::<false>(bus, i, wide)
+    }
+
+    pub(crate) fn store_cop1_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus, i: u32, wide: bool) -> Exec<u32> {
         self.require_cop1()?;
         let size = if wide { 8 } else { 4 };
         let address = self.effective_address(i);
         self.require_alignment(address, size, code::ADDRESS_ERROR_STORE)?;
         let physical = self.translate_access(self.mirrored(address, size), address, true)?;
         if wide {
-            bus.write64(physical, self.read_fpu_wide(rt(i)));
+            let val = self.read_fpu_wide(rt(i));
+            bus.write64(physical, val);
+            if HOOKED {
+                self.report_store_hooked(bus, physical, 8, val);
+            }
         } else {
-            bus.write32(physical, self.read_fpu_word(rt(i)));
+            let val = self.read_fpu_word(rt(i));
+            bus.write32(physical, val);
+            if HOOKED {
+                self.report_store_hooked(bus, physical, 4, val as u64);
+            }
         }
         Ok(landed(bus, physical))
     }
+
+    /// Hooked bus tick handling RSP trace/CDL and AI PCM CDL alongside existing RSP coverage.
+    #[inline(never)]
+    fn tick_bus_hooked(&mut self, bus: &mut MemoryBus, ticks: i64) {
+        let trace_rsp = self.hooks.trace_mask & 2 != 0;
+        let cdl_imem = self.hooks.cdl_armed[crate::ffi::space::IMEM as usize];
+        let cdl_rdram = self.hooks.cdl_armed[crate::ffi::space::RDRAM as usize];
+        let samples_before = if cdl_rdram { bus.ai.samples_played } else { 0 };
+        let ai_addr_before = if cdl_rdram { bus.ai.address } else { 0 };
+        if !bus.sp.processor.halted && (trace_rsp || cdl_imem) {
+            bus.cycles += ticks;
+            let count = if bus.sp.single_step { 1 } else { ticks.max(1) };
+            for _ in 0..count {
+                if bus.sp.processor.halted {
+                    break;
+                }
+                let rpc = bus.sp.processor.pc & 0xFFC;
+                if cdl_imem {
+                    self.hooks.mark_cdl_exec(crate::ffi::space::IMEM as usize, rpc as usize);
+                }
+                if trace_rsp {
+                    let word = crate::memory::bus_access::be32(&bus.sp_imem[..], rpc);
+                    let b = word.to_be_bytes();
+                    let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+                    let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
+                    let (reg_count, reg_indices, regs) = snapshot_trace_regs(self.hooks.trace_flags, 2, |r| bus.sp.processor.gpr[r] as u64);
+                    self.hooks.trace_log.push_back(emusen_native::core::TraceRecord {
+                        size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
+                        flags: 0,
+                        cycle: bus.cycles as u64,
+                        pc: rpc as u64,
+                        mem_addr: 0,
+                        mem_value: 0,
+                        scanline: rp.scanline,
+                        dot: rp.dot,
+                        disasm_flags: 0,
+                        processor: 1,
+                        insn_len: 4,
+                        reg_count,
+                        mem_space: 0xFF,
+                        insn_bytes: [b[0], b[1], b[2], b[3], 0, 0, 0, 0],
+                        reg_indices,
+                        regs,
+                    });
+                }
+                bus.rsp_step_one();
+                if bus.sp.single_step {
+                    bus.sp.processor.halted = true;
+                    break;
+                }
+            }
+            if bus.cycles >= *bus.next_event {
+                bus.run_events();
+            }
+        } else {
+            bus.tick_traced(ticks);
+        }
+        if cdl_rdram && bus.ai.samples_played > samples_before {
+            let count = ((bus.ai.samples_played - samples_before) as usize).min(1024);
+            self.hooks.mark_cdl(crate::ffi::space::RDRAM as usize, ai_addr_before as usize, count * 4, crate::cpu::hooks::cdl::PCM_AUDIO as u8);
+        }
+    }
+
+    /// Reports a hooked CPU data load to read watches, CDL, trace, and VI read events.
+    #[inline(never)]
+    fn report_load(&mut self, bus: &MemoryBus, physical: u32, size: u32, value: u64) {
+        use crate::cpu::hooks::{cdl, hw_event, trace_cfg};
+        use crate::memory::bus_access::map;
+        if self.hooks.reads && !self.hooks.read_watch_ranges.is_empty() {
+            let pc = self.current_pc as u32;
+            for b in 0..size {
+                if let Some((sp, off, byte)) = peek_physical_byte(bus, physical.wrapping_add(b)) {
+                    self.hooks.shared.note_read(sp, off, byte, pc);
+                }
+            }
+        }
+        if self.hooks.cdl_any {
+            if let Some((sp, off)) = physical_space(bus, physical) {
+                self.hooks.mark_cdl(sp as usize, off as usize, size as usize, cdl::DATA_READ as u8);
+            }
+        }
+        if self.hooks.trace_mask & 1 != 0 && self.hooks.trace_flags & trace_cfg::MEMORY != 0 {
+            let sp = physical_space(bus, physical).map_or(0xFF, |(s, _)| s as u8);
+            self.hooks.note_trace_mem(false, size, physical as u64, value, sp);
+        }
+        if self.hooks.event_categories & hw_event::PPU_READ != 0 && physical >= map::VI_BASE && physical < map::VI_BASE + 0x38 {
+            let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+            let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
+            self.hooks.push_hw_event(hw_event::PPU_READ, rp.scanline, rp.dot, physical, value as u32, self.current_pc as u32, 0, 0xFF, size as u8);
+        }
+    }
+
+    /// Reports a hooked CPU data store to write watches/breaks, CDL, trace, and HW events.
+    #[inline(never)]
+    fn report_store_hooked(&mut self, bus: &MemoryBus, physical: u32, size: u32, value: u64) {
+        use crate::cpu::hooks::{cdl, hw_event, trace_cfg};
+        use crate::memory::bus_access::map;
+        if self.hooks.writes {
+            self.report_store(bus, physical, size);
+        }
+        if self.hooks.cdl_any {
+            if let Some((sp, off)) = physical_space(bus, physical) {
+                self.hooks.mark_cdl(sp as usize, off as usize, size as usize, cdl::DATA_WRITE as u8);
+            }
+        }
+        if self.hooks.trace_mask & 1 != 0 && self.hooks.trace_flags & trace_cfg::MEMORY != 0 {
+            let sp = physical_space(bus, physical).map_or(0xFF, |(s, _)| s as u8);
+            self.hooks.note_trace_mem(true, size, physical as u64, value, sp);
+        }
+        if self.hooks.event_categories != 0 {
+            let cat = if physical >= map::VI_BASE && physical < map::VI_BASE + 0x38 {
+                hw_event::PPU_WRITE
+            } else if physical >= map::DP_COMMAND_BASE && physical < map::DP_COMMAND_BASE + 0x20 {
+                hw_event::GPU_CMD
+            } else if physical >= map::SP_REGISTERS_BASE && physical < map::SP_REGISTERS_BASE + 0x20 {
+                let off = (physical - map::SP_REGISTERS_BASE) & 0x1C;
+                if off == 0x08 || off == 0x0C { hw_event::DMA } else { hw_event::COPROCESSOR }
+            } else if physical >= map::SP_PC_BASE && physical < map::SP_PC_BASE + 8 {
+                hw_event::COPROCESSOR
+            } else if (physical >= map::PI_BASE && physical < map::PI_BASE + 0x34) || (physical >= map::SI_BASE && physical < map::SI_BASE + 0x1C) {
+                hw_event::DMA
+            } else if physical >= map::AI_BASE && physical < map::AI_BASE + 0x18 {
+                hw_event::APU
+            } else if physical >= map::MI_BASE && physical < map::MI_BASE + 0x10 {
+                hw_event::IRQ
+            } else {
+                0
+            };
+            if cat != 0 && self.hooks.event_categories & cat != 0 {
+                let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+                let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
+                self.hooks.push_hw_event(cat, rp.scanline, rp.dot, physical, value as u32, self.current_pc as u32, 0, 0xFF, size as u8);
+            }
+        }
+    }
+
+    /// Marks a translated virtual target address's first byte in CDL.
+    #[inline(never)]
+    fn mark_cdl_target(&mut self, bus: &MemoryBus, target: u64, bits: u8) {
+        if let Some(pa) = self.peek_translate(self.mirrored(target, 4))
+            && let Some((sp, off)) = physical_space(bus, pa)
+        {
+            self.hooks.mark_cdl(sp as usize, off as usize, 1, bits);
+        }
+    }
+
+    /// Side-effect-free virtual-to-physical translation for read-ahead inspection.
+    fn peek_translate(&self, access: u64) -> Option<u32> {
+        if access.wrapping_sub(KERNEL_DIRECT_BASE) < KERNEL_DIRECT_SIZE && self.run.mode == Mode::Kernel {
+            return Some((access as u32) & 0x1FFF_FFFF);
+        }
+        match segments::decode(access, self.run.mode, self.wide_addressing()) {
+            Segment::Direct(p) => Some(p),
+            Segment::Mapped => match self.tlb.try_translate(access, self.cop0[ENTRY_HI], false) {
+                TlbResult::Mapped(p) => Some(p),
+                _ => None,
+            },
+            Segment::Illegal => None,
+        }
+    }
+
+    /// Side-effect-free read-ahead check for READ_BREAK ranges before executing the instruction at `self.pc`.
+    #[inline(never)]
+    pub(crate) fn peek_read_ahead(&mut self, bus: &MemoryBus) -> bool {
+        if !self.hooks.reads || self.hooks.read_break_ranges.is_empty() {
+            return false;
+        }
+        let pc = self.pc;
+        if pc & 3 != 0 {
+            return false;
+        }
+        let Some(fetch_pa) = self.peek_translate(self.mirrored(pc, 4)) else { return false };
+        let Some(insn) = peek_physical_be32(bus, fetch_pa) else { return false };
+        let op = insn >> 26;
+        let (size, aligned_req) = match op {
+            0x20 | 0x24 => (1u32, true),
+            0x21 | 0x25 => (2u32, true),
+            0x23 | 0x27 | 0x30 => (4u32, true),
+            0x34 | 0x37 => (8u32, true),
+            0x31 if self.run.mode == Mode::Kernel || (self.cop0[STATUS] & STATUS_COP1_USABLE != 0) => (4u32, true),
+            0x35 if self.run.mode == Mode::Kernel || (self.cop0[STATUS] & STATUS_COP1_USABLE != 0) => (8u32, true),
+            0x22 | 0x26 => (4u32, false),
+            0x1A | 0x1B => (8u32, false),
+            _ => return false,
+        };
+        let vaddr = self.effective_address(insn);
+        if aligned_req && (vaddr & (size as u64 - 1)) != 0 {
+            return false;
+        }
+        let access = if aligned_req { self.mirrored(vaddr, size) } else { self.mirrored(vaddr, 1) & !(size as u64 - 1) };
+        let Some(physical) = self.peek_translate(access) else { return false };
+        let mut hit = false;
+        for b in 0..size {
+            if let Some((sp, off, byte)) = peek_physical_byte(bus, physical.wrapping_add(b))
+                && self.hooks.shared.note_read_ahead(sp, off, byte, pc as u32)
+            {
+                hit = true;
+            }
+        }
+        hit
+    }
+}
+
+/// Maps a physical address to its `(space_id, offset)` within MarsRT's concrete memory spaces.
+#[inline(always)]
+pub(crate) fn physical_space(bus: &MemoryBus, physical: u32) -> Option<(u32, u32)> {
+    use crate::ffi::space;
+    use crate::memory::bus_access::{map, sp_memory};
+    if (physical as usize) < bus.rdram.len() {
+        return Some((space::RDRAM, physical));
+    }
+    if let Some((imem, offset)) = sp_memory(physical) {
+        return Some((if imem { space::IMEM } else { space::DMEM }, offset));
+    }
+    if physical.wrapping_sub(map::PIF_RAM_BASE) < map::PIF_RAM_SIZE {
+        return Some((space::PIF_RAM, physical - map::PIF_RAM_BASE));
+    }
+    if physical >= map::CART_DOMAIN1_ADDRESS2 && physical < map::PIF_ROM_BASE {
+        let offset = physical - map::CART_DOMAIN1_ADDRESS2;
+        if bus.cart.as_ref().is_some_and(|c| (offset as usize) < c.rom.len()) {
+            return Some((space::ROM, offset));
+        }
+    }
+    None
+}
+
+/// Reads one byte from a physical memory space without mutating hardware state.
+fn peek_physical_byte(bus: &MemoryBus, physical: u32) -> Option<(u32, u32, u8)> {
+    use crate::ffi::space;
+    let (sp, off) = physical_space(bus, physical)?;
+    let byte = match sp {
+        space::RDRAM => {
+            if bus.dp.read_marked(physical) {
+                bus.dp.wait_all();
+            }
+            bus.rdram[off as usize]
+        }
+        space::DMEM => bus.sp_dmem[off as usize],
+        space::IMEM => bus.sp_imem[off as usize],
+        space::PIF_RAM => bus.pif_ram[off as usize],
+        space::ROM => {
+            let word = bus.read_cart32(off & !3);
+            (word >> ((3 - (off & 3)) * 8)) as u8
+        }
+        _ => return None,
+    };
+    Some((sp, off, byte))
+}
+
+/// Reads one big-endian 32-bit word from a physical memory space without side effects.
+fn peek_physical_be32(bus: &MemoryBus, physical: u32) -> Option<u32> {
+    let b0 = peek_physical_byte(bus, physical)?.2;
+    let b1 = peek_physical_byte(bus, physical.wrapping_add(1))?.2;
+    let b2 = peek_physical_byte(bus, physical.wrapping_add(2))?.2;
+    let b3 = peek_physical_byte(bus, physical.wrapping_add(3))?.2;
+    Some(u32::from_be_bytes([b0, b1, b2, b3]))
 }
 
 /// What a store reports when it went through the bus's own `Store` (a device, the cartridge, the MI's repeat), which a block leaves after.
@@ -875,4 +1307,19 @@ fn landed(bus: &MemoryBus, physical: u32) -> u32 {
 #[inline(always)]
 pub(crate) fn sign_extend_operand(value: u64) -> i64 {
     ((value << (64 - MULTIPLY_OPERAND_BITS)) as i64) >> (64 - MULTIPLY_OPERAND_BITS)
+}
+
+/// Captures 8 MIPS GPRs for trace records when `trace_cfg::REGISTERS` is armed.
+fn snapshot_trace_regs(trace_flags: u32, reg_offset: u8, read_reg: impl Fn(usize) -> u64) -> (u8, [u8; 8], [u64; 8]) {
+    let mut reg_indices = [0u8; 8];
+    let mut regs = [0u64; 8];
+    if trace_flags & crate::cpu::hooks::trace_cfg::REGISTERS == 0 {
+        return (0, reg_indices, regs);
+    }
+    const SNAP: [usize; 8] = [2, 3, 4, 5, 8, 9, 29, 31];
+    for (slot, &r) in SNAP.iter().enumerate() {
+        reg_indices[slot] = r as u8 + reg_offset;
+        regs[slot] = read_reg(r);
+    }
+    (8, reg_indices, regs)
 }

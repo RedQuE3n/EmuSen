@@ -199,8 +199,36 @@ impl Cpu {
         }
     }
 
+    /// Writes a COP0 register from the debugger with architectural masks and timer/random side effects.
+    pub(crate) fn debug_write_cop0(&mut self, register: usize, value: u64, bus: &mut MemoryBus) {
+        self.run.recheck = true;
+        if register == COUNT {
+            bus.set_count(value as u32);
+            self.last_count = bus.count();
+            self.schedule_timer(bus);
+            self.cop0_written(bus);
+            return;
+        }
+        self.cop0[register] = match register {
+            COMPARE | CAUSE => value & 0xFFFF_FFFF,
+            _ => self.mask_cop0_write(register, value),
+        };
+        if register == STATUS {
+            self.refresh_mode();
+        }
+        if register == WIRED {
+            self.random_start = self.instructions;
+        }
+        if register == COMPARE {
+            self.cop0[CAUSE] &= !CAUSE_INTERRUPT_TIMER;
+            self.last_count = bus.count();
+            self.schedule_timer(bus);
+        }
+        self.cop0_written(bus);
+    }
+
     /// `MaskCop0Write`: narrower than a word, read-only, constant, or half owned by hardware.
-    fn mask_cop0_write(&self, register: usize, value: u64) -> u64 {
+    pub(crate) fn mask_cop0_write(&self, register: usize, value: u64) -> u64 {
         match register {
             INDEX => value & 0x8000_003F,
             RANDOM => self.cop0[RANDOM],
@@ -312,6 +340,9 @@ impl Cpu {
         self.run.recheck = true;
         self.next_pc = self.pc.wrapping_add(4);
         self.branch_pending = false;
+        if self.hooks.trace_mask & 1 != 0 {
+            self.hooks.step_ctrl_flags |= crate::cpu::hooks::trace_rec::RETURN | crate::cpu::hooks::trace_rec::BRANCH_TAKEN;
+        }
     }
 
     /// `VectorFor`: a refill has its own vector only on the way in from ordinary execution.

@@ -95,6 +95,8 @@ Window {
     property string scraperTest
     // The address Cheats downloads the cheat database from in place of the header's, as a test names its loopback server.
     property string cheatsUrl
+    // Optional catalog JSON URL override for ThemesModel tests; empty uses the live ES-DE catalog.
+    property string themesCatalogUrl
     // Whether a read the start makes is still out: the library's, the settings', or the pads' first (EmuSen_Qt.md §9.3.2).
     readonly property bool reading: library.loading || !settingsModel.ready || !pads.answered
     // The splash keeps the focus, and every press, until it has faded (one that enters Home, until it has ended and the press that skipped it is let go), so that press is never a screen's.
@@ -1291,9 +1293,11 @@ Window {
                     screens: screens
                     library: library
                     platformLibrary: program.platformLibrary
+                    catalogUrl: program.themesCatalogUrl
                     padFamily: program.padFamily
                     splashShown: program.splashShown
                     bigScreen: program.bigScreen
+                    onOpenFolder: (path) => folders.open(path)
                     onUsed: (folder) => program.theme = folder
                     // The start's choice of an ES-DE theme is let go once another look is stored.
                     onRestyled: (esde) => program.esdeChosen = program.esdeChosen && esde

@@ -1664,7 +1664,7 @@ impl SettingsView {
         if let Some(folder) = entry["open"].as_str() {
             return self.read.folders.get(folder).map_or(Outcome::Nothing, |path| Outcome::OpenFolder(path.clone()));
         }
-        if entry["door"] == "themes" && self.themed_settings {
+        if entry["door"] == "themes" && self.themed_settings && !self.eclipse {
             self.theme_kind = crate::themes::Kind::EmuSen;
             return self.open(Page::Themes, text_of(&entry["label"]), index);
         }

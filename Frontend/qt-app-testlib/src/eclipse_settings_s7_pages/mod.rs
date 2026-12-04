@@ -280,7 +280,7 @@ pub fn s7(backend: &str) {
 /// Runs boards #59-#62 checks on an existing test harness.
 pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
     with_s7(harness, "qt-app-eclipse-settings-s7", |scene, sdl, pad, platform, roms| {
-        let mut differences = Vec::new();
+        let differences: Vec<String> = Vec::new();
 
         // Verify Settings -> Consoles -> Super Nintendo omits shader rows (R-20261128-9), and Library omits scraper rows (R-20261128-8).
         for _ in 0..3 {
@@ -328,78 +328,39 @@ pub fn s7_with(harness: &mut emusen_qt_test::Harness, backend: &str) {
         }
         assert_eq!(at(scene).1, "library");
 
-        // Board #61: Library -> Themes (real installed themes only: EmuSen and Eclipse).
+        // Board #61: Library -> Themes opens the Eclipse 2.0 3-column Themes workbench (Screens.Themes).
         focus_id(scene, sdl, pad, "themes");
         press(scene, sdl, pad, PadControl::South);
-        settle(scene);
-        assert_eq!(at(scene), (0, "themes".to_owned()));
-        let theme_rows = settings(scene).shown_rows().to_vec();
-        assert_eq!(theme_rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["EmuSen", "Eclipse"]);
-        let (emusen_help, _) = help_line(scene);
-        if emusen_help != ["Use", "Check", "Kind", "Back", "Home"] {
-            differences.push(format!("Themes help on EmuSen is {emusen_help:?}"));
-        }
-        if !shown(scene, "asideThemeImage") || shown(scene, "asideThemeSwatch") {
-            differences.push("EmuSen theme preview PNG is not drawn cleanly".into());
-        }
-        press(scene, sdl, pad, PadControl::Down);
-        settle(scene);
-        assert_eq!(at(scene).0, 1);
-
-        let themes_words = vec![
-            ("settingsCrumb".into(), "Library".into()),
-            ("inlinePillWords.0".into(), "EmuSen".into()),
-            ("inlinePillWords.1".into(), "ES-DE".into()),
-            ("settingsHeading".into(), "Themes".into()),
-            ("settingsPlace".into(), "2 of 2".into()),
-            ("rowName.0".into(), "EmuSen".into()),
-            ("rowWords.0".into(), "Checked".into()),
-            ("rowName.1".into(), "Eclipse".into()),
-            ("rowWords.1".into(), "In use".into()),
-            ("asideHeading".into(), "Eclipse".into()),
-            ("asideMeta".into(), "By The EmuSen project · EmuSen.Theme 1.29 · dark and light".into()),
-            ("asideSentence".into(), "In use.".into()),
-        ];
-        check_board(
-            scene,
-            THEMES_BOARD,
-            THEMES_LINES,
-            "#1FA890",
-            &["Check", "Kind", "Back", "Home"],
-            &themes_words,
-            &[],
-            &mut differences,
-        );
-        if !shown(scene, "asideThemeSwatch") {
-            differences.push("Eclipse theme preview swatch card is not drawn".into());
-        }
+        wait_for(scene, "screens", "shown", "Themes", 3000);
+        until(scene, "Themes Eclipse workbench visible", |s| shown(s, "themesEclipseWorkbench"));
+        until(scene, "Themes workbench lists EmuSen and Eclipse", |s| {
+            let v: serde_json::Value = serde_json::from_str(&s.property("themesModel", "workbenchJson")).unwrap_or(serde_json::Value::Null);
+            v["cards"].as_array().is_some_and(|c| c.len() == 2)
+        });
+        let wb: serde_json::Value = serde_json::from_str(&scene.property("themesModel", "workbenchJson")).unwrap();
+        let names: Vec<&str> = wb["cards"].as_array().unwrap().iter().filter_map(|c| c["name"].as_str()).collect();
+        assert_eq!(names, ["EmuSen", "Eclipse"]);
         pictures(scene, backend, "themes");
 
-        // Interactive #61: RB/LB and pointer clicks switch inline kind pills; choosing EmuSen transitions back to reference Settings.
-        press(scene, sdl, pad, PadControl::RightShoulder);
+        // Pressing Back returns cleanly to Settings with focus settled on the Themes row.
+        scene.pad(UiButton::Back);
+        wait_for(scene, "screens", "shown", "Settings", 3000);
+        scene.run_pad_clock();
         settle(scene);
-        if settings(scene).shown_rows().len() != 0 {
-            differences.push(format!("ES-DE tab had {} rows", settings(scene).shown_rows().len()));
-        }
-        press(scene, sdl, pad, PadControl::LeftShoulder);
-        settle(scene);
-        assert_eq!(settings(scene).shown_rows().len(), 2);
-        let (px, py) = centre(scene, "inlinePill.1");
-        scene.click(px, py);
-        settle(scene);
-        assert_eq!(settings(scene).shown_rows().len(), 0);
-        let (px, py) = centre(scene, "inlinePill.0");
-        scene.click(px, py);
-        settle(scene);
-        assert_eq!(settings(scene).shown_rows().len(), 2);
+        assert_eq!(at(scene), (2, "library".to_owned()), "focus settles on Themes row after returning from Eclipse Themes workbench");
 
         assert!(differences.is_empty(), "{} differences:\n{}", differences.len(), differences.join("\n"));
 
-        // Choosing EmuSen transitions cleanly back to the reference theme's Settings on row 2 (Themes).
-        focus_id(scene, sdl, pad, "theme:emusen");
-        press_handoff(scene, sdl, pad, "reference Settings active after choosing EmuSen", |s| s.property("settingsSlot", "active") == "true" && s.property("program", "theme").is_empty());
-        assert_eq!(scene.property("screens", "shown"), "Settings");
-        assert_eq!(scene.property("settingsModel", "focused"), "2", "focus lands on Themes (row 2) after switching back from Eclipse Page::Themes");
+        // Re-open Themes, choose EmuSen, and press Back to return cleanly to Reference Settings on row 2 (Themes).
+        press(scene, sdl, pad, PadControl::South);
+        wait_for(scene, "screens", "shown", "Themes", 3000);
+        until(scene, "Themes workbench ready for EmuSen switch", |s| shown(s, "themesEclipseWorkbench"));
+        scene.pad(UiButton::Accept);
+        until(scene, "Reference theme active after choosing EmuSen", |s| s.property("program", "theme").is_empty());
+        scene.pad(UiButton::Back);
+        wait_for(scene, "screens", "shown", "Settings", 3000);
+        until(scene, "reference Settings active after choosing EmuSen", |s| s.property("settingsSlot", "active") == "true");
+        assert_eq!(scene.property("settingsModel", "focused"), "2", "focus lands on Themes (row 2) after switching back from Eclipse Themes workbench");
         scene.assert_quiet();
     });
 }
@@ -503,7 +464,7 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     until(&mut scene, "Eclipse theme active", |s| s.property("theme", "home") == "true");
     scene.run_pad_clock();
 
-    // Open Settings -> Library -> Themes and inspect the store-installed Aurora theme preview + X Check.
+    // Open Settings -> Library -> Themes and inspect the store-installed Aurora theme preview + X Verify Clean.
     until(&mut scene, "Eclipse Home focused", |s| !focused(s).is_empty());
     open_eclipse_settings(&mut scene, &sdl, &pad);
     for _ in 0..4 {
@@ -513,19 +474,32 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     assert_eq!(at(&mut scene).1, "library");
     focus_id(&mut scene, &sdl, &pad, "themes");
     press(&mut scene, &sdl, &pad, PadControl::South);
-    settle(&mut scene);
-    focus_id(&mut scene, &sdl, &pad, "theme:aurora");
-    until(&mut scene, "Aurora preview PNG rendered", |s| shown(s, "asideThemeImage") && !shown(s, "asideThemeSwatch"));
+    wait_for(&mut scene, "screens", "shown", "Themes", 3000);
+    until(&mut scene, "Themes workbench lists Aurora", |s| {
+        let v: serde_json::Value = serde_json::from_str(&s.property("themesModel", "workbenchJson")).unwrap_or(serde_json::Value::Null);
+        v["cards"].as_array().is_some_and(|c| c.len() == 3)
+    });
+    // Down from card 0 (EmuSen) moves to card 2 (Aurora) in the 2-column grid.
+    scene.pad(UiButton::Down);
+    until(&mut scene, "Aurora card selected with preview PNG", |s| {
+        let v: serde_json::Value = serde_json::from_str(&s.property("themesModel", "workbenchJson")).unwrap_or(serde_json::Value::Null);
+        v["selected"]["id"] == "aurora" && !v["selected"]["preview"].as_str().unwrap_or("").is_empty()
+    });
     assert!(scene.property("theme", "warnings").is_empty(), "{}", scene.property("theme", "warnings"));
     scene.assert_quiet();
 
-    press(&mut scene, &sdl, &pad, PadControl::West);
-    until(&mut scene, "Aurora X Check completes", |s| read(&s.tree(), "rowWords.2", "text") == "Checked");
-    assert_eq!(read(&scene.tree(), "asideSentence", "text"), "Checked: nothing found.");
+    scene.pad(UiButton::Screensaver);
+    until(&mut scene, "Aurora X Verify Clean completes", |s| {
+        let v: serde_json::Value = serde_json::from_str(&s.property("themesModel", "workbenchJson")).unwrap_or(serde_json::Value::Null);
+        v["selected"]["findings"] == "Checked: nothing found."
+    });
 
-    // Move to Tools -> Scraper: verify login overlay masking & clearing cleanly without notice interference.
-    press(&mut scene, &sdl, &pad, PadControl::East);
+    // Return to Settings and move to Tools -> Scraper: verify login overlay masking & clearing cleanly.
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    scene.run_pad_clock();
     settle(&mut scene);
+    assert_eq!(at(&mut scene), (2, "library".to_owned()));
     for _ in 0..2 {
         press(&mut scene, &sdl, &pad, PadControl::RightTrigger);
         settle(&mut scene);
@@ -567,9 +541,13 @@ pub fn s7_regressions(harness: &mut emusen_qt_test::Harness) {
     assert_eq!(at(&mut scene).1, "library");
     focus_id(&mut scene, &sdl, &pad, "themes");
     press(&mut scene, &sdl, &pad, PadControl::South);
-    settle(&mut scene);
-    focus_id(&mut scene, &sdl, &pad, "theme:emusen");
-    press_handoff(&mut scene, &sdl, &pad, "Reference Settings active on row 2", |s| s.property("settingsSlot", "active") == "true" && s.property("program", "theme").is_empty());
+    wait_for(&mut scene, "screens", "shown", "Themes", 3000);
+    until(&mut scene, "Themes workbench open", |s| shown(s, "themesEclipseWorkbench"));
+    scene.pad(UiButton::Accept);
+    until(&mut scene, "Reference theme active", |s| s.property("program", "theme").is_empty());
+    scene.pad(UiButton::Back);
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    until(&mut scene, "Reference Settings active on row 2", |s| s.property("settingsSlot", "active") == "true");
     assert_eq!(scene.property("settingsModel", "focused"), "2", "focus lands on Themes (row 2)");
 
     scene.assert_quiet();

@@ -270,3 +270,240 @@ fn splash_pool_and_catalog_metadata_roundtrip_cleanly() {
     assert_eq!(listing.rows[0].licence, "EmuSen Built-In");
     assert_eq!(listing.rows[1].licence, "EmuSen Built-In");
 }
+
+#[test]
+fn catalog_json_parses_esde_entries_and_screenshots() {
+    let raw = r#"{
+        "format": "emusen-themes",
+        "version": 1,
+        "themes": [
+            {
+                "name": "Adroit",
+                "author": "Rick",
+                "folder": "upstream/adroit-es-de",
+                "url": "https://github.com/RickAndTired/adroit-es-de.git",
+                "branch": "main",
+                "commit": "b10faf91accb0f47fba0ec3b6be284f7ed74d1a4",
+                "licence": "CC-BY-NC-SA",
+                "emusen": {
+                    "rating": "major",
+                    "notes": "video elements show still image only",
+                    "missing": ["video.playback", "video.delay"]
+                },
+                "variants": ["Grid Covers", "List"],
+                "colorSchemes": ["Dark", "Light"],
+                "aspectRatios": ["16:10", "16:9", "4:3"],
+                "fontSizes": ["Medium", "Large"],
+                "transitions": ["Slide", "Fade"],
+                "languages": ["en_US", "de_DE"],
+                "screenshots": [
+                    { "image": "https://gitlab.com/es-de/themes/themes-list/-/raw/master/screenshots/adroit-es-de/adroit_01.jpg", "caption": "System view" },
+                    { "image": "https://raw.githubusercontent.com/RedQuE3n/emusen-themes/main/adroit_02.jpg", "caption": "Gamelist view" },
+                    { "image": "file:///etc/passwd", "caption": "Rejected local file" },
+                    { "image": "qrc:/emusen/themes/emusen/assets/previews/home.png", "caption": "Rejected qrc" },
+                    { "image": "https://evil.example.com/ssrf.jpg", "caption": "Rejected host" },
+                    { "image": "http://127.0.0.1:9999/ssrf.png", "caption": "Rejected loopback" }
+                ]
+            },
+            {
+                "name": "Analogue OS Menu",
+                "author": "ant",
+                "folder": "upstream/analogue-os-menu-es-de",
+                "url": "https://gitlab.com/thraeg-group/grimmlex-es-de.git",
+                "commit": "1234567890abcdef",
+                "licence": null,
+                "emusen": { "rating": "minor", "notes": "2 minor properties unmapped", "missing": [] },
+                "screenshots": [
+                    { "image": "https://github.com/org/repo/raw/main/analogue_01.jpg", "caption": "Main menu" }
+                ]
+            },
+            {
+                "name": "NXE Menu",
+                "author": "someone",
+                "folder": "upstream/nxe-menu-es-de",
+                "url": "https://github.com/org/nxe.git",
+                "commit": "deadbeef",
+                "emusen": { "rating": "fails", "notes": "refused by loader", "missing": ["carousel.itemLinearScale"] }
+            }
+        ]
+    }"#;
+    let parsed = themes::parse_catalog_json(raw).expect("valid catalog JSON");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0].id, "adroit-es-de");
+    assert_eq!(parsed[0].compat, "Compatible");
+    assert_eq!(parsed[0].missing.len(), 2);
+    assert_eq!(parsed[0].variants, ["Grid Covers", "List"]);
+    assert_eq!(parsed[0].screenshots.len(), 2, "file:, qrc:, evil host, and loopback URLs are stripped");
+    assert_eq!(parsed[0].screenshots[1].caption, "Gamelist view");
+    assert_eq!(parsed[1].id, "analogue-os-menu-es-de");
+    assert_eq!(parsed[1].licence, "Unspecified");
+    assert_eq!(parsed[1].compat, "Verified");
+    assert_eq!(parsed[2].compat, "Experimental");
+    assert!(themes::parse_catalog_json("{}").is_err());
+
+    // Loopback screenshots are accepted only when allow_loopback is enabled.
+    let parsed_lb = themes::parse_catalog_json_for(raw, true).expect("loopback catalog JSON");
+    assert_eq!(parsed_lb[0].screenshots.len(), 3);
+    assert!(!themes::is_allowed_screenshot_url("https://gitlab.com/a/../b.jpg", false));
+    assert!(!themes::is_allowed_screenshot_url("https://gitlab.com/user@host/a.jpg", false));
+    assert!(!themes::is_allowed_screenshot_url("https://gitlab.com/a\\b.jpg", false));
+    assert!(!themes::is_allowed_screenshot_url("https://gitlab.com/a b.jpg", false));
+}
+
+#[test]
+fn archive_url_builder_supports_github_gitlab_and_rejects_unsafe_inputs() {
+    assert_eq!(
+        themes::archive_url_for("https://github.com/RickAndTired/adroit-es-de.git", "b10faf91", "main", false).unwrap(),
+        "https://github.com/RickAndTired/adroit-es-de/archive/b10faf91.zip"
+    );
+    assert_eq!(
+        themes::archive_url_for("https://github.com/anthonycaccese/iconic-es-de", "", "master", false).unwrap(),
+        "https://github.com/anthonycaccese/iconic-es-de/archive/master.zip"
+    );
+    assert_eq!(
+        themes::archive_url_for("https://gitlab.com/thraeg-group/grimmlex-es-de.git", "abc1234", "main", false).unwrap(),
+        "https://gitlab.com/thraeg-group/grimmlex-es-de/-/archive/abc1234/grimmlex-es-de-abc1234.zip"
+    );
+    assert!(themes::archive_url_for("http://127.0.0.1:8080/theme.zip", "", "main", false).is_err(), "loopback rejected when disabled");
+    assert_eq!(
+        themes::archive_url_for("http://127.0.0.1:8080/theme.zip", "", "main", true).unwrap(),
+        "http://127.0.0.1:8080/theme.zip"
+    );
+    assert!(themes::archive_url_for("https://github.com/owner/repo?x=1#", "abc", "main", false).is_err());
+    assert!(themes::archive_url_for("https://gitlab.com/a/../b.git", "abc", "main", false).is_err());
+    assert!(themes::archive_url_for("https://github.com/owner/re@po.git", "abc", "main", false).is_err());
+    assert!(themes::archive_url_for("https://github.com/a/b.git", "../evil", "main", false).is_err());
+    assert!(themes::archive_url_for("https://evil.example.com/a/b.git", "abc", "main", false).is_err());
+    assert!(themes::archive_url_for("", "abc", "main", false).is_err());
+}
+
+#[test]
+fn preview_cache_paths_route_into_sandbox_store_for_temp_worlds() {
+    let tmp_store = std::env::temp_dir().join("emusen-preview-sandbox-test").join("Themes");
+    let dir = themes::preview_cache_dir(Some(&tmp_store), "iconic-es-de");
+    assert!(dir.starts_with(tmp_store.parent().unwrap().join("cache")), "sandbox store routes preview cache under temp world: {}", dir.display());
+    let file = themes::preview_cache_file(Some(&tmp_store), "iconic-es-de", 0, "https://gitlab.com/a/b.png");
+    assert_eq!(file, dir.join("shot_00.png"));
+    let user_dir = themes::preview_cache_dir(None, "iconic-es-de");
+    assert!(user_dir.starts_with(themes::user_cache_root()), "default store routes under user cache root: {}", user_dir.display());
+}
+
+fn make_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut buf);
+        for (name, data, mode) in entries {
+            let mut opts = zip::write::SimpleFileOptions::default();
+            if let Some(m) = mode {
+                opts = opts.unix_permissions(*m);
+            }
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+#[test]
+fn theme_zip_extractor_strips_top_dir_swaps_atomically_and_blocks_zip_slip() {
+    let root = std::env::temp_dir().join(format!("emusen-themes-zip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dest = root.join("sample-es-de");
+
+    // Valid archive with uniform top-level repo folder.
+    let valid_zip = make_zip(&[
+        ("sample-es-de-abc123/capabilities.xml", b"<themeCapabilities><themeName>Sample</themeName></themeCapabilities>", None),
+        ("sample-es-de-abc123/theme.xml", b"<theme><view name=\"system\"></view></theme>", None),
+    ]);
+    let count = themes::extract_theme_zip(&valid_zip, &dest).expect("valid archive extracts");
+    assert_eq!(count, 2);
+    assert!(dest.join("capabilities.xml").is_file());
+    assert!(dest.join("theme.xml").is_file());
+    assert_eq!(themes::kind_of(&dest), Some(Kind::Esde));
+
+    // Reject path traversal (`..`), absolute paths, drive prefixes, and symlinks.
+    let traversal = make_zip(&[("../escape.xml", b"bad", None)]);
+    assert!(themes::extract_theme_zip(&traversal, &dest).is_err());
+    let absolute = make_zip(&[("/etc/passwd", b"bad", None)]);
+    assert!(themes::extract_theme_zip(&absolute, &dest).is_err());
+    let drive = make_zip(&[("C:evil/theme.xml", b"bad", None)]);
+    assert!(themes::extract_theme_zip(&drive, &dest).is_err());
+    let mut symlink_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut symlink_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("repo/theme.xml", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"<theme/>").unwrap();
+        zw.add_symlink("repo/link", "/etc/passwd", opts).unwrap();
+        zw.finish().unwrap();
+    }
+    assert!(themes::extract_theme_zip(&symlink_buf.into_inner(), &dest).is_err());
+    let non_theme = make_zip(&[("repo/README.md", b"hello", None)]);
+    assert!(themes::extract_theme_zip(&non_theme, &dest).is_err());
+
+    // Original installed theme remains untouched after rejected archives.
+    assert!(dest.join("capabilities.xml").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn three_zone_controller_navigation_and_preview_modal_state_work_cleanly() {
+    use emusen_qt_models::themes::{FilterTarget, InspectorRowKind, NavAction, NavDir, WorkbenchNav};
+
+    let inspector = vec![
+        InspectorRowKind::PreviewStage,
+        InspectorRowKind::PreviewMode,
+        InspectorRowKind::Axis { index: 0, editable: true },
+        InspectorRowKind::Axis { index: 1, editable: false },
+        InspectorRowKind::ActionFullPreview,
+        InspectorRowKind::ActionVerify,
+        InspectorRowKind::ActionPrimary,
+        InspectorRowKind::ActionOpenFolder,
+    ];
+    let mut nav = WorkbenchNav::default();
+    assert_eq!(nav.zone, 1, "starts on Zone 1 Cards");
+
+    // Zone 1 Cards: col 0 -> Left moves to Zone 0 Filters.
+    assert_eq!(nav.move_dir(NavDir::Left, 0, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.zone, 0);
+    assert_eq!(nav.filter_target(), FilterTarget::Format("all"));
+    assert_eq!(nav.move_dir(NavDir::Down, 0, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.filter_target(), FilterTarget::Format("qml"));
+    // Right from Zone 0 returns to Zone 1 Cards.
+    assert_eq!(nav.move_dir(NavDir::Right, 0, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.zone, 1);
+
+    // Zone 1 Cards: Right from col 0 selects col 1; Right from col 1 enters Zone 2 Inspector.
+    assert_eq!(nav.move_dir(NavDir::Right, 0, 4, &inspector, 0), NavAction::SelectCard(1));
+    assert_eq!(nav.move_dir(NavDir::Right, 1, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.zone, 2);
+    assert_eq!(nav.inspector_idx, 0);
+
+    // Zone 2 Inspector: PreviewStage Left returns to Zone 1; PreviewMode and editable Axis step Left/Right.
+    assert_eq!(nav.move_dir(NavDir::Down, 1, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.move_dir(NavDir::Right, 1, 4, &inspector, 0), NavAction::StepPreviewMode(1));
+    assert_eq!(nav.move_dir(NavDir::Down, 1, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.move_dir(NavDir::Right, 1, 4, &inspector, 0), NavAction::StepAxis(0, 1));
+    assert_eq!(nav.move_dir(NavDir::Left, 1, 4, &inspector, 0), NavAction::StepAxis(0, -1));
+    // Non-editable axis Left returns to Zone 1 Cards.
+    assert_eq!(nav.move_dir(NavDir::Down, 1, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.move_dir(NavDir::Left, 1, 4, &inspector, 0), NavAction::ZoneChanged);
+    assert_eq!(nav.zone, 1);
+
+    // Preview Modal focus lock & screenshot cycling.
+    nav.open_modal(3);
+    assert!(nav.modal_open);
+    assert_eq!(nav.modal_shot, 0);
+    assert_eq!(nav.move_dir(NavDir::Right, 1, 4, &inspector, 3), NavAction::StepModalShot(1));
+    assert_eq!(nav.modal_shot, 1);
+    assert_eq!(nav.move_dir(NavDir::Left, 1, 4, &inspector, 3), NavAction::StepModalShot(-1));
+    assert_eq!(nav.modal_shot, 0);
+    assert_eq!(nav.move_dir(NavDir::Left, 1, 4, &inspector, 3), NavAction::StepModalShot(-1));
+    assert_eq!(nav.modal_shot, 2, "wraps backwards to last shot");
+    assert_eq!(nav.move_dir(NavDir::Down, 1, 4, &inspector, 3), NavAction::None, "modal locks Up/Down");
+    nav.close_modal();
+    assert!(!nav.modal_open);
+    assert_eq!(nav.zone, 1, "restores prior zone on close");
+}

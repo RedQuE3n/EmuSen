@@ -130,3 +130,5 @@ mod eclipse_tokens_agnostic;
 mod eclipse_tools_t4;
 #[path = "eclipse_soft/eclipse_v2_gallery.rs"]
 mod eclipse_v2_gallery;
+#[path = "eclipse_soft/themes_workbench.rs"]
+mod themes_workbench;

@@ -16,6 +16,7 @@ Kit.NormalizedCanvas {
     property bool inputs: true
     signal backed()
     signal acted(string key)
+    signal openFolderRequested(string path)
 
     readonly property bool eclipseMode: Kit.Tokens.coronaRim > 0
     readonly property real boardHeight: 1200
@@ -24,6 +25,9 @@ Kit.NormalizedCanvas {
     readonly property var words: tab.wb.words ?? ({})
     readonly property var sel: tab.wb.selected ?? null
     readonly property real stageWidth: tab.width - 192 * tab.px
+
+    onEclipseModeChanged: if (tab.inputs && tab.eclipseMode) eclipseWorkbench.forceActiveFocus()
+    Component.onCompleted: if (tab.inputs && tab.eclipseMode) eclipseWorkbench.forceActiveFocus()
 
     // Reference theme fallback (only active when Eclipse is not loaded).
     Loader {
@@ -178,13 +182,19 @@ Kit.NormalizedCanvas {
         visible: tab.eclipseMode
         focus: tab.inputs && tab.eclipseMode
 
-        Keys.onEscapePressed: tab.backed()
         Keys.onPressed: (event) => event.accepted = tab.themes.handleWorkbenchKey(event.key)
 
         Connections {
             target: Kit.PadRouter
-            enabled: eclipseWorkbench.activeFocus && tab.eclipseMode
+            enabled: eclipseWorkbench.activeFocus && tab.inputs && tab.eclipseMode
             function onPressed(button, repeat, jump) { tab.themes.handleWorkbenchPad(button, repeat) }
+        }
+
+        Timer {
+            interval: 16
+            repeat: true
+            running: eclipseWorkbench.activeFocus && tab.inputs && tab.eclipseMode && Kit.PadRouter.clockRunning && Kit.PadRouter.pending
+            onTriggered: Kit.PadRouter.pump()
         }
 
         Connections {
@@ -215,9 +225,9 @@ Kit.NormalizedCanvas {
             id: topHeader
             objectName: "themesEclipseHeader"
             x: 96 * tab.px
-            y: 44 * tab.px
+            y: 42 * tab.px
             width: tab.stageWidth
-            height: 60 * tab.px
+            height: 54 * tab.px
 
             Row {
                 anchors.left: parent.left
@@ -226,12 +236,12 @@ Kit.NormalizedCanvas {
 
                 Item {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 34 * tab.px
-                    height: 34 * tab.px
+                    width: 32 * tab.px
+                    height: 32 * tab.px
                     Shape {
                         width: 34
                         height: 34
-                        scale: tab.px
+                        scale: tab.px * (32 / 34)
                         transformOrigin: Item.TopLeft
                         preferredRendererType: Shape.CurveRenderer
                         ShapePath {
@@ -248,7 +258,7 @@ Kit.NormalizedCanvas {
                     unit: tab.px
                     boardLine: true
                     text: tab.words.crumbSettings ?? ""
-                    size: 22
+                    size: 21
                     color: Kit.Tokens.muted
                     TapHandler { onTapped: tab.backed() }
                 }
@@ -258,7 +268,7 @@ Kit.NormalizedCanvas {
                     unit: tab.px
                     boardLine: true
                     text: tab.words.crumbSep ?? ""
-                    size: 22
+                    size: 21
                     color: ThemeInk.dim
                 }
 
@@ -267,7 +277,7 @@ Kit.NormalizedCanvas {
                     unit: tab.px
                     boardLine: true
                     text: tab.words.crumbTools ?? ""
-                    size: 22
+                    size: 21
                     color: Kit.Tokens.muted
                     TapHandler { onTapped: tab.backed() }
                 }
@@ -277,7 +287,7 @@ Kit.NormalizedCanvas {
                     unit: tab.px
                     boardLine: true
                     text: tab.words.crumbSep ?? ""
-                    size: 22
+                    size: 21
                     color: ThemeInk.dim
                 }
 
@@ -294,14 +304,14 @@ Kit.NormalizedCanvas {
             }
         }
 
-        // Mode subtabs (Installed / Catalog [Planned]) + Check All Clean action bar.
+        // Mode subtabs (Installed / Theme Catalog) + Check All Clean / Open Themes Folder pills.
         Item {
             id: modeBar
             objectName: "themesModeBar"
             x: 96 * tab.px
-            y: 118 * tab.px
+            y: 108 * tab.px
             width: tab.stageWidth
-            height: 48 * tab.px
+            height: 46 * tab.px
 
             Row {
                 anchors.left: parent.left
@@ -331,44 +341,21 @@ Kit.NormalizedCanvas {
 
                 Rectangle {
                     objectName: "themesTabCatalog"
-                    width: catRow.implicitWidth + 30 * tab.px
+                    width: catTxt.width + 32 * tab.px
                     height: 42 * tab.px
                     radius: 21 * tab.px
                     color: tab.wb.isCatalogMode === true ? Kit.Tokens.accent : ThemeInk.glassPill
                     border.width: 1 * tab.px
                     border.color: tab.wb.isCatalogMode === true ? Kit.Tokens.accent : ThemeInk.hairline
-                    Row {
-                        id: catRow
+                    CardLine {
+                        id: catTxt
                         anchors.centerIn: parent
-                        spacing: 8 * tab.px
-                        CardLine {
-                            anchors.verticalCenter: parent.verticalCenter
-                            unit: tab.px
-                            boardLine: true
-                            text: tab.wb.catalogTabLabel ?? ""
-                            size: 16
-                            weight: Font.Bold
-                            color: tab.wb.isCatalogMode === true ? Kit.Tokens.overAccent : Kit.Tokens.text
-                        }
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: catPlanTxt.width + 14 * tab.px
-                            height: 22 * tab.px
-                            radius: 11 * tab.px
-                            color: ThemeInk.attentionFill
-                            border.width: 1 * tab.px
-                            border.color: ThemeInk.attention
-                            CardLine {
-                                id: catPlanTxt
-                                anchors.centerIn: parent
-                                unit: tab.px
-                                boardLine: true
-                                text: tab.words.plannedBadge ?? ""
-                                size: 11
-                                weight: Font.Bold
-                                color: ThemeInk.attention
-                            }
-                        }
+                        unit: tab.px
+                        boardLine: true
+                        text: tab.wb.catalogTabLabel ?? ""
+                        size: 16
+                        weight: Font.Bold
+                        color: tab.wb.isCatalogMode === true ? Kit.Tokens.overAccent : Kit.Tokens.text
                     }
                     TapHandler { onTapped: tab.themes.setWorkbenchMode(tab.wb.catalogModeKey ?? "") }
                 }
@@ -393,37 +380,58 @@ Kit.NormalizedCanvas {
                         unit: tab.px
                         boardLine: true
                         text: tab.words.checkAll ?? ""
-                        size: 15
+                        size: 14
                         weight: Font.DemiBold
                         color: Kit.Tokens.text
                     }
                     TapHandler { onTapped: tab.themes.verifyAll() }
                 }
+
+                Rectangle {
+                    objectName: "themesTopFolderBtn"
+                    width: topFolderTxt.width + 28 * tab.px
+                    height: 40 * tab.px
+                    radius: 20 * tab.px
+                    color: ThemeInk.glassStrong
+                    border.width: 1 * tab.px
+                    border.color: ThemeInk.hairline
+                    CardLine {
+                        id: topFolderTxt
+                        anchors.centerIn: parent
+                        unit: tab.px
+                        boardLine: true
+                        text: tab.words.openFolder ?? ""
+                        size: 14
+                        weight: Font.DemiBold
+                        color: Kit.Tokens.text
+                    }
+                    TapHandler { onTapped: tab.themes.openThemesFolder() }
+                }
             }
         }
 
-        // 3-Column Themes Workbench Body.
+        // 3-Column Themes Workbench Body (Pilot .themes-wb: 260u | 2-col Grid | 510u).
         RowLayout {
             id: wbBody
             x: 96 * tab.px
-            y: 182 * tab.px
+            y: 168 * tab.px
             width: tab.stageWidth
-            height: tab.height - 278 * tab.px
-            spacing: 20 * tab.px
+            height: tab.height - 248 * tab.px
+            spacing: 18 * tab.px
 
-            // Column 1: Format, Compatibility, Licence Filters + Startup Splash Pool.
+            // Column 1 (Zone 0): Format, Compatibility, Licence Filters + Startup Splash Pool.
             Rectangle {
                 objectName: "themesFilterPane"
-                Layout.preferredWidth: 280 * tab.px
+                Layout.preferredWidth: 260 * tab.px
                 Layout.fillHeight: true
-                radius: 22 * tab.px
+                radius: 20 * tab.px
                 color: ThemeInk.glassStrong
-                border.width: 1 * tab.px
-                border.color: ThemeInk.hairline
+                border.width: (tab.wb.focusZone === 0 ? 2 : 1) * tab.px
+                border.color: tab.wb.focusZone === 0 ? ThemeInk.coronaSoft : ThemeInk.hairline
 
                 Flickable {
                     anchors.fill: parent
-                    anchors.margins: 18 * tab.px
+                    anchors.margins: 16 * tab.px
                     contentWidth: width
                     contentHeight: filterCol.implicitHeight
                     clip: true
@@ -431,13 +439,13 @@ Kit.NormalizedCanvas {
                     ColumnLayout {
                         id: filterCol
                         width: parent.width
-                        spacing: 8 * tab.px
+                        spacing: 6 * tab.px
 
                         CardLine {
                             unit: tab.px
                             boardLine: true
                             text: tab.words.formatHeading ?? ""
-                            size: 12
+                            size: 11
                             weight: Font.Bold
                             spacing: 1.2
                             color: Kit.Tokens.muted
@@ -449,32 +457,37 @@ Kit.NormalizedCanvas {
                                 id: fmtChip
                                 required property var modelData
                                 readonly property bool active: fmtChip.modelData.active === true
+                                readonly property bool focused: fmtChip.modelData.focused === true
                                 objectName: "themesFormatChip." + fmtChip.modelData.key
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 36 * tab.px
+                                Layout.preferredHeight: 34 * tab.px
                                 radius: 10 * tab.px
-                                color: fmtChip.active ? Kit.Tokens.accent : "transparent"
+                                color: fmtChip.active ? Kit.Tokens.accent : (fmtChip.focused ? ThemeInk.surfaceRaised : "transparent")
+                                border.width: (fmtChip.focused ? 2.5 : 1) * tab.px
+                                border.color: fmtChip.focused ? Kit.Tokens.coronaColor : "transparent"
                                 CardLine {
                                     x: 12 * tab.px
                                     anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 20 * tab.px
                                     unit: tab.px
                                     boardLine: true
                                     text: fmtChip.modelData.label ?? ""
-                                    size: 15
-                                    weight: fmtChip.active ? Font.Bold : Font.Normal
+                                    size: 14
+                                    weight: fmtChip.active || fmtChip.focused ? Font.Bold : Font.Normal
                                     color: fmtChip.active ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                    elide: Text.ElideRight
                                 }
                                 TapHandler { onTapped: tab.themes.setFormatFilter(fmtChip.modelData.key) }
                             }
                         }
 
-                        Item { Layout.preferredHeight: 8 * tab.px }
+                        Item { Layout.preferredHeight: 6 * tab.px }
 
                         CardLine {
                             unit: tab.px
                             boardLine: true
                             text: tab.words.compatHeading ?? ""
-                            size: 12
+                            size: 11
                             weight: Font.Bold
                             spacing: 1.2
                             color: Kit.Tokens.muted
@@ -486,32 +499,37 @@ Kit.NormalizedCanvas {
                                 id: cmpChip
                                 required property var modelData
                                 readonly property bool active: cmpChip.modelData.active === true
+                                readonly property bool focused: cmpChip.modelData.focused === true
                                 objectName: "themesCompatChip." + cmpChip.modelData.key
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 36 * tab.px
+                                Layout.preferredHeight: 34 * tab.px
                                 radius: 10 * tab.px
-                                color: cmpChip.active ? Kit.Tokens.accent : "transparent"
+                                color: cmpChip.active ? Kit.Tokens.accent : (cmpChip.focused ? ThemeInk.surfaceRaised : "transparent")
+                                border.width: (cmpChip.focused ? 2.5 : 1) * tab.px
+                                border.color: cmpChip.focused ? Kit.Tokens.coronaColor : "transparent"
                                 CardLine {
                                     x: 12 * tab.px
                                     anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 20 * tab.px
                                     unit: tab.px
                                     boardLine: true
                                     text: cmpChip.modelData.label ?? ""
-                                    size: 14
-                                    weight: cmpChip.active ? Font.Bold : Font.Normal
+                                    size: 13
+                                    weight: cmpChip.active || cmpChip.focused ? Font.Bold : Font.Normal
                                     color: cmpChip.active ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                    elide: Text.ElideRight
                                 }
                                 TapHandler { onTapped: tab.themes.setCompatFilter(cmpChip.modelData.key) }
                             }
                         }
 
-                        Item { Layout.preferredHeight: 8 * tab.px }
+                        Item { Layout.preferredHeight: 6 * tab.px }
 
                         CardLine {
                             unit: tab.px
                             boardLine: true
                             text: tab.words.licenceHeading ?? ""
-                            size: 12
+                            size: 11
                             weight: Font.Bold
                             spacing: 1.2
                             color: Kit.Tokens.muted
@@ -523,56 +541,40 @@ Kit.NormalizedCanvas {
                                 id: licChip
                                 required property var modelData
                                 readonly property bool active: licChip.modelData.active === true
+                                readonly property bool focused: licChip.modelData.focused === true
                                 objectName: "themesLicenceChip." + licChip.modelData.key
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 36 * tab.px
+                                Layout.preferredHeight: 34 * tab.px
                                 radius: 10 * tab.px
-                                color: licChip.active ? Kit.Tokens.accent : "transparent"
+                                color: licChip.active ? Kit.Tokens.accent : (licChip.focused ? ThemeInk.surfaceRaised : "transparent")
+                                border.width: (licChip.focused ? 2.5 : 1) * tab.px
+                                border.color: licChip.focused ? Kit.Tokens.coronaColor : "transparent"
                                 CardLine {
                                     x: 12 * tab.px
                                     anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 20 * tab.px
                                     unit: tab.px
                                     boardLine: true
                                     text: licChip.modelData.label ?? ""
-                                    size: 14
-                                    weight: licChip.active ? Font.Bold : Font.Normal
+                                    size: 12
+                                    weight: licChip.active || licChip.focused ? Font.Bold : Font.Normal
                                     color: licChip.active ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                    elide: Text.ElideRight
                                 }
                                 TapHandler { onTapped: tab.themes.setLicenceFilter(licChip.modelData.key) }
                             }
                         }
 
-                        Item { Layout.preferredHeight: 12 * tab.px }
+                        Item { Layout.preferredHeight: 8 * tab.px }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            CardLine {
-                                unit: tab.px
-                                boardLine: true
-                                text: tab.words.splashHeading ?? ""
-                                size: 12
-                                weight: Font.Bold
-                                spacing: 1.1
-                                color: Kit.Tokens.muted
-                            }
-                            Rectangle {
-                                Layout.preferredWidth: spPlanTxt.width + 12 * tab.px
-                                Layout.preferredHeight: 20 * tab.px
-                                radius: 10 * tab.px
-                                color: ThemeInk.attentionFill
-                                border.width: 1 * tab.px
-                                border.color: ThemeInk.attention
-                                CardLine {
-                                    id: spPlanTxt
-                                    anchors.centerIn: parent
-                                    unit: tab.px
-                                    boardLine: true
-                                    text: tab.words.plannedBadge ?? ""
-                                    size: 10
-                                    weight: Font.Bold
-                                    color: ThemeInk.attention
-                                }
-                            }
+                        CardLine {
+                            unit: tab.px
+                            boardLine: true
+                            text: tab.words.splashHeading ?? ""
+                            size: 11
+                            weight: Font.Bold
+                            spacing: 1.1
+                            color: Kit.Tokens.muted
                         }
 
                         RowLayout {
@@ -584,19 +586,20 @@ Kit.NormalizedCanvas {
                                     id: spBtn
                                     required property var modelData
                                     readonly property bool active: spBtn.modelData.active === true
+                                    readonly property bool focused: spBtn.modelData.focused === true
                                     objectName: "themesSplashPool." + spBtn.modelData.key
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 38 * tab.px
-                                    radius: 19 * tab.px
+                                    Layout.preferredHeight: 36 * tab.px
+                                    radius: 18 * tab.px
                                     color: spBtn.active ? Kit.Tokens.accent : ThemeInk.glassPill
-                                    border.width: 1 * tab.px
-                                    border.color: spBtn.active ? Kit.Tokens.accent : ThemeInk.hairline
+                                    border.width: (spBtn.focused ? 2.5 : 1) * tab.px
+                                    border.color: spBtn.focused ? Kit.Tokens.coronaColor : (spBtn.active ? Kit.Tokens.accent : ThemeInk.hairline)
                                     CardLine {
                                         anchors.centerIn: parent
                                         unit: tab.px
                                         boardLine: true
                                         text: spBtn.modelData.label ?? ""
-                                        size: 14
+                                        size: 13
                                         weight: Font.Bold
                                         color: spBtn.active ? Kit.Tokens.overAccent : Kit.Tokens.text
                                     }
@@ -608,30 +611,43 @@ Kit.NormalizedCanvas {
                 }
             }
 
-            // Column 2: 2-Column Theme Card Grid.
+            // Column 2 (Zone 1): 2-Column Theme Card Grid with auto-scroll.
             Rectangle {
                 objectName: "themesGridPane"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 22 * tab.px
+                radius: 20 * tab.px
                 color: ThemeInk.glassStrong
-                border.width: 1 * tab.px
-                border.color: ThemeInk.hairline
+                border.width: (tab.wb.focusZone === 1 ? 2 : 1) * tab.px
+                border.color: tab.wb.focusZone === 1 ? ThemeInk.coronaSoft : ThemeInk.hairline
+
+                CardLine {
+                    anchors.centerIn: parent
+                    visible: (tab.wb.cards ?? []).length === 0
+                    unit: tab.px
+                    boardLine: true
+                    text: tab.words.emptyCatalog ?? ""
+                    size: 16
+                    color: Kit.Tokens.muted
+                }
 
                 GridView {
                     id: themeCardsGrid
                     objectName: "themesCardGrid"
                     anchors.fill: parent
-                    anchors.margins: 18 * tab.px
+                    anchors.margins: 16 * tab.px
                     cellWidth: Math.floor(width / 2)
-                    cellHeight: 236 * tab.px
+                    cellHeight: 232 * tab.px
                     clip: true
+                    currentIndex: tab.wb.selectedIndex ?? 0
+                    onCurrentIndexChanged: positionViewAtIndex(currentIndex, GridView.Contain)
                     model: tab.wb.cards ?? []
                     delegate: Item {
                         id: tCard
                         required property int index
                         required property var modelData
                         readonly property bool isSel: tCard.modelData.selected === true
+                        readonly property bool isFoc: tCard.modelData.focused === true
                         readonly property bool inUse: tCard.modelData.current === true
                         objectName: tCard.modelData.objectName ?? ""
                         width: themeCardsGrid.cellWidth - 12 * tab.px
@@ -639,21 +655,21 @@ Kit.NormalizedCanvas {
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 18 * tab.px
+                            radius: 16 * tab.px
                             color: tCard.isSel ? Kit.Tokens.surfaceRaised : Kit.Tokens.inputSurface
-                            border.width: (tCard.isSel ? 2 : 1) * tab.px
-                            border.color: tCard.isSel ? Kit.Tokens.coronaColor : ThemeInk.hairline
+                            border.width: (tCard.isFoc ? 3 : tCard.isSel ? 1.5 : 1) * tab.px
+                            border.color: tCard.isFoc ? Kit.Tokens.coronaColor : (tCard.isSel ? ThemeInk.coronaSoft : ThemeInk.hairline)
 
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.margins: 12 * tab.px
-                                spacing: 8 * tab.px
+                                anchors.margins: 11 * tab.px
+                                spacing: 7 * tab.px
 
-                                // Card thumbnail mockup or real preview image.
+                                // Card thumbnail mockup or real cached screenshot.
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    radius: 12 * tab.px
+                                    radius: 11 * tab.px
                                     color: Kit.Tokens.surface
                                     border.width: 1 * tab.px
                                     border.color: ThemeInk.hairline
@@ -664,40 +680,41 @@ Kit.NormalizedCanvas {
                                         visible: (tCard.modelData.preview ?? "").length > 0
                                         source: tCard.modelData.preview ?? ""
                                         fillMode: Image.PreserveAspectCrop
-                                        asynchronous: false
+                                        asynchronous: true
+                                        smooth: true
                                     }
 
                                     Item {
                                         anchors.fill: parent
                                         visible: (tCard.modelData.preview ?? "").length === 0
                                         Rectangle {
-                                            x: 16 * tab.px
-                                            y: 22 * tab.px
-                                            width: 96 * tab.px
-                                            height: 12 * tab.px
-                                            radius: 6 * tab.px
+                                            x: 14 * tab.px
+                                            y: 18 * tab.px
+                                            width: 92 * tab.px
+                                            height: 11 * tab.px
+                                            radius: 5.5 * tab.px
                                             color: Kit.Tokens.text
                                         }
                                         Rectangle {
-                                            x: 16 * tab.px
-                                            y: 44 * tab.px
-                                            width: 140 * tab.px
-                                            height: 8 * tab.px
-                                            radius: 4 * tab.px
+                                            x: 14 * tab.px
+                                            y: 38 * tab.px
+                                            width: 132 * tab.px
+                                            height: 7 * tab.px
+                                            radius: 3.5 * tab.px
                                             color: tCard.modelData.accent ?? Kit.Tokens.coronaColor
                                             opacity: 0.85
                                         }
                                         Row {
-                                            x: 16 * tab.px
+                                            x: 14 * tab.px
                                             anchors.bottom: parent.bottom
-                                            anchors.bottomMargin: 14 * tab.px
+                                            anchors.bottomMargin: 12 * tab.px
                                             spacing: 8 * tab.px
                                             Repeater {
                                                 model: 4
                                                 Rectangle {
                                                     required property int index
-                                                    width: 44 * tab.px
-                                                    height: 44 * tab.px
+                                                    width: 42 * tab.px
+                                                    height: 42 * tab.px
                                                     radius: 6 * tab.px
                                                     color: ThemeInk.surfaceRaised
                                                     border.width: 1 * tab.px
@@ -738,18 +755,18 @@ Kit.NormalizedCanvas {
                                         unit: tab.px
                                         boardLine: true
                                         text: tCard.modelData.name ?? ""
-                                        size: 18
+                                        size: 17
                                         weight: Font.Bold
                                         color: Kit.Tokens.text
                                         elide: Text.ElideRight
                                     }
                                     Rectangle {
                                         Layout.preferredWidth: licBadgeTxt.width + 14 * tab.px
-                                        Layout.preferredHeight: 22 * tab.px
-                                        radius: 11 * tab.px
-                                        color: tCard.modelData.isVerified === true ? ThemeInk.successFill : ThemeInk.attentionFill
+                                        Layout.preferredHeight: 21 * tab.px
+                                        radius: 10.5 * tab.px
+                                        color: tCard.modelData.isVerified === true ? ThemeInk.successFill : tCard.modelData.isExperimental === true ? ThemeInk.errorFill : ThemeInk.attentionFill
                                         border.width: 1 * tab.px
-                                        border.color: tCard.modelData.isVerified === true ? ThemeInk.success : ThemeInk.attention
+                                        border.color: tCard.modelData.isVerified === true ? ThemeInk.success : tCard.modelData.isExperimental === true ? ThemeInk.error : ThemeInk.attention
                                         CardLine {
                                             id: licBadgeTxt
                                             anchors.centerIn: parent
@@ -758,7 +775,7 @@ Kit.NormalizedCanvas {
                                             text: tCard.modelData.licence ?? ""
                                             size: 10
                                             weight: Font.Bold
-                                            color: tCard.modelData.isVerified === true ? ThemeInk.success : ThemeInk.attention
+                                            color: tCard.modelData.isVerified === true ? ThemeInk.success : tCard.modelData.isExperimental === true ? ThemeInk.error : ThemeInk.attention
                                         }
                                     }
                                 }
@@ -770,7 +787,7 @@ Kit.NormalizedCanvas {
                                         unit: tab.px
                                         boardLine: true
                                         text: tCard.modelData.authorLine ?? ""
-                                        size: 13
+                                        size: 12.5
                                         color: Kit.Tokens.muted
                                         elide: Text.ElideRight
                                     }
@@ -778,8 +795,10 @@ Kit.NormalizedCanvas {
                                         unit: tab.px
                                         boardLine: true
                                         text: tCard.modelData.variants ?? ""
-                                        size: 13
+                                        size: 12.5
                                         color: ThemeInk.dim
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 160 * tab.px
                                     }
                                 }
                             }
@@ -792,23 +811,24 @@ Kit.NormalizedCanvas {
                 }
             }
 
-            // Column 3: Live Preview Switcher, 6 Theme Axes, Verify & Apply Actions.
+            // Column 3 (Zone 2): Live Preview Stage, Mode Chips, 6 Live ES-DE Theme Axes & Action Pills.
             Rectangle {
                 objectName: "themesInspectorPane"
-                Layout.preferredWidth: 500 * tab.px
+                Layout.preferredWidth: 510 * tab.px
                 Layout.fillHeight: true
-                radius: 22 * tab.px
+                radius: 20 * tab.px
                 color: ThemeInk.glassStrong
-                border.width: 1 * tab.px
-                border.color: ThemeInk.hairline
+                border.width: (tab.wb.focusZone === 2 ? 2 : 1) * tab.px
+                border.color: tab.wb.focusZone === 2 ? ThemeInk.coronaSoft : ThemeInk.hairline
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 20 * tab.px
-                    spacing: 14 * tab.px
+                    anchors.margins: 18 * tab.px
+                    spacing: 12 * tab.px
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 10 * tab.px
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2 * tab.px
@@ -818,7 +838,7 @@ Kit.NormalizedCanvas {
                                 unit: tab.px
                                 boardLine: true
                                 text: tab.sel?.name ?? ""
-                                size: 22
+                                size: 21
                                 weight: Font.Bold
                                 color: Kit.Tokens.text
                                 elide: Text.ElideRight
@@ -828,54 +848,65 @@ Kit.NormalizedCanvas {
                                 unit: tab.px
                                 boardLine: true
                                 text: tab.sel?.line ?? ""
-                                size: 13
+                                size: 12.5
                                 color: Kit.Tokens.muted
                                 elide: Text.ElideRight
                             }
                         }
 
                         // Home | Gamelist | Splash live preview mode switcher.
-                        Row {
+                        Rectangle {
                             objectName: "themesPreviewSwitcher"
-                            spacing: 6 * tab.px
-                            Repeater {
-                                model: tab.wb.previewChips ?? []
-                                Rectangle {
-                                    id: pvModeBtn
-                                    required property var modelData
-                                    readonly property bool active: pvModeBtn.modelData.active === true
-                                    objectName: "themesPreviewMode." + pvModeBtn.modelData.key
-                                    width: pvTxt.width + 18 * tab.px
-                                    height: 30 * tab.px
-                                    radius: 15 * tab.px
-                                    color: pvModeBtn.active ? Kit.Tokens.accent : ThemeInk.glassPill
-                                    border.width: 1 * tab.px
-                                    border.color: pvModeBtn.active ? Kit.Tokens.accent : ThemeInk.hairline
-                                    CardLine {
-                                        id: pvTxt
-                                        anchors.centerIn: parent
-                                        unit: tab.px
-                                        boardLine: true
-                                        text: pvModeBtn.modelData.label ?? ""
-                                        size: 12
-                                        weight: Font.Bold
-                                        color: pvModeBtn.active ? Kit.Tokens.overAccent : Kit.Tokens.text
+                            Layout.preferredWidth: switcherRow.implicitWidth + 8 * tab.px
+                            Layout.preferredHeight: 36 * tab.px
+                            radius: 18 * tab.px
+                            color: "transparent"
+                            border.width: (tab.wb.previewModeFocused === true ? 2.5 : 0) * tab.px
+                            border.color: Kit.Tokens.coronaColor
+
+                            Row {
+                                id: switcherRow
+                                anchors.centerIn: parent
+                                spacing: 5 * tab.px
+                                Repeater {
+                                    model: tab.wb.previewChips ?? []
+                                    Rectangle {
+                                        id: pvModeBtn
+                                        required property var modelData
+                                        readonly property bool active: pvModeBtn.modelData.active === true
+                                        objectName: "themesPreviewMode." + pvModeBtn.modelData.key
+                                        width: pvTxt.width + 16 * tab.px
+                                        height: 28 * tab.px
+                                        radius: 14 * tab.px
+                                        color: pvModeBtn.active ? Kit.Tokens.accent : ThemeInk.glassPill
+                                        border.width: 1 * tab.px
+                                        border.color: pvModeBtn.active ? Kit.Tokens.accent : ThemeInk.hairline
+                                        CardLine {
+                                            id: pvTxt
+                                            anchors.centerIn: parent
+                                            unit: tab.px
+                                            boardLine: true
+                                            text: pvModeBtn.modelData.label ?? ""
+                                            size: 11.5
+                                            weight: Font.Bold
+                                            color: pvModeBtn.active ? Kit.Tokens.overAccent : Kit.Tokens.text
+                                        }
+                                        TapHandler { onTapped: tab.themes.setPreviewView(pvModeBtn.modelData.key) }
                                     }
-                                    TapHandler { onTapped: tab.themes.setPreviewView(pvModeBtn.modelData.key) }
                                 }
                             }
                         }
                     }
 
-                    // Live Preview Stage (Home / Gamelist / Splash).
+                    // Live Preview Stage (click or A opens Fullscreen Theme Preview Modal).
                     Rectangle {
                         objectName: "themesLivePreview"
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 228 * tab.px
-                        radius: 16 * tab.px
+                        Layout.preferredHeight: 232 * tab.px
+                        radius: 15 * tab.px
                         color: Kit.Tokens.surface
-                        border.width: 1.5 * tab.px
-                        border.color: ThemeInk.coronaSoft
+                        border.width: (tab.wb.previewStageFocused === true ? 3 : 1.5) * tab.px
+                        border.color: tab.wb.previewStageFocused === true ? Kit.Tokens.coronaColor : ThemeInk.coronaSoft
                         clip: true
 
                         Image {
@@ -883,7 +914,8 @@ Kit.NormalizedCanvas {
                             visible: tab.wb.isHomePreview !== false && (tab.sel?.preview ?? "").length > 0
                             source: tab.sel?.preview ?? ""
                             fillMode: Image.PreserveAspectCrop
-                            asynchronous: false
+                            asynchronous: true
+                            smooth: true
                         }
 
                         Item {
@@ -891,7 +923,7 @@ Kit.NormalizedCanvas {
                             visible: tab.wb.isHomePreview !== false && (tab.sel?.preview ?? "").length === 0
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.margins: 18 * tab.px
+                                anchors.margins: 16 * tab.px
                                 spacing: 10 * tab.px
                                 CardLine {
                                     unit: tab.px
@@ -900,11 +932,13 @@ Kit.NormalizedCanvas {
                                     size: 13
                                     weight: Font.Bold
                                     color: tab.sel?.accent ?? Kit.Tokens.coronaColor
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    spacing: 16 * tab.px
+                                    spacing: 14 * tab.px
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 6 * tab.px
@@ -912,19 +946,21 @@ Kit.NormalizedCanvas {
                                             unit: tab.px
                                             boardLine: true
                                             text: tab.words.libraryPreview ?? ""
-                                            size: 20
+                                            size: 19
                                             weight: Font.Bold
                                             color: Kit.Tokens.text
                                         }
                                         CardLine {
+                                            Layout.fillWidth: true
                                             unit: tab.px
                                             boardLine: true
                                             text: tab.sel?.previewSub ?? ""
-                                            size: 13
+                                            size: 12.5
                                             color: Kit.Tokens.muted
+                                            elide: Text.ElideRight
                                         }
                                         Rectangle {
-                                            Layout.preferredWidth: 112 * tab.px
+                                            Layout.preferredWidth: 108 * tab.px
                                             Layout.preferredHeight: 28 * tab.px
                                             radius: 14 * tab.px
                                             color: Kit.Tokens.accent
@@ -940,7 +976,7 @@ Kit.NormalizedCanvas {
                                         }
                                     }
                                     Rectangle {
-                                        Layout.preferredWidth: 180 * tab.px
+                                        Layout.preferredWidth: 176 * tab.px
                                         Layout.fillHeight: true
                                         radius: 10 * tab.px
                                         color: ThemeInk.surfaceRaised
@@ -951,7 +987,7 @@ Kit.NormalizedCanvas {
                                             unit: tab.px
                                             boardLine: true
                                             text: tab.words.livePreview ?? ""
-                                            size: 14
+                                            size: 13.5
                                             weight: Font.DemiBold
                                             color: Kit.Tokens.text
                                         }
@@ -966,10 +1002,10 @@ Kit.NormalizedCanvas {
                             visible: tab.wb.isGamelistPreview === true
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 18 * tab.px
-                                spacing: 14 * tab.px
+                                anchors.margins: 16 * tab.px
+                                spacing: 12 * tab.px
                                 ColumnLayout {
-                                    Layout.preferredWidth: 186 * tab.px
+                                    Layout.preferredWidth: 176 * tab.px
                                     Layout.fillHeight: true
                                     spacing: 6 * tab.px
                                     Repeater {
@@ -978,7 +1014,7 @@ Kit.NormalizedCanvas {
                                             required property int index
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
-                                            radius: 8 * tab.px
+                                            radius: 7 * tab.px
                                             color: index === 0 ? Kit.Tokens.accent : ThemeInk.surfaceRaised
                                         }
                                     }
@@ -995,7 +1031,7 @@ Kit.NormalizedCanvas {
                                         unit: tab.px
                                         boardLine: true
                                         text: tab.sel?.gamelistCaption ?? ""
-                                        size: 14
+                                        size: 13.5
                                         color: Kit.Tokens.text
                                     }
                                 }
@@ -1008,12 +1044,12 @@ Kit.NormalizedCanvas {
                             visible: tab.wb.isSplashPreview === true
                             Column {
                                 anchors.centerIn: parent
-                                spacing: 12 * tab.px
+                                spacing: 10 * tab.px
                                 Rectangle {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 84 * tab.px
-                                    height: 84 * tab.px
-                                    radius: 42 * tab.px
+                                    width: 78 * tab.px
+                                    height: 78 * tab.px
+                                    radius: 39 * tab.px
                                     color: Kit.Tokens.surface
                                     border.width: 3 * tab.px
                                     border.color: Kit.Tokens.coronaColor
@@ -1023,19 +1059,44 @@ Kit.NormalizedCanvas {
                                     unit: tab.px
                                     boardLine: true
                                     text: tab.wb.splashCaption ?? ""
-                                    size: 16
+                                    size: 15
                                     weight: Font.Bold
                                     color: Kit.Tokens.text
                                 }
                             }
                         }
+
+                        // Expand hint chip in bottom-right of preview stage.
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 10 * tab.px
+                            width: expandHintTxt.width + 18 * tab.px
+                            height: 24 * tab.px
+                            radius: 12 * tab.px
+                            color: ThemeInk.glassStrong
+                            border.width: 1 * tab.px
+                            border.color: ThemeInk.coronaSoft
+                            CardLine {
+                                id: expandHintTxt
+                                anchors.centerIn: parent
+                                unit: tab.px
+                                boardLine: true
+                                text: tab.words.fullPreview ?? ""
+                                size: 11
+                                weight: Font.Bold
+                                color: Kit.Tokens.coronaColor
+                            }
+                        }
+
+                        TapHandler { onTapped: tab.themes.openPreviewModal() }
                     }
 
                     CardLine {
                         unit: tab.px
                         boardLine: true
                         text: tab.words.axesHeading ?? ""
-                        size: 12
+                        size: 11.5
                         weight: Font.Bold
                         spacing: 1.2
                         color: Kit.Tokens.muted
@@ -1052,29 +1113,33 @@ Kit.NormalizedCanvas {
                             Rectangle {
                                 id: axisBox
                                 required property var modelData
+                                readonly property bool isFoc: axisBox.modelData.focused === true
+                                objectName: "themesAxis." + (axisBox.modelData.index ?? 0)
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 40 * tab.px
                                 radius: 10 * tab.px
-                                color: ThemeInk.surfaceRaised
-                                border.width: 1 * tab.px
-                                border.color: axisBox.modelData.editable ? ThemeInk.coronaSoft : ThemeInk.hairline
+                                color: axisBox.isFoc ? Kit.Tokens.surfaceRaised : ThemeInk.surfaceRaised
+                                border.width: (axisBox.isFoc ? 2.5 : 1) * tab.px
+                                border.color: axisBox.isFoc ? Kit.Tokens.coronaColor : (axisBox.modelData.editable ? ThemeInk.coronaSoft : ThemeInk.hairline)
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: 10 * tab.px
                                     anchors.rightMargin: 10 * tab.px
+                                    spacing: 6 * tab.px
                                     CardLine {
                                         unit: tab.px
                                         boardLine: true
                                         text: axisBox.modelData.label ?? ""
-                                        size: 13
+                                        size: 12.5
                                         color: ThemeInk.dim
                                     }
                                     Item { Layout.fillWidth: true }
                                     CardLine {
+                                        Layout.maximumWidth: 124 * tab.px
                                         unit: tab.px
                                         boardLine: true
                                         text: axisBox.modelData.displayValue ?? ""
-                                        size: 13
+                                        size: 12.5
                                         weight: Font.Bold
                                         color: Kit.Tokens.coronaColor
                                         elide: Text.ElideRight
@@ -1088,13 +1153,28 @@ Kit.NormalizedCanvas {
                         }
                     }
 
+                    // Live download progress bar (when downloading/extracting a catalog theme).
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 6 * tab.px
+                        radius: 3 * tab.px
+                        color: ThemeInk.track
+                        visible: tab.wb.installing === true
+                        Rectangle {
+                            width: parent.width * Math.max(0.08, Math.min(1.0, (tab.wb.installProgress ?? 0) / 100.0))
+                            height: parent.height
+                            radius: parent.radius
+                            color: Kit.Tokens.accent
+                        }
+                    }
+
                     CardLine {
                         objectName: "themesInspectorFindings"
                         Layout.fillWidth: true
                         unit: tab.px
                         boardLine: true
                         text: (tab.wb.notice ?? "").length > 0 ? tab.wb.notice : (tab.sel?.findings ?? "")
-                        size: 14
+                        size: 13
                         color: Kit.Tokens.muted
                         wrapMode: Text.WordWrap
                         maximumLineCount: 3
@@ -1103,26 +1183,46 @@ Kit.NormalizedCanvas {
 
                     Item { Layout.fillHeight: true }
 
-                    // Bottom Verify Clean + Apply Theme / Download & Install [Planned] CTA row.
+                    // Inspector secondary action row: Full Preview + Verify Clean.
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10 * tab.px
 
                         Rectangle {
+                            objectName: "themesFullPreviewBtn"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40 * tab.px
+                            radius: 20 * tab.px
+                            color: ThemeInk.glassPill
+                            border.width: (tab.wb.fullPreviewFocused === true ? 2.5 : 1) * tab.px
+                            border.color: tab.wb.fullPreviewFocused === true ? Kit.Tokens.coronaColor : ThemeInk.hairline
+                            CardLine {
+                                anchors.centerIn: parent
+                                unit: tab.px
+                                boardLine: true
+                                text: tab.words.fullPreview ?? ""
+                                size: 14
+                                weight: Font.DemiBold
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler { onTapped: tab.themes.openPreviewModal() }
+                        }
+
+                        Rectangle {
                             objectName: "themesVerifyBtn"
                             visible: tab.sel?.installed === true
-                            Layout.preferredWidth: 148 * tab.px
-                            Layout.preferredHeight: 46 * tab.px
-                            radius: 23 * tab.px
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40 * tab.px
+                            radius: 20 * tab.px
                             color: ThemeInk.glassPill
-                            border.width: 1 * tab.px
-                            border.color: ThemeInk.hairline
+                            border.width: (tab.wb.verifyFocused === true ? 2.5 : 1) * tab.px
+                            border.color: tab.wb.verifyFocused === true ? Kit.Tokens.coronaColor : ThemeInk.hairline
                             CardLine {
                                 anchors.centerIn: parent
                                 unit: tab.px
                                 boardLine: true
                                 text: tab.words.verifyClean ?? ""
-                                size: 15
+                                size: 14
                                 weight: Font.DemiBold
                                 color: Kit.Tokens.text
                             }
@@ -1130,6 +1230,12 @@ Kit.NormalizedCanvas {
                                 onTapped: if (tab.sel) tab.themes.check(tab.sel.id ?? "")
                             }
                         }
+                    }
+
+                    // Inspector primary CTA row: Apply Theme / Download & Install + Open Themes Folder.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10 * tab.px
 
                         Rectangle {
                             objectName: "themesApplyBtn"
@@ -1137,80 +1243,68 @@ Kit.NormalizedCanvas {
                             Layout.preferredHeight: 46 * tab.px
                             radius: 23 * tab.px
                             color: Kit.Tokens.accent
+                            border.width: (tab.wb.primaryFocused === true ? 3 : 0) * tab.px
+                            border.color: Kit.Tokens.coronaColor
                             CardLine {
                                 anchors.centerIn: parent
                                 unit: tab.px
                                 boardLine: true
                                 text: tab.sel?.primaryActionLabel ?? ""
-                                size: 16
+                                size: 15.5
                                 weight: Font.Bold
                                 color: Kit.Tokens.overAccent
                             }
                             TapHandler {
-                                onTapped: {
-                                    if (!tab.sel) return
-                                    if (tab.sel.installed) tab.themes.use(tab.sel.id ?? "")
-                                    else tab.themes.installCatalogTheme(tab.sel.id ?? "")
-                                }
+                                onTapped: tab.themes.primaryAction()
                             }
+                        }
+
+                        Rectangle {
+                            objectName: "themesOpenFolderBtn"
+                            Layout.preferredWidth: openFldTxt.width + 26 * tab.px
+                            Layout.preferredHeight: 46 * tab.px
+                            radius: 23 * tab.px
+                            color: ThemeInk.glassPill
+                            border.width: (tab.wb.openFolderFocused === true ? 2.5 : 1) * tab.px
+                            border.color: tab.wb.openFolderFocused === true ? Kit.Tokens.coronaColor : ThemeInk.hairline
+                            CardLine {
+                                id: openFldTxt
+                                anchors.centerIn: parent
+                                unit: tab.px
+                                boardLine: true
+                                text: tab.words.openFolder ?? ""
+                                size: 13.5
+                                weight: Font.DemiBold
+                                color: Kit.Tokens.text
+                            }
+                            TapHandler { onTapped: tab.themes.openThemesFolder() }
                         }
                     }
                 }
             }
         }
 
-        // Bottom footer strip.
+        // Dynamic bottom-left EclipseBoardHelpBar + right title pill.
         Item {
+            visible: !(tab.wb.modal?.open === true)
             x: 96 * tab.px
-            y: tab.height - 70 * tab.px
+            y: tab.height - 64 * tab.px
             width: tab.stageWidth
-            height: 36 * tab.px
+            height: 40 * tab.px
 
-            Row {
+            EclipseBoardHelpBar {
+                objectName: "themesEclipseHelpBar"
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 22 * tab.px
-                Row {
-                    spacing: 8 * tab.px
-                    CardGlyph {
-                        anchors.verticalCenter: parent.verticalCenter
-                        unit: tab.px
-                        button: Kit.Pad.Accept
-                        family: tab.padFamily
-                        lead: true
-                        side: 28
-                    }
-                    CardLine {
-                        anchors.verticalCenter: parent.verticalCenter
-                        unit: tab.px
-                        boardLine: true
-                        text: tab.words.selectHint ?? ""
-                        size: 16
-                        color: ThemeInk.body
-                    }
-                }
-                Row {
-                    spacing: 8 * tab.px
-                    CardGlyph {
-                        anchors.verticalCenter: parent.verticalCenter
-                        unit: tab.px
-                        button: Kit.Pad.Back
-                        family: tab.padFamily
-                        lead: false
-                        side: 28
-                    }
-                    CardLine {
-                        anchors.verticalCenter: parent.verticalCenter
-                        unit: tab.px
-                        boardLine: true
-                        text: tab.words.backHint ?? ""
-                        size: 16
-                        color: ThemeInk.body
-                    }
-                }
+                width: parent.width - footPill.width - 24 * tab.px
+                height: parent.height
+                unit: tab.px
+                entriesJson: tab.themes.footerHelp
+                padFamily: tab.padFamily
             }
 
             Rectangle {
+                id: footPill
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 width: footTag.width + 26 * tab.px
@@ -1229,6 +1323,19 @@ Kit.NormalizedCanvas {
                     color: Kit.Tokens.muted
                 }
             }
+        }
+
+        // Full-Screen Theme Preview Modal overlay.
+        ThemePreviewModal {
+            unit: tab.px
+            modal: tab.wb.modal ?? ({})
+            words: tab.words
+            footerHelp: tab.themes.footerHelp
+            padFamily: tab.padFamily
+            onCloseRequested: tab.themes.closePreviewModal()
+            onStepShot: (delta) => tab.themes.stepPreviewShot(delta)
+            onSelectShot: (index) => tab.themes.selectPreviewShot(index)
+            onPrimaryRequested: tab.themes.primaryAction()
         }
     }
 }

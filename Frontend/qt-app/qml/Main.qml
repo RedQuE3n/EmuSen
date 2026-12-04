@@ -508,6 +508,7 @@ Window {
             anchors.fill: parent
             visible: program.gameShown || program.pauseShown || (program.bigScreen && screens.shown === Screens.Home && player.session.running)
             inFront: program.gameShown && !player.session.resumeAsked && !resumeDialog.sheetOpen
+            gameMode: program.gameMode
             // As the start read them until the settings are read, then as they say, changed on the screen or not.
             guideChords: settingsModel.ready ? settingsModel.guideChords : program.guideChords
             showStatusText: settingsModel.showStatusText
@@ -520,6 +521,8 @@ Window {
             cores: library.cores
             pads: pads.gamePads
             onMenu: {
+                if (!player.session.running && !(program.feed === 0 && player.game.length > 0))
+                    return
                 if (program.bigScreen) {
                     player.session.pause()
                     screens.menu()

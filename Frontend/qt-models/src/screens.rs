@@ -655,6 +655,9 @@ pub mod qobject {
         /// The Pause Card's Back to Library: Home over the suspended game.
         #[qinvokable]
         fn library(self: Pin<&mut Screens>);
+        /// The game closed: leaves Game or Pause even when `gameRunning` was already false.
+        #[qinvokable]
+        fn closed(self: Pin<&mut Screens>);
         /// A card closed by B on its first page or by Start.
         #[qinvokable]
         fn close(self: Pin<&mut Screens>);
@@ -937,6 +940,10 @@ impl qobject::Screens {
 
     pub fn library(self: Pin<&mut Self>) {
         self.ask(Ask::Library);
+    }
+
+    pub fn closed(self: Pin<&mut Self>) {
+        self.ask(Ask::Closed);
     }
 
     pub fn close(self: Pin<&mut Self>) {

@@ -82,6 +82,8 @@ mod eclipse_pause;
 mod eclipse_resume;
 #[path = "eclipse_soft/eclipse_rewind.rs"]
 mod eclipse_rewind;
+#[path = "eclipse_soft/eclipse_session_lifecycle.rs"]
+mod eclipse_session_lifecycle;
 #[path = "eclipse_soft/eclipse_cheat_search.rs"]
 mod eclipse_cheat_search;
 #[path = "eclipse_soft/eclipse_settings.rs"]

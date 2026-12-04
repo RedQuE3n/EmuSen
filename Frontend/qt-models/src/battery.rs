@@ -74,7 +74,7 @@ impl qobject::Battery {
         let Some(platform) = self.platform.clone() else { return };
         self.as_mut().rust_mut().asking = true;
         let queue = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-io", "battery-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             let answer = shown(platform.battery(None).ok().flatten());
             let _ = queue.queue(move |battery| battery.answered(answer));
         });

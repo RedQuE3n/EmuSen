@@ -72,7 +72,7 @@ impl ConsolesClients {
                 let mut w = self.worker.lock().unwrap_or_else(|p| p.into_inner());
                 let replaced = if attempt == 1 || w.is_none() {
                     let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
-                    let handle = std::thread::spawn(move || {
+                    let handle = emusen_platform_client::diag::spawn_comm("emu-ui-io", "consoles-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
                         while let Ok(task) = rx.recv() {
                             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
                         }

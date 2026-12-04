@@ -246,7 +246,7 @@ impl qobject::LaunchModel {
         };
         let path = path.to_string();
         let queue = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-io", "launch-prepare-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             let found = launch::approval_of(&runtime, &path);
             let _ = queue.queue(move |model| model.approval_read(serial, found));
         });
@@ -277,7 +277,7 @@ impl qobject::LaunchModel {
         let Some(runtime) = self.runtime.clone() else { return self.go() };
         let (path, serial) = (self.path.clone(), self.serial);
         let queue = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-io", "launch-firmware-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             let engine = launch::engine_of(&runtime, &path);
             // A failed check is said, never read as none needed (EmuSen_Qt.md §7.9, item 5).
             let needs = runtime.firmware_needed(&path, engine.as_deref()).map(|n| n.into_iter().filter(|n| n.required).collect()).map_err(|e| e.to_string());

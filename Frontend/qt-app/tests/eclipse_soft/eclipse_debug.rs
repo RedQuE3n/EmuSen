@@ -180,6 +180,43 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     assert_no_horizontal_overflow(&mut scene, 1920.0, "1920x1080-telemetry");
     grab_debug_shot(&mut scene, "debug-telemetry-1920x1080.png");
 
+    // Exercise Stack Health & Flight Recorder sub-tab via RT (Last), controller X Dump Diagnostics, D-pad pane switch, and 3 aspect ratios.
+    let _ = emusen_platform_client::diag::init(emusen_platform_client::diag::INIT_NO_WATCHDOG | emusen_platform_client::diag::INIT_NO_SIGNALS);
+    scene.pad(UiButton::Last);
+    wait_for(&mut scene, "debugWorkbench", "activeTab", "stack", 1000);
+    wait_for(&mut scene, "debugEclipseStackHealth", "visible", "true", 1000);
+    let stack_view: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
+    assert_eq!(stack_view["inspector"]["kind"].as_str(), Some("stack_thread"), "entering Stack Health must populate thread inspector: {}", stack_view["inspector"]);
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_focus_zone(1);
+    scene.wait(60);
+    scene.pad(UiButton::Screensaver);
+    scene.wait(120);
+    let stack_h: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "stackHealthJson")).unwrap();
+    let dumped = stack_h["dumpPath"].as_str().unwrap_or("");
+    assert!(!dumped.is_empty() && Path::new(dumped).is_file(), "X button Dump Diagnostics writes valid file: {stack_h}");
+    assert_no_horizontal_overflow(&mut scene, 1920.0, "1920x1080-stack");
+    grab_debug_shot(&mut scene, "debug-stack-1920x1080.png");
+
+    scene.resize(1920, 1200);
+    scene.wait(160);
+    scene.pad(UiButton::Right);
+    scene.wait(60);
+    let stack_h2: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "stackHealthJson")).unwrap();
+    assert_eq!(stack_h2["pane"].as_u64(), Some(1), "Right switches Stack Health from Threads to Flight Recorder pane");
+    let stack_view2: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
+    assert_eq!(stack_view2["inspector"]["kind"].as_str(), Some("stack_event"), "switching to Flight Recorder pane must populate event inspector");
+    assert_no_horizontal_overflow(&mut scene, 1920.0, "1920x1200-stack");
+    grab_debug_shot(&mut scene, "debug-stack-1920x1200.png");
+
+    scene.resize(1280, 800);
+    scene.wait(160);
+    scene.pad(UiButton::Left);
+    scene.wait(60);
+    assert_no_horizontal_overflow(&mut scene, 1280.0, "1280x800-stack");
+    grab_debug_shot(&mut scene, "debug-stack-1280x800.png");
+    scene.pad(UiButton::First);
+    wait_for(&mut scene, "debugWorkbench", "activeTab", "telemetry", 1000);
+
     scene.resize(1280, 800);
     scene.wait(150);
     unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cli"));
@@ -232,6 +269,10 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
         assert!(n.x + n.w <= 1281.5, "desktopDebugToolbar right={} > 1280", n.x + n.w);
     }
     grab_debug_shot(&mut scene, "debug-desktop-1280x800.png");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("stack"));
+    wait_for(&mut scene, "desktopDebugStackHealth", "visible", "true", 1000);
+    scene.wait(80);
+    grab_debug_shot(&mut scene, "debug-desktop-stack-1280x800.png");
     scene.key(0x0100_0000, 0);
     wait_for(&mut scene, "desktopModel", "view", "2", 2000);
 

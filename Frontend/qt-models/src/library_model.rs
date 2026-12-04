@@ -469,7 +469,7 @@ impl qobject::LibraryModel {
         let Some(source) = self.source.clone() else { return };
         self.as_mut().show_loading(true);
         let (qt, gamelists, by_facts) = (self.qt_thread(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:refresh", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let refreshed = refresh_with(source.as_ref(), &gamelists, by_facts);
             let texts = texts_of(&refreshed);
             let _ = qt.queue(move |model| model.apply(None, refreshed, texts));
@@ -479,7 +479,7 @@ impl qobject::LibraryModel {
     pub fn restyle(self: Pin<&mut Self>) {
         let Some(source) = self.source.clone() else { return };
         let (qt, was) = (self.qt_thread(), self.view.esde_settings.themed);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:restyle", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let settings = source.settings();
             let now = settings.as_ref().ok().map(|s| crate::esde_shelves::settings_of(s).themed);
             let _ = qt.queue(move |model| match (was, now, settings) {
@@ -552,7 +552,7 @@ impl qobject::LibraryModel {
         self.as_mut().rust_mut().metadata_asking = true;
         let games = self.view.catalog.games.clone();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:metadata", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let loaded = source.metadata(&games).unwrap_or_default();
             let _ = qt.queue(move |mut model| {
                 let mut m = model.as_mut().rust_mut();
@@ -586,7 +586,7 @@ impl qobject::LibraryModel {
     fn change_collection(self: Pin<&mut Self>, op: serde_json::Value, check_duplicate: bool) {
         let (Some(client), Some(source)) = (self.client.clone(), self.source.clone()) else { return };
         let (qt, gamelists, by_facts) = (self.qt_thread(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:collection", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let answer = match client.library.change(&op) {
                 Ok(v) => v,
                 Err(why) => {
@@ -710,7 +710,7 @@ impl qobject::LibraryModel {
         let Some(source) = self.source.clone() else { return };
         self.as_mut().show_loading(true);
         let (qt, path, gamelists, by_facts) = (self.qt_thread(), path.to_string(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:started", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let refreshed = source.started(&path).and_then(|()| refresh_with(source.as_ref(), &gamelists, by_facts));
             let texts = texts_of(&refreshed);
             let _ = qt.queue(move |model| model.apply(None, refreshed, texts));
@@ -720,7 +720,7 @@ impl qobject::LibraryModel {
     pub fn played(self: Pin<&mut Self>, path: &QString, seconds: f64, max_hours: i32) {
         let Some(source) = self.source.clone() else { return };
         let (qt, path, gamelists, by_facts) = (self.qt_thread(), path.to_string(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:played", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let refreshed = source.played_for(&path, seconds, max_hours).and_then(|_| refresh_with(source.as_ref(), &gamelists, by_facts));
             let texts = texts_of(&refreshed);
             let _ = qt.queue(move |model| model.apply(None, refreshed, texts));
@@ -730,7 +730,7 @@ impl qobject::LibraryModel {
     pub fn toggle_favourite(self: Pin<&mut Self>, path: &QString) {
         let Some(source) = self.source.clone() else { return };
         let (qt, path, gamelists, by_facts) = (self.qt_thread(), path.to_string(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:favourite", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let refreshed = source.toggle_favourite(&path).and_then(|()| refresh_with(source.as_ref(), &gamelists, by_facts));
             let texts = texts_of(&refreshed);
             let _ = qt.queue(move |model| model.apply(None, refreshed, texts));
@@ -745,7 +745,7 @@ impl qobject::LibraryModel {
         let Some(source) = self.source.clone() else { return };
         let games = self.view.catalog.games.clone();
         let (qt, gamelists, by_facts) = (self.qt_thread(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:batch-fav", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let refreshed = source.favourites(&games).and_then(|favs| {
                 let fav_set: HashSet<String> = favs.into_iter().collect();
                 for path in paths {
@@ -767,7 +767,7 @@ impl qobject::LibraryModel {
         }
         let (Some(client), Some(source)) = (self.client.clone(), self.source.clone()) else { return };
         let (qt, gamelists, by_facts) = (self.qt_thread(), self.view.gamelists.clone(), self.by_facts);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:batch-col", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             for path in paths {
                 if let Err(why) = client.library.change(&serde_json::json!({ "op": "add_to_collection", "id": collection_id, "path": path })) {
                     let msg = QString::from(why.to_string().as_str());
@@ -896,7 +896,7 @@ impl qobject::LibraryModel {
         }
         let (qt, base, gamelists) = (self.qt_thread(), self.view.esde_state.base.clone(), self.view.gamelists.clone());
         let settings = self.view.esde_settings.clone();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:rewrite", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let (esde, state) = crate::esde_shelves::build(base, &gamelists);
             let texts = EsdeTexts::of(&settings, &esde);
             let _ = qt.queue(move |model| model.apply_esde(esde, state, texts));
@@ -931,7 +931,7 @@ impl qobject::LibraryModel {
         self.as_mut().show_loading(true);
         let cores = self.cores.to_string();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:connect", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let (source, client, refreshed): (Option<Arc<dyn LibrarySource>>, Option<Arc<ClientSource>>, Refreshed) =
                 match crate::clients::source_for(&library, &cores) {
                     Ok(client) => {
@@ -1018,7 +1018,7 @@ impl qobject::LibraryModel {
         }
         let platform = client.platform.clone();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-lib-work", "library-worker:art-pack", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             if fetch_console_art_pack(&platform, &target_dir) {
                 let _ = qt.queue(|model| model.refresh());
             }

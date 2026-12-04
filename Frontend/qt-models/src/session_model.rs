@@ -968,7 +968,7 @@ impl qobject::SessionModel {
             self.as_mut().rust_mut().resume_waiting = true;
         }
         if load {
-            self.as_mut().job(|runtime, session| match runtime.resume_load(session) {
+            self.as_mut().job("resume-load", emusen_platform_client::diag::ThreadPhase::InStateLoad, |runtime, session| match runtime.resume_load(session) {
                 Ok(_) => Ok(String::new()),
                 Err(e) => Err(format!("Could not resume, started from the beginning: {e}")),
             });
@@ -980,7 +980,7 @@ impl qobject::SessionModel {
     /// The open game loaded from a saved state by its file: the runtime's slot whose file it is, the resume state's
     /// as slot 0; a resume waits for it.
     fn start_from(self: Pin<&mut Self>, state: String) {
-        self.job(move |runtime, session| {
+        self.job("state-load", emusen_platform_client::diag::ThreadPhase::InStateLoad, move |runtime, session| {
             let slots = runtime.state_slots(session).map_err(|e| format!("Could not load the state, started from the beginning: {e}"))?;
             let Some(slot) = slots.iter().find(|s| s.path == state).map(|s| s.slot) else {
                 return Err("Could not load the state, started from the beginning: it is not one of this game's".to_string());
@@ -1921,14 +1921,14 @@ impl qobject::SessionModel {
     }
 
     pub fn save_state(self: Pin<&mut Self>, slot: u32) {
-        self.job(move |runtime, session| match runtime.state_slot_save(session, slot) {
+        self.job("state-save", emusen_platform_client::diag::ThreadPhase::InStateSave, move |runtime, session| match runtime.state_slot_save(session, slot) {
             Ok(()) => Ok(format!("State saved to slot {slot}")),
             Err(e) => Err(format!("Save State failed: {e}")),
         });
     }
 
     pub fn load_state(self: Pin<&mut Self>, slot: u32) {
-        self.job(move |runtime, session| match runtime.state_slot_load(session, slot) {
+        self.job("state-load", emusen_platform_client::diag::ThreadPhase::InStateLoad, move |runtime, session| match runtime.state_slot_load(session, slot) {
             Ok(true) => Ok(format!("State loaded from slot {slot}")),
             Ok(false) => Err(format!("Load State: slot {slot} is empty")),
             Err(e) => Err(format!("Load State failed: {e}")),
@@ -1944,28 +1944,28 @@ impl qobject::SessionModel {
         let now = QDateTime::current_date_time();
         let (date, time) = (now.date().format(&QString::from(crate::screenshots::DATE)), now.time().format(&QString::from(crate::screenshots::TIME)));
         let path = folder.join(crate::screenshots::name(&game, &date.to_string(), &time.to_string()));
-        self.job(move |runtime, session| {
+        self.job("screenshot", emusen_platform_client::diag::ThreadPhase::DiskIo, move |runtime, session| {
             let saved = std::fs::create_dir_all(path.parent().unwrap_or(&path)).is_ok() && pictures::save_now(runtime, session, &path.to_string_lossy());
             if saved { Ok("Screenshot saved".to_string()) } else { Err(format!("Screenshot failed: {}", path.display())) }
         });
     }
 
     pub fn restart(self: Pin<&mut Self>) {
-        self.job(|runtime, session| match runtime.reset(session) {
+        self.job("restart", emusen_platform_client::diag::ThreadPhase::Running, |runtime, session| match runtime.reset(session) {
             Ok(()) => Ok("Restarted".to_string()),
             Err(e) => Err(format!("Restart failed: {e}")),
         });
     }
 
     pub fn rewind_to(self: Pin<&mut Self>, frame: u64) {
-        self.job(move |runtime, session| match runtime.rewind_to(session, frame) {
+        self.job("rewind", emusen_platform_client::diag::ThreadPhase::InRewind, move |runtime, session| match runtime.rewind_to(session, frame) {
             Ok(()) => Ok("Rewound".to_string()),
             Err(_) => Err("Rewind: that moment is no longer held".to_string()),
         });
     }
 
     fn change_disc(self: Pin<&mut Self>, index: u32) {
-        self.job(move |runtime, session| match runtime.disc_change(session, index) {
+        self.job("disc-change", emusen_platform_client::diag::ThreadPhase::DiskIo, move |runtime, session| match runtime.disc_change(session, index) {
             Ok(()) => Ok(format!("Disc {} is in", index + 1)),
             Err(e) => Err(format!("Change Disc failed: {e}")),
         });
@@ -1974,14 +1974,14 @@ impl qobject::SessionModel {
     fn insert_disc(self: Pin<&mut Self>, path: &QString) {
         let path = path.to_string();
         let name = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        self.job(move |runtime, session| match runtime.disc_insert(session, &path) {
+        self.job("disc-insert", emusen_platform_client::diag::ThreadPhase::DiskIo, move |runtime, session| match runtime.disc_insert(session, &path) {
             Ok(()) => Ok(format!("{name} is in")),
             Err(e) => Err(format!("Insert Disc failed: {e}")),
         });
     }
 
     fn eject_disc(self: Pin<&mut Self>) {
-        self.job(|runtime, session| match runtime.disc_eject(session) {
+        self.job("disc-eject", emusen_platform_client::diag::ThreadPhase::DiskIo, |runtime, session| match runtime.disc_eject(session) {
             Ok(()) => Ok("The disc is out".to_string()),
             Err(e) => Err(format!("Eject Disc failed: {e}")),
         });
@@ -2042,11 +2042,17 @@ impl qobject::SessionModel {
     /// A change to the session made on a thread of its own, as Mistress makes it, its words brought back through the
     /// queue; the runtime applies it between two frames, so a paused game takes it at once (emusen_crystal.h). Its words
     /// are Ok for what was done, Err for what was not, which the notice marks for attention.
-    fn job(mut self: Pin<&mut Self>, work: impl FnOnce(&Runtime, u32) -> Result<String, String> + Send + 'static) {
+    fn job(
+        mut self: Pin<&mut Self>,
+        op: &'static str,
+        phase: emusen_platform_client::diag::ThreadPhase,
+        work: impl FnOnce(&Runtime, u32) -> Result<String, String> + Send + 'static,
+    ) {
         let (Some(runtime), Some(session)) = (self.runtime.clone(), self.opened) else { return };
         self.as_mut().rust_mut().jobs += 1;
         let queue = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-sess-job", format!("session-job:{op}"), emusen_platform_client::diag::ThreadRole::SessionJob, move || {
+            let _phase = emusen_platform_client::diag::phase_guard(phase, u64::from(session));
             let said = work(&runtime, session);
             let _ = queue.queue(move |model| model.job_done(said));
         });

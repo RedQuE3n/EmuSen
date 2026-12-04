@@ -40,6 +40,6 @@ pub fn take(view: &mut LibraryView, shown: [&mut QString; 4], refreshed: Refresh
         }
     }
     let old = EsdeTexts(old);
-    std::thread::spawn(move || drop((replaced, old)));
+    emusen_platform_client::diag::spawn_comm("emu-ui-io", "esde-texts-drop", emusen_platform_client::diag::ThreadRole::UiWorker, move || drop((replaced, old)));
     changed
 }

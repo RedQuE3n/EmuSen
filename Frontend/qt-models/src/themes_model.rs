@@ -552,7 +552,7 @@ impl qobject::ThemesModel {
         let manifests: Vec<String> = self.built_ins.iter().map(|m| m.to_string()).collect();
         let allow_loopback = self.allow_loopback();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-theme-io", "themes-worker:refresh", emusen_platform_client::diag::ThreadRole::ThemeWorker, move || {
             let result = read(&library, &manifests, allow_loopback);
             let _ = qt.queue(move |model| model.take(asked, result));
         });
@@ -626,7 +626,7 @@ impl qobject::ThemesModel {
         let cache_path = themes::catalog_cache_path(self.store.as_deref());
         self.as_mut().rust_mut().catalog_fetching = true;
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-theme-io", "themes-worker:catalog", emusen_platform_client::diag::ThreadRole::ThemeWorker, move || {
             let fetched = Platform::load(&library)
                 .map(Arc::new)
                 .map_err(|e| e.to_string())
@@ -764,7 +764,7 @@ impl qobject::ThemesModel {
             return;
         }
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-theme-io", "themes-worker:previews", emusen_platform_client::diag::ThreadRole::ThemeWorker, move || {
             let Ok(platform) = Platform::load(&library).map(Arc::new) else {
                 let failed: Vec<String> = batch.into_iter().map(|(u, _)| u).collect();
                 let _ = qt.queue(move |model| model.finish_preview_batch(Vec::new(), failed));
@@ -942,7 +942,7 @@ impl qobject::ThemesModel {
         self.as_mut().rows_changed();
         self.as_mut().sync_workbench();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-theme-io", "themes-worker:check", emusen_platform_client::diag::ThreadRole::ThemeWorker, move || {
             let checked = themes::check(kind, &folder);
             let _ = qt.queue(move |model| model.checked(id, checked));
         });
@@ -1902,7 +1902,7 @@ impl qobject::ThemesModel {
         let qt = self.qt_thread();
         let theme_id = entry.id.clone();
         let theme_name = entry.name.clone();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-theme-io", "themes-worker:install", emusen_platform_client::diag::ThreadRole::ThemeWorker, move || {
             let outcome: Result<Checked, String> = (|| {
                 let platform = Platform::load(&library).map(Arc::new).map_err(|e| format!("could not load platform: {e}"))?;
                 let store = match store_opt {

@@ -22,7 +22,9 @@ impl Platform {
         let (lib, found) = emusen_c_calls::open(&path, b"emusen_platform_abi_version\0")?;
         check_interface(&shown, found)?;
         let lib = unsafe { raw::PlatformLibrary::from_library(lib) }.map_err(|e| Error::Load { path: shown, words: e.to_string() })?;
-        Ok(Arc::new(Platform { lib, path }))
+        let platform = Arc::new(Platform { lib, path });
+        crate::diag::attach(&platform);
+        Ok(platform)
     }
 
     /// The library's path.

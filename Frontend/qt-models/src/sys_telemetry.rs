@@ -484,7 +484,7 @@ impl qobject::SysTelemetryModel {
         let alive = self.worker_alive.clone();
         alive.store(true, Ordering::Relaxed);
         let queue = self.qt_thread();
-        let handle = std::thread::spawn(move || {
+        let handle = emusen_platform_client::diag::spawn_comm("emu-sysinfo", "sys-telemetry-sampler", emusen_platform_client::diag::ThreadRole::TelemetrySampler, move || {
             let mut loaded_path = String::new();
             let mut platform: Option<Arc<Platform>> = None;
             let mut cached_paths: Option<TelemetryPaths> = None;

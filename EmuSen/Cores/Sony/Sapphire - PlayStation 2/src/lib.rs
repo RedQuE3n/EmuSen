@@ -35,6 +35,7 @@ pub mod blocks;
 pub mod board;
 pub mod cdvd;
 pub mod clock;
+pub mod debug_units;
 pub mod debugger;
 pub mod dmac;
 pub mod ee;

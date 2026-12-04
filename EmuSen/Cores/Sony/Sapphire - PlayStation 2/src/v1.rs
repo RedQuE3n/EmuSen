@@ -210,7 +210,22 @@ pub fn console_market(setting: Option<&str>, disc: Option<Market>, files: &[u32]
 }
 
 impl Core for Machine {
-    const CAPABILITIES: u64 = caps::AXES | caps::MEDIA | caps::BORROW | caps::DEBUG | caps::DEBUG_STACK | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE | caps::DEBUG_READS;
+    const CAPABILITIES: u64 = caps::PHASES
+        | caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::AXES
+        | caps::MEDIA
+        | caps::BORROW
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         Info {
@@ -309,7 +324,10 @@ impl Core for Machine {
             region: Some(if self.pal() { Region::Pal } else { Region::Ntsc }),
             frame_rate: self.frame_rate(),
             video: Video { base_width: width, base_height: height, max_width: MAX_WIDTH, max_height: MAX_HEIGHT, aspect: (4, 3), formats: vec![pixel::RGBA8888] },
-            audio: Audio { rate: AUDIO_RATE, channels: Vec::new() },
+            audio: Audio {
+                rate: AUDIO_RATE,
+                channels: ["Core 0 Voices", "Core 0 AutoDMA", "Core 0 Reverb", "Core 1 Voices", "Core 1 AutoDMA", "Core 1 Reverb"].map(String::from).to_vec(),
+            },
             ports: (0..2).map(|p| Port { port: p, controller: self.ports[p as usize].map(str::to_string) }).collect(),
             spaces: MEMORIES
                 .iter()
@@ -326,7 +344,7 @@ impl Core for Machine {
             ],
             battery: (0..2).map(|n| Battery::removable(CARD_FILES[n], CARD_SUFFIXES[n])).chain(std::iter::once(nvm_battery(market_index(self.market)))).collect(),
             state: StateFormat { format: "SPH2".into(), version: STATE_VERSION as i64, loads_from: (OLDEST_STATE_VERSION..=STATE_VERSION).map(i64::from).collect() },
-            phases: Vec::new(),
+            phases: ["machine", "settle", "total"].map(String::from).to_vec(),
             patches: None,
             skip_rendering_state_neutral: false,
             firmware: vec![(which, if self.firmware.contains(&which) { FirmwareSource::File } else { FirmwareSource::Absent })],
@@ -355,9 +373,9 @@ impl Core for Machine {
     }
 
     /// A frame through the observed loop; at its end, the state's length told when the picture's size changed.
-    fn debug_run_frame(&mut self, flags: u32, _detail: &mut u64) -> Result<u32, i32> {
+    fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
         let before = self.sys.board.pcrtc.picture.rgba.len();
-        let why = self.run_frame_debug(flags);
+        let why = self.run_frame_debug_detail(flags, detail);
         if why == 0 && self.sys.board.pcrtc.picture.rgba.len() != before {
             emit(event::STATE_SIZE, emusen_native::ffi::StateMachine::state_size(self) as i64, 0);
         }
@@ -370,12 +388,64 @@ impl Core for Machine {
 
     emusen_native::debug_forwarders!(processor, processor > debugger::VU1);
 
+    fn units(&self) -> Vec<Unit> {
+        crate::debug_units::units()
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        Machine::debug_cdl_read(self, space)
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        Machine::debug_cdl_write(self, space, address, data, mode)
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        Machine::debug_set_cdl(self, space, flags)
+    }
+
+    fn phases(&self) -> Vec<i64> {
+        self.phase_ns.to_vec()
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Ok(Machine::debug_raster(self))
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        Machine::debug_events(self, which)
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        Machine::debug_set_events(self, categories, stop_scanline, stop_dot)
+    }
+
     fn set_options(&mut self, flags: u32) {
         self.skip = flags & emusen_native::core::flags::OPTION_SKIP_RENDERING != 0;
     }
 
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(Machine::debug_trace_waiting(self))
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        Ok(Machine::debug_trace_drain(self, out))
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        Machine::debug_set_trace(self, processor_mask, flags)
+    }
+
     fn frame_count(&self) -> i64 {
         self.frames
+    }
+
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        crate::debug_units::set_register(self, processor, index, value)
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        Machine::debug_disassemble_ex(self, processor, space, address, count, flags)
     }
 
     fn frame_info(&self) -> FrameInfo {
@@ -400,6 +470,15 @@ impl Core for Machine {
 
     fn set_audio_limit(&mut self, samples: usize) {
         self.sys.board.iop.bus.spu2.out.set_limit(samples);
+    }
+
+    fn peek_audio(&self, out: &mut [i16]) -> usize {
+        self.sys.board.iop.bus.spu2.out.peek(out)
+    }
+
+    fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
+        self.sys.board.iop.bus.spu2.mutes = mask & 0x3F;
+        Ok(())
     }
 
     fn set_buttons(&mut self, port: u32, mask: u32, changed: u32) -> Result<(), i32> {
@@ -650,7 +729,24 @@ impl Machine {
     }
 }
 
-emusen_native::core_exports!(Machine; axes, media, debug, debug_stack, debug_registers, debug_disassemble, debug_reads);
+emusen_native::core_exports!(
+    Machine;
+    phases,
+    audio_peek,
+    mutes,
+    axes,
+    media,
+    debug,
+    debug_stack,
+    debug_registers,
+    debug_disassemble,
+    debug_reads,
+    debug_set_register,
+    debug_disassemble_ex,
+    debug_trace,
+    debug_events,
+    debug_cdl,
+);
 
 #[cfg(test)]
 mod tests {
@@ -1043,5 +1139,150 @@ mod tests {
         assert_eq!(gs_workers_chosen(Some("auto")), crate::gs::workers::automatic());
         assert_eq!(setting_or(None, || Some("3".into())).as_deref().and_then(crate::gs::workers::parse), Some(3));
         assert_eq!(setting_or(None, || None).as_deref().and_then(crate::gs::workers::parse).unwrap_or_else(crate::gs::workers::automatic), crate::gs::workers::automatic());
+    }
+
+    #[test]
+    fn v1_20_capabilities_info_phases_and_units_are_wired() {
+        let want = caps::PHASES
+            | caps::AUDIO_PEEK
+            | caps::MUTES
+            | caps::DEBUG_READS
+            | caps::DEBUG_SET_REGISTER
+            | caps::DEBUG_DISASSEMBLE_EX
+            | caps::DEBUG_TRACE
+            | caps::DEBUG_EVENTS
+            | caps::DEBUG_CDL;
+        assert_eq!(Machine::CAPABILITIES & want, want);
+        let mut m = create(&elf(), &[]).unwrap();
+        let info = m.machine_info();
+        assert_eq!(info.audio.channels.len(), 6);
+        assert_eq!(info.phases, ["machine", "settle", "total"]);
+        assert_eq!(m.units().len(), 9);
+        Core::advance(&mut m, &mut 0).unwrap();
+        let p = m.phases();
+        assert_eq!(p.len(), 3);
+        assert!(p.iter().all(|&ns| ns >= 0) && p[2] >= p[0]);
+        let mut detail = 0u64;
+        let stop = Core::debug_run_frame(&mut m, 0, &mut detail).unwrap();
+        assert_eq!(stop, emusen_native::debug::stop::FRAME);
+        assert_eq!(m.phases().len(), 3);
+    }
+
+    fn seed_spu2_voice(m: &mut Machine) {
+        let spu = &mut m.sys.board.iop.bus.spu2;
+        let block = 0x2000usize;
+        spu.ram[block] = 0x00;
+        spu.ram[block + 1] = 0x06;
+        for b in &mut spu.ram[block + 2..block + 16] {
+            *b = 0x7F;
+        }
+        use crate::spu2::regs;
+        spu.write16(0x000, 0x3FFF);
+        spu.write16(0x002, 0x3FFF);
+        spu.write16(0x004, 0x1000);
+        spu.write16(0x006, 0x00FF);
+        spu.write16(0x008, 0x0000);
+        spu.write16(regs::ADDRESSES, 0x0000);
+        spu.write16(regs::ADDRESSES + 2, 0x1000);
+        spu.write16(regs::VMIXL, 0x0001);
+        spu.write16(regs::VMIXR, 0x0001);
+        spu.write16(regs::MMIX, 0x0FFC);
+        spu.write16(regs::ATTR, 0xC000);
+        spu.write16(regs::VOLUMES, 0x3FFF);
+        spu.write16(regs::VOLUMES + 2, 0x3FFF);
+        spu.write16(regs::CORE_STRIDE + regs::MMIX, 0x0FFC);
+        spu.write16(regs::CORE_STRIDE + regs::ATTR, 0xC000);
+        spu.write16(regs::VOLUMES + regs::VOLUMES_STRIDE, 0x3FFF);
+        spu.write16(regs::VOLUMES + regs::VOLUMES_STRIDE + 2, 0x3FFF);
+        spu.write16(regs::VOLUMES + regs::VOLUMES_STRIDE + 2 * regs::vol::AVOL as u32, 0x7FFF);
+        spu.write16(regs::VOLUMES + regs::VOLUMES_STRIDE + 2 * (regs::vol::AVOL + 1) as u32, 0x7FFF);
+        spu.write16(regs::KON, 0x0001);
+    }
+
+    #[test]
+    fn audio_peek_and_mutes_preserve_bit_exact_save_states() {
+        let mut unmuted = create(&elf(), &[]).unwrap();
+        let mut all_muted = create(&elf(), &[]).unwrap();
+        let mut c0_voices_muted = create(&elf(), &[]).unwrap();
+        seed_spu2_voice(&mut unmuted);
+        seed_spu2_voice(&mut all_muted);
+        seed_spu2_voice(&mut c0_voices_muted);
+        all_muted.set_mutes(0x3F).unwrap();
+        c0_voices_muted.set_mutes(0x01).unwrap();
+
+        Core::advance(&mut unmuted, &mut 0).unwrap();
+        Core::advance(&mut all_muted, &mut 0).unwrap();
+        Core::advance(&mut c0_voices_muted, &mut 0).unwrap();
+
+        let mut peeked = vec![0i16; 4096];
+        let mut drained = vec![0i16; 4096];
+        let pn = unmuted.peek_audio(&mut peeked);
+        let dn = unmuted.drain_audio(&mut drained, usize::MAX);
+        assert!(pn > 0 && pn == dn);
+        assert_eq!(&peeked[..pn], &drained[..dn]);
+        assert!(drained[..dn].iter().any(|&s| s != 0));
+        assert_eq!(unmuted.peek_audio(&mut peeked), 0);
+
+        let mn = all_muted.drain_audio(&mut drained, usize::MAX);
+        assert_eq!(mn, dn);
+        assert!(drained[..mn].iter().all(|&s| s == 0));
+
+        let cn = c0_voices_muted.drain_audio(&mut drained, usize::MAX);
+        assert_eq!(cn, dn);
+        assert!(drained[..cn].iter().all(|&s| s == 0));
+
+        let save = |m: &Machine| {
+            let mut buf = vec![0u8; m.state_size()];
+            let n = m.save_state(&mut buf).unwrap();
+            buf.truncate(n);
+            buf
+        };
+        let s_unmuted = save(&unmuted);
+        let s_all = save(&all_muted);
+        let s_c0 = save(&c0_voices_muted);
+        assert_eq!(s_unmuted, s_all);
+        assert_eq!(s_unmuted, s_c0);
+
+        c0_voices_muted.load_state(&s_unmuted).unwrap();
+        assert_eq!(c0_voices_muted.sys.board.iop.bus.spu2.mutes, 0x01);
+    }
+
+    #[test]
+    fn debugger_v1_20_features_preserve_picture_audio_and_state() {
+        let mut plain = crate::debugger::tests::machine(true);
+        let mut debug = crate::debugger::tests::machine(true);
+        seed_spu2_voice(&mut plain);
+        seed_spu2_voice(&mut debug);
+        plain.advance();
+        debug.advance();
+        let mut sink = vec![0i16; 4096];
+        plain.drain_audio(&mut sink, usize::MAX);
+        debug.drain_audio(&mut sink, usize::MAX);
+
+        Core::debug_set_trace(&mut debug, (1 << 0) | (1 << 1) | (1 << 3), emusen_native::debug::trace_cfg::MEMORY | emusen_native::debug::trace_cfg::REGISTERS).unwrap();
+        Core::debug_set_events(&mut debug, emusen_native::debug::hw_event::ALL, emusen_native::debug::raster::NONE, emusen_native::debug::raster::NONE).unwrap();
+        Core::debug_set_cdl(&mut debug, crate::machine::RAM_ID, emusen_native::debug::cdl_cfg::ARM).unwrap();
+        Core::debug_set_cdl(&mut debug, crate::debugger::SCRATCH_ID, emusen_native::debug::cdl_cfg::ARM).unwrap();
+
+        Core::advance(&mut plain, &mut 0).unwrap();
+        let mut trace_buf = vec![TraceRecord::default(); 4096];
+        let mut flags = 0u32;
+        loop {
+            let mut detail = 0u64;
+            let stop = Core::debug_run_frame(&mut debug, flags, &mut detail).unwrap();
+            if stop == emusen_native::debug::stop::FRAME {
+                break;
+            }
+            assert_eq!(stop, emusen_native::debug::stop::RING);
+            assert!(Core::debug_trace_drain(&mut debug, &mut trace_buf).unwrap() > 0);
+            flags = emusen_native::debug::run::UNCHECKED;
+        }
+        assert_eq!(plain.frame(), debug.frame());
+        let mut pa = vec![0i16; 4096];
+        let mut da = vec![0i16; 4096];
+        let pn = plain.drain_audio(&mut pa, usize::MAX);
+        let dn = debug.drain_audio(&mut da, usize::MAX);
+        assert_eq!(&pa[..pn], &da[..dn]);
+        assert_eq!(crate::debugger::tests::state(&plain), crate::debugger::tests::state(&debug));
     }
 }

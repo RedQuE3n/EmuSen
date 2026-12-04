@@ -315,6 +315,39 @@ impl Timing {
         let s = self.span(t);
         (if s.mode.interlaced(s.int) { 2 * l + field.odd as u64 } else { l }) as u32
     }
+
+    /// Current beam coordinates and field geometry at EE cycle `t`.
+    pub fn raster_state(&self, t: u64) -> RasterState {
+        let s = self.span(t);
+        let f = s.field();
+        let line = s.mode.line;
+        let abs_vck = s.ticks(t).unwrap_or(0);
+        let field_v = abs_vck % f;
+        RasterState {
+            scanline: (field_v / line) as u32,
+            dot: (field_v % line) as u32,
+            total_scanlines: f.div_ceil(line) as u32,
+            dots_per_scanline: line as u32,
+            field_len: f,
+            abs_vck,
+        }
+    }
+
+    /// EE cycle at which absolute VCK tick `abs_vck` falls under the span active at `t`.
+    pub fn vck_cycle(&self, t: u64, abs_vck: u64) -> u64 {
+        self.span(t).time(abs_vck)
+    }
+}
+
+/// Beam position and field dimensions at one EE cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RasterState {
+    pub scanline: u32,
+    pub dot: u32,
+    pub total_scanlines: u32,
+    pub dots_per_scanline: u32,
+    pub field_len: u64,
+    pub abs_vck: u64,
 }
 
 fn write_span(w: &mut emusen_native::StateWriter, s: &Span) {

@@ -102,6 +102,8 @@ pub struct Machine {
     /// The identity of the disc the host put in the drive, at create or through `MEDIA`; none for an empty drive or one
     /// a runner filled itself (Sapphire_Native.md §49.4).
     pub drive_disc: Option<u64>,
+    /// Last frame phase timings in nanoseconds (machine, settle, total); not machine state.
+    pub phase_ns: [i64; 3],
 }
 
 /// What is left of a frame's batch of 1,024 steps after `n` more, when `n` may run past its end: a skip crosses a
@@ -119,7 +121,7 @@ fn batch_left(left: u64, n: u64) -> u64 {
 impl Machine {
     pub fn new(media: Media, market: Market, ports: [Option<&'static str>; 2]) -> Machine {
         let sys = Machine::console(market, ports);
-        let mut m = Machine { media, market, sys, frames: 0, skip: false, pads: [0; 2], ports, firmware: Vec::new(), sticks: [[0x80; 4]; 2], booted: false, stop: None, program: None, entered: None, debug: crate::debugger::Debugger::new(), blocks: None, idle: crate::idle::Idle::new(false), drive_disc: None };
+        let mut m = Machine { media, market, sys, frames: 0, skip: false, pads: [0; 2], ports, firmware: Vec::new(), sticks: [[0x80; 4]; 2], booted: false, stop: None, program: None, entered: None, debug: crate::debugger::Debugger::new(), blocks: None, idle: crate::idle::Idle::new(false), drive_disc: None, phase_ns: [0; 3] };
         for slot in &mut m.sys.board.iop.bus.sio2.slots {
             slot.cards[0] = Some(MemoryCard::erased());
         }
@@ -328,6 +330,7 @@ impl Machine {
 
     /// One frame: the console run until the PCRTC begins its next field, which is when V-blank rises.
     pub fn advance(&mut self) {
+        let t0 = std::time::Instant::now();
         let target = self.sys.board.pcrtc.fields + 1;
         while self.sys.board.pcrtc.fields < target || self.sys.board.holds() {
             if self.booted && self.stop.is_none() && self.waiting() {
@@ -364,11 +367,15 @@ impl Machine {
                 board.run_to(t, &mut ee.spram[..]);
             }
         }
+        let t1 = std::time::Instant::now();
         self.sys.settle();
+        let t2 = std::time::Instant::now();
         if self.booted {
             self.sys.board.iop.resolve_tty();
         }
         self.frames += 1;
+        let t3 = std::time::Instant::now();
+        self.phase_ns = [(t1 - t0).as_nanos() as i64, (t2 - t1).as_nanos() as i64, (t3 - t0).as_nanos() as i64];
     }
 }
 

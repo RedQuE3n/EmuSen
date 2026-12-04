@@ -410,7 +410,7 @@ impl qobject::ToolsHubModel {
             "library" => format!("{} Indexed · ROMs Read-Only", grouped(total)),
             "themes" => {
                 let n = settings.and_then(|s| s.view().themes.as_ref()).map_or(1, |t| t.rows.len());
-                format!("{} Installed · ES-DE Catalog [Planned]", n)
+                format!("{n} Installed · 69 ES-DE Catalog")
             }
             "cards" => "PS1 · PS2 · N64 · Sega CD".to_owned(),
             "compressed" => "Lossless MAME CHD Conversion".to_owned(),

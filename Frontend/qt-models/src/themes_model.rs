@@ -1,18 +1,23 @@
-//! `ThemesModel`, the Themes tab as a QAbstractListModel (EmuSen_Qt.md §3.8): themes.rs's rows of the kind shown, the
-//! ES-DE theme in use followed by its choices, the focused row's detail as properties, Use, Check and a choice's step as calls. A read and a check run off the GUI thread and come back
-//! through qt_thread().queue; QML writes no words and no logic.
+//! `ThemesModel`: QAbstractListModel and Eclipse 2.0 Themes workbench with live ES-DE catalog, preview modal, and zip install.
 
 use crate::clients::{app_settings, change_app_settings};
 use crate::help::Screen;
 use crate::help_model::shown_screen;
-use crate::themes::{self, Checked, InUse, Kind, Listing, Row, BUILT_IN, CATALOG_ENTRIES, REFERENCE};
+use crate::search_eclipse::{help_entry, help_pair};
+use crate::themes::{
+    self, CatalogTheme, Checked, Choice, FilterTarget, InUse, InspectorRowKind, Kind, Listing, NavAction, NavDir, Row, WorkbenchNav, BUILT_IN, REFERENCE,
+};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant, QVector};
+use emusen_kit_core::input::UiButton;
 use emusen_platform_client::galaxia::consts::DIR_THEMES;
+use emusen_platform_client::net::{Download, State as DownloadState};
 use emusen_platform_client::Platform;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -42,6 +47,8 @@ pub mod qobject {
         #[qml_element]
         /// The platform library, through which the settings and Galaxia's themes store are read; each write reads them anew.
         #[qproperty(QString, platform_library, cxx_name = "platformLibrary")]
+        /// Optional catalog JSON URL override (empty uses live GitHub catalog; "offline" skips network fetch).
+        #[qproperty(QString, catalog_url, cxx_name = "catalogUrl")]
         /// Each built-in theme's `theme.json` (`BuiltInThemes.manifests`), in `themes::BUILT_IN`'s order, for their rows.
         #[qproperty(QStringList, built_ins, cxx_name = "builtIns")]
         /// Whether the tab is shown: the settings and the store are read each time it opens, and not before.
@@ -65,6 +72,8 @@ pub mod qobject {
         /// Eclipse 2.0 Themes & ES-DE workbench state object.
         #[qproperty(QVariant, workbench, READ, NOTIFY)]
         #[qproperty(QString, workbench_json, cxx_name = "workbenchJson", READ, NOTIFY)]
+        /// Dynamic EclipseBoardHelpBar entries JSON for the active focus zone or modal.
+        #[qproperty(QString, footer_help, cxx_name = "footerHelp", READ, NOTIFY)]
         type ThemesModel = super::ThemesModelRust;
     }
 
@@ -144,7 +153,7 @@ pub mod qobject {
         #[cxx_name = "selectCard"]
         fn select_card(self: Pin<&mut ThemesModel>, id: &QString);
 
-        /// Steps an active ES-DE theme axis by index and delta.
+        /// Steps an ES-DE theme axis by index and delta.
         #[qinvokable]
         #[cxx_name = "stepAxis"]
         fn step_axis(self: Pin<&mut ThemesModel>, index: i32, by: i32);
@@ -154,12 +163,42 @@ pub mod qobject {
         #[cxx_name = "verifyAll"]
         fn verify_all(self: Pin<&mut ThemesModel>);
 
-        /// Shows planned status when attempting to download a catalog theme.
+        /// Downloads, verifies, and installs a catalog ES-DE theme off the GUI thread.
         #[qinvokable]
         #[cxx_name = "installCatalogTheme"]
         fn install_catalog_theme(self: Pin<&mut ThemesModel>, id: &QString);
 
-        /// Handles directional and confirm/back keys for the Eclipse 2.0 card grid.
+        /// Opens the full-screen theme preview modal for the selected theme.
+        #[qinvokable]
+        #[cxx_name = "openPreviewModal"]
+        fn open_preview_modal(self: Pin<&mut ThemesModel>);
+
+        /// Closes the full-screen theme preview modal.
+        #[qinvokable]
+        #[cxx_name = "closePreviewModal"]
+        fn close_preview_modal(self: Pin<&mut ThemesModel>);
+
+        /// Cycles the full-screen preview modal screenshot by delta.
+        #[qinvokable]
+        #[cxx_name = "stepPreviewShot"]
+        fn step_preview_shot(self: Pin<&mut ThemesModel>, delta: i32);
+
+        /// Selects a specific screenshot index in the full-screen preview modal.
+        #[qinvokable]
+        #[cxx_name = "selectPreviewShot"]
+        fn select_preview_shot(self: Pin<&mut ThemesModel>, index: i32);
+
+        /// Opens the Galaxia themes folder in the system file manager.
+        #[qinvokable]
+        #[cxx_name = "openThemesFolder"]
+        fn open_themes_folder(self: Pin<&mut ThemesModel>);
+
+        /// Executes the primary Apply or Download & Install action for the selected theme.
+        #[qinvokable]
+        #[cxx_name = "primaryAction"]
+        fn primary_action(self: Pin<&mut ThemesModel>);
+
+        /// Handles directional, action, and modal keys for the Eclipse 2.0 Themes workbench.
         #[qinvokable]
         #[cxx_name = "handleWorkbenchKey"]
         fn handle_workbench_key(self: Pin<&mut ThemesModel>, key: i32) -> bool;
@@ -181,6 +220,11 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "workbenchBacked"]
         fn workbench_backed(self: Pin<&mut ThemesModel>);
+
+        /// Raised when the player activates Open Themes Folder.
+        #[qsignal]
+        #[cxx_name = "openFolder"]
+        fn open_folder(self: Pin<&mut ThemesModel>, path: QString);
     }
 
     unsafe extern "RustQt" {
@@ -207,6 +251,7 @@ pub mod qobject {
 
 pub struct ThemesModelRust {
     platform_library: QString,
+    catalog_url: QString,
     built_ins: QStringList,
     open: bool,
     kind: QString,
@@ -222,11 +267,10 @@ pub struct ThemesModelRust {
     help: i32,
     workbench: QVariant,
     workbench_json: QString,
+    footer_help: QString,
     rows: Vec<Row>,
     store: Option<PathBuf>,
-    /// The ES-DE theme the library is drawn with, and its choices.
     esde: Option<InUse>,
-    /// The reads asked for, so an older read that finishes late is dropped.
     asked: u64,
     wb_mode: String,
     wb_format: String,
@@ -236,6 +280,19 @@ pub struct ThemesModelRust {
     wb_splash_pool: String,
     wb_selected_id: String,
     wb_notice: String,
+    nav: WorkbenchNav,
+    catalog: Vec<CatalogTheme>,
+    catalog_fetching: bool,
+    catalog_fetched: bool,
+    in_flight_previews: HashSet<String>,
+    failed_previews: HashSet<String>,
+    installed_esde_choices: HashMap<String, Vec<Choice>>,
+    preview_axis_pos: HashMap<String, [usize; 6]>,
+    installing_id: Option<String>,
+    install_stage: String,
+    install_pct: f64,
+    install_words: String,
+    checked_cache: HashMap<String, Checked>,
 }
 
 impl Default for ThemesModelRust {
@@ -243,6 +300,7 @@ impl Default for ThemesModelRust {
         let kinds: QList<QString> = themes::KINDS.iter().map(|k| QString::from(*k)).collect();
         ThemesModelRust {
             platform_library: QString::default(),
+            catalog_url: QString::default(),
             built_ins: QStringList::default(),
             open: false,
             kind: QString::from(themes::KINDS[0]),
@@ -258,6 +316,7 @@ impl Default for ThemesModelRust {
             help: shown_screen(Screen::ThemesChecked),
             workbench: crate::eclipse_list_model::json_to_variant("{}"),
             workbench_json: QString::from("{}"),
+            footer_help: QString::from("[]"),
             rows: Vec::new(),
             store: None,
             esde: None,
@@ -270,6 +329,19 @@ impl Default for ThemesModelRust {
             wb_splash_pool: "Eclipse".to_owned(),
             wb_selected_id: String::new(),
             wb_notice: String::new(),
+            nav: WorkbenchNav::default(),
+            catalog: themes::fallback_catalog(),
+            catalog_fetching: false,
+            catalog_fetched: false,
+            in_flight_previews: HashSet::new(),
+            failed_previews: HashSet::new(),
+            installed_esde_choices: HashMap::new(),
+            preview_axis_pos: HashMap::new(),
+            installing_id: None,
+            install_stage: String::new(),
+            install_pct: 0.0,
+            install_words: String::new(),
+            checked_cache: HashMap::new(),
         }
     }
 }
@@ -304,14 +376,12 @@ const LABEL: i32 = 10;
 const VALUE: i32 = 11;
 const STEPS: i32 = 12;
 
-/// A row of the kind listed: a theme, by its place in `rows`, or a choice of the ES-DE theme in use, by its place in its choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
     Theme(usize),
     Choice(usize),
 }
 
-/// A row's check as the `checked` role says it: empty before one, `checking`, `ok`, or the findings a line each.
 fn checked_words(checked: &Checked) -> String {
     match checked {
         Checked::Not => String::new(),
@@ -321,17 +391,75 @@ fn checked_words(checked: &Checked) -> String {
     }
 }
 
-/// The listing read through the platform library: its settings and its themes store.
-fn read(platform_library: &str, manifests: &[String]) -> Listing {
+struct ReadResult {
+    listing: Listing,
+    esde_choices: HashMap<String, Vec<Choice>>,
+    cached_catalog: Option<Vec<CatalogTheme>>,
+}
+
+fn read(platform_library: &str, manifests: &[String], allow_loopback: bool) -> ReadResult {
     let platform = Platform::load(platform_library).ok();
     let settings = platform.as_ref().and_then(|p| app_settings(p).ok()).unwrap_or(Value::Null);
     let store = platform.as_ref().and_then(|p| p.directory(DIR_THEMES).ok().flatten());
     let built_ins: Vec<(&str, &str)> = BUILT_IN.iter().copied().zip(manifests.iter().map(String::as_str)).collect();
-    themes::listing(&settings, store.as_deref(), &built_ins)
+    let listing = themes::listing(&settings, store.as_deref(), &built_ins);
+    let mut esde_choices = HashMap::new();
+    if let Some(store_dir) = store.as_deref() {
+        for row in listing.rows.iter().filter(|r| r.kind == Kind::Esde) {
+            let choices = themes::choices_for_folder(&store_dir.join(&row.id), &settings);
+            esde_choices.insert(row.id.clone(), choices);
+        }
+    }
+    let cache_path = themes::catalog_cache_path(store.as_deref());
+    let cached_catalog = std::fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|s| themes::parse_catalog_json_for(&s, allow_loopback).ok());
+    ReadResult { listing, esde_choices, cached_catalog }
 }
 
+fn download_bytes(platform: &Arc<Platform>, url: &str, timeout_ms: u64) -> Result<Vec<u8>, String> {
+    let download = Download::start(platform, &json!({ "url": url, "timeout_ms": timeout_ms })).map_err(|e| e.to_string())?;
+    let mut state = download.wait(500);
+    while state == DownloadState::Running {
+        state = download.wait(500);
+    }
+    if state != DownloadState::Done {
+        let msg = download
+            .failure()
+            .ok()
+            .flatten()
+            .and_then(|v| v["message"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "download failed".to_owned());
+        return Err(msg);
+    }
+    download.body().map_err(|e| e.to_string())?.filter(|b| !b.is_empty()).ok_or_else(|| "empty response".to_owned())
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn axis_order_label(key: &str) -> &'static str {
+    match key {
+        "Variant" => "Variant",
+        "ColorScheme" => "Color Scheme",
+        "AspectRatio" => "Aspect Ratio",
+        "FontSize" => "Font Size",
+        "Transitions" => "Transitions",
+        "Language" => "Language",
+        _ => "Option",
+    }
+}
+
+const AXIS_KEYS: [&str; 6] = ["Variant", "ColorScheme", "AspectRatio", "FontSize", "Transitions", "Language"];
+
 impl qobject::ThemesModel {
-    /// The rows of the kind listed, the ES-DE theme in use followed by its choices.
     fn shown(&self) -> Vec<Item> {
         let kind = self.kind.to_string();
         let mut items = Vec::new();
@@ -344,7 +472,6 @@ impl qobject::ThemesModel {
         items
     }
 
-    /// The theme a row of the kind listed is or belongs to.
     fn theme_at(&self, item: Item) -> Option<&Row> {
         match item {
             Item::Theme(at) => self.rows.get(at),
@@ -423,31 +550,44 @@ impl qobject::ThemesModel {
         self.as_mut().rust_mut().asked = asked;
         let library = self.platform_library.to_string();
         let manifests: Vec<String> = self.built_ins.iter().map(|m| m.to_string()).collect();
+        let allow_loopback = self.allow_loopback();
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let listing = read(&library, &manifests);
-            let _ = qt.queue(move |model| model.take(asked, listing));
+            let result = read(&library, &manifests, allow_loopback);
+            let _ = qt.queue(move |model| model.take(asked, result));
         });
     }
 
-    /// A finished read: its rows, each keeping the check it had while the program runs.
-    fn take(mut self: Pin<&mut Self>, asked: u64, mut listing: Listing) {
+    fn take(mut self: Pin<&mut Self>, asked: u64, mut result: ReadResult) {
         if asked != self.asked {
             return;
         }
-        for row in &mut listing.rows {
-            if let Some(before) = self.rows.iter().find(|r| r.id == row.id && r.kind == row.kind && row.checked == Checked::Not) {
-                row.checked = before.checked.clone();
+        for row in &mut result.listing.rows {
+            if row.checked == Checked::Not {
+                if let Some(cached) = self.checked_cache.get(&row.id) {
+                    row.checked = cached.clone();
+                } else if let Some(before) = self.rows.iter().find(|r| r.id == row.id && r.kind == row.kind) {
+                    row.checked = before.checked.clone();
+                }
             }
         }
         self.as_mut().begin_reset_model();
-        self.as_mut().rust_mut().rows = listing.rows;
-        self.as_mut().rust_mut().store = listing.store;
-        self.as_mut().rust_mut().esde = listing.esde;
-        self.as_mut().rust_mut().wb_splash_pool = listing.splash_pool;
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.rows = result.listing.rows;
+            r.store = result.listing.store;
+            r.esde = result.listing.esde;
+            r.wb_splash_pool = result.listing.splash_pool;
+            r.installed_esde_choices = result.esde_choices;
+            if let Some(cat) = result.cached_catalog {
+                if !r.catalog_fetched {
+                    r.catalog = cat;
+                }
+            }
+        }
         self.as_mut().end_reset_model();
         self.as_mut().refocus();
-        let (chosen, words) = (QString::from(listing.chosen.as_str()), QString::from(listing.words.as_str()));
+        let (chosen, words) = (QString::from(result.listing.chosen.as_str()), QString::from(result.listing.words.as_str()));
         if self.chosen != chosen {
             self.as_mut().rust_mut().chosen = chosen;
             self.as_mut().chosen_changed();
@@ -457,16 +597,67 @@ impl qobject::ThemesModel {
             self.as_mut().words_changed();
         }
         self.as_mut().detail();
+        self.as_mut().ensure_catalog_fetched();
         self.sync_workbench();
     }
 
-    /// After a reset the first row is focused, and the view's current row follows it.
+    fn allow_loopback(&self) -> bool {
+        themes::is_loopback_url(&self.catalog_url.to_string())
+    }
+
+    fn ensure_catalog_fetched(mut self: Pin<&mut Self>) {
+        if self.catalog_fetching || self.catalog_fetched {
+            return;
+        }
+        let override_url = self.catalog_url.to_string();
+        if override_url.eq_ignore_ascii_case("offline") || std::env::var_os("EMUSEN_OFFLINE").is_some() {
+            return;
+        }
+        let library = self.platform_library.to_string();
+        if library.is_empty() {
+            return;
+        }
+        let allow_loopback = themes::is_loopback_url(&override_url);
+        let url = if override_url.trim().is_empty() {
+            themes::CATALOG_URL.to_owned()
+        } else {
+            override_url
+        };
+        let cache_path = themes::catalog_cache_path(self.store.as_deref());
+        self.as_mut().rust_mut().catalog_fetching = true;
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let fetched = Platform::load(&library)
+                .map(Arc::new)
+                .map_err(|e| e.to_string())
+                .and_then(|p| download_bytes(&p, &url, 15_000))
+                .and_then(|bytes| {
+                    let text = String::from_utf8(bytes.clone()).map_err(|e| e.to_string())?;
+                    let parsed = themes::parse_catalog_json_for(&text, allow_loopback)?;
+                    let _ = themes::write_file_atomic(&cache_path, &bytes);
+                    Ok(parsed)
+                });
+            let _ = qt.queue(move |model| model.take_catalog(fetched));
+        });
+    }
+
+    fn take_catalog(mut self: Pin<&mut Self>, result: Result<Vec<CatalogTheme>, String>) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.catalog_fetching = false;
+            if let Ok(entries) = result {
+                r.catalog = entries;
+                r.catalog_fetched = true;
+            }
+        }
+        self.sync_workbench();
+    }
+
     fn refocus(mut self: Pin<&mut Self>) {
         self.as_mut().set_focused(0);
         self.detail();
     }
 
-    /// Every row of the kind listed said to have changed, keeping the view's current row.
     fn rows_changed(mut self: Pin<&mut Self>) {
         let count = self.shown().len() as i32;
         if count > 0 {
@@ -476,19 +667,148 @@ impl qobject::ThemesModel {
         self.detail();
     }
 
-    /// The row of an id, by its place in `rows`.
     fn find(&self, id: &str) -> Option<usize> {
         self.rows.iter().position(|r| r.id == id)
     }
 
-    /// The folder a row's theme is in, inside the store; none for a built-in, which is in the resources.
     fn folder_of(&self, row: &Row) -> Option<PathBuf> {
         self.store.as_ref().filter(|_| !themes::is_built_in(&row.id)).map(|s| s.join(&row.id))
     }
 
+    fn catalog_entry(&self, id: &str) -> Option<&CatalogTheme> {
+        self.catalog.iter().find(|c| c.id == id)
+    }
+
+    /// Collects resolved screenshots for a theme id (local files + cached catalog screenshots) and any missing remote URLs to fetch.
+    fn screenshots_for(&self, id: &str) -> (Vec<Value>, Vec<(usize, String, PathBuf)>) {
+        let mut raw_shots: Vec<(String, String, bool)> = Vec::new();
+        if let Some(at) = self.find(id) {
+            let row = &self.rows[at];
+            if row.kind == Kind::EmuSen {
+                if let Some(pos) = BUILT_IN.iter().position(|b| *b == row.id) {
+                    if let Some(manifest) = self.built_ins.get(pos as isize) {
+                        for s in themes::package_previews(&manifest.to_string(), &themes::built_in_folder(&row.id)) {
+                            raw_shots.push((s.image, s.caption, true));
+                        }
+                    }
+                } else if let Some(folder) = self.folder_of(row) {
+                    let manifest = std::fs::read_to_string(folder.join("theme.json")).unwrap_or_default();
+                    for s in themes::package_previews(&manifest, &folder.to_string_lossy()) {
+                        raw_shots.push((s.image, s.caption, true));
+                    }
+                }
+            } else if let Some(folder) = self.folder_of(row) {
+                for s in themes::local_esde_previews(&folder) {
+                    raw_shots.push((s.image, s.caption, true));
+                }
+            }
+        }
+        if raw_shots.is_empty() {
+            if let Some(cat) = self.catalog_entry(id) {
+                for s in &cat.screenshots {
+                    raw_shots.push((s.image.clone(), s.caption.clone(), false));
+                }
+            }
+        }
+        let allow_loopback = self.allow_loopback();
+        let store = self.store.as_deref();
+        let mut out = Vec::with_capacity(raw_shots.len());
+        let mut missing = Vec::new();
+        for (idx, (src, caption, is_local)) in raw_shots.into_iter().enumerate() {
+            if is_local {
+                out.push(json!({ "index": idx, "image": src, "caption": caption, "loading": false }));
+            } else if themes::is_allowed_screenshot_url(&src, allow_loopback) {
+                let dest = themes::preview_cache_file(store, id, idx, &src);
+                if dest.is_file() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+                    let url = crate::game_model::cover_url(&dest.to_string_lossy());
+                    out.push(json!({ "index": idx, "image": url, "caption": caption, "loading": false }));
+                } else {
+                    let failed = self.failed_previews.contains(&src);
+                    out.push(json!({ "index": idx, "image": "", "caption": caption, "loading": !failed }));
+                    if !failed && !self.in_flight_previews.contains(&src) {
+                        missing.push((idx, src, dest));
+                    }
+                }
+            }
+        }
+        (out, missing)
+    }
+
+    fn queue_preview_downloads(mut self: Pin<&mut Self>, jobs: Vec<(String, PathBuf)>) {
+        if jobs.is_empty() {
+            return;
+        }
+        let override_url = self.catalog_url.to_string();
+        if override_url.eq_ignore_ascii_case("offline") || std::env::var_os("EMUSEN_OFFLINE").is_some() {
+            return;
+        }
+        let allow_loopback = themes::is_loopback_url(&override_url);
+        let library = self.platform_library.to_string();
+        if library.is_empty() {
+            return;
+        }
+        let mut batch = Vec::new();
+        {
+            let mut r = self.as_mut().rust_mut();
+            for (url, dest) in jobs {
+                if themes::is_allowed_screenshot_url(&url, allow_loopback)
+                    && !r.in_flight_previews.contains(&url)
+                    && !r.failed_previews.contains(&url)
+                {
+                    r.in_flight_previews.insert(url.clone());
+                    batch.push((url, dest));
+                }
+            }
+        }
+        if batch.is_empty() {
+            return;
+        }
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let Ok(platform) = Platform::load(&library).map(Arc::new) else {
+                let failed: Vec<String> = batch.into_iter().map(|(u, _)| u).collect();
+                let _ = qt.queue(move |model| model.finish_preview_batch(Vec::new(), failed));
+                return;
+            };
+            let mut done = Vec::new();
+            let mut failed = Vec::new();
+            for (url, dest) in batch {
+                match download_bytes(&platform, &url, 12_000) {
+                    Ok(bytes) if themes::write_file_atomic(&dest, &bytes).is_ok() => done.push(url),
+                    _ => failed.push(url),
+                }
+            }
+            let _ = qt.queue(move |model| model.finish_preview_batch(done, failed));
+        });
+    }
+
+    fn finish_preview_batch(mut self: Pin<&mut Self>, done: Vec<String>, failed: Vec<String>) {
+        let changed = !done.is_empty() || !failed.is_empty();
+        {
+            let mut r = self.as_mut().rust_mut();
+            for u in &done {
+                r.in_flight_previews.remove(u);
+            }
+            for u in failed {
+                r.in_flight_previews.remove(&u);
+                r.failed_previews.insert(u);
+            }
+        }
+        if changed {
+            self.sync_workbench();
+        }
+    }
+
     pub fn use_theme(mut self: Pin<&mut Self>, id: &QString) {
         let id = id.to_string();
-        let Some(at) = self.find(&id).filter(|&at| self.rows[at].usable()) else { return };
+        let Some(at) = self.find(&id) else { return };
+        if !self.rows[at].usable() {
+            if self.rows[at].checked == Checked::Not {
+                self.as_mut().rust_mut().wb_notice = "Checking theme before apply…".to_owned();
+                self.as_mut().check(&QString::from(id.as_str()));
+            }
+            return;
+        }
         let kind = self.rows[at].kind;
         let folder = self.folder_of(&self.rows[at]);
         let root = folder.as_deref().map(emusen_esde::check::theme_root);
@@ -539,21 +859,71 @@ impl qobject::ThemesModel {
         let Some(esde) = self.esde.as_ref() else { return false };
         let Some(mut choice) = esde.choices.get(c).cloned() else { return false };
         let root = esde.root.clone();
+        let id = esde.id.clone();
         let value = choice.step(by).to_owned();
         let saved = Platform::load(self.platform_library.to_string())
             .map_err(|e| e.to_string())
             .and_then(|p| change_app_settings(&p, |settings| themes::store_choice(settings, &root, choice.key, &value)));
-        if let Err(words) = saved {
-            self.say(format!("The choice could not be stored: {words}"));
-            return false;
+        match saved {
+            Ok(_) => {
+                let mut r = self.as_mut().rust_mut();
+                if let Some(esde) = r.esde.as_mut() {
+                    esde.choices[c] = choice.clone();
+                }
+                if let Some(list) = r.installed_esde_choices.get_mut(&id) {
+                    if let Some(slot) = list.iter_mut().find(|ch| ch.key == choice.key) {
+                        *slot = choice;
+                    }
+                }
+                true
+            }
+            Err(words) => {
+                self.say(format!("The choice could not be stored: {words}"));
+                false
+            }
         }
-        if let Some(esde) = self.as_mut().rust_mut().esde.as_mut() {
-            esde.choices[c] = choice;
-        }
-        true
     }
 
-    /// The tab's words: why something could not be done, or none.
+    fn step_installed_esde_axis(mut self: Pin<&mut Self>, id: &str, key: &str, by: i32) -> bool {
+        let Some(at) = self.find(id) else { return false };
+        let Some(folder) = self.folder_of(&self.rows[at]) else { return false };
+        let root = emusen_esde::check::theme_root(&folder);
+        let Some(mut choice) = self.installed_esde_choices.get(id).and_then(|v| v.iter().find(|c| c.key == key)).cloned() else {
+            return false;
+        };
+        let value = choice.step(by).to_owned();
+        let saved = Platform::load(self.platform_library.to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|p| change_app_settings(&p, |settings| themes::store_choice(settings, &root, choice.key, &value)));
+        match saved {
+            Ok(_) => {
+                let is_active = self.esde.as_ref().is_some_and(|e| e.id == id);
+                {
+                    let mut r = self.as_mut().rust_mut();
+                    if let Some(list) = r.installed_esde_choices.get_mut(id) {
+                        if let Some(slot) = list.iter_mut().find(|ch| ch.key == choice.key) {
+                            *slot = choice.clone();
+                        }
+                    }
+                    if let Some(esde) = r.esde.as_mut().filter(|e| e.id == id) {
+                        if let Some(slot) = esde.choices.iter_mut().find(|ch| ch.key == choice.key) {
+                            *slot = choice;
+                        }
+                    }
+                }
+                if is_active {
+                    self.as_mut().rows_changed();
+                    self.as_mut().restyled(true);
+                }
+                true
+            }
+            Err(words) => {
+                self.say(format!("The choice could not be stored: {words}"));
+                false
+            }
+        }
+    }
+
     fn say(mut self: Pin<&mut Self>, words: String) {
         let words = QString::from(words.as_str());
         if self.words != words {
@@ -578,15 +948,14 @@ impl qobject::ThemesModel {
         });
     }
 
-    /// A finished check, kept on its row.
     fn checked(mut self: Pin<&mut Self>, id: String, checked: Checked) {
+        self.as_mut().rust_mut().checked_cache.insert(id.clone(), checked.clone());
         let Some(at) = self.find(&id) else { return };
         self.as_mut().rust_mut().rows[at].checked = checked;
         self.as_mut().rows_changed();
         self.sync_workbench();
     }
 
-    /// The focused row's theme's id.
     fn focused_id(&self) -> Option<QString> {
         let item = self.shown().get(self.focused.max(0) as usize).copied()?;
         self.theme_at(item).map(|r| QString::from(r.id.as_str()))
@@ -608,7 +977,6 @@ impl qobject::ThemesModel {
         }
     }
 
-    /// The focused row's detail and help bar.
     fn detail(mut self: Pin<&mut Self>) {
         let item = self.shown().get(self.focused.max(0) as usize).copied();
         let row = item.and_then(|i| self.theme_at(i)).cloned();
@@ -648,6 +1016,22 @@ impl qobject::ThemesModel {
         }
     }
 
+    fn mode_compat_counts(&self) -> (usize, usize, usize, usize) {
+        if self.wb_mode == "catalog" {
+            let total = self.catalog.len();
+            let verified = self.catalog.iter().filter(|c| c.compat.eq_ignore_ascii_case("verified")).count();
+            let compatible = self.catalog.iter().filter(|c| c.compat.eq_ignore_ascii_case("compatible")).count();
+            let experimental = self.catalog.iter().filter(|c| c.compat.eq_ignore_ascii_case("experimental")).count();
+            (total, verified, compatible, experimental)
+        } else {
+            let total = self.rows.len();
+            let verified = self.rows.iter().filter(|r| r.checked == Checked::Ok).count();
+            let experimental = self.rows.iter().filter(|r| matches!(r.checked, Checked::Findings(_))).count();
+            let compatible = total.saturating_sub(verified + experimental);
+            (total, verified, compatible, experimental)
+        }
+    }
+
     fn filtered_cards(&self) -> Vec<Value> {
         let fmt = self.wb_format.as_str();
         let cmp = self.wb_compat.as_str();
@@ -658,16 +1042,38 @@ impl qobject::ThemesModel {
             _ => true,
         };
         if self.wb_mode == "catalog" {
-            let installed_ids: std::collections::HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
-            return CATALOG_ENTRIES
+            let installed_map: HashMap<&str, &Row> = self.rows.iter().map(|r| (r.id.as_str(), r)).collect();
+            return self
+                .catalog
                 .iter()
                 .filter(|c| {
                     (fmt == "all" || fmt == "esde")
                         && (cmp == "all" || c.compat.eq_ignore_ascii_case(cmp))
-                        && licence_matches(c.licence)
+                        && licence_matches(&c.licence)
                 })
                 .map(|c| {
-                    let is_inst = installed_ids.contains(c.id);
+                    let inst_row = installed_map.get(c.id.as_str()).copied();
+                    let is_inst = inst_row.is_some();
+                    let in_use = inst_row.is_some_and(|r| r.current);
+                    let usable = inst_row.is_some_and(Row::usable);
+                    let preview = c
+                        .screenshots
+                        .first()
+                        .and_then(|s| {
+                            let dest = themes::preview_cache_file(self.store.as_deref(), &c.id, 0, &s.image);
+                            (dest.is_file() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0))
+                                .then(|| crate::game_model::cover_url(&dest.to_string_lossy()))
+                        })
+                        .unwrap_or_default();
+                    let variant_label = c.variants.first().map(String::as_str).unwrap_or("Default");
+                    let scheme_label = c.color_schemes.first().map(String::as_str).unwrap_or("Dark");
+                    let short_commit = if c.commit.len() >= 7 { &c.commit[..7] } else { c.commit.as_str() };
+                    let commit_seg = if short_commit.is_empty() { "main" } else { short_commit };
+                    let findings = if !c.notes.is_empty() {
+                        c.notes.clone()
+                    } else {
+                        format!("{} · ES-DE Survey", themes::rating_badge(&c.rating))
+                    };
                     json!({
                         "id": c.id,
                         "name": c.name,
@@ -676,16 +1082,18 @@ impl qobject::ThemesModel {
                         "isEsde": true,
                         "licence": c.licence,
                         "compat": c.compat,
-                        "variants": c.variant,
-                        "scheme": c.scheme,
-                        "preview": "",
-                        "current": false,
-                        "usable": false,
+                        "rating": c.rating,
+                        "ratingBadge": themes::rating_badge(&c.rating),
+                        "variants": variant_label,
+                        "scheme": scheme_label,
+                        "preview": preview,
+                        "current": in_use,
+                        "usable": usable,
                         "installed": is_inst,
-                        "planned": !is_inst,
-                        "line": format!("{} · ES-DE · {}", c.author, c.licence),
-                        "findings": c.survey,
+                        "line": format!("{} · {} · {}", c.author, commit_seg, c.licence),
+                        "findings": findings,
                         "accent": c.accent,
+                        "shotCount": c.screenshots.len(),
                     })
                 })
                 .collect();
@@ -714,36 +1122,196 @@ impl qobject::ThemesModel {
                     Checked::Findings(_) => "Experimental",
                     _ => "Compatible",
                 };
+                let cat = self.catalog_entry(&r.id);
                 let accent = if r.id == "eclipse" {
                     "#F3C9D2"
                 } else if r.id == "emusen" {
                     "#45C49E"
+                } else if let Some(c) = cat {
+                    c.accent.as_str()
                 } else if is_esde {
                     "#60A5FA"
                 } else {
                     "#A78BFA"
                 };
+                let mut preview = r.preview.clone();
+                if preview.is_empty() {
+                    if let Some(c) = cat {
+                        if let Some(s) = c.screenshots.first() {
+                            let dest = themes::preview_cache_file(self.store.as_deref(), &c.id, 0, &s.image);
+                            if dest.is_file() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+                                preview = crate::game_model::cover_url(&dest.to_string_lossy());
+                            }
+                        }
+                    }
+                }
+                let author = if !r.author.is_empty() {
+                    r.author.as_str()
+                } else if let Some(c) = cat {
+                    c.author.as_str()
+                } else {
+                    "Community"
+                };
+                let licence = if r.licence != "ES-DE" && !r.licence.is_empty() {
+                    r.licence.as_str()
+                } else if let Some(c) = cat {
+                    c.licence.as_str()
+                } else {
+                    "ES-DE"
+                };
                 json!({
                     "id": r.id,
                     "name": r.name,
-                    "author": if r.author.is_empty() { "Community" } else { r.author.as_str() },
+                    "author": author,
                     "format": if is_esde { "ES-DE (.xml)" } else { "EmuSen QML" },
                     "isEsde": is_esde,
-                    "licence": r.licence,
+                    "licence": licence,
                     "compat": compat,
+                    "rating": if compat == "Verified" { "full" } else if compat == "Experimental" { "fails" } else { "major" },
+                    "ratingBadge": if r.current { "Active" } else if compat == "Verified" { "Verified Clean" } else { compat },
                     "variants": if r.variants.is_empty() { "Default" } else { r.variants.as_str() },
                     "scheme": if r.id == "eclipse" { "Night / Dawn / Dusk" } else { "Dark" },
-                    "preview": r.preview,
+                    "preview": preview,
                     "current": r.current,
                     "usable": r.usable(),
                     "installed": true,
-                    "planned": false,
                     "line": r.line(),
                     "findings": r.findings(),
                     "accent": accent,
+                    "shotCount": cat.map_or(if preview.is_empty() { 0 } else { 1 }, |c| c.screenshots.len().max(if preview.is_empty() { 0 } else { 1 })),
                 })
             })
             .collect()
+    }
+
+    fn build_axes_for(&self, sel: &Value) -> Vec<(Value, bool)> {
+        let sel_id = sel["id"].as_str().unwrap_or("");
+        let esde_choices = self
+            .esde
+            .as_ref()
+            .filter(|e| e.id == sel_id)
+            .map(|e| e.choices.as_slice())
+            .or_else(|| self.installed_esde_choices.get(sel_id).map(Vec::as_slice));
+        let cat = self.catalog_entry(sel_id);
+        let preview_pos = self.preview_axis_pos.get(sel_id).copied().unwrap_or([0; 6]);
+        let mut out = Vec::with_capacity(6);
+        for (idx, key) in AXIS_KEYS.iter().enumerate() {
+            let label = axis_order_label(key);
+            if let Some(choice) = esde_choices.and_then(|list| list.iter().find(|c| c.key == *key)) {
+                let val = choice.value();
+                let editable = choice.options.len() > 1;
+                let display = if editable { format!("{val} \u{25C0}\u{25B6}") } else { val.to_owned() };
+                out.push((
+                    json!({ "index": idx, "key": key, "label": label, "value": val, "displayValue": display, "editable": editable }),
+                    editable,
+                ));
+                continue;
+            }
+            let opts: Vec<String> = match (cat, *key) {
+                (Some(c), "Variant") => c.variants.clone(),
+                (Some(c), "ColorScheme") => c.color_schemes.clone(),
+                (Some(c), "AspectRatio") => c.aspect_ratios.clone(),
+                (Some(c), "FontSize") => c.font_sizes.clone(),
+                (Some(c), "Transitions") => c.transitions.clone(),
+                (Some(c), "Language") => c.languages.clone(),
+                _ => Vec::new(),
+            };
+            if !opts.is_empty() {
+                let pos = preview_pos[idx] % opts.len();
+                let val = opts[pos].as_str();
+                let editable = opts.len() > 1;
+                let display = if editable { format!("{val} \u{25C0}\u{25B6}") } else { val.to_owned() };
+                out.push((
+                    json!({ "index": idx, "key": key, "label": label, "value": val, "displayValue": display, "editable": editable }),
+                    editable,
+                ));
+                continue;
+            }
+            let fallback = match *key {
+                "Variant" => sel["variants"].as_str().unwrap_or("Default"),
+                "ColorScheme" => sel["scheme"].as_str().unwrap_or("Dark"),
+                "AspectRatio" => "Automatic",
+                "FontSize" => "Default",
+                "Transitions" => "Slide",
+                "Language" => "English",
+                _ => "Default",
+            };
+            out.push((
+                json!({ "index": idx, "key": key, "label": label, "value": fallback, "displayValue": fallback, "editable": false }),
+                false,
+            ));
+        }
+        out
+    }
+
+    fn inspector_rows_for(&self, sel: &Value, axes: &[(Value, bool)]) -> Vec<InspectorRowKind> {
+        let installed = sel["installed"].as_bool().unwrap_or(false);
+        let mut rows = Vec::with_capacity(12);
+        rows.push(InspectorRowKind::PreviewStage);
+        rows.push(InspectorRowKind::PreviewMode);
+        for (idx, (_, editable)) in axes.iter().enumerate() {
+            rows.push(InspectorRowKind::Axis { index: idx, editable: *editable });
+        }
+        rows.push(InspectorRowKind::ActionFullPreview);
+        if installed {
+            rows.push(InspectorRowKind::ActionVerify);
+        }
+        rows.push(InspectorRowKind::ActionPrimary);
+        rows.push(InspectorRowKind::ActionOpenFolder);
+        rows
+    }
+
+    fn build_footer_help(&self, sel: &Value) -> Vec<Value> {
+        if self.nav.modal_open {
+            let installed = sel["installed"].as_bool().unwrap_or(false);
+            let in_use = sel["current"].as_bool().unwrap_or(false);
+            let action = if !installed {
+                "Download & Install"
+            } else if in_use {
+                "Active Theme"
+            } else {
+                "Apply Theme"
+            };
+            return vec![
+                help_pair(UiButton::PageUp, UiButton::PageDown, "Screenshots", true),
+                help_entry(UiButton::Accept, action, true),
+                help_entry(UiButton::Back, "Close Preview", true),
+            ];
+        }
+        match self.nav.zone {
+            0 => vec![
+                help_entry(UiButton::Accept, "Apply Filter", true),
+                help_entry(UiButton::Right, "Theme Cards", true),
+                help_pair(UiButton::PageUp, UiButton::PageDown, "Installed / Catalog", true),
+                help_entry(UiButton::Back, "Back", true),
+            ],
+            2 => vec![
+                help_entry(UiButton::Accept, "Activate / Step", true),
+                help_entry(UiButton::Search, "Full Preview", true),
+                help_pair(UiButton::PageUp, UiButton::PageDown, "Installed / Catalog", true),
+                help_entry(UiButton::Back, "Back", true),
+            ],
+            _ => {
+                let is_catalog = self.wb_mode == "catalog";
+                let installed = sel["installed"].as_bool().unwrap_or(false);
+                if is_catalog && !installed {
+                    vec![
+                        help_entry(UiButton::Accept, "Full Preview", true),
+                        help_entry(UiButton::Screensaver, "Download & Install", true),
+                        help_pair(UiButton::PageUp, UiButton::PageDown, "Installed / Catalog", true),
+                        help_entry(UiButton::Back, "Back", true),
+                    ]
+                } else {
+                    vec![
+                        help_entry(UiButton::Accept, "Apply Theme", true),
+                        help_entry(UiButton::Search, "Full Preview", true),
+                        help_entry(UiButton::Screensaver, "Verify Clean", true),
+                        help_pair(UiButton::PageUp, UiButton::PageDown, "Installed / Catalog", true),
+                        help_entry(UiButton::Back, "Back", true),
+                    ]
+                }
+            }
+        }
     }
 
     fn sync_workbench(mut self: Pin<&mut Self>) {
@@ -755,14 +1323,22 @@ impl qobject::ThemesModel {
         if let Some(sel) = cards.get(selected_idx) {
             if let Some(id) = sel["id"].as_str() {
                 if self.wb_selected_id != id {
-                    self.as_mut().rust_mut().wb_selected_id = id.to_owned();
+                    let mut r = self.as_mut().rust_mut();
+                    r.wb_selected_id = id.to_owned();
+                    r.nav.modal_shot = 0;
                 }
             }
         }
+        let zone = self.nav.zone;
+        let modal_open = self.nav.modal_open;
+        let installing_id = self.installing_id.clone();
+        let install_stage = self.install_stage.clone();
+        let install_pct = self.install_pct;
+        let install_words = self.install_words.clone();
+
         for (i, card) in cards.iter_mut().enumerate() {
-            card["selected"] = json!(i == selected_idx);
-            card["index"] = json!(i);
-            card["objectName"] = json!(format!("themeCard.{i}"));
+            let is_sel = i == selected_idx;
+            let card_id = card["id"].as_str().unwrap_or("").to_owned();
             let name = card["name"].as_str().unwrap_or("").to_owned();
             let fmt_str = card["format"].as_str().unwrap_or("").to_owned();
             let author = card["author"].as_str().unwrap_or("").to_owned();
@@ -771,59 +1347,104 @@ impl qobject::ThemesModel {
             let in_use = card["current"].as_bool().unwrap_or(false);
             let installed = card["installed"].as_bool().unwrap_or(false);
             let verified = card["compat"].as_str() == Some("Verified");
-            card["badgeLabel"] = json!(if in_use { "In Use" } else { fmt_str.as_str() });
+            let experimental = card["compat"].as_str() == Some("Experimental");
+            let is_installing = installing_id.as_deref() == Some(card_id.as_str());
+            card["selected"] = json!(is_sel);
+            card["focused"] = json!(is_sel && zone == 1 && !modal_open);
+            card["index"] = json!(i);
+            card["objectName"] = json!(format!("themeCard.{i}"));
+            card["badgeLabel"] = json!(if in_use {
+                "In Use"
+            } else if installed && self.wb_mode == "catalog" {
+                "Installed"
+            } else {
+                fmt_str.as_str()
+            });
             card["authorLine"] = json!(format!("by {author}"));
             card["isVerified"] = json!(verified);
+            card["isExperimental"] = json!(experimental);
             card["previewHeading"] = json!(format!("\u{2022} {name} \u{00B7} {fmt_str}"));
             card["previewSub"] = json!(format!("{variants} \u{00B7} {scheme}"));
             card["gamelistCaption"] = json!(format!("Gamelist Stage \u{00B7} {name}"));
-            card["primaryActionLabel"] = json!(if !installed {
-                "Download & Install [Planned]"
+            card["installing"] = json!(is_installing);
+            card["primaryActionLabel"] = json!(if is_installing {
+                if install_stage == "extracting" { "Extracting\u{2026}" } else { "Downloading\u{2026}" }
+            } else if !installed {
+                "Download & Install"
             } else if in_use {
                 "Active Theme \u{2713}"
             } else {
                 "Apply Theme"
             });
         }
+
         let selected = cards.get(selected_idx).cloned().unwrap_or(Value::Null);
-        let sel_id = selected["id"].as_str().unwrap_or("");
-        let axes: Vec<Value> = if let Some(esde) = self.esde.as_ref().filter(|e| e.id == sel_id) {
-            esde.choices
-                .iter()
-                .enumerate()
-                .map(|(idx, ch)| {
-                    let val = ch.value();
-                    json!({ "index": idx, "key": ch.key, "label": ch.label, "value": val, "displayValue": format!("{val} \u{25C0}\u{25B6}"), "editable": true })
-                })
-                .collect()
+        let sel_id = selected["id"].as_str().unwrap_or("").to_owned();
+        let (mut sel_shots, mut missing_downloads) = if sel_id.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
-            let var = selected["variants"].as_str().unwrap_or("Default");
-            let scheme = selected["scheme"].as_str().unwrap_or("Dark");
-            vec![
-                json!({ "index": 0, "key": "Variant", "label": "Variant", "value": var, "displayValue": var, "editable": false }),
-                json!({ "index": 1, "key": "ColorScheme", "label": "Color Scheme", "value": scheme, "displayValue": scheme, "editable": false }),
-                json!({ "index": 2, "key": "AspectRatio", "label": "Aspect Ratio", "value": "Automatic", "displayValue": "Automatic", "editable": false }),
-                json!({ "index": 3, "key": "FontSize", "label": "Font Size", "value": "Default", "displayValue": "Default", "editable": false }),
-                json!({ "index": 4, "key": "Transitions", "label": "Transitions", "value": "Slide", "displayValue": "Slide", "editable": false }),
-                json!({ "index": 5, "key": "Language", "label": "Language", "value": "English", "displayValue": "English", "editable": false }),
-            ]
+            self.screenshots_for(&sel_id)
         };
-        let format_chips = [
-            ("all", "All Formats"),
-            ("qml", "EmuSen QML"),
-            ("esde", "ES-DE (.xml)"),
-        ]
-        .iter()
-        .map(|(k, l)| json!({ "key": k, "label": l, "active": self.wb_format == *k }))
-        .collect::<Vec<_>>();
+
+        // Queue lazy first-screenshot downloads for nearby catalog cards so grid thumbnails fill in smoothly.
+        let mut bg_jobs: Vec<(String, PathBuf)> = Vec::new();
+        for (_, url, dest) in missing_downloads.drain(..) {
+            bg_jobs.push((url, dest));
+        }
+        if self.wb_mode == "catalog" && !cards.is_empty() {
+            let allow_loopback = self.allow_loopback();
+            let store = self.store.as_deref();
+            let start = selected_idx.saturating_sub(2);
+            let end = (selected_idx + 8).min(cards.len());
+            for card in &cards[start..end] {
+                if let Some(cid) = card["id"].as_str() {
+                    if let Some(cat) = self.catalog_entry(cid) {
+                        if let Some(s) = cat.screenshots.first() {
+                            if themes::is_allowed_screenshot_url(&s.image, allow_loopback) {
+                                let dest = themes::preview_cache_file(store, cid, 0, &s.image);
+                                if !dest.is_file() && !self.in_flight_previews.contains(&s.image) && !self.failed_previews.contains(&s.image) {
+                                    bg_jobs.push((s.image.clone(), dest));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let axes_built = self.build_axes_for(&selected);
+        let inspector_rows = self.inspector_rows_for(&selected, &axes_built);
+        self.as_mut().rust_mut().nav.clamp_inspector(inspector_rows.len());
+        let insp_focus = self.nav.inspector_idx as usize;
+        let insp_active = zone == 2 && !modal_open;
+        let focused_insp = insp_active.then(|| inspector_rows.get(insp_focus).copied()).flatten();
+
+        let axes: Vec<Value> = axes_built
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (mut obj, _))| {
+                obj["focused"] = json!(matches!(focused_insp, Some(InspectorRowKind::Axis { index, .. }) if index == idx));
+                obj
+            })
+            .collect();
+
+        let f_active = zone == 0 && !modal_open;
+        let f_idx = self.nav.filter_idx;
+        let format_chips = [("all", "All Formats"), ("qml", "EmuSen QML"), ("esde", "ES-DE (.xml)")]
+            .iter()
+            .enumerate()
+            .map(|(i, (k, l))| json!({ "key": k, "label": l, "active": self.wb_format == *k, "focused": f_active && f_idx == i as i32 }))
+            .collect::<Vec<_>>();
+        let (all_n, ver_n, cmp_n, exp_n) = self.mode_compat_counts();
         let compat_chips = [
-            ("all", "All (71 Tested)"),
-            ("verified", "Verified Clean (58/71)"),
-            ("compatible", "Compatible (Minor Notes)"),
-            ("experimental", "Experimental"),
+            ("all", format!("All ({all_n})")),
+            ("verified", format!("Verified Clean ({ver_n})")),
+            ("compatible", format!("Compatible ({cmp_n})")),
+            ("experimental", format!("Experimental ({exp_n})")),
         ]
         .iter()
-        .map(|(k, l)| json!({ "key": k, "label": l, "active": self.wb_compat == *k }))
+        .enumerate()
+        .map(|(i, (k, l))| json!({ "key": k, "label": l, "active": self.wb_compat == *k, "focused": f_active && f_idx == (3 + i) as i32 }))
         .collect::<Vec<_>>();
         let licence_chips = [
             ("all", "All Licences"),
@@ -831,45 +1452,140 @@ impl qobject::ThemesModel {
             ("nc", "Non-Commercial (CC BY-NC-SA)"),
         ]
         .iter()
-        .map(|(k, l)| json!({ "key": k, "label": l, "active": self.wb_licence == *k }))
+        .enumerate()
+        .map(|(i, (k, l))| json!({ "key": k, "label": l, "active": self.wb_licence == *k, "focused": f_active && f_idx == (7 + i) as i32 }))
         .collect::<Vec<_>>();
         let splash_chips = ["Eclipse", "Moonrise"]
             .iter()
-            .map(|k| json!({ "key": k, "label": k, "active": self.wb_splash_pool == *k }))
+            .enumerate()
+            .map(|(i, k)| json!({ "key": k, "label": k, "active": self.wb_splash_pool == *k, "focused": f_active && f_idx == (10 + i) as i32 }))
             .collect::<Vec<_>>();
         let preview_chips = [("home", "Home"), ("gamelist", "Gamelist"), ("splash", "Splash")]
             .iter()
             .map(|(k, l)| json!({ "key": k, "label": l, "active": self.wb_preview_view == *k }))
             .collect::<Vec<_>>();
+
+        // Build full-screen preview modal payload.
+        let shot_count = sel_shots.len();
+        let shot_idx = if shot_count == 0 { 0 } else { self.nav.modal_shot.min(shot_count - 1) };
+        if self.nav.modal_shot != shot_idx {
+            self.as_mut().rust_mut().nav.modal_shot = shot_idx;
+        }
+        for (i, sh) in sel_shots.iter_mut().enumerate() {
+            sh["active"] = json!(i == shot_idx);
+        }
+        let cur_shot = sel_shots.get(shot_idx);
+        let cur_img = cur_shot
+            .and_then(|s| s["image"].as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| selected["preview"].as_str())
+            .unwrap_or("")
+            .to_owned();
+        let cur_cap = cur_shot
+            .and_then(|s| s["caption"].as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| selected["previewSub"].as_str().unwrap_or(""))
+            .to_owned();
+        let cur_loading = cur_shot.and_then(|s| s["loading"].as_bool()).unwrap_or(false);
+        let cat_meta = self.catalog_entry(&sel_id);
+        let variants_text = cat_meta
+            .filter(|c| !c.variants.is_empty())
+            .map(|c| c.variants.join(" · "))
+            .unwrap_or_else(|| selected["variants"].as_str().unwrap_or("Default").to_owned());
+        let schemes_text = cat_meta
+            .filter(|c| !c.color_schemes.is_empty())
+            .map(|c| c.color_schemes.join(" · "))
+            .unwrap_or_else(|| selected["scheme"].as_str().unwrap_or("Dark").to_owned());
+        let ratios_text = cat_meta
+            .filter(|c| !c.aspect_ratios.is_empty())
+            .map(|c| c.aspect_ratios.join(" · "))
+            .unwrap_or_else(|| "16:10 · 16:9 · 4:3".to_owned());
+        let missing_count = cat_meta.map_or(0, |c| c.missing.len());
+        let notes = cat_meta
+            .filter(|c| !c.notes.is_empty())
+            .map(|c| c.notes.clone())
+            .unwrap_or_else(|| selected["findings"].as_str().unwrap_or("").to_owned());
+        let modal_installing = installing_id.as_deref() == Some(sel_id.as_str());
+        let mut modal_payload = json!({
+            "open": modal_open,
+            "id": sel_id,
+            "name": selected["name"].as_str().unwrap_or(""),
+            "author": selected["author"].as_str().unwrap_or(""),
+            "licence": selected["licence"].as_str().unwrap_or(""),
+            "line": selected["line"].as_str().unwrap_or(""),
+            "format": selected["format"].as_str().unwrap_or(""),
+            "compat": selected["compat"].as_str().unwrap_or(""),
+            "ratingBadge": selected["ratingBadge"].as_str().unwrap_or(""),
+            "isVerified": selected["isVerified"].as_bool().unwrap_or(false),
+            "isExperimental": selected["isExperimental"].as_bool().unwrap_or(false),
+            "notes": notes,
+            "missingCount": missing_count,
+            "variantsText": variants_text,
+            "schemesText": schemes_text,
+            "ratiosText": ratios_text,
+            "shotIndex": shot_idx,
+            "shotCount": shot_count,
+            "shotCounter": if shot_count > 0 { format!("{} / {}", shot_idx + 1, shot_count) } else { "Preview".to_owned() },
+            "currentImage": cur_img,
+            "currentCaption": cur_cap,
+            "currentLoading": cur_loading,
+            "shots": sel_shots,
+            "installed": selected["installed"].as_bool().unwrap_or(false),
+            "current": selected["current"].as_bool().unwrap_or(false),
+            "usable": selected["usable"].as_bool().unwrap_or(false),
+            "installing": modal_installing,
+            "installStage": if modal_installing { install_stage.as_str() } else { "" },
+            "installProgress": if modal_installing { install_pct } else { 0.0 },
+            "installWords": if modal_installing { install_words.as_str() } else { "" },
+            "primaryLabel": selected["primaryActionLabel"].as_str().unwrap_or("Apply Theme"),
+            "accent": selected["accent"].as_str().unwrap_or("#F3C9D2"),
+        });
+        if let Some(m) = modal_payload.as_object_mut() {
+            m.insert("prevGlyph".into(), json!("\u{25C0}"));
+            m.insert("nextGlyph".into(), json!("\u{25B6}"));
+        }
+
         let words = json!({
             "crumbSettings": "Settings & Tools",
             "crumbSep": "/",
             "crumbTools": "Tools",
             "title": "Themes & ES-DE",
-            "plannedBadge": "Planned",
             "checkAll": "Check All Clean",
+            "openFolder": "Open Themes Folder",
+            "fullPreview": "Full Preview",
             "formatHeading": "FORMAT",
             "compatHeading": "ES-DE SURVEY COMPATIBILITY",
             "licenceHeading": "LICENCE",
             "splashHeading": "STARTUP SPLASH POOL",
             "axesHeading": "6 LIVE ES-DE THEME AXES",
             "verifyClean": "Verify Clean",
-            "selectHint": "Select",
-            "backHint": "Back to Tools",
             "libraryPreview": "Library Preview",
             "resumePlay": "Resume Play",
             "livePreview": "Live Preview",
+            "emptyCatalog": "No themes match the active filters.",
+            "modalVariants": "VARIANTS",
+            "modalSchemes": "COLOR SCHEMES",
+            "modalRatios": "ASPECT RATIOS",
+            "modalSurvey": "ES-DE COMPATIBILITY SURVEY",
+            "modalClose": "Close",
+            "modalLoadingShot": "Loading screenshot preview\u{2026}",
         });
-        let payload = json!({
+        let catalog_count = self.catalog.len();
+        let active_notice = if installing_id.is_some() && !install_words.is_empty() {
+            install_words.clone()
+        } else {
+            self.wb_notice.clone()
+        };
+        let mut payload = json!({
             "mode": self.wb_mode,
             "isInstalledMode": self.wb_mode != "catalog",
             "isCatalogMode": self.wb_mode == "catalog",
             "installedModeKey": "installed",
             "catalogModeKey": "catalog",
             "installedCount": self.rows.len(),
-            "catalogCount": 69,
+            "catalogCount": catalog_count,
             "installedTabLabel": format!("Installed Themes ({})", self.rows.len()),
-            "catalogTabLabel": "Theme Catalog (69 ES-DE)",
+            "catalogTabLabel": format!("Theme Catalog ({catalog_count} ES-DE)"),
             "formatFilter": self.wb_format,
             "compatFilter": self.wb_compat,
             "licenceFilter": self.wb_licence,
@@ -879,18 +1595,40 @@ impl qobject::ThemesModel {
             "isSplashPreview": self.wb_preview_view == "splash",
             "splashPool": self.wb_splash_pool,
             "splashCaption": format!("Splash Pool: {}", self.wb_splash_pool),
-            "accentTint": "#F3C9D2",
-            "formatChips": format_chips,
-            "compatChips": compat_chips,
-            "licenceChips": licence_chips,
-            "splashChips": splash_chips,
-            "previewChips": preview_chips,
-            "words": words,
-            "notice": self.wb_notice,
-            "cards": cards,
-            "selected": selected,
-            "axes": axes,
+            "accentTint": selected["accent"].as_str().unwrap_or("#F3C9D2"),
+            "focusZone": zone,
+            "filterFocus": f_idx,
+            "inspectorFocus": self.nav.inspector_idx,
+            "selectedIndex": selected_idx,
         });
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("previewStageFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::PreviewStage))));
+            obj.insert("previewModeFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::PreviewMode))));
+            obj.insert("fullPreviewFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::ActionFullPreview))));
+            obj.insert("verifyFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::ActionVerify))));
+            obj.insert("primaryFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::ActionPrimary))));
+            obj.insert("openFolderFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::ActionOpenFolder))));
+            obj.insert("installing".into(), json!(installing_id.is_some()));
+            obj.insert("installProgress".into(), json!(install_pct));
+            obj.insert("installWords".into(), json!(install_words));
+            obj.insert("formatChips".into(), json!(format_chips));
+            obj.insert("compatChips".into(), json!(compat_chips));
+            obj.insert("licenceChips".into(), json!(licence_chips));
+            obj.insert("splashChips".into(), json!(splash_chips));
+            obj.insert("previewChips".into(), json!(preview_chips));
+            obj.insert("words".into(), words);
+            obj.insert("notice".into(), json!(active_notice));
+            obj.insert("cards".into(), json!(cards));
+            obj.insert("selected".into(), selected.clone());
+            obj.insert("axes".into(), json!(axes));
+            obj.insert("modal".into(), modal_payload);
+        }
+        let help_entries = self.build_footer_help(&selected);
+        let help_str = QString::from(Value::Array(help_entries).to_string().as_str());
+        if self.footer_help != help_str {
+            self.as_mut().rust_mut().footer_help = help_str;
+            self.as_mut().footer_help_changed();
+        }
         let text = payload.to_string();
         let q = QString::from(text.as_str());
         if self.workbench_json != q {
@@ -899,13 +1637,22 @@ impl qobject::ThemesModel {
             self.as_mut().workbench_json_changed();
             self.as_mut().workbench_changed();
         }
+        self.queue_preview_downloads(bg_jobs);
     }
 
     pub fn set_workbench_mode(mut self: Pin<&mut Self>, mode: &QString) {
         let next = if mode.to_string() == "catalog" { "catalog" } else { "installed" };
         if self.wb_mode != next {
-            self.as_mut().rust_mut().wb_mode = next.to_owned();
-            self.as_mut().rust_mut().wb_notice.clear();
+            {
+                let mut r = self.as_mut().rust_mut();
+                r.wb_mode = next.to_owned();
+                r.wb_notice.clear();
+                r.nav.modal_open = false;
+                r.nav.modal_shot = 0;
+            }
+            if next == "catalog" {
+                self.as_mut().ensure_catalog_fetched();
+            }
             self.sync_workbench();
         }
     }
@@ -959,6 +1706,14 @@ impl qobject::ThemesModel {
         }
     }
 
+    fn step_preview_view(mut self: Pin<&mut Self>, delta: i32) {
+        const VIEWS: [&str; 3] = ["home", "gamelist", "splash"];
+        let cur = VIEWS.iter().position(|v| *v == self.wb_preview_view.as_str()).unwrap_or(0) as i64;
+        let next = (cur + i64::from(delta)).rem_euclid(VIEWS.len() as i64) as usize;
+        self.as_mut().rust_mut().wb_preview_view = VIEWS[next].to_owned();
+        self.sync_workbench();
+    }
+
     pub fn set_splash_pool(mut self: Pin<&mut Self>, pool: &QString) {
         let next = if pool.to_string().eq_ignore_ascii_case("moonrise") { "Moonrise" } else { "Eclipse" };
         self.as_mut().rust_mut().wb_splash_pool = next.to_owned();
@@ -982,22 +1737,58 @@ impl qobject::ThemesModel {
 
     pub fn select_card(mut self: Pin<&mut Self>, id: &QString) {
         let next = id.to_string();
-        if !next.is_empty() && self.wb_selected_id != next {
-            self.as_mut().rust_mut().wb_selected_id = next.clone();
-            self.as_mut().rust_mut().wb_notice.clear();
-            self.as_mut().sync_focused_to_id(&next);
-            self.sync_workbench();
+        if !next.is_empty() {
+            let changed = self.wb_selected_id != next || self.nav.zone != 1;
+            if changed {
+                {
+                    let mut r = self.as_mut().rust_mut();
+                    r.wb_selected_id = next.clone();
+                    r.wb_notice.clear();
+                    r.nav.zone = 1;
+                    r.nav.modal_shot = 0;
+                }
+                self.as_mut().sync_focused_to_id(&next);
+                self.sync_workbench();
+            }
         }
     }
 
     pub fn step_axis(mut self: Pin<&mut Self>, index: i32, by: i32) {
-        if index < 0 {
+        if !(0..6).contains(&index) {
             return;
         }
-        if self.as_mut().step_choice_inner(index as usize, by) {
-            self.as_mut().rows_changed();
-            self.as_mut().sync_workbench();
-            self.restyled(true);
+        let key = AXIS_KEYS[index as usize];
+        let sel_id = self.wb_selected_id.clone();
+        if sel_id.is_empty() {
+            return;
+        }
+        // Active or installed ES-DE theme capabilities are stepped and persisted live.
+        if self.installed_esde_choices.get(&sel_id).is_some_and(|v| v.iter().any(|c| c.key == key))
+            || self.esde.as_ref().is_some_and(|e| e.id == sel_id && e.choices.iter().any(|c| c.key == key))
+        {
+            if self.as_mut().step_installed_esde_axis(&sel_id, key, by) {
+                self.sync_workbench();
+            }
+            return;
+        }
+        // Catalog theme preview axes step smoothly in memory for live preview inspection.
+        let opt_len = self.catalog_entry(&sel_id).map_or(0, |c| match key {
+            "Variant" => c.variants.len(),
+            "ColorScheme" => c.color_schemes.len(),
+            "AspectRatio" => c.aspect_ratios.len(),
+            "FontSize" => c.font_sizes.len(),
+            "Transitions" => c.transitions.len(),
+            "Language" => c.languages.len(),
+            _ => 0,
+        });
+        if opt_len > 1 {
+            {
+                let mut r = self.as_mut().rust_mut();
+                let entry = r.preview_axis_pos.entry(sel_id).or_insert([0; 6]);
+                let cur = entry[index as usize] as i64;
+                entry[index as usize] = (cur + i64::from(by)).rem_euclid(opt_len as i64) as usize;
+            }
+            self.sync_workbench();
         }
     }
 
@@ -1018,81 +1809,390 @@ impl qobject::ThemesModel {
         }
     }
 
-    pub fn install_catalog_theme(mut self: Pin<&mut Self>, id: &QString) {
-        let name = CATALOG_ENTRIES.iter().find(|c| c.id == id.to_string()).map_or("Theme", |c| c.name);
-        self.as_mut().rust_mut().wb_notice = format!("{name}: Catalog downloads are planned for a future update.");
+    pub fn open_preview_modal(mut self: Pin<&mut Self>) {
+        let sel_id = self.wb_selected_id.clone();
+        if sel_id.is_empty() {
+            return;
+        }
+        let (shots, _) = self.screenshots_for(&sel_id);
+        self.as_mut().rust_mut().nav.open_modal(shots.len());
         self.sync_workbench();
     }
 
-    pub fn handle_workbench_key(mut self: Pin<&mut Self>, key: i32) -> bool {
-        if key == 0x0100_0000 {
-            self.as_mut().workbench_backed();
-            return true;
+    pub fn close_preview_modal(mut self: Pin<&mut Self>) {
+        if self.nav.modal_open {
+            self.as_mut().rust_mut().nav.close_modal();
+            self.sync_workbench();
         }
-        if key == 0x0100_0016 {
-            self.set_workbench_mode(&QString::from("installed"));
-            return true;
+    }
+
+    pub fn step_preview_shot(mut self: Pin<&mut Self>, delta: i32) {
+        let sel_id = self.wb_selected_id.clone();
+        let (shots, _) = self.screenshots_for(&sel_id);
+        self.as_mut().rust_mut().nav.step_modal_shot(delta, shots.len());
+        self.sync_workbench();
+    }
+
+    pub fn select_preview_shot(mut self: Pin<&mut Self>, index: i32) {
+        let sel_id = self.wb_selected_id.clone();
+        let (shots, _) = self.screenshots_for(&sel_id);
+        if index >= 0 && (index as usize) < shots.len() {
+            self.as_mut().rust_mut().nav.modal_shot = index as usize;
+            self.sync_workbench();
         }
-        if key == 0x0100_0017 {
-            self.set_workbench_mode(&QString::from("catalog"));
-            return true;
+    }
+
+    pub fn open_themes_folder(mut self: Pin<&mut Self>) {
+        if let Some(store) = self.store.clone() {
+            let _ = std::fs::create_dir_all(&store);
+            let path = QString::from(store.to_string_lossy().as_ref());
+            self.as_mut().open_folder(path);
+        } else {
+            self.as_mut().rust_mut().wb_notice = "Themes folder is not configured.".to_owned();
+            self.sync_workbench();
         }
-        let cards = self.filtered_cards();
-        if cards.is_empty() {
-            return false;
+    }
+
+    pub fn primary_action(mut self: Pin<&mut Self>) {
+        let id = self.wb_selected_id.clone();
+        if id.is_empty() {
+            return;
         }
-        let cur = cards.iter().position(|c| c["id"].as_str() == Some(self.wb_selected_id.as_str())).unwrap_or(0) as i32;
-        let len = cards.len() as i32;
-        let next = match crate::search_eclipse::qt_nav_key(key) {
-            Some(crate::search_eclipse::NavKey::Left) => crate::search_eclipse::grid_step(cur, cards.len(), 2, -1, 0),
-            Some(crate::search_eclipse::NavKey::Right) => crate::search_eclipse::grid_step(cur, cards.len(), 2, 1, 0),
-            Some(crate::search_eclipse::NavKey::Up) => {
-                if cur >= 2 { cur - 2 } else if cur > 0 { cur - 1 } else { cur }
-            }
-            Some(crate::search_eclipse::NavKey::Down) => {
-                if cur + 2 < len { cur + 2 } else if cur + 1 < len { cur + 1 } else { cur }
-            }
-            Some(crate::search_eclipse::NavKey::Accept) => {
-                let id = self.wb_selected_id.clone();
-                if self.wb_mode == "catalog" {
-                    self.as_mut().install_catalog_theme(&QString::from(id.as_str()));
-                } else {
-                    self.as_mut().use_theme(&QString::from(id.as_str()));
-                }
-                return true;
-            }
-            _ => return false,
+        if self.find(&id).is_some() {
+            self.use_theme(&QString::from(id.as_str()));
+        } else {
+            self.install_catalog_theme(&QString::from(id.as_str()));
+        }
+    }
+
+    pub fn install_catalog_theme(mut self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        if self.installing_id.is_some() {
+            return;
+        }
+        let Some(entry) = self.catalog_entry(&id).cloned() else {
+            self.as_mut().rust_mut().wb_notice = format!("Theme '{id}' was not found in the catalog.");
+            self.sync_workbench();
+            return;
         };
-        if next >= 0 && next != cur {
-            if let Some(id) = cards.get(next as usize).and_then(|c| c["id"].as_str()).map(str::to_owned) {
-                self.as_mut().rust_mut().wb_selected_id = id.clone();
-                self.as_mut().sync_focused_to_id(&id);
+        if !themes::valid_id(&entry.id) || themes::is_built_in(&entry.id) {
+            self.as_mut().rust_mut().wb_notice = format!("Invalid theme id '{}'.", entry.id);
+            self.sync_workbench();
+            return;
+        }
+        let archive_url = match themes::archive_url_for(&entry.url, &entry.commit, &entry.branch, self.allow_loopback()) {
+            Ok(u) => u,
+            Err(why) => {
+                self.as_mut().rust_mut().wb_notice = format!("{}: {why}", entry.name);
+                self.sync_workbench();
+                return;
+            }
+        };
+        let library = self.platform_library.to_string();
+        let store_opt = self.store.clone();
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.installing_id = Some(entry.id.clone());
+            r.install_stage = "downloading".to_owned();
+            r.install_pct = 0.0;
+            r.install_words = format!("Downloading {}\u{2026}", entry.name);
+            r.wb_notice = r.install_words.clone();
+        }
+        self.as_mut().sync_workbench();
+        let qt = self.qt_thread();
+        let theme_id = entry.id.clone();
+        let theme_name = entry.name.clone();
+        std::thread::spawn(move || {
+            let outcome: Result<Checked, String> = (|| {
+                let platform = Platform::load(&library).map(Arc::new).map_err(|e| format!("could not load platform: {e}"))?;
+                let store = match store_opt {
+                    Some(s) => s,
+                    None => platform
+                        .directory(DIR_THEMES)
+                        .map_err(|e| format!("could not resolve themes directory: {e}"))?
+                        .ok_or_else(|| "themes directory unavailable".to_owned())?,
+                };
+                let download = Download::start(&platform, &json!({ "url": archive_url, "timeout_ms": 120_000 }))
+                    .map_err(|e| format!("could not start download: {e}"))?;
+                let mut state = download.wait(200);
+                while state == DownloadState::Running {
+                    let (_, received, total) = download.progress();
+                    let (pct, words) = match total {
+                        Some(t) if t > 0 => {
+                            let p = ((received as f64 / t as f64) * 100.0).clamp(0.0, 100.0);
+                            (p, format!("Downloading {theme_name}: {} of {} ({p:.0}%)", format_bytes(received), format_bytes(t)))
+                        }
+                        _ => (0.0, format!("Downloading {theme_name}: {}\u{2026}", format_bytes(received))),
+                    };
+                    let id_c = theme_id.clone();
+                    let _ = qt.queue(move |model| model.install_progress(id_c, "downloading".to_owned(), pct, words));
+                    state = download.wait(200);
+                }
+                if state != DownloadState::Done {
+                    let why = download
+                        .failure()
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v["message"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "download failed".to_owned());
+                    return Err(format!("Download failed: {why}"));
+                }
+                let bytes = download
+                    .body()
+                    .map_err(|e| format!("could not read archive: {e}"))?
+                    .filter(|b| !b.is_empty())
+                    .ok_or_else(|| "downloaded archive was empty".to_owned())?;
+                let id_c = theme_id.clone();
+                let words = format!("Extracting {theme_name}\u{2026}");
+                let _ = qt.queue(move |model| model.install_progress(id_c, "extracting".to_owned(), 100.0, words));
+                let dest = store.join(&theme_id);
+                themes::extract_theme_zip(&bytes, &dest)?;
+                let checked = themes::check(Kind::Esde, &dest);
+                Ok(checked)
+            })();
+            let _ = qt.queue(move |model| model.finish_install(theme_id, theme_name, outcome));
+        });
+    }
+
+    fn install_progress(mut self: Pin<&mut Self>, id: String, stage: String, pct: f64, words: String) {
+        if self.installing_id.as_deref() != Some(id.as_str()) {
+            return;
+        }
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.install_stage = stage;
+            r.install_pct = pct;
+            r.install_words = words.clone();
+            r.wb_notice = words;
+        }
+        self.sync_workbench();
+    }
+
+    fn finish_install(mut self: Pin<&mut Self>, id: String, name: String, outcome: Result<Checked, String>) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.installing_id = None;
+            r.install_stage.clear();
+            r.install_pct = 0.0;
+            r.install_words.clear();
+        }
+        match outcome {
+            Ok(checked) => {
+                let msg = match &checked {
+                    Checked::Ok => format!("{name} installed and verified clean."),
+                    Checked::Findings(f) => format!("{name} installed with {} check finding(s).", f.len()),
+                    _ => format!("{name} installed."),
+                };
+                {
+                    let mut r = self.as_mut().rust_mut();
+                    r.checked_cache.insert(id, checked);
+                    r.wb_notice = msg;
+                }
+                self.as_mut().refresh();
+            }
+            Err(why) => {
+                self.as_mut().rust_mut().wb_notice = format!("{name}: {why}");
                 self.sync_workbench();
             }
         }
-        true
+    }
+
+    fn activate_filter_row(mut self: Pin<&mut Self>) {
+        match self.nav.filter_target() {
+            FilterTarget::Format(v) => self.set_format_filter(&QString::from(v)),
+            FilterTarget::Compat(v) => self.set_compat_filter(&QString::from(v)),
+            FilterTarget::Licence(v) => self.set_licence_filter(&QString::from(v)),
+            FilterTarget::Splash(v) => self.set_splash_pool(&QString::from(v)),
+        }
+    }
+
+    fn activate_inspector_row(mut self: Pin<&mut Self>) {
+        let cards = self.filtered_cards();
+        let selected_idx = cards
+            .iter()
+            .position(|c| c["id"].as_str() == Some(self.wb_selected_id.as_str()))
+            .unwrap_or(0);
+        let selected = cards.get(selected_idx).cloned().unwrap_or(Value::Null);
+        let axes = self.build_axes_for(&selected);
+        let inspector = self.inspector_rows_for(&selected, &axes);
+        let idx = self.nav.inspector_idx.clamp(0, inspector.len().saturating_sub(1) as i32) as usize;
+        match inspector.get(idx).copied() {
+            Some(InspectorRowKind::PreviewStage | InspectorRowKind::ActionFullPreview) => self.open_preview_modal(),
+            Some(InspectorRowKind::PreviewMode) => self.step_preview_view(1),
+            Some(InspectorRowKind::Axis { index, editable: true }) => self.step_axis(index as i32, 1),
+            Some(InspectorRowKind::ActionVerify) => {
+                let id = self.wb_selected_id.clone();
+                if !id.is_empty() {
+                    self.check(&QString::from(id.as_str()));
+                }
+            }
+            Some(InspectorRowKind::ActionPrimary) => self.primary_action(),
+            Some(InspectorRowKind::ActionOpenFolder) => self.open_themes_folder(),
+            _ => {}
+        }
+    }
+
+    fn apply_dir(mut self: Pin<&mut Self>, dir: NavDir) {
+        let cards = self.filtered_cards();
+        let selected_idx = cards
+            .iter()
+            .position(|c| c["id"].as_str() == Some(self.wb_selected_id.as_str()))
+            .unwrap_or(0);
+        let selected = cards.get(selected_idx).cloned().unwrap_or(Value::Null);
+        let axes = self.build_axes_for(&selected);
+        let inspector = self.inspector_rows_for(&selected, &axes);
+        let sel_id = self.wb_selected_id.clone();
+        let modal_shots = if self.nav.modal_open && !sel_id.is_empty() {
+            self.screenshots_for(&sel_id).0.len()
+        } else {
+            0
+        };
+        let action = self.as_mut().rust_mut().nav.move_dir(dir, selected_idx, cards.len(), &inspector, modal_shots);
+        match action {
+            NavAction::None => {}
+            NavAction::ZoneChanged | NavAction::StepModalShot(_) => self.sync_workbench(),
+            NavAction::SelectCard(next) => {
+                if let Some(id) = cards.get(next).and_then(|c| c["id"].as_str()).map(str::to_owned) {
+                    {
+                        let mut r = self.as_mut().rust_mut();
+                        r.wb_selected_id = id.clone();
+                        r.nav.modal_shot = 0;
+                    }
+                    self.as_mut().sync_focused_to_id(&id);
+                    self.sync_workbench();
+                }
+            }
+            NavAction::StepPreviewMode(delta) => self.step_preview_view(delta),
+            NavAction::StepAxis(index, delta) => self.step_axis(index as i32, delta),
+        }
+    }
+
+    fn handle_accept_action(mut self: Pin<&mut Self>) {
+        if self.nav.modal_open {
+            self.primary_action();
+            return;
+        }
+        match self.nav.zone {
+            0 => self.activate_filter_row(),
+            2 => self.activate_inspector_row(),
+            _ => {
+                let id = self.wb_selected_id.clone();
+                if id.is_empty() {
+                    return;
+                }
+                if self.wb_mode == "catalog" && self.find(&id).is_none() {
+                    self.open_preview_modal();
+                } else {
+                    self.use_theme(&QString::from(id.as_str()));
+                }
+            }
+        }
+    }
+
+    fn handle_x_action(mut self: Pin<&mut Self>) {
+        if self.nav.modal_open {
+            return;
+        }
+        let id = self.wb_selected_id.clone();
+        if id.is_empty() {
+            return;
+        }
+        if self.wb_mode == "catalog" && self.find(&id).is_none() {
+            self.install_catalog_theme(&QString::from(id.as_str()));
+        } else {
+            self.check(&QString::from(id.as_str()));
+        }
+    }
+
+    fn handle_y_action(mut self: Pin<&mut Self>) {
+        if self.nav.modal_open {
+            self.close_preview_modal();
+        } else {
+            self.open_preview_modal();
+        }
+    }
+
+    fn handle_shoulder(mut self: Pin<&mut Self>, delta: i32) {
+        if self.nav.modal_open {
+            self.step_preview_shot(delta);
+            return;
+        }
+        let target = if delta < 0 { "installed" } else { "catalog" };
+        self.set_workbench_mode(&QString::from(target));
+    }
+
+    fn handle_back_action(mut self: Pin<&mut Self>) {
+        if self.nav.modal_open {
+            self.close_preview_modal();
+            return;
+        }
+        self.as_mut().workbench_backed();
+    }
+
+    pub fn handle_workbench_key(mut self: Pin<&mut Self>, key: i32) -> bool {
+        match key {
+            0x0100_0000 | 0x0100_0003 => {
+                self.handle_back_action();
+                return true;
+            }
+            0x0100_0016 | 0x5b => {
+                self.handle_shoulder(-1);
+                return true;
+            }
+            0x0100_0017 | 0x5d => {
+                self.handle_shoulder(1);
+                return true;
+            }
+            0x59 | 0x50 => {
+                self.handle_y_action();
+                return true;
+            }
+            0x58 => {
+                self.handle_x_action();
+                return true;
+            }
+            _ => {}
+        }
+        match crate::search_eclipse::qt_nav_key(key) {
+            Some(crate::search_eclipse::NavKey::Left) => {
+                self.apply_dir(NavDir::Left);
+                true
+            }
+            Some(crate::search_eclipse::NavKey::Right) => {
+                self.apply_dir(NavDir::Right);
+                true
+            }
+            Some(crate::search_eclipse::NavKey::Up) => {
+                self.apply_dir(NavDir::Up);
+                true
+            }
+            Some(crate::search_eclipse::NavKey::Down) => {
+                self.apply_dir(NavDir::Down);
+                true
+            }
+            Some(crate::search_eclipse::NavKey::Accept) => {
+                self.handle_accept_action();
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn handle_workbench_pad(mut self: Pin<&mut Self>, button: i32, repeat: bool) {
         if repeat {
             return;
         }
-        use emusen_kit_core::input::UiButton;
         match button {
-            b if b == UiButton::Back as i32 => self.as_mut().workbench_backed(),
-            b if b == UiButton::PageUp as i32 => self.set_workbench_mode(&QString::from("installed")),
-            b if b == UiButton::PageDown as i32 => self.set_workbench_mode(&QString::from("catalog")),
-            b if b == UiButton::Left as i32 => { self.handle_workbench_key(0x0100_0012); }
-            b if b == UiButton::Up as i32 => { self.handle_workbench_key(0x0100_0013); }
-            b if b == UiButton::Right as i32 => { self.handle_workbench_key(0x0100_0014); }
-            b if b == UiButton::Down as i32 => { self.handle_workbench_key(0x0100_0015); }
-            b if b == UiButton::Accept as i32 => { self.handle_workbench_key(0x0100_0004); }
-            b if b == UiButton::Screensaver as i32 => {
-                let id = self.wb_selected_id.clone();
-                if self.wb_mode != "catalog" && !id.is_empty() {
-                    self.check(&QString::from(id.as_str()));
-                }
-            }
+            b if b == UiButton::Back as i32 => self.handle_back_action(),
+            b if b == UiButton::PageUp as i32 => self.handle_shoulder(-1),
+            b if b == UiButton::PageDown as i32 => self.handle_shoulder(1),
+            b if b == UiButton::Left as i32 => self.apply_dir(NavDir::Left),
+            b if b == UiButton::Up as i32 => self.apply_dir(NavDir::Up),
+            b if b == UiButton::Right as i32 => self.apply_dir(NavDir::Right),
+            b if b == UiButton::Down as i32 => self.apply_dir(NavDir::Down),
+            b if b == UiButton::Accept as i32 => self.handle_accept_action(),
+            b if b == UiButton::Search as i32 => self.handle_y_action(),
+            b if b == UiButton::Screensaver as i32 => self.handle_x_action(),
             _ => {}
         }
     }

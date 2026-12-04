@@ -171,6 +171,7 @@ fn s7_60_shader_params_supports_search_bool_toggle_and_reset_all() {
 #[test]
 fn s7_61_themes_page_lists_real_themes_switches_kind_and_emits_use_and_check() {
     let mut v = view_for(json!({}), true);
+    v.eclipse = false;
     let eclipse = include_str!("../../themes/eclipse/theme.json");
     let reference = include_str!("../../themes/emusen/theme.json");
     v.read.app[themes::SETTING] = json!("eclipse");
@@ -199,6 +200,17 @@ fn s7_61_themes_page_lists_real_themes_switches_kind_and_emits_use_and_check() {
     assert_eq!(aside_of(&v, 0).inline_pill, 1);
     assert!(v.choose_inline_pill(0));
     assert_eq!(v.theme_kind, Kind::EmuSen);
+}
+
+#[test]
+fn s7_61_eclipse_settings_themes_door_opens_themes_workbench() {
+    let mut v = view_for(json!({}), true);
+    v.eclipse = true;
+    let library = v.sections().iter().position(|s| s == "Library").unwrap();
+    v.choose_section(library);
+    let themes_idx = v.rows().iter().position(|r| r.id == "themes").unwrap();
+    assert_eq!(v.choose(themes_idx), Outcome::Door("themes".into()));
+    assert!(v.page().is_none(), "Eclipse Settings opens Screens.Themes door instead of pushing Page::Themes");
 }
 
 #[test]

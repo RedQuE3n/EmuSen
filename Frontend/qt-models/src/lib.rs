@@ -92,3 +92,4 @@ pub mod tools;
 pub mod tools_hub;
 pub mod words;
 pub mod words_object;
+pub mod zip_extract;

@@ -240,11 +240,17 @@ fn eclipse_v2_pilot_gallery_captures_16x10_and_16x9_views() {
     wait_for(&mut scene, "settingsEclipseSaves", "active", "false", 3000);
 
     // 6. v2-tool-themes (1920x1200)
-    assert!(tools_hub::open_tools_settings("themes", unsafe { Pin::new_unchecked(&mut *settings_ptr) }).is_some());
-    scene.wait(200);
-    assert_eq!(read(&scene.tree(), "settingsHeading", "text"), "Themes");
+    assert_eq!(scene.property("screens", "shown"), "Settings");
+    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.act(&QString::from("themes"));
+    wait_for(&mut scene, "screens", "shown", "Themes", 3000);
+    scene.wait(250);
+    assert_eq!(scene.property("screens", "shown"), "Themes");
+    assert_eq!(scene.property("themesEclipseWorkbench", "visible"), "true");
+    assert_eq!(read(&scene.tree(), "themesWorkbenchTitle", "text"), "Themes & ES-DE");
     capture_16x10(&mut scene, "v2-tool-themes.png");
-    unsafe { Pin::new_unchecked(&mut *settings_ptr) }.back();
+    unsafe { Pin::new_unchecked(&mut *screens_ptr) }.back();
+    wait_for(&mut scene, "screens", "shown", "Settings", 3000);
+    assert_eq!(scene.property("screens", "shown"), "Settings");
     scene.wait(120);
 
     // 7. v2-shaders-16x9 (1920x1080)

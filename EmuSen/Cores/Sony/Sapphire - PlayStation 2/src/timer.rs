@@ -32,9 +32,9 @@ pub struct Timer {
     pub comp: u16,
     pub hold: u16,
     /// The time `count` is valid at.
-    synced: u64,
+    pub(crate) synced: u64,
     /// The selected gate signal's level, as last seen.
-    gate_high: bool,
+    pub(crate) gate_high: bool,
 }
 
 impl Timer {
@@ -58,7 +58,7 @@ impl Timer {
     }
 
     /// The selected gate signal, given both levels.
-    fn gate_of(&self, h: bool, v: bool) -> bool {
+    pub(crate) fn gate_of(&self, h: bool, v: bool) -> bool {
         if self.mode & mode::GATS != 0 { v } else { h }
     }
 

@@ -58,6 +58,8 @@ pub struct Spu2 {
     wake: bool,
     /// The output areas' next halfword, 0..1FFh.
     pub area: u16,
+    /// Host-side channel mute mask (bits 0..2 Core 0 voices/ADMA/reverb, 3..5 Core 1); not machine state.
+    pub mutes: u32,
 }
 
 impl Default for Spu2 {
@@ -93,6 +95,7 @@ impl Spu2 {
             out: SampleQueue::with_capacity(emusen_native::samples::DEFAULT_LIMIT),
             wake: false,
             area: 0,
+            mutes: 0,
         }
     }
 
@@ -209,10 +212,17 @@ impl Spu2 {
     /// One sample: core 0, then core 1 with core 0's output as its external input; core 1's output is the SPU2's.
     fn tick(&mut self) -> bool {
         let mut w = self.watch();
-        let Spu2 { ram, cores, .. } = self;
+        let Spu2 { ram, cores, mutes, .. } = self;
         let [c0, c1] = cores;
-        let first = c0.tick(ram, &mut w, [0, 0]);
-        let out = c1.tick(ram, &mut w, first);
+        let (first, out) = if *mutes == 0 {
+            let first = c0.tick(ram, &mut w, [0, 0]);
+            let out = c1.tick(ram, &mut w, first);
+            (first, out)
+        } else {
+            let (first, first_host) = c0.tick_with_host(ram, &mut w, [0, 0], [0, 0], (*mutes & 7) as u8);
+            let (_, out_host) = c1.tick_with_host(ram, &mut w, first, first_host, ((*mutes >> 3) & 7) as u8);
+            (first, out_host)
+        };
         // The output areas (D-261), each write watched for the IRQ addresses (D-265).
         let i = self.area as usize;
         let mut put = |at: usize, v: i32| {

@@ -241,6 +241,11 @@ impl Core {
     /// One sample: key offs and ons applied, the noise, the sound data input, the 24 voices, the external input `ext`,
     /// the reverb and the mix through the master volume; the output, also kept in `out`.
     pub fn tick(&mut self, ram: &mut [u8], watch: &mut Watch, ext: [i32; 2]) -> [i32; 2] {
+        self.tick_with_host(ram, watch, ext, ext, 0).0
+    }
+
+    /// One sample computing both exact hardware output and non-serialized host-muted stereo output.
+    pub fn tick_with_host(&mut self, ram: &mut [u8], watch: &mut Watch, ext: [i32; 2], ext_host: [i32; 2], mute_bits: u8) -> ([i32; 2], [i32; 2]) {
         let a = self.attr();
         let (off, on) = (core::mem::take(&mut self.key_off), core::mem::take(&mut self.key_on));
         for n in 0..VOICES {
@@ -288,7 +293,6 @@ impl Core {
 
         self.sums = [dry[0].clamp(-0x8000, 0x7FFF), dry[1].clamp(-0x8000, 0x7FFF), wet[0].clamp(-0x8000, 0x7FFF), wet[1].clamp(-0x8000, 0x7FFF)];
 
-        // The external input through AVOL, the sound data input through BVOL, each a volume register.
         let mut through = [[0i32; 2]; 2];
         for (k, (x, at)) in [(ext, vol::AVOL), (input, vol::BVOL)].into_iter().enumerate() {
             for s in 0..2 {
@@ -296,8 +300,6 @@ impl Core {
                 through[k][s] = (x[s] * self.inputs[2 * k + s].level as i32) >> 15;
             }
         }
-        // MMIX's gates, a right then a left bit each: the external input wet (0-1) and dry (2-3), the sound data input
-        // wet (4-5) and dry (6-7), the voices wet (8-9) and dry (10-11).
         let mmix = self.regs[regs::MMIX as usize / 2] as u32;
         let gate = |bit: u32, s: usize, x: i32| if mmix >> (bit + 1 - s as u32) & 1 != 0 { x } else { 0 };
         let mut to_reverb = [0i32; 2];
@@ -316,7 +318,20 @@ impl Core {
             self.vol[vol::MVOLX + s] = self.main[s].level as u16;
             self.out[s] = ((m * self.main[s].level as i32) >> 15).clamp(-0x8000, 0x7FFF);
         }
-        self.out
+        if mute_bits == 0 && ext_host == ext {
+            return (self.out, self.out);
+        }
+        let mut host_out = [0i32; 2];
+        for s in 0..2 {
+            let h_ext = (ext_host[s] * self.inputs[s].level as i32) >> 15;
+            let h_adma = if mute_bits & 2 != 0 { 0 } else { through[1][s] };
+            let h_dry = if mute_bits & 1 != 0 { 0 } else { dry[s] };
+            let h_rev = if mute_bits & 4 != 0 { 0 } else { rev[s] };
+            let h_sum = gate(2, s, h_ext) + gate(6, s, h_adma) + gate(10, s, h_dry);
+            let h_m = (h_sum + h_rev).clamp(-0x8000, 0x7FFF);
+            host_out[s] = ((h_m * self.main[s].level as i32) >> 15).clamp(-0x8000, 0x7FFF);
+        }
+        (self.out, host_out)
     }
 }
 

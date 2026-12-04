@@ -68,6 +68,8 @@ pub trait Micro {
     fn pc(&self) -> u16 {
         0
     }
+    /// Sets the micro-mode program counter in doublewords from the debugger.
+    fn set_pc(&mut self, _pc: u16) {}
     /// The debugger's probe slot, which a pair passes before it runs; none for a micro mode the debugger cannot watch
     /// (Sapphire_Native.md §41).
     fn probe(&mut self) -> Option<&mut Option<Box<crate::debugger::Probe>>> {

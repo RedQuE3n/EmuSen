@@ -219,7 +219,7 @@ pub struct Board {
     next: u64,
     /// The PCRTC's next event as last computed, with the H-blank wish it was asked with: still the next while `now` is
     /// before it and nothing has changed the timing (a pure function of both, cached; Sapphire_Native.md §35.7).
-    pcrtc_next: Option<(u64, bool)>,
+    pub(crate) pcrtc_next: Option<(u64, bool)>,
     /// The time whose blanking edges were last taken, so an event rescheduled at that time does not take them again;
     /// the timing's start at 0 is no edge.
     edges_taken: Option<u64>,
@@ -280,7 +280,7 @@ impl Board {
     }
 
     /// The timers' cache brought up to date; called after every call that changes a timer.
-    fn timers_changed(&mut self) {
+    pub(crate) fn timers_changed(&mut self) {
         self.timers_next = self.timers.iter().map(Timer::next_event).min().unwrap_or(u64::MAX);
         self.timers_h = self.timers.iter().any(Timer::wants_h);
     }
@@ -313,7 +313,7 @@ impl Board {
     }
 
     /// The next time any unit needs attention.
-    fn reschedule(&mut self) {
+    pub(crate) fn reschedule(&mut self) {
         debug_assert_eq!(self.timers_next, self.timers.iter().map(Timer::next_event).min().unwrap_or(u64::MAX), "the timers' next event is current");
         debug_assert_eq!(self.timers_h, self.timers.iter().any(Timer::wants_h), "the timers' H-blank wish is current");
         let want = self.wants_h();
@@ -356,7 +356,7 @@ impl Board {
         }
     }
 
-    fn sync_timer(&mut self, n: usize, t: u64) {
+    pub(crate) fn sync_timer(&mut self, n: usize, t: u64) {
         if self.timers[n].sync(t) != 0 {
             self.intc.raise(intc::source::TIMER0 + n as u32);
         }

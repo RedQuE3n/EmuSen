@@ -312,6 +312,13 @@ impl Ee {
         self.delay
     }
 
+    /// Sets PC from the debugger and cancels any pending delay slot.
+    pub fn set_pc_debug(&mut self, pc: u32) {
+        self.pc = pc;
+        self.next_pc = pc.wrapping_add(4);
+        self.delay = false;
+    }
+
     fn supervisor(&self) -> bool {
         !self.kernel() && self.status() & status::KSU == 1 << 3
     }

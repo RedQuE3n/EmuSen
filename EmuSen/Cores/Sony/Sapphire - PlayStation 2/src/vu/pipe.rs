@@ -799,6 +799,14 @@ impl Micro for Pipe {
         self.pc
     }
 
+    fn set_pc(&mut self, pc: u16) {
+        self.pc = pc;
+        self.jump = NO_JUMP;
+        if let Some(j) = &mut self.jit {
+            j.loaded(self.pc, self.state == State::Run);
+        }
+    }
+
     fn probe(&mut self) -> Option<&mut Option<Box<crate::debugger::Probe>>> {
         Some(&mut self.probe)
     }

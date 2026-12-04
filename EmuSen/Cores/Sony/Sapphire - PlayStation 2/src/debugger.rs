@@ -5,12 +5,26 @@
 //! front of a breakpoint. Registers at their widths, disassembly by `emusen-mips`'s tables. The plain frame meets
 //! none of it.
 
-use emusen_native::core::{Instruction, Reference};
-use emusen_native::debug::{Hooks, kind, run, stop};
+use std::collections::VecDeque;
+
+use emusen_native::core::{HwEvent, Instruction, RasterPos, Reference, TraceRecord, UNIT_FIRST_ID, status};
+use emusen_native::debug::{Hooks, cdl, cdl_cfg, cdl_write, disasm, hw_event, hw_events, kind, raster, run, stop, trace_cfg, trace_rec};
 
 use crate::board::System;
+use crate::dmac;
 use crate::ee::Place;
-use crate::machine::{BIOS_ID, Machine, RAM_ID, Stop};
+use crate::gif;
+use crate::gs;
+use crate::intc;
+use crate::ipu;
+use crate::machine::{BIOS_ID, MEMORIES, Machine, RAM_ID, Stop};
+use crate::vif;
+
+/// Default instruction trace ring capacity before stopping with `stop::RING`.
+pub const TRACE_CAPACITY: usize = 4096;
+const HW_EVENT_CAP: usize = 65_536;
+const CDL_SPACES: usize = 10;
+const EE_TRACE_REGS: [u8; 8] = [4, 6, 8, 10, 16, 58, 62, 82];
 
 /// The processors' numbers in machine info.
 pub const EE: u32 = 0;
@@ -39,7 +53,9 @@ pub struct Probe {
     /// Breakpoints as (first, last), both included, compared as the host's registry compares its `int`s.
     pub breakpoints: Vec<(i32, i32)>,
     pub coverage: bool,
-    /// The addresses run since the debugger last took them, while coverage is on.
+    pub trace: bool,
+    pub cdl: bool,
+    /// The addresses run since the debugger last took them, while coverage, trace, or CDL is on.
     pub steps: Vec<u32>,
     /// The address the processor stands in front of, held there by a breakpoint.
     pub halted: Option<u32>,
@@ -63,11 +79,17 @@ impl Probe {
             self.passed.get_or_insert(pc);
         }
         self.halted = None;
-        if self.coverage {
+        if self.coverage || self.trace || self.cdl {
             self.steps.push(pc);
         }
         true
     }
+}
+
+#[derive(Clone, Debug, Default)]
+struct CdlSpace {
+    armed: bool,
+    bits: Vec<u8>,
 }
 
 /// The hooks the host pushes its tables into, the other processors' breakpoints, and the frame a stop left open.
@@ -84,6 +106,18 @@ pub struct Debugger {
     returning: bool,
     /// A call whose delay slot has not yet run; an exception taken in the slot abandons it, EPC being the call's.
     calling: bool,
+    pub trace: VecDeque<TraceRecord>,
+    pub trace_mask: u32,
+    pub trace_flags: u32,
+    pub trace_capacity: usize,
+    pub event_categories: u32,
+    pub stop_scanline: i32,
+    pub stop_dot: i32,
+    last_raster_hit: Option<(u64, u32, u32)>,
+    pub last_events: Vec<HwEvent>,
+    pub current_events: Vec<HwEvent>,
+    cdl: [CdlSpace; CDL_SPACES],
+    cdl_any_armed: bool,
 }
 
 impl Default for Debugger {
@@ -94,7 +128,28 @@ impl Default for Debugger {
 
 impl Debugger {
     pub fn new() -> Debugger {
-        Debugger { hooks: Hooks::new(&COVERAGE_BITS), breakpoints: Default::default(), open: false, stopped: EE, target: 0, batch: 0, returning: false, calling: false }
+        Debugger {
+            hooks: Hooks::new(&COVERAGE_BITS),
+            breakpoints: Default::default(),
+            open: false,
+            stopped: EE,
+            target: 0,
+            batch: 0,
+            returning: false,
+            calling: false,
+            trace: VecDeque::new(),
+            trace_mask: 0,
+            trace_flags: 0,
+            trace_capacity: TRACE_CAPACITY,
+            event_categories: 0,
+            stop_scanline: raster::NONE,
+            stop_dot: raster::NONE,
+            last_raster_hit: None,
+            last_events: Vec::new(),
+            current_events: Vec::new(),
+            cdl: std::array::from_fn(|_| CdlSpace::default()),
+            cdl_any_armed: false,
+        }
     }
 
     /// A state loaded: the open frame and the events in flight belong to the machine that was.
@@ -103,6 +158,8 @@ impl Debugger {
         self.batch = 0;
         self.returning = false;
         self.calling = false;
+        self.last_raster_hit = None;
+        self.current_events.clear();
     }
 }
 
@@ -185,15 +242,25 @@ impl Machine {
     /// the step in front of it not run, and the next call goes on from it; `run::UNCHECKED` runs that step unasked on
     /// the processor last stopped on. The EE's steps follow the plain frame's order exactly, its batches included.
     pub fn run_frame_debug(&mut self, flags: u32) -> u32 {
-        // The debugger steps the cycle-ordered board, a round of 0 (Sapphire_Speed.md §62).
+        self.run_frame_debug_detail(flags, &mut 0)
+    }
+
+    /// Runs one frame through the observed loop and populates `detail` on raster halts.
+    pub fn run_frame_debug_detail(&mut self, flags: u32, detail: &mut u64) -> u32 {
+        let t0 = std::time::Instant::now();
         self.sys.settle();
+        let t1 = std::time::Instant::now();
         let round = std::mem::replace(&mut self.sys.board.round, 0);
-        let why = self.run_frame_stepped(flags);
+        let why = self.run_frame_stepped(flags, detail);
         self.sys.board.round = round;
+        let t2 = std::time::Instant::now();
+        if why == stop::FRAME {
+            self.phase_ns = [(t2 - t1).as_nanos() as i64, (t1 - t0).as_nanos() as i64, (t2 - t0).as_nanos() as i64];
+        }
         why
     }
 
-    fn run_frame_stepped(&mut self, flags: u32) -> u32 {
+    fn run_frame_stepped(&mut self, flags: u32, detail: &mut u64) -> u32 {
         let mut unchecked = flags & run::UNCHECKED != 0;
         if self.arm_probes() {
             self.catch_up();
@@ -213,9 +280,9 @@ impl Machine {
             }
             self.catch_up();
             unchecked = false;
-            if let Some(n) = self.observe_others() {
-                self.debug.stopped = n;
-                return stop::BREAKPOINT;
+            if let Some((p, why)) = self.observe_others() {
+                self.debug.stopped = p;
+                return why;
             }
         } else if self.debug.stopped != EE {
             unchecked = false;
@@ -234,50 +301,95 @@ impl Machine {
                 } else if self.booted && self.stop.is_none() {
                     self.debug.batch = BATCH;
                 } else {
-                    // A held EE stands in front of its instruction; each step of the board alone is a step it waits.
                     if !std::mem::take(&mut unchecked) {
-                        let why = self.debug.hooks.stop_before(self.sys.ee.pc);
+                        let mut why = self.debug.hooks.stop_before(self.sys.ee.pc);
+                        if self.debug.trace_mask != 0 && self.debug.trace.len() >= self.debug.trace_capacity {
+                            why |= stop::RING;
+                        }
                         if why != stop::FRAME {
                             self.debug.stopped = EE;
                             return why;
                         }
                     }
+                    if let Some(why) = self.check_raster_at_now(detail) {
+                        self.debug.stopped = EE;
+                        return why;
+                    }
+                    let armed = self.next_raster_target();
+                    let fields_before = self.sys.board.pcrtc.fields;
+                    let prev_intc = self.sys.board.intc.stat;
+                    let mut step_to = self.sys.board.now + IDLE_STEP;
+                    if let Some((_, _, target_cycle, _)) = armed {
+                        step_to = step_to.min(target_cycle);
+                    }
+                    if self.debug.stop_scanline != raster::NONE {
+                        let t = self.sys.board.now;
+                        let rs = self.sys.board.pcrtc.timing.raster_state(t);
+                        let field_end = self.sys.board.pcrtc.timing.vck_cycle(t, (rs.abs_vck - (rs.abs_vck % rs.field_len)) + rs.field_len);
+                        if field_end > t {
+                            step_to = step_to.min(field_end);
+                        }
+                    }
+                    if self.debug.event_categories & hw_event::IRQ != 0 {
+                        let next_ev = self.sys.board.next_event();
+                        if next_ev > self.sys.board.now {
+                            step_to = step_to.min(next_ev);
+                        }
+                    }
                     let System { ee, board } = &mut *self.sys;
-                    board.run_to(board.now + IDLE_STEP, &mut ee.spram[..]);
-                    if let Some(n) = self.observe_others() {
-                        self.debug.stopped = n;
-                        return stop::BREAKPOINT;
+                    board.run_to(step_to.max(board.now + 1), &mut ee.spram[..]);
+                    if self.debug.event_categories & hw_event::IRQ != 0 {
+                        self.record_intc_events(prev_intc);
+                    }
+                    if let Some((p, why)) = self.observe_others() {
+                        self.debug.stopped = p;
+                        return why;
+                    }
+                    if let Some((tgt_sl, tgt_dot, target_cycle, why)) = armed
+                        && self.sys.board.now >= target_cycle
+                    {
+                        self.debug.last_raster_hit = Some((fields_before, tgt_sl, tgt_dot));
+                        *detail = self.raster_detail();
+                        self.debug.stopped = EE;
+                        return why;
                     }
                     continue;
                 }
             }
-            if let Some(why) = self.ee_step(&mut unchecked) {
+            if let Some(why) = self.ee_step(&mut unchecked, detail) {
                 self.debug.stopped = EE;
                 return why;
             }
-            if let Some(n) = self.observe_others() {
-                self.debug.stopped = n;
-                return stop::BREAKPOINT;
+            if let Some((p, why)) = self.observe_others() {
+                self.debug.stopped = p;
+                return why;
             }
         }
         if self.booted {
             self.sys.board.iop.resolve_tty();
         }
         self.frames += 1;
+        std::mem::swap(&mut self.debug.last_events, &mut self.debug.current_events);
+        self.debug.current_events.clear();
         self.debug.open = false;
         self.debug.stopped = EE;
         stop::FRAME
     }
 
-    /// One EE instruction observed: the hooks asked first, unless the step runs unasked; then the step, and what it
-    /// did noted. A stop's reasons, the instruction not run.
-    fn ee_step(&mut self, unchecked: &mut bool) -> Option<u32> {
+    /// One EE instruction observed with hooks, trace, hardware events, CDL, and raster targets.
+    fn ee_step(&mut self, unchecked: &mut bool, detail: &mut u64) -> Option<u32> {
         let pc = self.sys.ee.pc;
         let h = &self.debug.hooks;
-        let word = if h.calls || h.writes || h.reads { self.code(pc) } else { None };
+        let trace_ee = self.debug.trace_mask & (1 << EE) != 0;
+        let cdl_ee = self.debug.cdl_any_armed;
+        let ev_on = self.debug.event_categories != 0;
+        let word = if h.calls || h.writes || h.reads || trace_ee || cdl_ee || ev_on { self.code(pc) } else { None };
         let reach = word.and_then(|w| self.sys.ee.reach(w));
         if !std::mem::take(unchecked) {
             let mut why = self.debug.hooks.stop_before(pc);
+            if trace_ee && self.debug.trace.len() >= self.debug.trace_capacity {
+                why |= stop::RING;
+            }
             if let Some(r) = reach.filter(|r| !r.store && self.debug.hooks.reads && !self.debug.hooks.read_break_ranges.is_empty()) {
                 for i in 0..r.bytes {
                     if let Some((space, at, value)) = self.byte(r.vaddr.wrapping_add(i)) {
@@ -285,10 +397,34 @@ impl Machine {
                     }
                 }
             }
+            if let Some(rwhy) = self.check_raster_at_now(detail) {
+                why |= rwhy;
+                if why & (stop::DATA | stop::INTERRUPT | stop::READ) != 0 {
+                    *detail = 0;
+                }
+            }
             if why != stop::FRAME {
                 return Some(why);
             }
         }
+        let armed_raster = self.next_raster_target();
+        let fields_before = self.sys.board.pcrtc.fields;
+        let trace_snap = trace_ee.then(|| {
+            let rs = self.sys.board.pcrtc.timing.raster_state(self.sys.board.now);
+            let regs = (self.debug.trace_flags & trace_cfg::REGISTERS != 0).then(|| self.ee_trace_regs());
+            (self.sys.ee.timing.cycles(), rs.scanline as i32, rs.dot as i32, regs)
+        });
+        let ev_snap = ev_on.then(|| {
+            let mmio = reach.and_then(|r| match self.sys.ee.place(r.vaddr) {
+                Some(Place::Physical(p, _)) => {
+                    let rt = word.map_or(0, |w| (w >> 16 & 31) as usize);
+                    Some((p, r.store, r.bytes, self.sys.ee.gpr[rt] as u32))
+                }
+                _ => None,
+            });
+            let spu = &self.sys.board.iop.bus.spu2;
+            (self.sys.board.intc.stat, self.sys.board.dmac.writes, self.sys.board.gs.transfer.active.is_some(), [spu.cores[0].endx, spu.cores[1].endx], mmio)
+        });
         self.debug.hooks.record(pc);
         let before = self.taken();
         let step = self.sys.step();
@@ -298,7 +434,23 @@ impl Machine {
             self.debug.batch = 0;
             return None;
         }
-        self.noted(pc, word, reach, before);
+        let info = self.noted(pc, word, reach, before);
+        if cdl_ee {
+            self.record_ee_cdl(pc, reach, info);
+        }
+        if let Some((cycle, sl, dot, regs)) = trace_snap {
+            self.push_ee_trace(pc, word, reach, cycle, sl, dot, regs, info);
+        }
+        if let Some((prev_intc, prev_dmac, prev_gs_tx, prev_spu_endx, mmio)) = ev_snap {
+            self.record_ee_events(pc, prev_intc, prev_dmac, prev_gs_tx, prev_spu_endx, mmio);
+        }
+        if let Some((tgt_sl, tgt_dot, target_cycle, rwhy)) = armed_raster
+            && self.sys.board.now >= target_cycle
+        {
+            self.debug.last_raster_hit = Some((fields_before, tgt_sl, tgt_dot));
+            *detail = self.raster_detail();
+            return Some(rwhy);
+        }
         None
     }
 
@@ -323,7 +475,7 @@ impl Machine {
     /// What the instruction at `pc` did, for the hooks: an exception taken as a call of its kind (abandoning a call
     /// whose delay slot it interrupted); else its stores and loads byte by byte, a call once taken, a return once the
     /// jump's delay slot has run, ERET's return.
-    fn noted(&mut self, pc: u32, word: Option<u32>, reach: Option<crate::ee::observe::Reach>, before: [u64; 4]) {
+    fn noted(&mut self, pc: u32, word: Option<u32>, reach: Option<crate::ee::observe::Reach>, before: [u64; 4]) -> StepInfo {
         let after = self.taken();
         let d = &mut self.debug;
         if after != before {
@@ -338,8 +490,9 @@ impl Machine {
             } else {
                 kind::IRQ
             };
-            d.hooks.note_call(pc, self.sys.ee.pc, k);
-            return;
+            let target = self.sys.ee.pc;
+            d.hooks.note_call(pc, target, k);
+            return StepInfo { interrupt: true, target: Some(target), ..StepInfo::default() };
         }
         if std::mem::take(&mut d.returning) {
             d.hooks.note_return();
@@ -358,9 +511,10 @@ impl Machine {
                 }
             }
         }
-        let Some(w) = word else { return };
+        let Some(w) = word else { return StepInfo::default() };
         let ee = &self.sys.ee;
         let slot = ee.in_delay_slot();
+        let next = ee.next_pc();
         let d = &mut self.debug;
         let name = match emusen_mips::r5900::operation(w) {
             Some(emusen_mips::r5900::Op::Cpu(name, _)) => name,
@@ -368,24 +522,325 @@ impl Machine {
         };
         let call = match name {
             "jal" | "jalr" => slot,
-            "bltzal" | "bgezal" | "bltzall" | "bgezall" => slot && ee.next_pc() != pc.wrapping_add(8),
+            "bltzal" | "bgezal" | "bltzall" | "bgezall" => slot && next != pc.wrapping_add(8),
             _ => false,
         };
         if call {
-            d.hooks.note_call(pc, ee.next_pc(), kind::CALL);
+            d.hooks.note_call(pc, next, kind::CALL);
         }
+        let mut ret = false;
         match name {
             "jr" if w >> 21 & 31 == 31 => {
+                ret = true;
                 if slot {
                     d.returning = true;
                 } else {
                     d.hooks.note_return();
                 }
             }
-            "eret" => d.hooks.note_return(),
+            "eret" => {
+                ret = true;
+                d.hooks.note_return();
+            }
             _ => {}
         }
         d.calling = call;
+        let branch_taken = (slot && next != pc.wrapping_add(8)) || ret;
+        let target = if branch_taken { Some(if name == "eret" { ee.pc } else { next }) } else { None };
+        StepInfo { interrupt: false, call, ret, branch_taken, target }
+    }
+
+    /// Maps an EE virtual address to its code/data space id and byte offset for CDL.
+    fn ee_code_space(&self, vaddr: u32) -> Option<(u32, u32)> {
+        match self.sys.ee.place(vaddr)? {
+            Place::Scratchpad(o) => Some((SCRATCH_ID, o & 0x3FFF)),
+            Place::Physical(p, _) if p < 32 << 20 => Some((RAM_ID, p)),
+            Place::Physical(p, _) if (0x1FC0_0000..0x2000_0000).contains(&p) => Some((BIOS_ID, p - 0x1FC0_0000)),
+            Place::Physical(..) => None,
+        }
+    }
+
+    fn mark_cdl(&mut self, space: u32, offset: u32, bits: u8) {
+        let Some(idx) = space.checked_sub(1).filter(|&i| (i as usize) < CDL_SPACES) else { return };
+        let entry = &mut self.debug.cdl[idx as usize];
+        if entry.armed
+            && let Some(slot) = entry.bits.get_mut(offset as usize)
+        {
+            *slot |= bits;
+        }
+    }
+
+    fn record_ee_cdl(&mut self, pc: u32, reach: Option<crate::ee::observe::Reach>, info: StepInfo) {
+        if let Some((space, off)) = self.ee_code_space(pc) {
+            self.mark_cdl(space, off, cdl::EXEC_OPCODE as u8);
+            for i in 1..4u32 {
+                self.mark_cdl(space, off.wrapping_add(i), cdl::EXEC_OPERAND as u8);
+            }
+        }
+        if let Some(tgt) = info.target
+            && let Some((space, off)) = self.ee_code_space(tgt)
+        {
+            let tag = if info.call || info.interrupt { cdl::SUB_ENTRY as u8 } else { cdl::JUMP_TARGET as u8 };
+            self.mark_cdl(space, off, tag);
+        }
+        if !info.interrupt
+            && let Some(r) = reach
+        {
+            let tag = if r.store { cdl::DATA_WRITE as u8 } else { cdl::DATA_READ as u8 };
+            for i in 0..r.bytes {
+                if let Some((space, off)) = self.ee_code_space(r.vaddr.wrapping_add(i)) {
+                    self.mark_cdl(space, off, tag);
+                }
+            }
+        }
+    }
+
+    fn ee_trace_regs(&self) -> ([u8; 8], [u64; 8]) {
+        let e = &self.sys.ee;
+        let vals = [
+            e.gpr[2] as u64,
+            e.gpr[3] as u64,
+            e.gpr[4] as u64,
+            e.gpr[5] as u64,
+            e.gpr[8] as u64,
+            e.gpr[29] as u64,
+            e.gpr[31] as u64,
+            u64::from(e.cop0[crate::ee::cop0::STATUS]),
+        ];
+        (EE_TRACE_REGS, vals)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_ee_trace(&mut self, pc: u32, word: Option<u32>, reach: Option<crate::ee::observe::Reach>, cycle: u64, scanline: i32, dot: i32, regs: Option<([u8; 8], [u64; 8])>, info: StepInfo) {
+        let mut flags = 0u32;
+        if info.branch_taken {
+            flags |= trace_rec::BRANCH_TAKEN;
+        }
+        if info.call {
+            flags |= trace_rec::CALL;
+        }
+        if info.ret {
+            flags |= trace_rec::RETURN;
+        }
+        if info.interrupt {
+            flags |= trace_rec::INTERRUPT;
+        }
+        let mut mem_addr = 0u64;
+        let mut mem_value = 0u64;
+        let mut mem_space = 0xFFu8;
+        if self.debug.trace_flags & trace_cfg::MEMORY != 0
+            && !info.interrupt
+            && let Some(r) = reach
+        {
+            flags |= if r.store { trace_rec::MEM_WRITE } else { trace_rec::MEM_READ };
+            flags |= match r.bytes {
+                2 => trace_rec::MEM_16,
+                4 => trace_rec::MEM_32,
+                8.. => trace_rec::MEM_64,
+                _ => 0,
+            };
+            mem_addr = u64::from(r.vaddr);
+            let n = r.bytes.min(8);
+            for i in 0..n {
+                if let Some((sp, _, b)) = self.byte(r.vaddr.wrapping_add(i)) {
+                    if i == 0 {
+                        mem_space = sp as u8;
+                    }
+                    mem_value |= u64::from(b) << (8 * i);
+                }
+            }
+        }
+        let mut insn_bytes = [0u8; 8];
+        let insn_len = match word {
+            Some(w) => {
+                insn_bytes[..4].copy_from_slice(&w.to_le_bytes());
+                4
+            }
+            None => 0,
+        };
+        let (reg_count, reg_indices, reg_vals) = match regs {
+            Some((idx, vals)) => (8, idx, vals),
+            None => (0, [0; 8], [0; 8]),
+        };
+        self.debug.trace.push_back(TraceRecord {
+            size: std::mem::size_of::<TraceRecord>() as u32,
+            flags,
+            cycle,
+            pc: u64::from(pc),
+            mem_addr,
+            mem_value,
+            scanline,
+            dot,
+            disasm_flags: disasm::MIPS64,
+            processor: EE as u8,
+            insn_len,
+            reg_count,
+            mem_space,
+            insn_bytes,
+            reg_indices,
+            regs: reg_vals,
+        });
+    }
+
+    fn push_other_trace(&mut self, processor: u32, pc: u32) {
+        let rs = self.sys.board.pcrtc.timing.raster_state(self.sys.board.now);
+        let (space, width, addr) = match processor {
+            IOP => {
+                let phys = pc & 0x1FFF_FFFF;
+                if (0x1FC0_0000..0x2000_0000).contains(&phys) { (BIOS_ID, 4usize, phys - 0x1FC0_0000) } else { (IOPRAM_ID, 4, phys) }
+            }
+            VU0 => (VU0MICRO_ID, 8, pc),
+            _ => (VU1MICRO_ID, 8, pc),
+        };
+        let mut insn_bytes = [0u8; 8];
+        for (i, slot) in insn_bytes.iter_mut().take(width).enumerate() {
+            *slot = self.space_byte(space, addr as usize + i).unwrap_or(0);
+        }
+        self.debug.trace.push_back(TraceRecord {
+            size: std::mem::size_of::<TraceRecord>() as u32,
+            flags: 0,
+            cycle: self.sys.board.now,
+            pc: u64::from(pc),
+            mem_addr: 0,
+            mem_value: 0,
+            scanline: rs.scanline as i32,
+            dot: rs.dot as i32,
+            disasm_flags: 0,
+            processor: processor as u8,
+            insn_len: width as u8,
+            reg_count: 0,
+            mem_space: 0xFF,
+            insn_bytes,
+            reg_indices: [0; 8],
+            regs: [0; 8],
+        });
+    }
+
+    fn push_hw_event(&mut self, category: u32, address: u32, value: u32, pc: u32, processor: u8, channel: u8, width: u8) {
+        if self.debug.event_categories & category == 0 || self.debug.current_events.len() >= HW_EVENT_CAP {
+            return;
+        }
+        let rs = self.sys.board.pcrtc.timing.raster_state(self.sys.board.now);
+        self.debug.current_events.push(HwEvent {
+            size: std::mem::size_of::<HwEvent>() as u32,
+            category,
+            scanline: rs.scanline as i32,
+            dot: rs.dot as i32,
+            address,
+            value,
+            pc,
+            processor,
+            channel,
+            width,
+            flags: 0,
+        });
+    }
+
+    fn record_intc_events(&mut self, prev_intc: u32) {
+        let mut raised = self.sys.board.intc.stat & !prev_intc;
+        while raised != 0 {
+            let bit = raised.trailing_zeros();
+            raised &= raised - 1;
+            self.push_hw_event(hw_event::IRQ, intc::I_STAT, 1 << bit, self.sys.ee.pc, 0xFF, bit as u8, 0);
+        }
+    }
+
+    fn record_ee_events(&mut self, pc: u32, prev_intc: u32, prev_dmac: u64, prev_gs_tx: bool, prev_spu_endx: [u32; 2], mmio: Option<(u32, bool, u32, u32)>) {
+        if let Some((paddr, store, bytes, val)) = mmio {
+            let w = bytes.min(8) as u8;
+            if (gs::privileged::BASE..gs::privileged::END).contains(&paddr) {
+                let cat = if store { hw_event::PPU_WRITE } else { hw_event::PPU_READ };
+                self.push_hw_event(cat, paddr, val, pc, EE as u8, 0xFF, w);
+            } else if store && ((gif::REGS..gif::REGS_END).contains(&paddr) || (gif::FIFO..gif::FIFO_END).contains(&paddr)) {
+                self.push_hw_event(hw_event::GPU_CMD, paddr, val, pc, EE as u8, 0xFF, w);
+            } else if store && ((vif::REGS[0]..vif::FIFO_END).contains(&paddr) || (ipu::CMD..ipu::REGS_END).contains(&paddr) || (ipu::OUT_FIFO..ipu::FIFO_END).contains(&paddr)) {
+                self.push_hw_event(hw_event::COPROCESSOR, paddr, val, pc, EE as u8, 0xFF, w);
+            } else if store && ((0x1000_8000..0x1000_F000).contains(&paddr) || paddr == dmac::D_ENABLEW) {
+                let ch = dmac::BASES.iter().position(|&b| paddr >= b && paddr < b + 0x100).map_or(0xFF, |c| c as u8);
+                self.push_hw_event(hw_event::DMA, paddr, val, pc, EE as u8, ch, w);
+            }
+        }
+        self.record_intc_events(prev_intc);
+        if self.sys.board.dmac.writes != prev_dmac {
+            self.push_hw_event(hw_event::DMA, dmac::D_STAT, self.sys.board.dmac.stat, pc, 0xFF, 0xFF, 16);
+        }
+        if !prev_gs_tx && self.sys.board.gs.transfer.active.is_some() {
+            self.push_hw_event(hw_event::VRAM_WRITE, gs::privileged::BASE, self.sys.board.gs.register(gs::reg::BITBLTBUF) as u32, pc, 0xFF, 0xFF, 8);
+        }
+        let cur_endx = [self.sys.board.iop.bus.spu2.cores[0].endx, self.sys.board.iop.bus.spu2.cores[1].endx];
+        for c in 0..2 {
+            if cur_endx[c] != prev_spu_endx[c] {
+                self.push_hw_event(hw_event::APU, crate::spu2::BASE + (c as u32) * 0x400, cur_endx[c], pc, 0xFF, c as u8, 4);
+            }
+        }
+    }
+
+    fn raster_detail(&self) -> u64 {
+        let rs = self.sys.board.pcrtc.timing.raster_state(self.sys.board.now);
+        (u64::from(rs.scanline) << 32) | u64::from(rs.dot)
+    }
+
+    fn next_raster_target(&self) -> Option<(u32, u32, u64, u32)> {
+        if self.debug.stop_scanline == raster::NONE {
+            return None;
+        }
+        let fields = self.sys.board.pcrtc.fields;
+        if self.debug.open && fields >= self.debug.target {
+            return None;
+        }
+        let t = self.sys.board.now;
+        let rs = self.sys.board.pcrtc.timing.raster_state(t);
+        let field_base = rs.abs_vck - (rs.abs_vck % rs.field_len);
+        let line = u64::from(rs.dots_per_scanline);
+        if self.debug.stop_scanline >= 0 {
+            let tgt_sl = self.debug.stop_scanline as u32;
+            let tgt_dot = if self.debug.stop_dot >= 0 { self.debug.stop_dot as u32 } else { 0 };
+            if tgt_sl >= rs.total_scanlines || tgt_dot >= rs.dots_per_scanline {
+                return None;
+            }
+            let why = if self.debug.stop_dot >= 0 { stop::SCANLINE | stop::DOT } else { stop::SCANLINE };
+            if self.debug.last_raster_hit == Some((fields, tgt_sl, tgt_dot)) || (rs.scanline, rs.dot) > (tgt_sl, tgt_dot) {
+                return None;
+            }
+            let offset = u64::from(tgt_sl) * line + u64::from(tgt_dot);
+            if offset >= rs.field_len {
+                return None;
+            }
+            let cycle = self.sys.board.pcrtc.timing.vck_cycle(t, field_base + offset);
+            return Some((tgt_sl, tgt_dot, cycle, why));
+        }
+        if self.debug.stop_scanline == raster::ANY && self.debug.stop_dot >= 0 {
+            let tgt_dot = self.debug.stop_dot as u32;
+            if tgt_dot >= rs.dots_per_scanline {
+                return None;
+            }
+            let tgt_sl = if rs.dot < tgt_dot || (rs.dot == tgt_dot && self.debug.last_raster_hit != Some((fields, rs.scanline, tgt_dot))) {
+                rs.scanline
+            } else {
+                rs.scanline + 1
+            };
+            if tgt_sl >= rs.total_scanlines {
+                return None;
+            }
+            let offset = u64::from(tgt_sl) * line + u64::from(tgt_dot);
+            if offset >= rs.field_len {
+                return None;
+            }
+            let cycle = self.sys.board.pcrtc.timing.vck_cycle(t, field_base + offset);
+            return Some((tgt_sl, tgt_dot, cycle, stop::DOT));
+        }
+        None
+    }
+
+    fn check_raster_at_now(&mut self, detail: &mut u64) -> Option<u32> {
+        let (tgt_sl, tgt_dot, target_cycle, why) = self.next_raster_target()?;
+        if self.sys.board.now >= target_cycle {
+            let fields = self.sys.board.pcrtc.fields;
+            self.debug.last_raster_hit = Some((fields, tgt_sl, tgt_dot));
+            *detail = self.raster_detail();
+            return Some(why);
+        }
+        None
     }
 
     /// The word at the EE's `pc` as a fetch would read it, nothing changed.
@@ -408,6 +863,10 @@ impl Machine {
         Some((space, at, ee.peek_byte(&b.map.rdram, &b.map.rom, place)?))
     }
 
+    fn cdl_armed(&self, space: u32) -> bool {
+        space.checked_sub(1).and_then(|i| self.debug.cdl.get(i as usize)).is_some_and(|c| c.armed)
+    }
+
     /// Fits each probe the tables ask for and removes the others; whether a processor held by a probe now removed has
     /// to be brought to the board's time.
     fn arm_probes(&mut self) -> bool {
@@ -415,14 +874,23 @@ impl Machine {
         for n in IOP..=VU1 {
             let breakpoints = self.debug.breakpoints[n as usize - 1].clone();
             let coverage = self.debug.hooks.coverage.get(n as usize).is_some_and(Option::is_some);
+            let trace = self.debug.trace_mask & (1 << n) != 0;
+            let cdl_on = match n {
+                IOP => self.cdl_armed(IOPRAM_ID) || self.cdl_armed(BIOS_ID),
+                VU0 => self.cdl_armed(VU0MICRO_ID),
+                VU1 => self.cdl_armed(VU1MICRO_ID),
+                _ => false,
+            };
             let Some(s) = slot(&mut self.sys, n) else { continue };
-            if breakpoints.is_empty() && !coverage {
+            if breakpoints.is_empty() && !coverage && !trace && !cdl_on {
                 released |= s.take().is_some_and(|p| p.halted.is_some());
                 continue;
             }
             let p = s.get_or_insert_with(Default::default);
             p.breakpoints = breakpoints;
             p.coverage = coverage;
+            p.trace = trace;
+            p.cdl = cdl_on;
         }
         released
     }
@@ -469,19 +937,55 @@ impl Machine {
         (IOP..=VU1).find(|&n| matches!(slot(&mut self.sys, n), Some(Some(p)) if p.halted.is_some() && !p.resume))
     }
 
-    /// The other processors' steps since the last call taken into coverage; the first one a breakpoint holds.
-    fn observe_others(&mut self) -> Option<u32> {
+    /// The other processors' steps since the last call taken into coverage, trace, and CDL; returns any stop.
+    fn observe_others(&mut self) -> Option<(u32, u32)> {
         let mut held = None;
+        let mut ring_hit = None;
         for n in IOP..=VU1 {
-            let Some(Some(p)) = slot(&mut self.sys, n) else { continue };
-            for pc in p.steps.drain(..) {
-                self.debug.hooks.record_on(n as usize, pc);
+            let (pcs, is_held) = {
+                let Some(Some(p)) = slot(&mut self.sys, n) else { continue };
+                let pcs: Vec<u32> = p.steps.drain(..).collect();
+                let is_held = p.halted.is_some() && !p.resume || p.passed.take().is_some();
+                (pcs, is_held)
+            };
+            let coverage = self.debug.hooks.coverage.get(n as usize).is_some_and(Option::is_some);
+            let trace = self.debug.trace_mask & (1 << n) != 0;
+            for pc in pcs {
+                if coverage {
+                    self.debug.hooks.record_on(n as usize, pc);
+                }
+                if trace {
+                    self.push_other_trace(n, pc);
+                    if self.debug.trace.len() >= self.debug.trace_capacity && ring_hit.is_none() {
+                        ring_hit = Some(n);
+                    }
+                }
+                if self.debug.cdl_any_armed {
+                    match n {
+                        IOP => {
+                            let phys = pc & 0x1FFF_FFFF;
+                            let (sp, off) = if (0x1FC0_0000..0x2000_0000).contains(&phys) { (BIOS_ID, phys - 0x1FC0_0000) } else { (IOPRAM_ID, phys) };
+                            self.mark_cdl(sp, off, cdl::EXEC_OPCODE as u8);
+                            for i in 1..4u32 {
+                                self.mark_cdl(sp, off.wrapping_add(i), cdl::EXEC_OPERAND as u8);
+                            }
+                        }
+                        VU0 | VU1 => {
+                            let sp = if n == VU0 { VU0MICRO_ID } else { VU1MICRO_ID };
+                            self.mark_cdl(sp, pc, cdl::EXEC_OPCODE as u8);
+                            for i in 1..8u32 {
+                                self.mark_cdl(sp, pc.wrapping_add(i), cdl::EXEC_OPERAND as u8);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
-            if (p.halted.is_some() && !p.resume || p.passed.take().is_some()) && held.is_none() {
+            if is_held && held.is_none() {
                 held = Some(n);
             }
         }
-        held
+        held.map(|n| (n, stop::BREAKPOINT)).or_else(|| ring_hit.map(|n| (n, stop::RING)))
     }
 
     /// The address of the step `processor` stands in front of: the EE's and the IOP's PC, a VU's pair by its byte
@@ -497,8 +1001,11 @@ impl Machine {
         }
     }
 
-    /// A processor's registers in machine info's order (`ee_registers`, `iop_registers`, `vu_registers`).
+    /// A processor's or hardware unit's registers in machine info's order.
     pub fn debug_registers(&self, processor: u32) -> Option<Vec<i64>> {
+        if processor >= UNIT_FIRST_ID {
+            return crate::debug_units::unit_registers(self, processor);
+        }
         let b = &self.sys.board;
         match processor {
             EE => {
@@ -539,20 +1046,34 @@ impl Machine {
         }
     }
 
-    /// `count` instructions of `processor` from `address` of `space`: the EE's from RAM, the scratchpad or the boot ROM
-    /// by the R5900's table, the IOP's from its RAM or the boot ROM by the R3000A's, a VU's pairs from its micro memory
-    /// by the VU tables, upper and lower; each with the static reference its bytes alone give. None for a space the
-    /// processor runs no code from.
+    /// Writes register `index` of processor (0..=3) or hardware unit (>= 256).
+    pub fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        crate::debug_units::set_register(self, processor, index, value)
+    }
+
+    /// `count` instructions of `processor` from `address` of `space` using default mode flags.
     pub fn debug_disassemble(&self, processor: u32, space: u32, address: u32, count: u32) -> Option<Vec<Instruction>> {
+        self.debug_disassemble_ex(processor, space, address, count, disasm::AUTO).ok()
+    }
+
+    /// Disassembles `count` instructions with `EMUSEN_DISASM_*` mode overrides.
+    pub fn debug_disassemble_ex(&self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        if processor > VU1 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let valid_flags = if processor == EE { disasm::MIPS64 } else { 0 };
+        if flags & !valid_flags != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
         let allowed: &[u32] = match processor {
             EE => &[RAM_ID, SCRATCH_ID, BIOS_ID],
             IOP => &[IOPRAM_ID, BIOS_ID],
             VU0 => &[VU0MICRO_ID],
             VU1 => &[VU1MICRO_ID],
-            _ => return None,
+            _ => return Err(status::NOT_SUPPORTED),
         };
         if !allowed.contains(&space) {
-            return None;
+            return Err(status::NO_SUCH_SPACE);
         }
         let width = if processor >= VU0 { 8 } else { 4 };
         let bytes = |at: u32| -> Vec<u8> { (0..width).map(|i| self.space_byte(space, at.wrapping_add(i) as usize).unwrap_or(0xFF)).collect() };
@@ -585,7 +1106,133 @@ impl Machine {
             out.push(Instruction { address: at, bytes: b, mnemonic: mnemonic.into(), operands: operands.into(), reference: r });
             at = at.wrapping_add(width);
         }
-        Some(out)
+        Ok(out)
+    }
+
+    /// Arms or disarms instruction trace logging for `processor_mask` with `EMUSEN_TRACE_CFG_*` flags.
+    pub fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        if processor_mask & !0xF != 0 || flags & !trace_cfg::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        if flags & trace_cfg::CLEAR != 0 {
+            self.debug.trace.clear();
+        }
+        self.debug.trace_mask = processor_mask;
+        self.debug.trace_flags = flags & !trace_cfg::CLEAR;
+        Ok(())
+    }
+
+    pub fn debug_trace_waiting(&self) -> usize {
+        self.debug.trace.len()
+    }
+
+    pub fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> usize {
+        let n = out.len().min(self.debug.trace.len());
+        for slot in &mut out[..n] {
+            *slot = self.debug.trace.pop_front().unwrap();
+        }
+        n
+    }
+
+    /// Arms hardware event categories and raster halt sentinel combinations.
+    pub fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        let bad_raster = !matches!((stop_scanline, stop_dot), (raster::NONE, raster::NONE) | (raster::ANY, 0..) | (0.., raster::NONE | 0..));
+        if categories & !hw_event::ALL != 0 || bad_raster {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let d = &mut self.debug;
+        (d.event_categories, d.stop_scanline, d.stop_dot, d.last_raster_hit) = (categories, stop_scanline, stop_dot, None);
+        Ok(())
+    }
+
+    pub fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        match which {
+            hw_events::LAST_FRAME => Ok(&self.debug.last_events),
+            hw_events::CURRENT_FRAME => Ok(&self.debug.current_events),
+            _ => Err(status::NOT_SUPPORTED),
+        }
+    }
+
+    pub fn debug_raster(&self) -> RasterPos {
+        let b = &self.sys.board;
+        let rs = b.pcrtc.timing.raster_state(b.now);
+        let mut flags = 0u32;
+        if b.pcrtc.timing.v(b.now) {
+            flags |= raster::VBLANK;
+        }
+        if b.pcrtc.timing.h(b.now) {
+            flags |= raster::HBLANK;
+        }
+        if b.pcrtc.odd() {
+            flags |= raster::ODD_FIELD;
+        }
+        if b.gs.privileged_register(gs::privileged::PMODE) & 3 != 0 {
+            flags |= raster::DISPLAY_ENABLED;
+        }
+        RasterPos {
+            size: std::mem::size_of::<RasterPos>() as u32,
+            flags,
+            frame: self.frames.max(0) as u64,
+            scanline: rs.scanline as i32,
+            dot: rs.dot as i32,
+            total_scanlines: rs.total_scanlines,
+            dots_per_scanline: rs.dots_per_scanline,
+        }
+    }
+
+    fn cdl_space_len(space: u32) -> Result<(usize, usize), i32> {
+        let idx = space.checked_sub(1).ok_or(status::NO_SUCH_SPACE)? as usize;
+        if idx >= CDL_SPACES {
+            return Err(if MEMORIES.iter().any(|m| m.0 == space) { status::NOT_SUPPORTED } else { status::NO_SUCH_SPACE });
+        }
+        let size = MEMORIES.iter().find(|m| m.0 == space).map(|m| m.2).ok_or(status::NO_SUCH_SPACE)?;
+        Ok((idx, size))
+    }
+
+    pub fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        if flags & !cdl_cfg::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let (idx, size) = Self::cdl_space_len(space)?;
+        let entry = &mut self.debug.cdl[idx];
+        if flags & cdl_cfg::CLEAR != 0 {
+            entry.bits.fill(0);
+        }
+        entry.armed = flags & cdl_cfg::ARM != 0;
+        if entry.armed && entry.bits.is_empty() {
+            entry.bits.resize(size, 0);
+        }
+        self.debug.cdl_any_armed = self.debug.cdl.iter().any(|c| c.armed);
+        Ok(())
+    }
+
+    pub fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        let (idx, _) = Self::cdl_space_len(space)?;
+        Ok(&self.debug.cdl[idx].bits)
+    }
+
+    pub fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        if mode > cdl_write::OR {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let (idx, size) = Self::cdl_space_len(space)?;
+        let entry = &mut self.debug.cdl[idx];
+        if entry.bits.is_empty() {
+            entry.bits.resize(size, 0);
+        }
+        let start = address as usize;
+        if start >= entry.bits.len() {
+            return Ok(0);
+        }
+        let n = data.len().min(entry.bits.len() - start);
+        if mode == cdl_write::OR {
+            for (d, &s) in entry.bits[start..start + n].iter_mut().zip(&data[..n]) {
+                *d |= s;
+            }
+        } else {
+            entry.bits[start..start + n].copy_from_slice(&data[..n]);
+        }
+        Ok(n)
     }
 
     /// A processor's breakpoints: the EE's are the shared hooks', the others' go to their probes at the next frame.
@@ -598,6 +1245,15 @@ impl Machine {
         }
         true
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct StepInfo {
+    interrupt: bool,
+    call: bool,
+    ret: bool,
+    branch_taken: bool,
+    target: Option<u32>,
 }
 
 #[cfg(test)]
@@ -962,5 +1618,194 @@ routine: lw t1, 0(s0)\naddiu t1, t1, 1\nsw t1, 0(s0)\nsb t1, 0x10(s1)\nlq t2, 0x
         assert_eq!(run_out(&mut m, 0), 0);
         plain.advance();
         assert_eq!(state(&plain), state(&m));
+    }
+
+    #[test]
+    fn disassemble_ex_honors_mode_overrides_and_rejects_invalid_flags() {
+        let m = machine(true);
+        let fmt = |v: Vec<Instruction>| v.into_iter().map(|i| (i.address, i.bytes, i.mnemonic, i.operands, i.reference)).collect::<Vec<_>>();
+        let auto = fmt(m.debug_disassemble_ex(EE, RAM_ID, LOOP, 2, disasm::AUTO).unwrap());
+        let mips64 = fmt(m.debug_disassemble_ex(EE, RAM_ID, LOOP, 2, disasm::MIPS64).unwrap());
+        assert_eq!(auto, mips64);
+        assert_eq!(m.debug_disassemble_ex(EE, RAM_ID, LOOP, 1, disasm::THUMB).err(), Some(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_disassemble_ex(EE, RAM_ID, LOOP, 1, disasm::M8).err(), Some(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_disassemble_ex(IOP, IOPRAM_ID, IOP_ORIGIN, 1, disasm::MIPS64).err(), Some(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_disassemble_ex(VU1, VU1MICRO_ID, 0, 1, disasm::MIPS64).err(), Some(status::NOT_SUPPORTED));
+        assert!(m.debug_disassemble_ex(IOP, IOPRAM_ID, IOP_ORIGIN, 1, disasm::AUTO).is_ok());
+        assert!(m.debug_disassemble_ex(VU1, VU1MICRO_ID, 0, 1, disasm::AUTO).is_ok());
+        assert_eq!(m.debug_disassemble_ex(EE, 999, 0, 1, disasm::AUTO).err(), Some(status::NO_SUCH_SPACE));
+        assert_eq!(m.debug_disassemble_ex(9, RAM_ID, 0, 1, disasm::AUTO).err(), Some(status::NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn debug_trace_records_instructions_stops_on_ring_and_survives_load_state() {
+        let mut m = machine(true);
+        m.advance();
+        let saved = state(&m);
+        assert_eq!(m.debug_set_trace(0x10, 0), Err(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_set_trace(1, 0x80), Err(status::NOT_SUPPORTED));
+        m.debug.trace_capacity = 24;
+        m.debug_set_trace(1 << EE, trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+        let mut detail = 0u64;
+        let stop = m.run_frame_debug_detail(0, &mut detail);
+        assert_eq!(stop, stop::RING);
+        assert_eq!(m.debug_trace_waiting(), 24);
+        let mut records = Vec::new();
+        let mut buf = vec![TraceRecord::default(); 24];
+        let n = m.debug_trace_drain(&mut buf);
+        assert_eq!(n, 24);
+        assert_eq!(m.debug_trace_waiting(), 0);
+        records.extend_from_slice(&buf[..n]);
+        for _ in 0..2 {
+            let s = m.run_frame_debug_detail(run::UNCHECKED, &mut detail);
+            assert_eq!(s, stop::RING);
+            let k = m.debug_trace_drain(&mut buf);
+            assert_eq!(k, 24);
+            records.extend_from_slice(&buf[..k]);
+        }
+        assert!(records.iter().all(|r| u32::from(r.processor) == EE && r.reg_count > 0));
+        assert!(records.iter().any(|r| r.flags & trace_rec::CALL != 0));
+        assert!(records.iter().any(|r| r.flags & trace_rec::RETURN != 0));
+        assert!(records.iter().any(|r| r.flags & trace_rec::MEM_READ != 0));
+        assert!(records.iter().any(|r| r.flags & trace_rec::MEM_WRITE != 0));
+
+        m.debug_set_trace(1 << EE, trace_cfg::CLEAR).unwrap();
+        assert_eq!(m.debug_trace_waiting(), 0);
+
+        m.debug_set_trace((1 << IOP) | (1 << VU1), trace_cfg::CLEAR).unwrap();
+        m.load_state(&saved).unwrap();
+        assert_eq!(m.debug.trace_mask, (1 << IOP) | (1 << VU1));
+        let mut multi = Vec::new();
+        let mut flags = 0u32;
+        for _ in 0..8 {
+            let s = m.run_frame_debug_detail(flags, &mut detail);
+            while m.debug_trace_waiting() > 0 {
+                let k = m.debug_trace_drain(&mut buf);
+                multi.extend_from_slice(&buf[..k]);
+            }
+            if s == stop::FRAME || (multi.iter().any(|r| u32::from(r.processor) == IOP) && multi.iter().any(|r| u32::from(r.processor) == VU1)) {
+                break;
+            }
+            assert_eq!(s, stop::RING);
+            flags = run::UNCHECKED;
+        }
+        assert!(multi.iter().any(|r| u32::from(r.processor) == IOP));
+        assert!(multi.iter().any(|r| u32::from(r.processor) == VU1));
+    }
+
+    #[test]
+    fn debug_events_and_raster_halts_are_exact_bounds_checked_and_non_retriggering() {
+        let mut held = Machine::new(Media::read(&crate::media::program(&[0], ORIGIN)).unwrap(), Market::Americas, [None, None]);
+        let r0 = held.debug_raster();
+        assert!(r0.total_scanlines >= 262 && r0.dots_per_scanline > 0);
+
+        held.debug_set_events(hw_event::IRQ, 10, 500).unwrap();
+        assert_eq!(held.debug_set_events(0, raster::NONE, 10), Err(status::NOT_SUPPORTED));
+        assert_eq!(held.debug_set_events(0, raster::ANY, raster::NONE), Err(status::NOT_SUPPORTED));
+        assert_eq!(held.debug_set_events(0, -3, raster::NONE), Err(status::NOT_SUPPORTED));
+        assert_eq!(held.debug_set_events(0, 0, -3), Err(status::NOT_SUPPORTED));
+        assert_eq!(held.debug.stop_scanline, 10);
+        assert_eq!(held.debug.stop_dot, 500);
+
+        let mut detail = 0u64;
+        assert_eq!(held.run_frame_debug_detail(0, &mut detail), stop::SCANLINE | stop::DOT);
+        assert_eq!(detail, (10u64 << 32) | 500);
+        let at_hit = held.debug_raster();
+        assert_eq!((at_hit.scanline, at_hit.dot), (10, 500));
+        assert_eq!(held.run_frame_debug_detail(run::UNCHECKED, &mut detail), stop::FRAME);
+        assert!(!held.debug_events(hw_events::LAST_FRAME).unwrap().is_empty());
+        assert_eq!(held.run_frame_debug_detail(0, &mut detail), stop::SCANLINE | stop::DOT);
+        assert_eq!(detail, (10u64 << 32) | 500);
+
+        held.debug_set_events(0, r0.total_scanlines as i32, raster::NONE).unwrap();
+        assert_eq!(held.run_frame_debug_detail(run::UNCHECKED, &mut detail), stop::FRAME);
+        held.debug_set_events(0, 10, r0.dots_per_scanline as i32 + 50).unwrap();
+        assert_eq!(held.run_frame_debug_detail(0, &mut detail), stop::FRAME);
+        held.debug_set_events(0, raster::ANY, r0.dots_per_scanline as i32).unwrap();
+        assert_eq!(held.run_frame_debug_detail(0, &mut detail), stop::FRAME);
+
+        held.debug_set_events(0, 15, raster::NONE).unwrap();
+        assert_eq!(held.run_frame_debug_detail(0, &mut detail), stop::SCANLINE);
+        assert_eq!(detail, 15u64 << 32);
+        assert_eq!(held.run_frame_debug_detail(run::UNCHECKED, &mut detail), stop::FRAME);
+
+        held.debug_set_events(0, raster::ANY, 100).unwrap();
+        assert_eq!(held.run_frame_debug_detail(0, &mut detail), stop::DOT);
+        let first_sl = (detail >> 32) as u32;
+        assert_eq!(detail as u32, 100);
+        assert_eq!(held.run_frame_debug_detail(run::UNCHECKED, &mut detail), stop::DOT);
+        assert_eq!(((detail >> 32) as u32, detail as u32), (first_sl + 1, 100));
+
+        let mut active = machine(false);
+        active.advance();
+        active.sys.board.intc.stat = 0;
+        let saved = state(&active);
+        let cats = hw_event::IRQ | hw_event::PPU_WRITE | hw_event::DMA | hw_event::GPU_CMD | hw_event::COPROCESSOR;
+        active.debug_set_events(cats, 20, 400).unwrap();
+        active.load_state(&saved).unwrap();
+        assert_eq!((active.debug.event_categories, active.debug.stop_scanline, active.debug.stop_dot), (cats, 20, 400));
+        assert_eq!(active.run_frame_debug_detail(0, &mut detail), stop::SCANLINE | stop::DOT);
+        assert_eq!(detail, (20u64 << 32) | 400);
+        assert_eq!(active.run_frame_debug_detail(run::UNCHECKED, &mut detail), stop::FRAME);
+        let evs = active.debug_events(hw_events::LAST_FRAME).unwrap();
+        assert!(evs.iter().any(|e| e.category == hw_event::IRQ));
+
+        let io_prog = "lui s0, 0xB200\nsd zero, 0(s0)\nlui s1, 0xB000\nori t0, zero, 1\nori s2, s1, 0xE000\nsw t0, 0(s2)\nsw zero, 0x3000(s1)\nsw zero, 0x3C00(s1)\nloop: j loop\nnop";
+        let mut io_m = machine(false);
+        let words = emusen_mips::assemble(io_prog, ORIGIN, &emusen_mips::Dialect::R5900).unwrap();
+        io_m.sys.board.map.load(ORIGIN, &words);
+        io_m.debug_set_events(cats, raster::NONE, raster::NONE).unwrap();
+        assert_eq!(io_m.run_frame_debug_detail(0, &mut detail), stop::FRAME);
+        let io_evs = io_m.debug_events(hw_events::LAST_FRAME).unwrap();
+        assert!(io_evs.iter().any(|e| e.category == hw_event::PPU_WRITE));
+        assert!(io_evs.iter().any(|e| e.category == hw_event::DMA));
+        assert!(io_evs.iter().any(|e| e.category == hw_event::GPU_CMD));
+        assert!(io_evs.iter().any(|e| e.category == hw_event::COPROCESSOR));
+    }
+
+    #[test]
+    fn debug_cdl_tracks_code_data_and_survives_load_state() {
+        let mut m = machine(true);
+        assert!(m.debug_cdl_read(RAM_ID).unwrap().is_empty());
+        assert_eq!(m.debug_set_cdl(crate::machine::TTY_ID, cdl_cfg::ARM), Err(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_set_cdl(999, cdl_cfg::ARM), Err(status::NO_SUCH_SPACE));
+
+        for sp in [RAM_ID, SCRATCH_ID, IOPRAM_ID, VU1MICRO_ID] {
+            m.debug_set_cdl(sp, cdl_cfg::ARM).unwrap();
+        }
+        let saved = state(&m);
+        m.load_state(&saved).unwrap();
+        assert_eq!(run_out(&mut m, 0), 0);
+
+        let ram = m.debug_cdl_read(RAM_ID).unwrap();
+        assert_ne!(u32::from(ram[LOOP as usize]) & cdl::EXEC_OPCODE, 0);
+        assert_ne!(u32::from(ram[LOOP as usize + 1]) & cdl::EXEC_OPERAND, 0);
+        assert_ne!(u32::from(ram[ROUTINE as usize]) & cdl::SUB_ENTRY, 0);
+        assert_ne!(u32::from(ram[COUNT as usize]) & cdl::DATA_READ, 0);
+        assert_ne!(u32::from(ram[COUNT as usize]) & cdl::DATA_WRITE, 0);
+
+        assert_ne!(u32::from(m.debug_cdl_read(SCRATCH_ID).unwrap()[0x10]) & cdl::DATA_WRITE, 0);
+        assert_ne!(u32::from(m.debug_cdl_read(IOPRAM_ID).unwrap()[IOP_ORIGIN as usize + 4]) & cdl::EXEC_OPCODE, 0);
+        assert_ne!(u32::from(m.debug_cdl_read(VU1MICRO_ID).unwrap()[0]) & cdl::EXEC_OPCODE, 0);
+
+        assert_eq!(m.debug_cdl_write(RAM_ID, 0, &[0x01, 0x02], cdl_write::SET), Ok(2));
+        assert_eq!(m.debug_cdl_write(RAM_ID, 0, &[0x04, 0x08], cdl_write::OR), Ok(2));
+        assert_eq!(&m.debug_cdl_read(RAM_ID).unwrap()[..2], &[0x05, 0x0A]);
+
+        m.debug_set_cdl(RAM_ID, 0).unwrap();
+        assert_eq!(&m.debug_cdl_read(RAM_ID).unwrap()[..2], &[0x05, 0x0A]);
+        m.debug_set_cdl(RAM_ID, cdl_cfg::CLEAR).unwrap();
+        assert_eq!(&m.debug_cdl_read(RAM_ID).unwrap()[..2], &[0x00, 0x00]);
+    }
+
+    #[test]
+    fn debug_reads_excludes_instruction_fetches() {
+        let mut m = machine(false);
+        m.advance();
+        arm(&mut m, flag::READS);
+        m.debug.hooks.set_ranges(range::READ_WATCH, &[RAM_ID, LOOP, LOOP + 15]);
+        m.debug.hooks.set_ranges(range::READ_BREAK, &[RAM_ID, ROUTINE, ROUTINE + 31]);
+        assert_eq!(run_out(&mut m, 0), 0);
+        assert!(m.debug.hooks.reads_log.is_empty());
     }
 }

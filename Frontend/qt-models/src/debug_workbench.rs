@@ -1,7 +1,9 @@
 //! Pure Rust state, dynamic capability discovery, visual synthesizers, and probe logic for Core Debug.
 
 use crate::debug_pictures::{SPRITE_ATLAS_COLS, SPRITE_CELL_SIZE};
-use emusen_crystal_client::consts::{RUN_RESUME, RUN_STEP, RUN_STEP_OUT, RUN_STEP_OVER, RUN_TO_FRAME, WATCH_WRITE};
+use emusen_crystal_client::consts::{
+    RUN_RESUME, RUN_STEP, RUN_STEP_OUT, RUN_STEP_OVER, RUN_TO_DOT, RUN_TO_FRAME, RUN_TO_SCANLINE, WATCH_WRITE,
+};
 use emusen_crystal_client::shapes::{AudioPeek, SessionId};
 use emusen_crystal_client::{Runtime, SessionService};
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,42 @@ use std::collections::HashMap;
 const TELEMETRY_VIDEO: u32 = 1;
 const TELEMETRY_APU: u32 = 2;
 const TELEMETRY_COPROCESSOR: u32 = 3;
+
+const CDL_EXEC_OPCODE: u8 = 0x01;
+const CDL_EXEC_OPERAND: u8 = 0x02;
+const CDL_DATA_READ: u8 = 0x04;
+const CDL_DATA_WRITE: u8 = 0x08;
+const CDL_SUB_ENTRY: u8 = 0x20;
+const CDL_DRAWN_PPU: u8 = 0x40;
+const CDL_PCM_AUDIO: u8 = 0x80;
+
+/// Hardware event category bits, short display labels, and canvas accent colors.
+pub const HW_EVENT_CATEGORIES: &[(u32, &str, &str)] = &[
+    (1, "PPU W", "#F59E0B"),
+    (2, "PPU R", "#FBBF24"),
+    (4, "VRAM", "#38BDF8"),
+    (8, "PAL", "#E879F9"),
+    (16, "OAM", "#FB7185"),
+    (32, "DMA", "#A78BFA"),
+    (64, "IRQ", "#EF4444"),
+    (128, "NMI", "#F43F5E"),
+    (256, "APU", "#34D399"),
+    (512, "MAP", "#2DD4BF"),
+    (1024, "GPU", "#60A5FA"),
+    (2048, "COP", "#C084FC"),
+];
+
+/// Supported memory search kinds and UI labels.
+pub const MEM_SEARCH_KINDS: &[(&str, &str)] = &[
+    ("hex", "HEX"),
+    ("u8", "U8"),
+    ("u16le", "U16 LE"),
+    ("u16be", "U16 BE"),
+    ("u32le", "U32 LE"),
+    ("u32be", "U32 BE"),
+    ("ascii", "ASCII"),
+    ("relative", "REL"),
+];
 
 /// Memory page size displayed in the hex viewer.
 pub const MEMORY_PAGE_BYTES: usize = 256;
@@ -110,6 +148,42 @@ pub trait DebugSource {
         Ok(None)
     }
     fn audio_peek_samples(&self) -> Result<Option<AudioPeek>, String> {
+        Ok(None)
+    }
+    fn disassemble_ex(&self, cpu: u32, space: Option<&str>, addr: u32, count: u32, _hints: &[String]) -> Result<Value, String> {
+        self.disassemble(cpu, space, addr, count)
+    }
+    fn trace_status(&self) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn trace_tail(&self, _count: u32, _offset: u32, _processor: Option<u32>) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn hw_events_status(&self) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn hw_events_snapshot(&self, _which: u32, _categories: Option<u32>, _limit: Option<u32>) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn hw_events_canvas(&self, _which: u32, _categories: Option<u32>, _backdrop: bool) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn cdl_status(&self, _space: Option<&str>) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn cdl_slice(&self, _space: &str, _addr: u32, _len: u32) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn counters_status(&self) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn counters_slice(&self, _addr: u32, _len: u32) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn mmio_registers(&self, _group: Option<&str>) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn space_search(&self, _space: &str, _kind: &str, _pattern: &str, _limit: u32) -> Result<Option<Value>, String> {
         Ok(None)
     }
 }
@@ -304,6 +378,82 @@ impl<'a> DebugSource for LiveDebugSource<'a> {
     fn audio_peek_samples(&self) -> Result<Option<AudioPeek>, String> {
         self.service.audio_peek_samples(self.session).map_err(|e| e.to_string())
     }
+    fn disassemble_ex(&self, cpu: u32, space: Option<&str>, addr: u32, count: u32, hints: &[String]) -> Result<Value, String> {
+        let refs: Vec<&str> = hints.iter().map(String::as_str).collect();
+        self.service.disassemble_ex(self.session, cpu, space, addr, count, &refs).map_err(|e| e.to_string())
+    }
+    fn trace_status(&self) -> Result<Option<Value>, String> {
+        if self.service.has_trace_op() {
+            Ok(self.service.trace_status_json(self.session).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn trace_tail(&self, count: u32, offset: u32, processor: Option<u32>) -> Result<Option<Value>, String> {
+        if self.service.has_trace_op() {
+            Ok(self.service.trace_tail_json(self.session, count, offset, processor).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn hw_events_status(&self) -> Result<Option<Value>, String> {
+        if self.service.has_hw_events_op() {
+            Ok(self.service.hw_events_status_json(self.session).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn hw_events_snapshot(&self, which: u32, categories: Option<u32>, limit: Option<u32>) -> Result<Option<Value>, String> {
+        if self.service.has_hw_events_op() {
+            Ok(self.service.hw_events_snapshot_json(self.session, which, categories, limit).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn hw_events_canvas(&self, which: u32, categories: Option<u32>, backdrop: bool) -> Result<Option<Vec<u8>>, String> {
+        if self.service.has_hw_events_op() {
+            Ok(self.service.hw_events_canvas(self.session, which, categories, backdrop).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn cdl_status(&self, space: Option<&str>) -> Result<Option<Value>, String> {
+        if self.service.has_cdl_op() {
+            Ok(self.service.cdl_status_json(self.session, space).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn cdl_slice(&self, space: &str, addr: u32, len: u32) -> Result<Option<Vec<u8>>, String> {
+        if self.service.has_cdl_op() {
+            Ok(self.service.cdl_slice(self.session, space, addr, len).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn counters_status(&self) -> Result<Option<Value>, String> {
+        Ok(self.service.counters_status(self.session).ok())
+    }
+    fn counters_slice(&self, addr: u32, len: u32) -> Result<Option<Value>, String> {
+        Ok(self.service.counters_slice_json(self.session, addr, len).ok())
+    }
+    fn mmio_registers(&self, group: Option<&str>) -> Result<Option<Value>, String> {
+        if self.service.has_mmio_registers() {
+            Ok(self.service.mmio_registers_json(self.session, group).ok())
+        } else {
+            Ok(None)
+        }
+    }
+    fn space_search(&self, space: &str, kind: &str, pattern: &str, limit: u32) -> Result<Option<Value>, String> {
+        if self.service.has_space_search() {
+            self.service
+                .space_search_json(self.session, &json!({ "space": space, "kind": kind, "pattern": pattern, "limit": limit }))
+                .map(Some)
+                .map_err(|e| e.to_string())
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 /// Calls a coverage or profile mutation op (`arm`, `disarm`, `clear`) via `SessionService` v1.6.
@@ -334,9 +484,9 @@ pub fn tool_for_tab(tab: &str) -> &'static str {
     match tab {
         "telemetry" => "telemetry",
         "cli" => "cli",
-        "cpu" | "breakpoints" | "profile" => "cpu",
+        "cpu" | "breakpoints" | "profile" | "trace" => "cpu",
         "memory" | "freezes" => "memory",
-        "tilemaps" | "tiles" | "sprites" | "palettes" | "gfx" | "ppu" => "ppu",
+        "tilemaps" | "tiles" | "sprites" | "palettes" | "gfx" | "ppu" | "events" => "ppu",
         "audio" | "dma" | "units" => "audio",
         _ => "telemetry",
     }
@@ -402,6 +552,10 @@ pub struct HexRow {
     pub addr_hex: String,
     pub bytes: Vec<Option<u8>>,
     pub hex_cells: Vec<String>,
+    #[serde(default)]
+    pub cell_bgs: Vec<String>,
+    #[serde(default)]
+    pub cell_fgs: Vec<String>,
     pub ascii: String,
 }
 
@@ -424,6 +578,20 @@ pub struct WorkbenchState {
     pub selected_cpu: u32,
     pub disasm_addr: Option<u32>,
     pub disasm_cursor: usize,
+    pub disasm_hint: String,
+    pub cpu_sub_pane: u8,
+    pub reg_cursor: usize,
+    pub trace_cursor: usize,
+    pub trace_condition: String,
+    pub trace_stream_path: String,
+    pub trace_last_export: String,
+    pub cdl_space: String,
+    pub cdl_last_path: String,
+    pub hw_events_which: u32,
+    pub hw_events_mask: u32,
+    pub hw_events_backdrop: bool,
+    pub hw_events_cursor: (i32, i32),
+    pub hw_events_selected_idx: usize,
     pub tile_space: String,
     pub tile_bpp: u32,
     pub tile_palette: usize,
@@ -436,6 +604,21 @@ pub struct WorkbenchState {
     pub tilemap_rows: u32,
     pub tilemap_cursor: (u32, u32),
     pub tilemap_layer: usize,
+    pub tilemap_rendered_mode: bool,
+    pub tilemap_show_scroll: bool,
+    pub tilemap_show_sprites: bool,
+    pub tilemap_show_grid: bool,
+    pub mem_search_kind: String,
+    pub mem_search_pattern: String,
+    pub mem_search_matches: Vec<Value>,
+    pub mem_search_total: u64,
+    pub mem_search_truncated: bool,
+    pub mem_search_cursor: usize,
+    pub mem_heatmap_enabled: bool,
+    pub mem_cdl_overlay_enabled: bool,
+    pub mmio_group: String,
+    pub mmio_cursor: usize,
+    pub mmio_field_cursor: usize,
     pub sprite_space: String,
     pub palette_space: String,
     pub gfx_space: String,
@@ -467,6 +650,20 @@ impl Default for WorkbenchState {
             selected_cpu: 0,
             disasm_addr: None,
             disasm_cursor: 0,
+            disasm_hint: "auto".to_owned(),
+            cpu_sub_pane: 0,
+            reg_cursor: 0,
+            trace_cursor: 0,
+            trace_condition: String::new(),
+            trace_stream_path: String::new(),
+            trace_last_export: String::new(),
+            cdl_space: String::new(),
+            cdl_last_path: String::new(),
+            hw_events_which: 0,
+            hw_events_mask: 0x0FFF,
+            hw_events_backdrop: true,
+            hw_events_cursor: (0, 0),
+            hw_events_selected_idx: 0,
             tile_space: String::new(),
             tile_bpp: 4,
             tile_palette: 0,
@@ -479,6 +676,21 @@ impl Default for WorkbenchState {
             tilemap_rows: 32,
             tilemap_cursor: (0, 0),
             tilemap_layer: 0,
+            tilemap_rendered_mode: true,
+            tilemap_show_scroll: true,
+            tilemap_show_sprites: false,
+            tilemap_show_grid: false,
+            mem_search_kind: "hex".to_owned(),
+            mem_search_pattern: String::new(),
+            mem_search_matches: Vec::new(),
+            mem_search_total: 0,
+            mem_search_truncated: false,
+            mem_search_cursor: 0,
+            mem_heatmap_enabled: false,
+            mem_cdl_overlay_enabled: false,
+            mmio_group: String::new(),
+            mmio_cursor: 0,
+            mmio_field_cursor: 0,
             sprite_space: String::new(),
             palette_space: String::new(),
             gfx_space: String::new(),
@@ -503,6 +715,11 @@ impl Default for WorkbenchState {
 
 /// Parses a hex address or value string (`$1A40`, `0x1A40`, `1A40`).
 pub fn parse_addr(text: &str) -> Option<u32> {
+    parse_hex_u64(text).and_then(|v| u32::try_from(v).ok())
+}
+
+/// Parses a 64-bit hex value string (`$FFFFFFFF80000040`, `0x1A40`, `1A40`).
+pub fn parse_hex_u64(text: &str) -> Option<u64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
@@ -512,17 +729,133 @@ pub fn parse_addr(text: &str) -> Option<u32> {
         .or_else(|| trimmed.strip_prefix("0X"))
         .or_else(|| trimmed.strip_prefix('$'))
         .unwrap_or(trimmed);
-    u32::from_str_radix(hex, 16).ok()
+    u64::from_str_radix(hex, 16).ok()
 }
 
-/// Formats a byte buffer into 16-byte aligned hex rows.
-pub fn format_hex_rows(base: u32, data: &[u8], valid_len: usize) -> Vec<HexRow> {
+/// Sanitizes a path component to `[A-Za-z0-9._-]`, stripping traversal and path separators.
+pub fn sanitize_artifact_component(raw: &str, fallback: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    while out.contains("..") {
+        out = out.replace("..", "_");
+    }
+    let trimmed = out.trim_matches(|c| c == '.' || c == '_' || c == '-');
+    if trimmed.is_empty() { fallback.to_owned() } else { trimmed.to_owned() }
+}
+
+/// Resolves the Galaxia-backed debug artifact output directory (`DIR_LOGS/debug` or `DIR_HOME/debug`).
+pub fn resolve_debug_artifact_dir(platform_library: &str) -> std::path::PathBuf {
+    use emusen_platform_client::galaxia::consts::{DIR_HOME, DIR_LOGS};
+    use emusen_platform_client::Platform;
+    let dir = if !platform_library.is_empty() {
+        if let Ok(platform) = Platform::load(platform_library) {
+            platform
+                .directory(DIR_LOGS)
+                .ok()
+                .flatten()
+                .or_else(|| platform.directory(DIR_HOME).ok().flatten())
+                .map(|p| p.join("debug"))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+    .unwrap_or_else(|| crate::themes::user_cache_root().join("debug"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Builds a sanitized Galaxia-backed file path for `.trace` and `.cdl` debug artifacts.
+pub fn build_debug_artifact_path(platform_library: &str, system_label: &str, name: &str, ext: &str) -> String {
+    let tag = sanitize_artifact_component(system_label, "session");
+    let stem = sanitize_artifact_component(name, "artifact");
+    let suffix = sanitize_artifact_component(ext, "dat");
+    resolve_debug_artifact_dir(platform_library)
+        .join(format!("emusen-{tag}-{stem}.{suffix}"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn cdl_badge_and_color(flags: u8) -> (&'static str, &'static str) {
+    if flags & CDL_SUB_ENTRY != 0 {
+        ("[SUB]", "#C084FC")
+    } else if flags & (CDL_EXEC_OPCODE | CDL_EXEC_OPERAND) != 0 {
+        ("[CODE]", "#4ADE80")
+    } else if flags & CDL_DRAWN_PPU != 0 {
+        ("[DRAWN]", "#F472B6")
+    } else if flags & CDL_PCM_AUDIO != 0 {
+        ("[PCM]", "#2DD4BF")
+    } else if flags & (CDL_DATA_READ | CDL_DATA_WRITE) != 0 {
+        ("[DATA]", "#38BDF8")
+    } else {
+        ("", "")
+    }
+}
+
+fn cdl_cell_bg(flags: u8) -> &'static str {
+    if flags & CDL_SUB_ENTRY != 0 {
+        "#48A855F7"
+    } else if flags & (CDL_EXEC_OPCODE | CDL_EXEC_OPERAND) != 0 {
+        "#3822C55E"
+    } else if flags & CDL_DRAWN_PPU != 0 {
+        "#38EC4899"
+    } else if flags & CDL_PCM_AUDIO != 0 {
+        "#3814B8A6"
+    } else if flags & (CDL_DATA_READ | CDL_DATA_WRITE) != 0 {
+        "#3838BDF8"
+    } else {
+        "transparent"
+    }
+}
+
+fn heatmap_cell_bg(counters: &Value, idx: usize) -> &'static str {
+    let w_age = counters.get("write_age").and_then(Value::as_array).and_then(|a| a.get(idx)).and_then(Value::as_i64).unwrap_or(-1);
+    let r_age = counters.get("read_age").and_then(Value::as_array).and_then(|a| a.get(idx)).and_then(Value::as_i64).unwrap_or(-1);
+    let writes = counters.get("writes").and_then(Value::as_array).and_then(|a| a.get(idx)).and_then(Value::as_u64).unwrap_or(0);
+    let reads = counters.get("reads").and_then(Value::as_array).and_then(|a| a.get(idx)).and_then(Value::as_u64).unwrap_or(0);
+    let execs = counters.get("executes").and_then(Value::as_array).and_then(|a| a.get(idx)).and_then(Value::as_u64).unwrap_or(0);
+    if (0..=4).contains(&w_age) {
+        "#58EF4444"
+    } else if (5..=30).contains(&w_age) {
+        "#40F59E0B"
+    } else if (0..=4).contains(&r_age) {
+        "#4D38BDF8"
+    } else if (5..=30).contains(&r_age) {
+        "#2F38BDF8"
+    } else if writes > 0 {
+        "#24F59E0B"
+    } else if execs > 0 {
+        "#2C22C55E"
+    } else if reads > 0 {
+        "#1E38BDF8"
+    } else {
+        "transparent"
+    }
+}
+
+/// Formats a byte buffer into 16-byte aligned hex rows with pre-computed heat-map and CDL overlay colors.
+pub fn format_hex_rows_annotated(
+    base: u32,
+    data: &[u8],
+    valid_len: usize,
+    counters_slice: Option<&Value>,
+    cdl_slice: Option<&[u8]>,
+) -> Vec<HexRow> {
     let mut rows = Vec::new();
     let mut offset = 0usize;
     while offset < data.len() {
         let row_addr = base.wrapping_add(offset as u32);
         let mut bytes = Vec::with_capacity(16);
         let mut hex_cells = Vec::with_capacity(16);
+        let mut cell_bgs = Vec::with_capacity(16);
+        let mut cell_fgs = Vec::with_capacity(16);
         let mut ascii = String::with_capacity(16);
         for col in 0..16 {
             let idx = offset + col;
@@ -531,16 +864,34 @@ pub fn format_hex_rows(base: u32, data: &[u8], valid_len: usize) -> Vec<HexRow> 
                 bytes.push(Some(b));
                 hex_cells.push(format!("{b:02X}"));
                 ascii.push(if (0x20..0x7F).contains(&b) { b as char } else { '.' });
+                let mut bg = "transparent";
+                if let Some(cs) = counters_slice {
+                    bg = heatmap_cell_bg(cs, idx);
+                }
+                if bg == "transparent" {
+                    if let Some(cdl) = cdl_slice.and_then(|s| s.get(idx).copied()) {
+                        bg = cdl_cell_bg(cdl);
+                    }
+                }
+                cell_bgs.push(bg.to_owned());
+                cell_fgs.push(if bg == "transparent" { String::new() } else { "#FFFFFF".to_owned() });
             } else {
                 bytes.push(None);
                 hex_cells.push("--".to_owned());
+                cell_bgs.push("transparent".to_owned());
+                cell_fgs.push(String::new());
                 ascii.push(' ');
             }
         }
-        rows.push(HexRow { addr: row_addr, addr_hex: format!("{row_addr:06X}"), bytes, hex_cells, ascii });
+        rows.push(HexRow { addr: row_addr, addr_hex: format!("{row_addr:06X}"), bytes, hex_cells, cell_bgs, cell_fgs, ascii });
         offset += 16;
     }
     rows
+}
+
+/// Formats a byte buffer into 16-byte aligned hex rows.
+pub fn format_hex_rows(base: u32, data: &[u8], valid_len: usize) -> Vec<HexRow> {
+    format_hex_rows_annotated(base, data, valid_len, None, None)
 }
 
 fn has_valid_packed_image(bytes: &Option<Vec<u8>>) -> bool {
@@ -551,7 +902,7 @@ fn has_valid_packed_image(bytes: &Option<Vec<u8>>) -> bool {
     crate::pictures::checked_rgba_len(w, h).and_then(|n| 8usize.checked_add(n)).is_some_and(|need| buf.len() >= need)
 }
 
-fn format_disasm_entries(raw: Vec<Value>, pc: Option<u32>, bp_addrs: &[u64]) -> Vec<Value> {
+fn format_disasm_entries(raw: Vec<Value>, pc: Option<u32>, bp_addrs: &[u64], cdl_base: u32, cdl_bytes: Option<&[u8]>) -> Vec<Value> {
     raw.into_iter()
         .enumerate()
         .map(|(i, mut item)| {
@@ -563,16 +914,207 @@ fn format_disasm_entries(raw: Vec<Value>, pc: Option<u32>, bp_addrs: &[u64]) -> 
                 .unwrap_or_default();
             let is_pc = pc.is_some_and(|p| u64::from(p) == addr);
             let has_bp = bp_addrs.contains(&addr);
+            let cdl_flags = cdl_bytes
+                .and_then(|s| addr.checked_sub(u64::from(cdl_base)).and_then(|off| s.get(off as usize).copied()))
+                .unwrap_or(0);
+            let (cdl_badge, cdl_color) = cdl_badge_and_color(cdl_flags);
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("rowIndex".into(), json!(i));
                 obj.insert("addrHex".into(), json!(format!("0x{addr:06X}")));
                 obj.insert("bytesHex".into(), json!(bytes_hex));
                 obj.insert("isPc".into(), json!(is_pc));
                 obj.insert("hasBp".into(), json!(has_bp));
+                obj.insert("cdlBadge".into(), json!(cdl_badge));
+                obj.insert("cdlColor".into(), json!(cdl_color));
             }
             item
         })
         .collect()
+}
+
+fn format_trace_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let seq = item.get("seq").and_then(Value::as_u64).unwrap_or(i as u64);
+            let sl = item.get("scanline").and_then(Value::as_i64).unwrap_or(-1);
+            let dot = item.get("dot").and_then(Value::as_i64).unwrap_or(-1);
+            let cpu = item.get("cpu_name").and_then(Value::as_str).unwrap_or("CPU").to_owned();
+            let pc = item.get("pc").and_then(Value::as_u64).unwrap_or(0);
+            let pc_text = item
+                .get("pc_text")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("0x{pc:06X}"));
+            let mnem = item.get("mnemonic").and_then(Value::as_str).unwrap_or("").to_owned();
+            let ops = item.get("operands").and_then(Value::as_str).unwrap_or("").to_owned();
+            let regs = item.get("regs_text").and_then(Value::as_str).unwrap_or("").to_owned();
+            let mem = item.get("mem_text").and_then(Value::as_str).unwrap_or("").to_owned();
+            let beam = if sl >= 0 && dot >= 0 { format!("L{sl:03}:{dot:03}") } else if sl >= 0 { format!("L{sl:03}") } else { "--".to_owned() };
+            let insn_text = if ops.is_empty() { mnem.clone() } else { format!("{mnem} {ops}") };
+            let detail_text = match (regs.is_empty(), mem.is_empty()) {
+                (false, false) => format!("{regs}  {mem}"),
+                (false, true) => regs.clone(),
+                (true, false) => mem.clone(),
+                (true, true) => String::new(),
+            };
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("rowIndex".into(), json!(i));
+                obj.insert("pc_text".into(), json!(pc_text));
+                obj.insert("seqText".into(), json!(format!("#{seq}")));
+                obj.insert("beamText".into(), json!(beam));
+                obj.insert("insnText".into(), json!(insn_text));
+                obj.insert("detailText".into(), json!(detail_text));
+                obj.insert("summary".into(), json!(format!("{pc_text}  {insn_text}  {detail_text}")));
+                obj.insert("cpuTag".into(), json!(cpu));
+            }
+            item
+        })
+        .collect()
+}
+
+fn hw_event_color(cat: u32) -> &'static str {
+    HW_EVENT_CATEGORIES.iter().find(|(b, _, _)| *b == cat).map_or("#F59E0B", |(_, _, c)| *c)
+}
+
+fn format_hw_event_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let cat = item.get("category").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let cat_name = item.get("category_name").and_then(Value::as_str).unwrap_or("EVT").to_owned();
+            let sl = item.get("scanline").and_then(Value::as_i64).unwrap_or(-1);
+            let dot = item.get("dot").and_then(Value::as_i64).unwrap_or(-1);
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let val = item.get("value").and_then(Value::as_u64).unwrap_or(0);
+            let pc = item.get("pc").and_then(Value::as_u64).unwrap_or(0);
+            let pos = if sl >= 0 && dot >= 0 { format!("L{sl:03}:{dot:03}") } else { "--".to_owned() };
+            let color = hw_event_color(cat);
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("rowIndex".into(), json!(i));
+                obj.insert("posText".into(), json!(pos));
+                obj.insert("addrHex".into(), json!(format!("0x{addr:04X}")));
+                obj.insert("valueHex".into(), json!(format!("0x{val:02X}")));
+                obj.insert("pcHex".into(), json!(format!("0x{pc:06X}")));
+                obj.insert("catColor".into(), json!(color));
+                obj.insert("summary".into(), json!(format!("{pos}  {cat_name}  0x{addr:04X} = 0x{val:02X}  @0x{pc:06X}")));
+            }
+            item
+        })
+        .collect()
+}
+
+fn format_mem_search_entries(raw: Vec<Value>, space: &str) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let addr = item.get("address").and_then(Value::as_u64).unwrap_or(0);
+            let preview = item
+                .get("preview")
+                .or_else(|| item.get("context"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let addr_hex = format!("{addr:06X}");
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("rowIndex".into(), json!(i));
+                obj.insert("space".into(), json!(space));
+                obj.insert("addrHex".into(), json!(addr_hex));
+                obj.insert("addrLabel".into(), json!(format!("0x{addr:06X}")));
+                obj.insert("summary".into(), json!(format!("0x{addr:06X}  {preview}")));
+            }
+            item
+        })
+        .collect()
+}
+
+/// Formats decoded MMIO registers and their bitfields for zero-logic QML rendering and 1-button toggles.
+pub fn format_mmio_entries(raw: Vec<Value>) -> Vec<Value> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, mut item)| {
+            let group = item.get("group").and_then(Value::as_str).unwrap_or("HW").to_owned();
+            let addr_text = item.get("addr_text").and_then(Value::as_str).unwrap_or("").to_owned();
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+            let label = item.get("label").and_then(Value::as_str).unwrap_or("").to_owned();
+            let bits = item.get("bits").and_then(Value::as_u64).unwrap_or(8).clamp(4, 64) as usize;
+            let val = item.get("value").and_then(Value::as_u64).unwrap_or(0);
+            let avail = item.get("available").and_then(Value::as_bool).unwrap_or(false);
+            let writable = item.get("writable").and_then(Value::as_bool).unwrap_or(false);
+            let access = item.get("access").and_then(Value::as_str).unwrap_or("R").to_owned();
+            let width = bits.div_ceil(4);
+            let val_hex = if avail { format!("0x{val:0width$X}") } else { "--".to_owned() };
+            let fields_fmt: Vec<Value> = item
+                .get("fields")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .enumerate()
+                        .map(|(fi, f)| {
+                            let fname = f.get("name").and_then(Value::as_str).unwrap_or("");
+                            let msb = f.get("msb").and_then(Value::as_u64).unwrap_or(0) as u8;
+                            let lsb = f.get("lsb").and_then(Value::as_u64).unwrap_or(0) as u8;
+                            let raw_f = f.get("raw").and_then(Value::as_u64).unwrap_or(0);
+                            let ftext = f.get("text").and_then(Value::as_str).unwrap_or("");
+                            let fkind = f.get("kind").and_then(Value::as_str).unwrap_or("");
+                            let bits_text = if msb == lsb { format!("b{lsb}") } else { format!("b{msb}..{lsb}") };
+                            let is_bool = fkind == "bool" || msb == lsb;
+                            let active = raw_f != 0;
+                            let chip_text = format!("{fname} [{bits_text}]: {ftext}");
+                            json!({
+                                "fieldIndex": fi,
+                                "name": fname,
+                                "msb": msb,
+                                "lsb": lsb,
+                                "raw": raw_f,
+                                "text": ftext,
+                                "kind": fkind,
+                                "bitsText": bits_text,
+                                "isBool": is_bool,
+                                "active": active,
+                                "canToggle": writable && avail,
+                                "chipText": chip_text,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let title = if addr_text.is_empty() { format!("[{group}] {name}") } else { format!("[{group}] {addr_text} {name}") };
+            let subtitle = if label.is_empty() { access.clone() } else { format!("{label} · {access}") };
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("rowIndex".into(), json!(i));
+                obj.insert("valueHex".into(), json!(val_hex));
+                obj.insert("title".into(), json!(title));
+                obj.insert("subtitle".into(), json!(subtitle));
+                obj.insert("summary".into(), json!(format!("{title}  {val_hex}")));
+                obj.insert("fields".into(), Value::Array(fields_fmt));
+            }
+            item
+        })
+        .collect()
+}
+
+/// Computes `(unit_id, unit_reg_name, new_value)` when toggling bitfield `field_idx` on a writable MMIO register.
+pub fn compute_mmio_field_toggle(reg: &Value, field_idx: usize) -> Option<(u32, String, u64)> {
+    if !reg.get("writable").and_then(Value::as_bool).unwrap_or(false) {
+        return None;
+    }
+    let unit_id = reg.get("unit_id").and_then(Value::as_u64)? as u32;
+    let unit_reg = reg.get("unit_reg").and_then(Value::as_str)?.to_owned();
+    let cur_val = reg.get("value").and_then(Value::as_u64).unwrap_or(0);
+    let field = reg.get("fields").and_then(Value::as_array)?.get(field_idx)?;
+    let msb = field.get("msb").and_then(Value::as_u64)? as u32;
+    let lsb = field.get("lsb").and_then(Value::as_u64)? as u32;
+    if msb < lsb || msb >= 64 {
+        return None;
+    }
+    let width = (msb - lsb + 1).min(63);
+    let field_mask = ((1u64 << width) - 1) << lsb;
+    let cur_field = (cur_val & field_mask) >> lsb;
+    let next_field = if width == 1 { cur_field ^ 1 } else { (cur_field + 1) & ((1u64 << width) - 1) };
+    let next_val = (cur_val & !field_mask) | ((next_field << lsb) & field_mask);
+    Some((unit_id, unit_reg, next_val))
 }
 
 fn format_register_entries(raw: Vec<Value>) -> Vec<Value> {
@@ -997,6 +1539,18 @@ pub fn build_tabs(
     let bp_ok = !processors.is_empty() && caps.iter().any(|c| c == "breakpoints" || c == "watches");
     tabs.push(DebugTab { id: "breakpoints".into(), label: "BP & Watch".into(), supported: bp_ok, reason: (!bp_ok).then(unexposed).flatten() });
 
+    let trace_ok = debug_caps.and_then(|dc| dc.get("can_trace").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "trace");
+    tabs.push(DebugTab { id: "trace".into(), label: "Trace Logger".into(), supported: trace_ok, reason: (!trace_ok).then(unexposed).flatten() });
+
+    let events_ok = debug_caps.and_then(|dc| dc.get("can_hw_events").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "hw_events");
+    tabs.push(DebugTab { id: "events".into(), label: "Event Viewer".into(), supported: events_ok, reason: (!events_ok).then(unexposed).flatten() });
+
+    let mmio_ok = debug_caps.and_then(|dc| dc.get("has_mmio_schema").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "mmio" || c == "units");
+    tabs.push(DebugTab { id: "units".into(), label: "MMIO / Units".into(), supported: mmio_ok || audio_ok, reason: (!(mmio_ok || audio_ok)).then(unexposed).flatten() });
+
     tabs.push(DebugTab { id: "cli".into(), label: "DianaSh CLI".into(), supported: true, reason: None });
     tabs
 }
@@ -1036,6 +1590,7 @@ pub fn build_tool_groups(has_session: bool, architecture: &str, tabs: &[DebugTab
     let cpu_ok = has_session && sup("cpu");
     let bp_ok = has_session && sup("breakpoints");
     let prof_ok = has_session && cpu_ok && caps.iter().any(|c| c == "coverage" || c == "call_stack");
+    let trace_ok = has_session && sup("trace");
     groups.push(ToolGroup {
         id: "cpu".into(),
         section: "EXECUTION & BUS".into(),
@@ -1047,6 +1602,7 @@ pub fn build_tool_groups(has_session: bool, architecture: &str, tabs: &[DebugTab
             mk("cpu", "Disasm & Regs", cpu_ok),
             mk("breakpoints", "Breakpoints", bp_ok),
             mk("profile", "Coverage & Profile", prof_ok),
+            mk("trace", "Trace Logger", trace_ok),
         ],
     });
 
@@ -1065,10 +1621,12 @@ pub fn build_tool_groups(has_session: bool, architecture: &str, tabs: &[DebugTab
         ],
     });
 
+    let ev_ok = has_session && sup("events");
     let ppu_subs = if architecture == "vram3d" {
         vec![
             mk("gfx", "VRAM / GPU", has_session && sup("gfx")),
             mk("palettes", "Palettes", has_session && sup("palettes")),
+            mk("events", "Event Viewer", ev_ok),
         ]
     } else {
         vec![
@@ -1077,6 +1635,7 @@ pub fn build_tool_groups(has_session: bool, architecture: &str, tabs: &[DebugTab
             mk("sprites", "Sprites", has_session && sup("sprites")),
             mk("palettes", "Palettes", has_session && sup("palettes")),
             mk("gfx", "VRAM / Display", has_session && sup("gfx")),
+            mk("events", "Event Viewer", ev_ok),
         ]
     };
     let ppu_ok = ppu_subs.iter().any(|s| s.supported);
@@ -1092,19 +1651,22 @@ pub fn build_tool_groups(has_session: bool, architecture: &str, tabs: &[DebugTab
     });
 
     let aud_ok = has_session && sup("audio");
-    let audio_any = aud_ok || (has_session && has_units);
+    let mmio_ok = has_session && caps.iter().any(|c| c == "mmio" || c == "units");
+    let audio_any = aud_ok || mmio_ok || (has_session && has_units);
+    let audio_subs = vec![
+        mk("audio", "Mixer & Scopes", aud_ok),
+        mk("dma", "DMA & Vectors", aud_ok),
+        mk("units", "HW Units / MMIO", has_session && (has_units || mmio_ok || aud_ok)),
+    ];
+    let audio_default = audio_subs.iter().find(|s| s.supported).map_or_else(|| audio_subs[0].id.clone(), |s| s.id.clone());
     groups.push(ToolGroup {
         id: "audio".into(),
         section: "AUDIO & IO".into(),
         label: "Audio, DMA & Regs".into(),
         short_label: "Audio & IO".into(),
         supported: audio_any,
-        default_tab: "audio".into(),
-        sub_tabs: vec![
-            mk("audio", "Mixer & Scopes", aud_ok),
-            mk("dma", "DMA & Vectors", aud_ok),
-            mk("units", "HW Units", has_session && (has_units || aud_ok)),
-        ],
+        default_tab: audio_default,
+        sub_tabs: audio_subs,
     });
 
     groups
@@ -1453,8 +2015,10 @@ pub fn keys_json() -> Value {
         "tilemaps": "tilemaps",
         "palettes": "palettes",
         "gfx": "gfx",
+        "events": "events",
         "ppu": "ppu",
         "cpu": "cpu",
+        "trace": "trace",
         "memory": "memory",
         "freezes": "freezes",
         "audio": "audio",
@@ -1469,6 +2033,9 @@ pub fn keys_json() -> Value {
         "watchAdd": "watchAdd",
         "disasmSeek": "disasmSeek",
         "freezeVal": "freezeVal",
+        "regWrite": "regWrite",
+        "traceFilter": "traceFilter",
+        "memSearch": "memSearch",
     })
 }
 
@@ -1480,7 +2047,9 @@ pub fn ops_json() -> Value {
         "step": "step",
         "stepOver": "stepOver",
         "stepOut": "stepOut",
-        "stepFrame": "stepFrame"
+        "stepFrame": "stepFrame",
+        "stepScanline": "stepScanline",
+        "stepDot": "stepDot"
     })
 }
 
@@ -1518,6 +2087,8 @@ pub fn labels_json() -> Value {
         ("stepOverBtn", "Over"),
         ("stepOutBtn", "Out"),
         ("stepFrameBtn", "+1F"),
+        ("stepScanlineBtn", "+1L"),
+        ("stepDotBtn", "+1 Dot"),
         ("haltedBadge", "HALTED"),
         ("runningBadge", "RUNNING"),
         ("idleBadge", "IDLE"),
@@ -1561,6 +2132,7 @@ pub fn labels_json() -> Value {
         ("regNamePlaceholder", "Reg"),
         ("regValPlaceholder", "Hex value"),
         ("setRegBtn", "Set Reg"),
+        ("editRegBtn", "Edit Reg"),
         ("cliPlaceholder", "Enter DianaSh command (spaces, regs, mem WRAM 0 32, sysinfo)..."),
         ("cliRunBtn", "Run"),
         ("keyboardBtn", "Keyboard"),
@@ -1598,6 +2170,40 @@ pub fn labels_json() -> Value {
         ("u32BeLabel", "u32 BE"),
         ("bpGutterMark", "●"),
         ("pcGutterMark", "▶"),
+        ("traceHeading", "Instruction Trace Logger"),
+        ("traceFilterBtn", "Filter"),
+        ("traceFilterPlaceholder", "Condition expression (e.g. A == 0xFF)"),
+        ("traceExportBtn", "Export .trace"),
+        ("traceStreamOn", "Stream: On"),
+        ("traceStreamOff", "Stream: Off"),
+        ("traceEmpty", "Arm the trace logger and step or run frames to record executed instructions."),
+        ("cdlHeading", "CDL"),
+        ("cdlSaveBtn", "Save .cdl"),
+        ("cdlLoadBtn", "Load .cdl"),
+        ("eventsHeading", "Hardware Event Viewer"),
+        ("eventsLastFrame", "Last Frame"),
+        ("eventsCurFrame", "Current Frame"),
+        ("eventsBackdropOn", "Backdrop: On"),
+        ("eventsBackdropOff", "Backdrop: Off"),
+        ("eventsEmpty", "Arm Event Viewer and run or step a frame to plot raster hardware writes."),
+        ("tilemapRenderedOn", "Rendered: On"),
+        ("tilemapRenderedOff", "Rendered: Off"),
+        ("tilemapScrollOn", "Scroll: On"),
+        ("tilemapScrollOff", "Scroll: Off"),
+        ("tilemapSpritesOn", "Sprites: On"),
+        ("tilemapSpritesOff", "Sprites: Off"),
+        ("tilemapGridOn", "Grid: On"),
+        ("tilemapGridOff", "Grid: Off"),
+        ("memSearchBtn", "Search"),
+        ("memSearchPlaceholder", "Pattern (e.g. A9 ?? 8D or HERO)"),
+        ("memSearchClearBtn", "Clear"),
+        ("memHeatOn", "Heat: On"),
+        ("memHeatOff", "Heat: Off"),
+        ("memCdlOn", "CDL: On"),
+        ("memCdlOff", "CDL: Off"),
+        ("mmioHeading", "Decoded MMIO Bitfield Inspector"),
+        ("mmioAllGroups", "ALL"),
+        ("mmioRawUnitsHeading", "Raw Hardware Unit Registers"),
     ];
     let map: serde_json::Map<String, Value> = entries.into_iter().map(|(k, v)| (k.to_owned(), Value::String(v.to_owned()))).collect();
     Value::Object(map)
@@ -1612,6 +2218,7 @@ pub struct CollectedView {
     pub probe_preview: Option<(Vec<u8>, i32, i32)>,
     pub audio_scope: Option<(Vec<u8>, i32, i32)>,
     pub gfx_image: Option<(Vec<u8>, i32, i32)>,
+    pub hw_events_canvas: Option<(Vec<u8>, i32, i32)>,
     pub core_halted: bool,
     pub mem_buf: Vec<u8>,
 }
@@ -1697,24 +2304,35 @@ pub fn collect_workbench(
         doc.insert("memorySeekLabel".into(), json!("Seek 000000"));
         doc.insert("memoryRows".into(), json!([]));
         doc.insert("memoryCursor".into(), json!({}));
+        doc.insert("memSearch".into(), json!({ "kind": state.mem_search_kind, "kindLabel": "HEX", "pattern": "", "total": 0, "truncated": false, "statusText": "", "matches": [], "cursor": 0 }));
+        doc.insert("memOverlays".into(), json!({ "heatmap": false, "cdl": false, "canCdl": false }));
         doc.insert("processors".into(), json!([]));
         doc.insert("selectedCpu".into(), json!(0));
         doc.insert("writableRegisters".into(), json!(false));
+        doc.insert("cpuSubPane".into(), json!(0));
+        doc.insert("regCursor".into(), json!(0));
+        doc.insert("disasmHints".into(), json!(["auto"]));
+        doc.insert("disasmHint".into(), json!("auto"));
+        doc.insert("disasmHintLabel".into(), json!("Mode: AUTO"));
         doc.insert("pcHex".into(), json!(""));
         doc.insert("disasmCursor".into(), json!(0));
         doc.insert("registers".into(), json!([]));
         doc.insert("disasm".into(), json!([]));
         doc.insert("callStack".into(), json!([]));
+        doc.insert("trace".into(), json!({ "supported": false, "armed": false, "buffered": 0, "total": 0, "condition": "", "conditionLabel": "", "streaming": false, "statusText": "", "cursor": 0, "rows": [] }));
+        doc.insert("cdl".into(), json!({ "supported": false, "armed": false, "space": "", "coverageText": "", "spaces": [] }));
+        doc.insert("hwEvents".into(), json!({ "supported": false, "armed": false, "which": 0, "backdrop": true, "categoriesMask": 0x0FFF, "categories": [], "rasterText": "", "crosshairX": 0.0, "crosshairY": 0.0, "imageUrl": "", "cursor": 0, "events": [] }));
         doc.insert("sprites".into(), json!([]));
         doc.insert("palettes".into(), json!([]));
         doc.insert("tilemapLayers".into(), json!([]));
         doc.insert("selectedTilemapLayer".into(), json!(0));
-        doc.insert("tilemap".into(), json!({ "cells": [], "cols": 0, "rows": 0, "gridCols": 1, "stride": 0, "renderUrl": "" }));
+        doc.insert("tilemap".into(), json!({ "cells": [], "cols": 0, "rows": 0, "gridCols": 1, "stride": 0, "renderUrl": "", "hasRendered": false, "renderedMode": true, "showScroll": true, "showSprites": false, "showGrid": false }));
         doc.insert("audioChannels".into(), json!([]));
         doc.insert("audioPeek".into(), json!({ "available": false, "rate": 0, "peak": 0.0, "samples": 0, "imageUrl": "" }));
         doc.insert("dmaChannels".into(), json!([]));
         doc.insert("vectors".into(), json!([]));
         doc.insert("hwUnits".into(), json!([]));
+        doc.insert("mmio".into(), json!({ "supported": false, "system": "", "selectedGroup": "", "groups": [], "cursor": 0, "fieldCursor": 0, "registers": [] }));
         doc.insert("corePhases".into(), json!([]));
         doc.insert("coreCounters".into(), json!([]));
         doc.insert("breakpoints".into(), json!({ "code": [], "data": [], "all": [] }));
@@ -1740,6 +2358,7 @@ pub fn collect_workbench(
         doc.insert("paletteImageUrl".into(), json!(""));
         doc.insert("frameImageUrl".into(), json!(""));
         doc.insert("liveFrameUrl".into(), json!(""));
+        doc.insert("hwEventsImageUrl".into(), json!(""));
         doc.insert("cliHistory".into(), json!(state.cli_history));
         doc.insert("headerBadge".into(), json!("Telemetry"));
         doc.insert("runBadge".into(), json!("IDLE"));
@@ -1756,6 +2375,7 @@ pub fn collect_workbench(
             probe_preview: None,
             audio_scope: None,
             gfx_image: None,
+            hw_events_canvas: None,
             core_halted: false,
             mem_buf: Vec::new(),
         };
@@ -1908,9 +2528,26 @@ pub fn collect_workbench(
         .unwrap_or("generic")
         .to_owned();
 
-    // Hardware unit registers (only fetched on units sub-tab; uses SessionService v1.6 units_json first).
+    // Hardware unit registers + Decoded MMIO Bitfield Inspector (only fetched on units sub-tab).
     let mut hw_units = Vec::new();
+    let mut mmio_groups: Vec<String> = debug_caps
+        .as_ref()
+        .and_then(|dc| dc.get("mmio_groups").and_then(Value::as_array))
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let has_mmio_schema = debug_caps.as_ref().and_then(|dc| dc.get("has_mmio_schema").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "mmio");
+    let mut mmio_rows = Vec::new();
     if state.active_tab == "units" {
+        let group_opt = (!state.mmio_group.is_empty()).then_some(state.mmio_group.as_str());
+        if let Ok(Some(mmio_val)) = src.mmio_registers(group_opt) {
+            if let Some(arr) = mmio_val.get("groups").and_then(Value::as_array) {
+                mmio_groups = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            }
+            if let Some(regs) = mmio_val.get("registers").and_then(Value::as_array) {
+                mmio_rows = format_mmio_entries(regs.clone());
+            }
+        }
         if let Ok(Some(Value::Array(units))) = src.units_json() {
             for unit in units {
                 let uname = unit.get("name").and_then(Value::as_str).unwrap_or("Unit");
@@ -1931,7 +2568,7 @@ pub fn collect_workbench(
             }
         }
     }
-    let tools = build_tool_groups(true, &architecture, &tabs, &caps, !hw_units.is_empty());
+    let tools = build_tool_groups(true, &architecture, &tabs, &caps, !hw_units.is_empty() || has_mmio_schema);
     let valid_tab = tabs.iter().any(|t| t.id == state.active_tab)
         || tools.iter().any(|g| g.sub_tabs.iter().any(|s| s.id == state.active_tab));
     if !valid_tab {
@@ -1941,7 +2578,15 @@ pub fn collect_workbench(
     state.tool_subtabs.insert(active_tool.to_owned(), state.active_tab.clone());
     let sub_tabs = tools.iter().find(|g| g.id == active_tool).map(|g| g.sub_tabs.clone()).unwrap_or_default();
 
-    // Memory page read
+    let can_cdl = debug_caps.as_ref().and_then(|dc| dc.get("can_cdl").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "cdl");
+    let can_trace = debug_caps.as_ref().and_then(|dc| dc.get("can_trace").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "trace");
+    let can_hw_events = debug_caps.as_ref().and_then(|dc| dc.get("can_hw_events").and_then(Value::as_bool)).unwrap_or(false)
+        || caps.iter().any(|c| c == "hw_events");
+    let has_rendered_tilemaps = debug_caps.as_ref().and_then(|dc| dc.get("has_rendered_tilemaps").and_then(Value::as_bool)).unwrap_or(false);
+
+    // Memory page read + optional Heat-Map (COUNTERS_SLICE) and CDL (CDL_SLICE) color overlays
     if state.selected_space.is_empty() || !spaces.iter().any(|s| s.get("name").and_then(Value::as_str) == Some(state.selected_space.as_str())) {
         state.selected_space = spaces
             .iter()
@@ -1964,13 +2609,55 @@ pub fn collect_workbench(
             0
         };
         if max_read > 0 && src.space_read(&state.selected_space, state.memory_addr, &mut mem_buf[..max_read]).is_ok() {
-            format_hex_rows(state.memory_addr, &mem_buf, max_read)
+            let heatmap_slice = if state.mem_heatmap_enabled {
+                src.counters_slice(state.memory_addr, max_read as u32).ok().flatten().filter(|cs| {
+                    cs.get("space")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .is_none_or(|s| s.eq_ignore_ascii_case(&state.selected_space))
+                })
+            } else {
+                None
+            };
+            let mem_cdl = if state.mem_cdl_overlay_enabled && can_cdl {
+                src.cdl_slice(&state.selected_space, state.memory_addr, max_read as u32).ok().flatten()
+            } else {
+                None
+            };
+            format_hex_rows_annotated(state.memory_addr, &mem_buf, max_read, heatmap_slice.as_ref(), mem_cdl.as_deref())
         } else {
             Vec::new()
         }
     } else {
         Vec::new()
     };
+
+    let mem_search_kind_label = MEM_SEARCH_KINDS
+        .iter()
+        .find(|(k, _)| *k == state.mem_search_kind)
+        .map_or("HEX", |(_, l)| *l);
+    let mem_search_status = if state.mem_search_pattern.is_empty() {
+        String::new()
+    } else if state.mem_search_truncated {
+        format!("{} hits (showing {})", state.mem_search_total, state.mem_search_matches.len())
+    } else {
+        format!("{} hits", state.mem_search_total)
+    };
+    let mem_search_doc = json!({
+        "kind": state.mem_search_kind,
+        "kindLabel": mem_search_kind_label,
+        "pattern": state.mem_search_pattern,
+        "total": state.mem_search_total,
+        "truncated": state.mem_search_truncated,
+        "statusText": mem_search_status,
+        "cursor": state.mem_search_cursor,
+        "matches": state.mem_search_matches,
+    });
+    let mem_overlays_doc = json!({
+        "heatmap": state.mem_heatmap_enabled,
+        "cdl": state.mem_cdl_overlay_enabled,
+        "canCdl": can_cdl,
+    });
 
     let cursor_idx = state.memory_cursor.min(MEMORY_PAGE_BYTES.saturating_sub(1));
     let cursor_addr = state.memory_addr.wrapping_add(cursor_idx as u32);
@@ -1992,11 +2679,75 @@ pub fn collect_workbench(
         probe_memory_at(Some(src), state, &mem_buf, cursor_idx);
     }
 
-    // CPU, disassembly, call stack, breakpoints, coverage, and profiler
+    // CPU, disassembly (with hints + CDL gutter), registers, call stack, breakpoints, trace, CDL, coverage, profiler
     let active_cpu_obj = processors.iter().find(|p| p.get("index").and_then(Value::as_u64) == Some(u64::from(state.selected_cpu)));
     let pc = active_cpu_obj.and_then(|p| p.get("pc").and_then(Value::as_u64)).map(|v| v as u32);
     let code_space = active_cpu_obj.and_then(|p| p.get("code_space").and_then(Value::as_str));
-    let writable_registers = active_cpu_obj.and_then(|p| p.get("writable_registers").and_then(Value::as_bool)).unwrap_or(false);
+    let writable_registers = active_cpu_obj
+        .and_then(|p| p.get("writable_registers").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let disasm_hints: Vec<String> = debug_caps
+        .as_ref()
+        .and_then(|dc| dc.get("disasm_hints").and_then(Value::as_array))
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec!["auto".to_owned()]);
+    if !disasm_hints.iter().any(|h| h.eq_ignore_ascii_case(&state.disasm_hint)) {
+        state.disasm_hint = disasm_hints[0].clone();
+    }
+    let disasm_hint_label = format!("Mode: {}", state.disasm_hint.to_ascii_uppercase());
+
+    // CDL status + code-space gutter slice
+    let default_cdl_space = code_space
+        .or_else(|| space_named(&spaces, &["ROM", "PRG", "RAM", "WRAM", "CpuBus"]))
+        .unwrap_or("")
+        .to_owned();
+    if state.cdl_space.is_empty() || space_named(&spaces, &[&state.cdl_space]).is_none() {
+        state.cdl_space = default_cdl_space;
+    }
+    let cdl_raw = if (need_cpu || state.active_tab == "memory") && can_cdl {
+        src.cdl_status(None).ok().flatten()
+    } else {
+        None
+    };
+    let cdl_doc = if let Some(ref raw_cdl) = cdl_raw {
+        let sp_list = raw_cdl.get("spaces").and_then(Value::as_array).cloned().unwrap_or_default();
+        let active_sp = sp_list
+            .iter()
+            .find(|s| s.get("space").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(&state.cdl_space)))
+            .or_else(|| sp_list.first());
+        if let Some(a) = active_sp {
+            let sp_name = a.get("space").and_then(Value::as_str).unwrap_or(&state.cdl_space).to_owned();
+            let sz = a.get("size").and_then(Value::as_u64).unwrap_or(0);
+            let armed = a.get("armed").and_then(Value::as_bool).unwrap_or(false);
+            let code_b = a.get("code_bytes").and_then(Value::as_u64).unwrap_or(0);
+            let data_b = a.get("data_bytes").and_then(Value::as_u64).unwrap_or(0);
+            let drawn_b = a.get("drawn_bytes").and_then(Value::as_u64).unwrap_or(0);
+            let unreached_b = a.get("unreached_bytes").and_then(Value::as_u64).unwrap_or(0);
+            let subs = a.get("sub_entries").and_then(Value::as_u64).unwrap_or(0);
+            let reached = sz.saturating_sub(unreached_b);
+            let pct = if sz > 0 { (reached as f64 / sz as f64) * 100.0 } else { 0.0 };
+            let cov_text = format!("CDL {sp_name}: {pct:.1}% · C:{code_b} D:{data_b} G:{drawn_b} SUB:{subs}");
+            json!({
+                "supported": raw_cdl.get("supported").and_then(Value::as_bool).unwrap_or(true),
+                "armed": armed,
+                "space": sp_name,
+                "size": sz,
+                "codeBytes": code_b,
+                "dataBytes": data_b,
+                "drawnBytes": drawn_b,
+                "unreachedBytes": unreached_b,
+                "subEntries": subs,
+                "percent": pct,
+                "coverageText": cov_text,
+                "spaces": sp_list,
+            })
+        } else {
+            json!({ "supported": can_cdl, "armed": false, "space": state.cdl_space, "coverageText": format!("CDL {}", state.cdl_space), "spaces": [] })
+        }
+    } else {
+        json!({ "supported": can_cdl, "armed": false, "space": state.cdl_space, "coverageText": "", "spaces": [] })
+    };
 
     let mut breakpoints = if !processors.is_empty() && (need_cpu || state.active_tab == "breakpoints") {
         src.bp_list(state.selected_cpu).unwrap_or_else(|_| json!({ "code": [], "data": [] }))
@@ -2024,13 +2775,33 @@ pub fn collect_workbench(
     } else {
         Vec::new()
     };
+    if !registers.is_empty() {
+        state.reg_cursor = state.reg_cursor.min(registers.len() - 1);
+    } else {
+        state.reg_cursor = 0;
+    }
     let disasm_start = state.disasm_addr.or(pc).unwrap_or(0);
     let disasm = if need_cpu && !processors.is_empty() {
-        format_disasm_entries(
-            src.disassemble(state.selected_cpu, code_space, disasm_start, 32).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
-            pc,
-            &bp_code_addrs,
-        )
+        let hint_vec = if state.disasm_hint.eq_ignore_ascii_case("auto") { Vec::new() } else { vec![state.disasm_hint.clone()] };
+        let raw_dis = src
+            .disassemble_ex(state.selected_cpu, code_space, disasm_start, 32, &hint_vec)
+            .or_else(|_| src.disassemble(state.selected_cpu, code_space, disasm_start, 32))
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let dis_cdl = if can_cdl && !state.cdl_space.is_empty() && !raw_dis.is_empty() {
+            let min_a = raw_dis.first().and_then(|r| r.get("address").and_then(Value::as_u64)).unwrap_or(u64::from(disasm_start)) as u32;
+            let max_a = raw_dis.last().and_then(|r| r.get("address").and_then(Value::as_u64)).unwrap_or(u64::from(min_a)) as u32;
+            let span = max_a.saturating_sub(min_a).saturating_add(16).min(1024);
+            src.cdl_slice(&state.cdl_space, min_a, span).ok().flatten().map(|b| (min_a, b))
+        } else {
+            None
+        };
+        let (c_base, c_slice) = match dis_cdl.as_ref() {
+            Some((b, v)) => (*b, Some(v.as_slice())),
+            None => (0, None),
+        };
+        format_disasm_entries(raw_dis, pc, &bp_code_addrs, c_base, c_slice)
     } else {
         Vec::new()
     };
@@ -2038,6 +2809,59 @@ pub fn collect_workbench(
         format_stack_entries(src.call_stack(state.selected_cpu, 16).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
     } else {
         Vec::new()
+    };
+
+    // Trace Logger status + rows (CPU / Trace sub-tab)
+    let trace_doc = if state.active_tab == "trace" {
+        let st = src.trace_status().ok().flatten();
+        let supported = st.as_ref().and_then(|v| v.get("supported").and_then(Value::as_bool)).unwrap_or(can_trace);
+        let armed = st.as_ref().and_then(|v| v.get("armed").and_then(Value::as_bool)).unwrap_or(false);
+        let buffered = st.as_ref().and_then(|v| v.get("buffered").and_then(Value::as_u64)).unwrap_or(0);
+        let total_rec = st.as_ref().and_then(|v| v.get("total_recorded").and_then(Value::as_u64)).unwrap_or(0);
+        let stream_path = st.as_ref().and_then(|v| v.get("streaming_path").and_then(Value::as_str)).unwrap_or("").to_owned();
+        let cond = st
+            .as_ref()
+            .and_then(|v| v.get("condition").and_then(Value::as_str))
+            .map(str::to_owned)
+            .unwrap_or_else(|| state.trace_condition.clone());
+        let rows = if supported {
+            src.trace_tail(200, 0, None)
+                .ok()
+                .flatten()
+                .and_then(|v| v.get("rows").and_then(Value::as_array).cloned())
+                .map(format_trace_entries)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !rows.is_empty() {
+            state.trace_cursor = state.trace_cursor.min(rows.len() - 1);
+        } else {
+            state.trace_cursor = 0;
+        }
+        let cond_label = if cond.is_empty() { "Filter: None".to_owned() } else { format!("Filter: {cond}") };
+        let status_text = format!(
+            "{} · {} buffered ({} total){}",
+            if armed { "ARMED" } else { "IDLE" },
+            buffered,
+            total_rec,
+            if stream_path.is_empty() { String::new() } else { " · STREAMING".to_owned() }
+        );
+        json!({
+            "supported": supported,
+            "armed": armed,
+            "buffered": buffered,
+            "total": total_rec,
+            "condition": cond,
+            "conditionLabel": cond_label,
+            "streaming": !stream_path.is_empty(),
+            "streamingPath": stream_path,
+            "statusText": status_text,
+            "cursor": state.trace_cursor,
+            "rows": rows,
+        })
+    } else {
+        json!({ "supported": can_trace, "armed": false, "buffered": 0, "total": 0, "condition": state.trace_condition, "conditionLabel": "", "streaming": false, "statusText": "", "cursor": 0, "rows": [] })
     };
     let watches = format_watch_entries(src.watch_list().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default());
     let freezes = if active_tool == "memory" {
@@ -2178,8 +3002,22 @@ pub fn collect_workbench(
         state.tilemap_rows = l_rows;
         state.tilemap_cursor.0 = state.tilemap_cursor.0.min(l_cols.saturating_sub(1));
         state.tilemap_cursor.1 = state.tilemap_cursor.1.min(l_rows.saturating_sub(1));
+        let mut used_rendered_tilemap = false;
         if state.active_tab == "tilemaps" {
-            tilemap_render = synthesize_tilemap_render(src, active, &state.tile_space, state.tile_bpp, &palettes);
+            if has_rendered_tilemaps && state.tilemap_rendered_mode {
+                let q = format!(
+                    "tilemap:{}?scroll={}&sprites={}&grid={}",
+                    state.tilemap_layer,
+                    u8::from(state.tilemap_show_scroll),
+                    u8::from(state.tilemap_show_sprites),
+                    u8::from(state.tilemap_show_grid),
+                );
+                tilemap_render = src.gfx_view(&q).ok().flatten().and_then(crate::pictures::unpack_rgba);
+                used_rendered_tilemap = tilemap_render.is_some();
+            }
+            if tilemap_render.is_none() {
+                tilemap_render = synthesize_tilemap_render(src, active, &state.tile_space, state.tile_bpp, &palettes);
+            }
         }
         let entries = active.get("entries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
         let grid_cols = l_cols.min(16);
@@ -2209,7 +3047,13 @@ pub fn collect_workbench(
             let pal = e.get("palette").and_then(Value::as_u64).unwrap_or(0);
             format!("Tile 0x{tile:03X} · Pal {pal}")
         }).unwrap_or_default();
-        let render_url = if tilemap_render.is_some() { format!("image://debug/{serial}/tilemap_render") } else { String::new() };
+        let render_url = if used_rendered_tilemap {
+            format!("image://debug/{serial}/gfx_tilemap_{}", state.tilemap_layer)
+        } else if tilemap_render.is_some() {
+            format!("image://debug/{serial}/tilemap_render")
+        } else {
+            String::new()
+        };
         let (pw, ph) = tilemap_render.as_ref().map_or((l_cols * 8, l_rows * 8), |(_, w, h)| (*w as u32, *h as u32));
         json!({
             "space": l_space,
@@ -2231,6 +3075,11 @@ pub fn collect_workbench(
             "cellAddrHex": format!("0x{cell_addr:06X}"),
             "text": cur_text,
             "renderUrl": render_url,
+            "hasRendered": has_rendered_tilemaps,
+            "renderedMode": state.tilemap_rendered_mode,
+            "showScroll": state.tilemap_show_scroll,
+            "showSprites": state.tilemap_show_sprites,
+            "showGrid": state.tilemap_show_grid,
             "cells": cells,
         })
     } else if need_ppu && tilemap_stride > 0 && !state.tilemap_space.is_empty() {
@@ -2303,7 +3152,12 @@ pub fn collect_workbench(
     } else {
         String::new()
     };
-    let tilemap_image_url = if tilemap_render.is_some() { format!("image://debug/{serial}/tilemap_render") } else { String::new() };
+    let tilemap_image_url = tilemap_probe
+        .get("renderUrl")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| if tilemap_render.is_some() { format!("image://debug/{serial}/tilemap_render") } else { String::new() });
     let palette_image_url = if has_palette_swatch { format!("image://debug/{serial}/palette_swatch") } else { String::new() };
     let frame_image_url = format!("image://debug/{serial}/frame");
     let live_frame_url = format!("image://debug/{serial}/live_frame");
@@ -2377,6 +3231,121 @@ pub fn collect_workbench(
         }
     }
 
+    // Hardware Event Viewer (PPU / Events sub-tab)
+    let mut hw_events_canvas = None;
+    let hw_events_doc = if state.active_tab == "events" {
+        let st = src.hw_events_status().ok().flatten();
+        let supported = st.as_ref().and_then(|v| v.get("supported").and_then(Value::as_bool)).unwrap_or(can_hw_events);
+        let armed = st.as_ref().and_then(|v| v.get("armed").and_then(Value::as_bool)).unwrap_or(false);
+        let snap = if supported {
+            src.hw_events_snapshot(state.hw_events_which, Some(state.hw_events_mask), Some(512)).ok().flatten()
+        } else {
+            None
+        };
+        let raster = snap
+            .as_ref()
+            .and_then(|s| s.get("raster"))
+            .or_else(|| st.as_ref().and_then(|s| s.get("raster")))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let total_sl = raster.get("total_scanlines").and_then(Value::as_u64).unwrap_or(262).max(1) as i32;
+        let dots_per_sl = raster.get("dots_per_scanline").and_then(Value::as_u64).unwrap_or(341).max(1) as i32;
+        let cur_sl = raster.get("scanline").and_then(Value::as_i64).unwrap_or(0);
+        let cur_dot = raster.get("dot").and_then(Value::as_i64).unwrap_or(0);
+        state.hw_events_cursor.0 = state.hw_events_cursor.0.clamp(0, dots_per_sl - 1);
+        state.hw_events_cursor.1 = state.hw_events_cursor.1.clamp(0, total_sl - 1);
+        let events_fmt = snap
+            .as_ref()
+            .and_then(|s| s.get("events").and_then(Value::as_array).cloned())
+            .map(format_hw_event_entries)
+            .unwrap_or_default();
+        if !events_fmt.is_empty() {
+            state.hw_events_selected_idx = state.hw_events_selected_idx.min(events_fmt.len() - 1);
+        } else {
+            state.hw_events_selected_idx = 0;
+        }
+        if supported {
+            hw_events_canvas = src
+                .hw_events_canvas(state.hw_events_which, Some(state.hw_events_mask), state.hw_events_backdrop)
+                .ok()
+                .flatten()
+                .and_then(crate::pictures::unpack_rgba);
+        }
+        let img_url = if hw_events_canvas.is_some() { format!("image://debug/{serial}/hw_events") } else { String::new() };
+        let cats: Vec<Value> = HW_EVENT_CATEGORIES
+            .iter()
+            .map(|(bit, label, color)| {
+                json!({
+                    "bit": bit,
+                    "label": label,
+                    "color": color,
+                    "active": (state.hw_events_mask & *bit) != 0,
+                })
+            })
+            .collect();
+        let raster_text = format!(
+            "Beam L{cur_sl:03}:{cur_dot:03} ({dots_per_sl}×{total_sl}) · Crosshair L{:03}:{:03} · {} events",
+            state.hw_events_cursor.1,
+            state.hw_events_cursor.0,
+            events_fmt.len()
+        );
+        json!({
+            "supported": supported,
+            "armed": armed,
+            "which": state.hw_events_which,
+            "backdrop": state.hw_events_backdrop,
+            "categoriesMask": state.hw_events_mask,
+            "categories": cats,
+            "totalScanlines": total_sl,
+            "dotsPerScanline": dots_per_sl,
+            "cursorDot": state.hw_events_cursor.0,
+            "cursorScanline": state.hw_events_cursor.1,
+            "crosshairX": (state.hw_events_cursor.0 as f64 / dots_per_sl as f64).clamp(0.0, 1.0),
+            "crosshairY": (state.hw_events_cursor.1 as f64 / total_sl as f64).clamp(0.0, 1.0),
+            "rasterText": raster_text,
+            "imageUrl": img_url,
+            "cursor": state.hw_events_selected_idx,
+            "events": events_fmt,
+        })
+    } else {
+        json!({
+            "supported": can_hw_events,
+            "armed": false,
+            "which": state.hw_events_which,
+            "backdrop": state.hw_events_backdrop,
+            "categoriesMask": state.hw_events_mask,
+            "categories": [],
+            "totalScanlines": 262,
+            "dotsPerScanline": 341,
+            "cursorDot": state.hw_events_cursor.0,
+            "cursorScanline": state.hw_events_cursor.1,
+            "crosshairX": 0.0,
+            "crosshairY": 0.0,
+            "rasterText": "",
+            "imageUrl": "",
+            "cursor": 0,
+            "events": [],
+        })
+    };
+    let hw_events_image_url = hw_events_doc.get("imageUrl").and_then(Value::as_str).unwrap_or("").to_owned();
+    if !mmio_rows.is_empty() {
+        state.mmio_cursor = state.mmio_cursor.min(mmio_rows.len() - 1);
+        let flen = mmio_rows[state.mmio_cursor].get("fields").and_then(Value::as_array).map_or(0, Vec::len);
+        state.mmio_field_cursor = if flen > 0 { state.mmio_field_cursor.min(flen - 1) } else { 0 };
+    } else {
+        state.mmio_cursor = 0;
+        state.mmio_field_cursor = 0;
+    }
+    let mmio_doc = json!({
+        "supported": has_mmio_schema || !mmio_rows.is_empty(),
+        "system": system,
+        "selectedGroup": state.mmio_group,
+        "groups": mmio_groups,
+        "cursor": state.mmio_cursor,
+        "fieldCursor": state.mmio_field_cursor,
+        "registers": mmio_rows,
+    });
+
     let header_badge = if system.is_empty() {
         engine.clone()
     } else if engine.is_empty() {
@@ -2404,14 +3373,24 @@ pub fn collect_workbench(
     doc.insert("memorySeekLabel".into(), json!(format!("Seek {:06X}", state.memory_addr)));
     doc.insert("memoryRows".into(), json!(mem_rows));
     doc.insert("memoryCursor".into(), json!(memory_cursor));
+    doc.insert("memSearch".into(), mem_search_doc);
+    doc.insert("memOverlays".into(), mem_overlays_doc);
     doc.insert("processors".into(), json!(processors));
     doc.insert("selectedCpu".into(), json!(state.selected_cpu));
     doc.insert("writableRegisters".into(), json!(writable_registers));
+    doc.insert("cpuSubPane".into(), json!(state.cpu_sub_pane));
+    doc.insert("regCursor".into(), json!(state.reg_cursor));
+    doc.insert("disasmHints".into(), json!(disasm_hints));
+    doc.insert("disasmHint".into(), json!(state.disasm_hint));
+    doc.insert("disasmHintLabel".into(), json!(disasm_hint_label));
     doc.insert("pcHex".into(), json!(pc.map(|v| format!("0x{v:06X}")).unwrap_or_default()));
     doc.insert("disasmCursor".into(), json!(state.disasm_cursor));
     doc.insert("registers".into(), json!(registers));
     doc.insert("disasm".into(), json!(disasm));
     doc.insert("callStack".into(), json!(call_stack));
+    doc.insert("trace".into(), trace_doc);
+    doc.insert("cdl".into(), cdl_doc);
+    doc.insert("hwEvents".into(), hw_events_doc);
     doc.insert("sprites".into(), json!(sprites_fmt));
     doc.insert("maxSprites".into(), json!(max_sprites));
     doc.insert("spriteCursor".into(), json!(state.sprite_cursor));
@@ -2447,6 +3426,7 @@ pub fn collect_workbench(
     doc.insert("vectorCursor".into(), json!(state.vector_cursor));
     doc.insert("hwUnits".into(), json!(hw_units));
     doc.insert("unitCursor".into(), json!(state.unit_cursor));
+    doc.insert("mmio".into(), mmio_doc);
     doc.insert("corePhases".into(), json!(core_phases));
     doc.insert("coreCounters".into(), json!(core_counters));
     doc.insert("breakpoints".into(), json!(breakpoints));
@@ -2484,6 +3464,7 @@ pub fn collect_workbench(
     doc.insert("paletteImageUrl".into(), json!(palette_image_url));
     doc.insert("frameImageUrl".into(), json!(if gfx_kind == "image" && !gfx_image_url.is_empty() { gfx_image_url } else { frame_image_url }));
     doc.insert("liveFrameUrl".into(), json!(live_frame_url));
+    doc.insert("hwEventsImageUrl".into(), json!(hw_events_image_url));
     doc.insert("cliHistory".into(), json!(state.cli_history));
     doc.insert("headerBadge".into(), json!(header_badge));
     doc.insert("runBadge".into(), json!(run_badge));
@@ -2500,6 +3481,7 @@ pub fn collect_workbench(
         probe_preview,
         audio_scope,
         gfx_image,
+        hw_events_canvas,
         core_halted,
         mem_buf,
     }
@@ -2932,23 +3914,220 @@ fn resolve_physical_text(source: Option<&dyn DebugSource>, addr: u32) -> String 
     if space.is_empty() { String::new() } else { format!("{space} + 0x{offset:06X}") }
 }
 
-/// Executes a step/run control op (`resume`, `step`, `stepOver`, `stepOut`, `stepFrame`) via `SessionService`.
+/// Probes a CPU register entry and populates `state.probe`.
+pub fn probe_register_at(state: &mut WorkbenchState, regs: &[Value], idx: usize) {
+    state.reg_cursor = idx;
+    let Some(r) = regs.get(idx) else { return };
+    let name = r.get("name").and_then(Value::as_str).unwrap_or("REG").to_owned();
+    let val = r.get("value").and_then(Value::as_u64).unwrap_or(0);
+    let bits = r.get("bits").and_then(Value::as_u64).unwrap_or(16);
+    let hex = r.get("valueHex").and_then(Value::as_str).unwrap_or("0x0").to_owned();
+    state.probe = Some(ObjectProbe {
+        kind: "register".into(),
+        title: format!("Register {name}"),
+        summary: format!("{hex} ({val} · {bits}-bit)"),
+        details: vec![
+            ("Name".into(), name),
+            ("Hex".into(), hex),
+            ("Decimal".into(), format!("{val}")),
+            ("Width".into(), format!("{bits} bits")),
+        ],
+        ..ObjectProbe::default()
+    });
+}
+
+/// Probes an instruction trace row and populates `state.probe`.
+pub fn probe_trace_at(state: &mut WorkbenchState, rows: &[Value], idx: usize, code_space: &str) {
+    state.trace_cursor = idx;
+    let Some(r) = rows.get(idx) else { return };
+    let seq = r.get("seq").and_then(Value::as_u64).unwrap_or(0);
+    let pc = r.get("pc").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let pc_text = r.get("pc_text").and_then(Value::as_str).unwrap_or("").to_owned();
+    let insn = r.get("insnText").and_then(Value::as_str).unwrap_or("").to_owned();
+    let beam = r.get("beamText").and_then(Value::as_str).unwrap_or("--").to_owned();
+    let regs = r.get("regs_text").and_then(Value::as_str).unwrap_or("").to_owned();
+    let mem = r.get("mem_text").and_then(Value::as_str).unwrap_or("").to_owned();
+    let mut details = vec![
+        ("Seq".into(), format!("#{seq}")),
+        ("Beam".into(), beam),
+        ("PC".into(), pc_text.clone()),
+        ("Instruction".into(), insn.clone()),
+    ];
+    if !regs.is_empty() {
+        details.push(("Registers".into(), regs));
+    }
+    if !mem.is_empty() {
+        details.push(("Memory".into(), mem));
+    }
+    state.probe = Some(ObjectProbe {
+        kind: "trace".into(),
+        title: format!("Trace #{seq} · {insn}"),
+        space: code_space.to_owned(),
+        addr: pc,
+        addr_hex: format!("0x{pc:06X}"),
+        byte_len: 1,
+        summary: format!("{pc_text}  {insn}"),
+        details,
+        ..ObjectProbe::default()
+    });
+}
+
+/// Probes one hardware event row by index and populates `state.probe`.
+pub fn probe_hw_event_at(state: &mut WorkbenchState, events: &[Value], idx: usize) {
+    state.hw_events_selected_idx = idx;
+    let Some(ev) = events.get(idx) else { return };
+    let cat_name = ev.get("category_name").and_then(Value::as_str).unwrap_or("EVENT").to_owned();
+    let sl = ev.get("scanline").and_then(Value::as_i64).unwrap_or(-1) as i32;
+    let dot = ev.get("dot").and_then(Value::as_i64).unwrap_or(-1) as i32;
+    if sl >= 0 && dot >= 0 {
+        state.hw_events_cursor = (dot, sl);
+    }
+    let addr = ev.get("address").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let val = ev.get("value").and_then(Value::as_u64).unwrap_or(0);
+    let pc = ev.get("pc").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let ch = ev.get("channel").and_then(Value::as_u64).unwrap_or(255);
+    let mut details = vec![
+        ("Category".into(), cat_name.clone()),
+        ("Raster".into(), format!("Scanline {sl}, Dot {dot}")),
+        ("Address".into(), format!("0x{addr:04X}")),
+        ("Value".into(), format!("0x{val:02X} ({val})")),
+        ("Origin PC".into(), format!("0x{pc:06X}")),
+    ];
+    if ch < 255 {
+        details.push(("Channel".into(), format!("#{ch}")));
+    }
+    state.probe = Some(ObjectProbe {
+        kind: "hw_event".into(),
+        title: format!("{cat_name} @ L{sl:03}:{dot:03}"),
+        space: state.selected_space.clone(),
+        addr,
+        addr_hex: format!("0x{addr:04X}"),
+        byte_len: 1,
+        summary: format!("0x{addr:04X} = 0x{val:02X}  PC 0x{pc:06X}"),
+        details,
+        ..ObjectProbe::default()
+    });
+}
+
+/// Moves the Event Viewer crosshair to `(dot, scanline)` and inspects the nearest recorded hardware event.
+pub fn probe_hw_event_near(state: &mut WorkbenchState, events: &[Value], dot: i32, scanline: i32) {
+    state.hw_events_cursor = (dot.max(0), scanline.max(0));
+    let nearest = events
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, ev)| {
+            let esl = ev.get("scanline").and_then(Value::as_i64).unwrap_or(0);
+            let edot = ev.get("dot").and_then(Value::as_i64).unwrap_or(0);
+            let dy = esl - i64::from(scanline);
+            let dx = edot - i64::from(dot);
+            dx * dx + dy * dy
+        })
+        .map(|(i, _)| i);
+    if let Some(idx) = nearest {
+        probe_hw_event_at(state, events, idx);
+        state.hw_events_cursor = (dot.max(0), scanline.max(0));
+    } else {
+        state.probe = Some(ObjectProbe {
+            kind: "hw_event".into(),
+            title: format!("Beam L{scanline:03}:{dot:03}"),
+            summary: "No hardware events recorded near crosshair.".into(),
+            details: vec![
+                ("Scanline".into(), format!("{scanline}")),
+                ("Dot".into(), format!("{dot}")),
+            ],
+            ..ObjectProbe::default()
+        });
+    }
+}
+
+/// Probes a decoded MMIO register row and populates `state.probe` with its decoded bitfields.
+pub fn probe_mmio_reg(state: &mut WorkbenchState, mmio_rows: &[Value], idx: usize) {
+    state.mmio_cursor = idx;
+    let Some(r) = mmio_rows.get(idx) else { return };
+    let title = r.get("title").and_then(Value::as_str).unwrap_or("MMIO").to_owned();
+    let hex = r.get("valueHex").and_then(Value::as_str).unwrap_or("--").to_owned();
+    let subtitle = r.get("subtitle").and_then(Value::as_str).unwrap_or("").to_owned();
+    let addr = r.get("address").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let mut details = vec![("Value".into(), hex.clone())];
+    if !subtitle.is_empty() {
+        details.push(("Register".into(), subtitle));
+    }
+    if let Some(fields) = r.get("fields").and_then(Value::as_array) {
+        for f in fields {
+            let fname = f.get("name").and_then(Value::as_str).unwrap_or("");
+            let ftext = f.get("text").and_then(Value::as_str).unwrap_or("");
+            let bits = f.get("bitsText").and_then(Value::as_str).unwrap_or("");
+            details.push((format!("{fname} [{bits}]"), ftext.to_owned()));
+        }
+    }
+    state.probe = Some(ObjectProbe {
+        kind: "mmio".into(),
+        title,
+        addr,
+        addr_hex: format!("0x{addr:04X}"),
+        summary: hex,
+        details,
+        ..ObjectProbe::default()
+    });
+}
+
+/// Executes a step/run control op (`resume`, `step`, `stepOver`, `stepOut`, `stepFrame`, `stepScanline`, `stepDot`).
 pub fn dispatch_run_op(rt: &Runtime, sid: SessionId, op: &str, cpu: u32) -> Result<(), String> {
     let svc = rt.session_service(sid, 0).map_err(|e| e.to_string())?;
-    let code = match op {
-        "resume" => RUN_RESUME,
-        "step" => RUN_STEP,
-        "stepOver" => RUN_STEP_OVER,
-        "stepOut" => RUN_STEP_OUT,
-        "stepFrame" => RUN_TO_FRAME,
-        _ => return Err(format!("Unknown run control op: {op}")),
-    };
-    let arg: i64 = match code {
-        RUN_STEP => 1,
-        RUN_TO_FRAME => svc.info_json(sid).ok().and_then(|v| v["frame"].as_u64()).unwrap_or(0).saturating_add(1) as i64,
-        _ => 0,
-    };
-    svc.run_control(sid, code, cpu, arg).map(drop).map_err(|e| e.to_string())
+    match op {
+        "stepScanline" => {
+            let next_sl = if svc.has_hw_events_op() {
+                if let Ok(st) = svc.hw_events_status(sid) {
+                    let total = st.raster.total_scanlines.max(1) as i32;
+                    let cur = st.raster.scanline.max(0);
+                    (cur + 1) % total
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            svc.run_control(sid, RUN_TO_SCANLINE, cpu, i64::from(next_sl)).map(drop).map_err(|e| e.to_string())
+        }
+        "stepDot" => {
+            let (next_sl, next_dot) = if svc.has_hw_events_op() {
+                if let Ok(st) = svc.hw_events_status(sid) {
+                    let total_sl = st.raster.total_scanlines.max(1) as i32;
+                    let dots = st.raster.dots_per_scanline.max(1) as i32;
+                    let cur_sl = st.raster.scanline.max(0);
+                    let cur_dot = st.raster.dot.max(0);
+                    if cur_dot + 1 >= dots { ((cur_sl + 1) % total_sl, 0) } else { (cur_sl, cur_dot + 1) }
+                } else {
+                    (-2, 1)
+                }
+            } else {
+                (-2, 1)
+            };
+            let arg = (i64::from(next_sl) << 32) | i64::from(next_dot as u32);
+            svc.run_control(sid, RUN_TO_DOT, cpu, arg).map(drop).map_err(|e| e.to_string())
+        }
+        _ => {
+            let code = match op {
+                "resume" => RUN_RESUME,
+                "step" => RUN_STEP,
+                "stepOver" => RUN_STEP_OVER,
+                "stepOut" => RUN_STEP_OUT,
+                "stepFrame" => RUN_TO_FRAME,
+                _ => return Err(format!("Unknown run control op: {op}")),
+            };
+            let arg: i64 = match code {
+                RUN_STEP => 1,
+                RUN_TO_FRAME => svc.info_json(sid).ok().and_then(|v| v["frame"].as_u64()).unwrap_or(0).saturating_add(1) as i64,
+                _ => 0,
+            };
+            svc.run_control(sid, code, cpu, arg).map(drop).map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// Formats `space_search` match rows for `memSearchRowsJson` and `viewJson`.
+pub fn format_search_matches(raw: Vec<Value>, space: &str) -> Vec<Value> {
+    format_mem_search_entries(raw, space)
 }
 
 /// Installs a write watch on `probe`.
@@ -2978,6 +4157,15 @@ mod tests {
         stack_rows: Vec<Value>,
         dma_rows: Vec<Value>,
         vector_rows: Vec<Value>,
+        trace_status: Option<Value>,
+        trace_tail: Option<Value>,
+        cdl_status: Option<Value>,
+        cdl_slice_bytes: Option<Vec<u8>>,
+        counters_slice_json: Option<Value>,
+        hw_events_status: Option<Value>,
+        hw_events_snapshot: Option<Value>,
+        mmio_json: Option<Value>,
+        search_json: Option<Value>,
     }
 
     impl Default for FakeDebug {
@@ -2997,6 +4185,15 @@ mod tests {
                 stack_rows: vec![],
                 dma_rows: vec![],
                 vector_rows: vec![],
+                trace_status: None,
+                trace_tail: None,
+                cdl_status: None,
+                cdl_slice_bytes: None,
+                counters_slice_json: None,
+                hw_events_status: None,
+                hw_events_snapshot: None,
+                mmio_json: None,
+                search_json: None,
             }
         }
     }
@@ -3115,6 +4312,49 @@ mod tests {
         }
         fn gfx_view(&self, view: &str) -> Result<Option<Vec<u8>>, String> {
             Ok(self.gfx_views_data.iter().find(|(id, _)| *id == view).map(|(_, data)| data.clone()))
+        }
+        fn disassemble_ex(&self, _cpu: u32, _space: Option<&str>, addr: u32, _count: u32, hints: &[String]) -> Result<Value, String> {
+            let suffix = hints.first().map(String::as_str).unwrap_or("AUTO");
+            Ok(json!([
+                { "address": addr, "bytes": [0xA9, 0x42], "mnemonic": "LDA", "operands": format!("#$42 ({suffix})") },
+                { "address": addr + 2, "bytes": [0xEA], "mnemonic": "NOP", "operands": "" }
+            ]))
+        }
+        fn trace_status(&self) -> Result<Option<Value>, String> {
+            Ok(self.trace_status.clone())
+        }
+        fn trace_tail(&self, _count: u32, _offset: u32, _processor: Option<u32>) -> Result<Option<Value>, String> {
+            Ok(self.trace_tail.clone())
+        }
+        fn cdl_status(&self, _space: Option<&str>) -> Result<Option<Value>, String> {
+            Ok(self.cdl_status.clone())
+        }
+        fn cdl_slice(&self, _space: &str, _addr: u32, len: u32) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.cdl_slice_bytes.as_ref().map(|b| b.iter().copied().take(len as usize).collect()))
+        }
+        fn counters_slice(&self, _addr: u32, _len: u32) -> Result<Option<Value>, String> {
+            Ok(self.counters_slice_json.clone())
+        }
+        fn hw_events_status(&self) -> Result<Option<Value>, String> {
+            Ok(self.hw_events_status.clone())
+        }
+        fn hw_events_snapshot(&self, _which: u32, _categories: Option<u32>, _limit: Option<u32>) -> Result<Option<Value>, String> {
+            Ok(self.hw_events_snapshot.clone())
+        }
+        fn hw_events_canvas(&self, _which: u32, _categories: Option<u32>, _backdrop: bool) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.hw_events_snapshot.as_ref().map(|_| pack_test_rgba(341, 262, [0x10, 0x20, 0x30, 0xFF])))
+        }
+        fn mmio_registers(&self, group: Option<&str>) -> Result<Option<Value>, String> {
+            let Some(mut doc) = self.mmio_json.clone() else { return Ok(None) };
+            if let Some(g) = group {
+                if let Some(regs) = doc.get_mut("registers").and_then(Value::as_array_mut) {
+                    regs.retain(|r| r.get("group").and_then(Value::as_str).is_some_and(|rg| rg.eq_ignore_ascii_case(g)));
+                }
+            }
+            Ok(Some(doc))
+        }
+        fn space_search(&self, _space: &str, _kind: &str, _pattern: &str, _limit: u32) -> Result<Option<Value>, String> {
+            Ok(self.search_json.clone())
         }
     }
 
@@ -3415,5 +4655,225 @@ mod tests {
         assert_eq!(counters.len(), 1);
         assert_eq!(counters[0]["label"], "DMA Bytes");
         assert_eq!(counters[0]["valueText"], "512 B");
+    }
+
+    #[test]
+    fn trace_logger_cdl_badges_and_disasm_hints_format_cleanly() {
+        let fake = FakeDebug {
+            spaces: vec![json!({ "name": "ROM", "size": 65536, "writable": false, "side_effects": false })],
+            processors: vec![json!({ "index": 0, "name": "65816", "code_space": "ROM", "pc": 0x0000, "writable_registers": true })],
+            caps_json: Some(json!({
+                "architecture": "2d_tile",
+                "can_trace": true,
+                "can_cdl": true,
+                "cdl_spaces": ["ROM"],
+                "disasm_hints": ["M8", "M16", "X8"],
+                "can_hw_events": false
+            })),
+            trace_status: Some(json!({ "supported": true, "armed": true, "buffered": 2, "total_recorded": 2, "capacity": 4096, "condition": "A==0x42", "stream_path": "" })),
+            trace_tail: Some(json!({
+                "rows": [
+                    { "seq": 10, "frame": 42, "scanline": 120, "dot": 64, "pc": 0x8000, "bytes": "A9 42", "mnemonic": "LDA", "operands": "#$42", "regs": "A=0042 X=0000" },
+                    { "seq": 11, "frame": 42, "scanline": 120, "dot": 72, "pc": 0x8002, "bytes": "EA", "mnemonic": "NOP", "operands": "", "regs": "A=0042 X=0000" }
+                ]
+            })),
+            cdl_status: Some(json!({
+                "supported": true,
+                "spaces": [{ "space": "ROM", "armed": true, "size": 65536, "code_bytes": 16384, "data_bytes": 8192, "drawn_bytes": 2048, "unreached_bytes": 40960, "sub_entries": 512 }]
+            })),
+            cdl_slice_bytes: Some(vec![CDL_SUB_ENTRY | CDL_EXEC_OPCODE, CDL_EXEC_OPERAND, CDL_DATA_READ, CDL_DRAWN_PPU]),
+            ..FakeDebug::default()
+        };
+        let mut st = WorkbenchState { active_tab: "cpu".into(), disasm_hint: "M8".into(), ..WorkbenchState::default() };
+        let cv_cpu = collect_workbench(Some(&fake), &mut st, true, false);
+        assert_eq!(cv_cpu.doc["disasmHintLabel"], "Mode: M8");
+        assert!(cv_cpu.doc["disasm"][0]["operands"].as_str().unwrap().contains("M8"));
+        assert_eq!(cv_cpu.doc["disasm"][0]["cdlBadge"], "[SUB]");
+        assert_eq!(cv_cpu.doc["disasm"][1]["cdlBadge"], "[DATA]");
+        assert_eq!(cv_cpu.doc["cdl"]["armed"], true);
+        assert!(cv_cpu.doc["cdl"]["coverageText"].as_str().unwrap().contains("37.5%"));
+
+        probe_register_at(&mut st, cv_cpu.doc["registers"].as_array().unwrap(), 0);
+        assert_eq!(st.probe.as_ref().unwrap().kind, "register");
+
+        st.active_tab = "trace".into();
+        let cv_tr = collect_workbench(Some(&fake), &mut st, true, false);
+        assert_eq!(cv_tr.doc["trace"]["armed"], true);
+        let rows = cv_tr.doc["trace"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["pc_text"], "0x008000");
+        probe_trace_at(&mut st, rows, 1, "ROM");
+        assert_eq!(st.probe.as_ref().unwrap().addr, 0x8002);
+    }
+
+    #[test]
+    fn hw_events_viewer_crosshair_and_rendered_tilemap_query_work() {
+        let fake = FakeDebug {
+            has_tiles: true,
+            spaces: vec![json!({ "name": "VRAM", "size": 65536, "writable": true, "side_effects": false })],
+            caps_json: Some(json!({
+                "architecture": "2d_tile",
+                "tile_spaces": ["VRAM"],
+                "tilemap_layers": 1,
+                "can_hw_events": true,
+                "has_rendered_tilemaps": true,
+                "gfx_views": [{ "id": "tilemap:0", "label": "BG1 Rendered", "kind": "image", "space": "VRAM" }]
+            })),
+            layers_json: Some(json!([
+                { "index": 0, "name": "BG1", "space": "VRAM", "base_addr": 0, "cols": 2, "rows": 2, "scroll_x": 0, "scroll_y": 0, "entries": [] }
+            ])),
+            gfx_views_data: vec![("tilemap:0?scroll=1&sprites=1&grid=0", pack_test_rgba(32, 32, [0x20, 0x40, 0x60, 0xFF]))],
+            hw_events_status: Some(json!({
+                "supported": true,
+                "armed": true,
+                "total_scanlines": 262,
+                "dots_per_scanline": 341,
+                "categories": [
+                    { "bit": 0, "name": "PPU", "color": "#60A5FA" },
+                    { "bit": 1, "name": "DMA", "color": "#7EE3C2" }
+                ]
+            })),
+            hw_events_snapshot: Some(json!({
+                "which": "current",
+                "raster": { "frame": 42, "scanline": 100, "dot": 150, "total_scanlines": 262, "dots_per_scanline": 341 },
+                "events": [
+                    { "category": 0, "category_name": "PPU", "scanline": 40, "dot": 80, "address": 0x2105, "value": 0x09, "pc": 0x8010 },
+                    { "category": 1, "category_name": "DMA", "scanline": 180, "dot": 220, "address": 0x420B, "value": 0x01, "pc": 0x8044 }
+                ]
+            })),
+            ..FakeDebug::default()
+        };
+        let mut st = WorkbenchState {
+            active_tab: "tilemaps".into(),
+            tilemap_rendered_mode: true,
+            tilemap_show_scroll: true,
+            tilemap_show_sprites: true,
+            tilemap_show_grid: false,
+            ..WorkbenchState::default()
+        };
+        let cv_tm = collect_workbench(Some(&fake), &mut st, true, false);
+        assert!(cv_tm.doc["tilemapImageUrl"].as_str().unwrap().ends_with("/gfx_tilemap_0"));
+        assert_eq!(cv_tm.tilemap_render.unwrap().1, 32);
+
+        st.active_tab = "events".into();
+        let cv_ev = collect_workbench(Some(&fake), &mut st, true, false);
+        assert!(cv_ev.hw_events_canvas.is_some());
+        assert!(cv_ev.doc["hwEventsImageUrl"].as_str().unwrap().ends_with("/hw_events"));
+        let evs = cv_ev.doc["hwEvents"]["events"].as_array().unwrap();
+        assert_eq!(evs.len(), 2);
+        probe_hw_event_near(&mut st, evs, 215, 178);
+        assert_eq!(st.hw_events_cursor, (215, 178));
+        assert_eq!(st.probe.as_ref().unwrap().addr, 0x420B);
+    }
+
+    #[test]
+    fn memory_search_heatmap_cdl_overlays_and_mmio_bitfields_work() {
+        let fake = FakeDebug {
+            spaces: vec![json!({ "name": "WRAM", "size": 512, "writable": true, "side_effects": false })],
+            ram: vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00],
+            caps_json: Some(json!({ "architecture": "2d_tile", "has_mmio_schema": true, "can_cdl": true, "cdl_spaces": ["WRAM"] })),
+            counters_slice_json: Some(json!({ "reads": [0, 5, 0, 1], "writes": [0, 0, 9, 0], "executes": [3, 0, 0, 0] })),
+            cdl_slice_bytes: Some(vec![CDL_EXEC_OPCODE, CDL_DATA_READ, CDL_SUB_ENTRY, CDL_DRAWN_PPU]),
+            mmio_json: Some(json!({
+                "system": "SNES",
+                "groups": ["PPU", "APU"],
+                "registers": [
+                    {
+                        "group": "PPU", "address": 0x2100, "addr_text": "$2100", "name": "INIDISP", "label": "Display Control",
+                        "bits": 8, "access": "W", "value": 0x0F, "available": true, "unit_id": 0, "unit_name": "PPU", "unit_reg": "inidisp", "writable": true,
+                        "fields": [
+                            { "name": "ForceBlank", "msb": 7, "lsb": 7, "raw": 0, "text": "Off", "kind": "bool" },
+                            { "name": "Brightness", "msb": 3, "lsb": 0, "raw": 15, "text": "15", "kind": "uint" }
+                        ]
+                    },
+                    {
+                        "group": "APU", "address": 0x2140, "addr_text": "$2140", "name": "APUIO0", "label": "Audio Port 0",
+                        "bits": 8, "access": "RW", "value": 0x2A, "available": true, "unit_id": 1, "unit_name": "APU", "unit_reg": "io0", "writable": false,
+                        "fields": []
+                    }
+                ]
+            })),
+            ..FakeDebug::default()
+        };
+        let mut st = WorkbenchState { active_tab: "memory".into(), mem_heatmap_enabled: true, mem_cdl_overlay_enabled: false, ..WorkbenchState::default() };
+        let cv_heat = collect_workbench(Some(&fake), &mut st, true, false);
+        let bgs = cv_heat.doc["memoryRows"][0]["cell_bgs"].as_array().unwrap();
+        assert_ne!(bgs[0], "transparent");
+        assert_ne!(bgs[2], "transparent");
+
+        st.mem_heatmap_enabled = false;
+        st.mem_cdl_overlay_enabled = true;
+        let cv_cdl = collect_workbench(Some(&fake), &mut st, true, false);
+        let cdl_bgs = cv_cdl.doc["memoryRows"][0]["cell_bgs"].as_array().unwrap();
+        assert_ne!(cdl_bgs[0], "transparent");
+        assert_ne!(cdl_bgs[1], "transparent");
+
+        st.active_tab = "units".into();
+        st.mmio_group = "PPU".into();
+        let cv_mmio = collect_workbench(Some(&fake), &mut st, true, false);
+        let regs = cv_mmio.doc["mmio"]["registers"].as_array().unwrap();
+        assert_eq!(regs.len(), 1);
+        assert_eq!(regs[0]["name"], "INIDISP");
+        assert_eq!(regs[0]["fields"].as_array().unwrap().len(), 2);
+        probe_mmio_reg(&mut st, regs, 0);
+        assert_eq!(st.probe.as_ref().unwrap().kind, "mmio");
+
+        assert_eq!(compute_mmio_field_toggle(&regs[0], 0), Some((0, "inidisp".into(), 0x8F)));
+        assert_eq!(compute_mmio_field_toggle(&regs[0], 1), Some((0, "inidisp".into(), 0x00)));
+    }
+
+    #[test]
+    fn review_fixes_u64_hex_sanitized_paths_audio_default_and_heatmap_space() {
+        // 1. 64-bit register hex parsing (e.g. N64 VR4300 addresses) vs 32-bit parse_addr.
+        assert_eq!(parse_hex_u64("0xFFFFFFFF80000040"), Some(0xFFFF_FFFF_8000_0040));
+        assert_eq!(parse_hex_u64("$FFFFFFFF80000040"), Some(0xFFFF_FFFF_8000_0040));
+        assert_eq!(parse_hex_u64("not_hex"), None);
+        assert_eq!(parse_addr("0xFFFFFFFF80000040"), None);
+
+        // 2. Audio tool group picks first supported sub-tab ("units") when audio mixer is unavailable.
+        let fake_mmio_only = FakeDebug {
+            spaces: vec![json!({ "name": "WRAM", "size": 512, "writable": true, "side_effects": false })],
+            caps_json: Some(json!({ "architecture": "2d_tile", "has_mmio_schema": true })),
+            mmio_json: Some(json!({
+                "system": "SNES",
+                "groups": ["PPU"],
+                "registers": [{
+                    "group": "PPU", "address": 0x2100, "addr_text": "$2100", "name": "INIDISP", "label": "Display",
+                    "bits": 8, "access": "W", "value": 0x0F, "available": true, "unit_id": 0, "unit_name": "PPU", "unit_reg": "inidisp", "writable": true,
+                    "fields": [
+                        { "name": "ForceBlank", "msb": 7, "lsb": 7, "raw": 0, "text": "Off", "kind": "bool" },
+                        { "name": "Brightness", "msb": 3, "lsb": 0, "raw": 15, "text": "15", "kind": "uint" }
+                    ]
+                }]
+            })),
+            ..FakeDebug::default()
+        };
+        let mut st = WorkbenchState { active_tab: "units".into(), mmio_field_cursor: 9, ..WorkbenchState::default() };
+        let cv_u = collect_workbench(Some(&fake_mmio_only), &mut st, true, false);
+        let audio_group = cv_u.doc["tools"].as_array().unwrap().iter().find(|t| t["id"] == "audio").unwrap();
+        assert_eq!(audio_group["default_tab"], "units");
+        assert_eq!(cv_u.doc["mmio"]["fieldCursor"], 1);
+
+        // 3. Artifact component sanitization and non-/tmp Galaxia-backed path resolution.
+        let clean_sys = sanitize_artifact_component("SG-1000 / Master System", "session");
+        assert!(!clean_sys.contains('/') && !clean_sys.contains('\\') && !clean_sys.contains(".."));
+        assert_eq!(sanitize_artifact_component("../../etc/passwd", "session"), "etc_passwd");
+        assert_eq!(sanitize_artifact_component("...", "fallback"), "fallback");
+        let art_path = build_debug_artifact_path("", "SG-1000 / Master System", "../ROM", "cdl");
+        let tmp_prefix = std::env::temp_dir().to_string_lossy().into_owned();
+        assert!(!art_path.starts_with(&tmp_prefix), "artifact path must not use temp_dir: {art_path}");
+        assert!(art_path.ends_with(".cdl") && !art_path.contains(".."));
+
+        // 4. Heat-map ignores counters_slice when reported space differs from selected_space.
+        let fake_mismatch = FakeDebug {
+            spaces: vec![json!({ "name": "WRAM", "size": 512, "writable": true, "side_effects": false })],
+            ram: vec![0x11; 16],
+            counters_slice_json: Some(json!({ "space": "VRAM", "reads": [5, 5, 5, 5], "writes": [9, 9, 9, 9], "executes": [3, 3, 3, 3] })),
+            ..FakeDebug::default()
+        };
+        let mut st_m = WorkbenchState { active_tab: "memory".into(), mem_heatmap_enabled: true, ..WorkbenchState::default() };
+        let cv_m = collect_workbench(Some(&fake_mismatch), &mut st_m, true, false);
+        let bgs_m = cv_m.doc["memoryRows"][0]["cell_bgs"].as_array().unwrap();
+        assert!(bgs_m.iter().all(|c| c == "transparent"), "mismatched space counters must not overlay");
     }
 }

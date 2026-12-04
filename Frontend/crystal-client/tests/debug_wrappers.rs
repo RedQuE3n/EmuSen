@@ -108,5 +108,63 @@ fn session_service_debug_wrappers_enforce_read_only_and_step_frames() {
     rw.run_control(sid, RUN_RESUME, 0, 0).unwrap();
     assert!(rw.bp_list(sid, 0).unwrap()["code"].as_array().unwrap().is_empty());
 
+    // v1.7 wrappers: debug_caps, trace_op, hw_events_op, cdl_op, counters_slice, space_search, mmio_registers, disassemble_ex, run_to_dot.
+    assert!(rw.has_trace_op() && rw.has_hw_events_op() && rw.has_cdl_op() && rw.has_mmio_registers() && rw.has_space_search());
+    let dcaps = rw.debug_caps(sid).unwrap();
+    assert!(dcaps.can_set_register && dcaps.can_trace && dcaps.can_hw_events && dcaps.can_cdl);
+
+    rw.trace_arm(sid, &[0], Some(256), None, true, true).unwrap();
+    let tr_st = rw.trace_status(sid).unwrap();
+    assert!(tr_st.supported && tr_st.armed);
+    let _ = rt.frame(sid, &mut fi);
+    let tr_tail = rw.trace_tail(sid, 16, 0, None).unwrap();
+    assert!(tr_tail.total >= tr_tail.rows.len() as u64);
+    let tr_path = world.root.join("out.trace");
+    let tr_exp = rw.trace_export(sid, tr_path.to_str().unwrap(), Some(16)).unwrap();
+    assert_eq!(tr_exp["path"], tr_path.to_str().unwrap());
+    rw.trace_clear(sid).unwrap();
+    rw.trace_disarm(sid).unwrap();
+    assert!(matches!(ro.trace_arm(sid, &[0], None, None, false, false), Err(Error::Status { name: "EMUSEN_SVC_READ_ONLY", .. })));
+
+    rw.hw_events_arm(sid, 0xFFF).unwrap();
+    let ev_st = rw.hw_events_status(sid).unwrap();
+    assert!(ev_st.supported && ev_st.armed);
+    let _ = rt.frame(sid, &mut fi);
+    let ev_snap = rw.hw_events_snapshot(sid, 0, None, Some(64)).unwrap();
+    assert_eq!(ev_snap.which, 0);
+    let ev_canvas = rw.hw_events_canvas(sid, 0, None, false).unwrap();
+    assert!(ev_canvas.len() >= 8);
+    rw.run_to_dot(sid, 0, -2, 10).unwrap();
+    rw.run_control(sid, RUN_RESUME, 0, 0).unwrap();
+    rw.hw_events_disarm(sid).unwrap();
+
+    rw.cdl_arm(sid, "RAM").unwrap();
+    let cdl_st = rw.cdl_status(sid, Some("RAM")).unwrap();
+    assert!(cdl_st.supported && cdl_st.spaces.iter().any(|s| s.space == "RAM" && s.armed));
+    let cdl_sl = rw.cdl_slice(sid, "RAM", 0, 16).unwrap();
+    assert_eq!(cdl_sl.len(), 16);
+    let cdl_path = world.root.join("ram.cdl");
+    let _ = rw.cdl_export(sid, "RAM", Some(cdl_path.to_str().unwrap())).unwrap();
+    rw.cdl_import(sid, "RAM", cdl_path.to_str().unwrap(), true).unwrap();
+    rw.cdl_clear(sid, "RAM").unwrap();
+    rw.cdl_disarm(sid, "RAM").unwrap();
+
+    rw.counters_arm(sid, "RAM", None).unwrap();
+    assert_eq!(rw.counters_status(sid).unwrap()["armed"], true);
+    let cslice = rw.counters_slice(sid, 0, 16).unwrap();
+    assert_eq!(cslice.space, "RAM");
+    assert_eq!(cslice.reads.len(), 16);
+    rw.counters_disarm(sid).unwrap();
+
+    rw.space_write(sid, "RAM", 0x20, &[0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
+    let search = rw.space_search(sid, "RAM", "hex", "DE ?? BE EF", None, None, Some(16)).unwrap();
+    assert!(search.total_matches >= 1 && search.matches.iter().any(|m| m.address == 0x20));
+
+    let mmio = rw.mmio_registers(sid, None).unwrap();
+    assert!(!mmio.system.is_empty());
+
+    let dis = rw.disassemble_ex(sid, 0, None, 0, 4, &["auto"]).unwrap();
+    assert!(dis.is_array());
+
     rt.close(sid).unwrap();
 }

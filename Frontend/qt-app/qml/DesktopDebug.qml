@@ -35,6 +35,10 @@ Item {
 
     EclipseListModel { id: deskDisasmModel; rows: root.debugModel.disasmRowsJson }
     EclipseListModel { id: deskCliModel; rows: root.debugModel.cliRowsJson }
+    EclipseListModel { id: deskTraceModel; rows: root.debugModel.traceRowsJson }
+    EclipseListModel { id: deskHwEventsModel; rows: root.debugModel.hwEventsRowsJson }
+    EclipseListModel { id: deskMemSearchModel; rows: root.debugModel.memSearchRowsJson }
+    EclipseListModel { id: deskMmioModel; rows: root.debugModel.mmioRowsJson }
 
     Rectangle {
         anchors.fill: parent
@@ -1158,6 +1162,81 @@ Item {
                             font.pixelSize: Math.max(10, Math.round(11 * root.px))
                         }
                     }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Rectangle {
+                            visible: root.view.tilemap?.hasRendered ?? false
+                            height: Math.round(24 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.tilemap?.renderedMode ?? false) ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskTmRenTxt.implicitWidth + Math.round(14 * root.px)
+                            Text {
+                                id: deskTmRenTxt
+                                anchors.centerIn: parent
+                                text: (root.view.tilemap?.renderedMode ?? false) ? (root.labels.tilemapRenderedOn ?? "") : (root.labels.tilemapRenderedOff ?? "")
+                                color: (root.view.tilemap?.renderedMode ?? false) ? Kit.Tokens.overAccent : ThemeInk.text
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.toggleTilemapRendered() }
+                        }
+                        Rectangle {
+                            height: Math.round(24 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.tilemap?.showScroll ?? true) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskTmScrTxt.implicitWidth + Math.round(14 * root.px)
+                            Text {
+                                id: deskTmScrTxt
+                                anchors.centerIn: parent
+                                text: (root.view.tilemap?.showScroll ?? true) ? (root.labels.tilemapScrollOn ?? "") : (root.labels.tilemapScrollOff ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.toggleTilemapScroll() }
+                        }
+                        Rectangle {
+                            visible: root.view.tilemap?.hasRendered ?? false
+                            height: Math.round(24 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.tilemap?.showSprites ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskTmSprTxt.implicitWidth + Math.round(14 * root.px)
+                            Text {
+                                id: deskTmSprTxt
+                                anchors.centerIn: parent
+                                text: (root.view.tilemap?.showSprites ?? false) ? (root.labels.tilemapSpritesOn ?? "") : (root.labels.tilemapSpritesOff ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.toggleTilemapSprites() }
+                        }
+                        Rectangle {
+                            visible: root.view.tilemap?.hasRendered ?? false
+                            height: Math.round(24 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.tilemap?.showGrid ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskTmGrdTxt.implicitWidth + Math.round(14 * root.px)
+                            Text {
+                                id: deskTmGrdTxt
+                                anchors.centerIn: parent
+                                text: (root.view.tilemap?.showGrid ?? false) ? (root.labels.tilemapGridOn ?? "") : (root.labels.tilemapGridOff ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.toggleTilemapGrid() }
+                        }
+                    }
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -1180,6 +1259,7 @@ Item {
                                 source: root.view.tilemapImageUrl ?? ""
                             }
                             Rectangle {
+                                visible: (root.view.tilemap?.showScroll ?? true) && !((root.view.tilemap?.hasRendered ?? false) && (root.view.tilemap?.renderedMode ?? false))
                                 readonly property real sx: (((root.view.tilemap?.scrollX ?? 0) % deskTmRender.mapW) + deskTmRender.mapW) % deskTmRender.mapW
                                 readonly property real sy: (((root.view.tilemap?.scrollY ?? 0) % deskTmRender.mapH) + deskTmRender.mapH) % deskTmRender.mapH
                                 x: sx * deskTmRender.fitScale
@@ -1615,6 +1695,160 @@ Item {
                                 onTapped: root.debugModel.writeMemory(root.view.memoryCursor?.addrHex ?? "", writeValInput.text, 1)
                             }
                         }
+
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.memOverlays?.heatmap ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: deskHeatTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskHeatTxt
+                                anchors.centerIn: parent
+                                text: (root.view.memOverlays?.heatmap ?? false) ? (root.labels.memHeatOn ?? "") : (root.labels.memHeatOff ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.toggleMemHeatmap() }
+                        }
+
+                        Rectangle {
+                            visible: root.view.memOverlays?.canCdl ?? false
+                            Layout.preferredHeight: Math.round(28 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.memOverlays?.cdl ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: deskCdlMemTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskCdlMemTxt
+                                anchors.centerIn: parent
+                                text: (root.view.memOverlays?.cdl ?? false) ? (root.labels.memCdlOn ?? "") : (root.labels.memCdlOff ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.toggleMemCdlOverlay() }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.coronaSoft
+                            implicitWidth: deskSearchKindTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskSearchKindTxt
+                                anchors.centerIn: parent
+                                text: root.view.memSearch?.kindLabel ?? ""
+                                color: ThemeInk.corona
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.cycleMemSearchKind() }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: deskMemSearchInput.activeFocus ? ThemeInk.corona : ThemeInk.hairline
+                            TextField {
+                                id: deskMemSearchInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(8 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.memSearchPlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                                onAccepted: root.debugModel.runMemSearch(deskMemSearchInput.text)
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: Kit.Tokens.accent
+                            implicitWidth: deskMemSearchBtnTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskMemSearchBtnTxt
+                                anchors.centerIn: parent
+                                text: root.labels.memSearchBtn ?? ""
+                                color: Kit.Tokens.overAccent
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.runMemSearch(deskMemSearchInput.text) }
+                        }
+
+                        Rectangle {
+                            visible: deskMemSearchModel.count > 0
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: deskMemClrTxt.implicitWidth + Math.round(10 * root.px)
+                            Text {
+                                id: deskMemClrTxt
+                                anchors.centerIn: parent
+                                text: root.labels.memSearchClearBtn ?? ""
+                                color: ThemeInk.muted
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.clearMemSearch() }
+                        }
+
+                        Text {
+                            visible: (root.view.memSearch?.statusText ?? "").length > 0
+                            text: root.view.memSearch?.statusText ?? ""
+                            color: ThemeInk.corona
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                        }
+                    }
+
+                    ListView {
+                        visible: deskMemSearchModel.count > 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.round(78 * root.px)
+                        clip: true
+                        spacing: Math.round(2 * root.px)
+                        model: deskMemSearchModel
+                        delegate: Rectangle {
+                            id: deskMsRow
+                            required property int index
+                            required property var item
+                            width: ListView.view.width
+                            height: Math.round(22 * root.px)
+                            radius: Math.round(4 * root.px)
+                            color: (root.view.memSearch?.cursor ?? 0) === deskMsRow.index ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.margins: Math.round(6 * root.px)
+                                text: deskMsRow.item.summary ?? ""
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                elide: Text.ElideRight
+                            }
+                            TapHandler { onTapped: root.debugModel.selectMemSearchMatch(deskMsRow.index) }
+                        }
                     }
 
                     ListView {
@@ -1646,17 +1880,27 @@ Item {
                                     spacing: Math.round(4 * root.px)
                                     Repeater {
                                         model: hexRow.modelData.hex_cells ?? []
-                                        delegate: Text {
+                                        delegate: Rectangle {
                                             id: hexCell
                                             required property int index
                                             required property string modelData
                                             readonly property int cellOffset: hexRow.index * 16 + hexCell.index
                                             readonly property bool selected: (root.view.memoryCursor?.offset ?? 0) === hexCell.cellOffset
-                                            text: hexCell.modelData
-                                            color: hexCell.selected ? Kit.Tokens.accent : ThemeInk.text
-                                            font.family: Kit.Tokens.faceCode
-                                            font.pixelSize: Math.max(10, Math.round(11 * root.px))
-                                            font.weight: hexCell.selected ? Kit.Tokens.weightTitle : Kit.Tokens.weightSentence
+                                            readonly property string heatBg: hexRow.modelData.cell_bgs?.[hexCell.index] ?? "transparent"
+                                            readonly property string heatFg: hexRow.modelData.cell_fgs?.[hexCell.index] ?? ""
+                                            width: hexCellTxt.implicitWidth + Math.round(4 * root.px)
+                                            height: Math.round(18 * root.px)
+                                            radius: Math.round(3 * root.px)
+                                            color: hexCell.selected ? Kit.Tokens.accent : hexCell.heatBg
+                                            Text {
+                                                id: hexCellTxt
+                                                anchors.centerIn: parent
+                                                text: hexCell.modelData
+                                                color: hexCell.selected ? Kit.Tokens.overAccent : (hexCell.heatFg.length > 0 ? hexCell.heatFg : ThemeInk.text)
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                                font.weight: hexCell.selected ? Kit.Tokens.weightTitle : Kit.Tokens.weightSentence
+                                            }
                                             TapHandler {
                                                 onTapped: root.debugModel.selectMemoryCursor(hexCell.cellOffset)
                                             }
@@ -1744,6 +1988,23 @@ Item {
                                 }
                             }
                         }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.coronaSoft
+                            implicitWidth: deskDisModeTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskDisModeTxt
+                                anchors.centerIn: parent
+                                text: root.view.disasmHintLabel ?? ""
+                                color: ThemeInk.corona
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.cycleDisasmHint() }
+                        }
                         Item { Layout.fillWidth: true }
                         Rectangle {
                             visible: root.view.writableRegisters ?? false
@@ -1806,6 +2067,87 @@ Item {
                         }
                     }
 
+                    Flow {
+                        visible: root.view.cdl?.supported ?? false
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Text {
+                            visible: (root.view.cdl?.coverageText ?? "").length > 0
+                            text: root.view.cdl?.coverageText ?? ""
+                            color: (root.view.cdl?.armed ?? false) ? ThemeInk.success : ThemeInk.corona
+                            font.family: Kit.Tokens.faceCode
+                            font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                        }
+                        Rectangle {
+                            height: Math.round(22 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: (root.view.cdl?.armed ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskCdlArmTxt.implicitWidth + Math.round(10 * root.px)
+                            Text {
+                                id: deskCdlArmTxt
+                                anchors.centerIn: parent
+                                text: (root.view.cdl?.armed ?? false) ? (root.labels.disarmBtn ?? "") : (root.labels.armBtn ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.cdlToggleArm() }
+                        }
+                        Rectangle {
+                            height: Math.round(22 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskCdlClrTxt.implicitWidth + Math.round(10 * root.px)
+                            Text {
+                                id: deskCdlClrTxt
+                                anchors.centerIn: parent
+                                text: root.labels.clearBtn ?? ""
+                                color: ThemeInk.text
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.cdlClear() }
+                        }
+                        Rectangle {
+                            height: Math.round(22 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskCdlSavTxt.implicitWidth + Math.round(10 * root.px)
+                            Text {
+                                id: deskCdlSavTxt
+                                anchors.centerIn: parent
+                                text: root.labels.cdlSaveBtn ?? ""
+                                color: ThemeInk.text
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.cdlSave() }
+                        }
+                        Rectangle {
+                            height: Math.round(22 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskCdlLdTxt.implicitWidth + Math.round(10 * root.px)
+                            Text {
+                                id: deskCdlLdTxt
+                                anchors.centerIn: parent
+                                text: root.labels.cdlLoadBtn ?? ""
+                                color: ThemeInk.text
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.cdlLoad() }
+                        }
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -1829,6 +2171,14 @@ Item {
                                     anchors.leftMargin: Math.round(8 * root.px)
                                     anchors.rightMargin: Math.round(8 * root.px)
                                     spacing: Math.round(8 * root.px)
+                                    Text {
+                                        visible: (disRow.item.cdlBadge ?? "").length > 0
+                                        text: disRow.item.cdlBadge ?? ""
+                                        color: (disRow.item.cdlColor ?? "").length > 0 ? disRow.item.cdlColor : ThemeInk.dim
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
                                     Text {
                                         text: disRow.item.addrHex ?? ""
                                         color: ThemeInk.corona
@@ -2188,6 +2538,435 @@ Item {
                                     font.pixelSize: Math.max(10, Math.round(11 * root.px))
                                     TapHandler {
                                         onTapped: root.debugModel.removeWatch(wRow.modelData.id ?? -1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Panel 10B: Instruction Trace Logger.
+                ColumnLayout {
+                    objectName: "desktopDebugTrace"
+                    visible: root.activeTab === (root.keys.trace ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.trace?.armed ?? false) ? ThemeInk.coronaSoft : Kit.Tokens.accent
+                            implicitWidth: deskTrArmTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskTrArmTxt
+                                anchors.centerIn: parent
+                                text: (root.view.trace?.armed ?? false) ? (root.labels.disarmBtn ?? "") : (root.labels.armBtn ?? "")
+                                color: (root.view.trace?.armed ?? false) ? ThemeInk.textStrong : Kit.Tokens.overAccent
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.traceToggleArm() }
+                        }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: deskTrClrTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskTrClrTxt
+                                anchors.centerIn: parent
+                                text: root.labels.clearBtn ?? ""
+                                color: ThemeInk.text
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.traceClear() }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.inputSurface
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            TextField {
+                                id: deskTraceCondInput
+                                anchors.fill: parent
+                                leftPadding: Math.round(8 * root.px)
+                                color: ThemeInk.textStrong
+                                placeholderTextColor: ThemeInk.dim
+                                placeholderText: root.labels.traceFilterPlaceholder ?? ""
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                background: Item {}
+                                onAccepted: root.debugModel.traceSetCondition(deskTraceCondInput.text)
+                            }
+                        }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.trace?.streaming ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: deskTrStrTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskTrStrTxt
+                                anchors.centerIn: parent
+                                text: (root.view.trace?.streaming ?? false) ? (root.labels.traceStreamOn ?? "") : (root.labels.traceStreamOff ?? "")
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.traceToggleStream() }
+                        }
+                        Rectangle {
+                            Layout.preferredHeight: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            implicitWidth: deskTrExpTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskTrExpTxt
+                                anchors.centerIn: parent
+                                text: root.labels.traceExportBtn ?? ""
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.traceExport() }
+                        }
+                    }
+
+                    Text {
+                        text: root.view.trace?.statusText ?? ""
+                        color: ThemeInk.corona
+                        font.family: Kit.Tokens.faceCode
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: Math.round(2 * root.px)
+                        model: deskTraceModel
+                        delegate: Rectangle {
+                            id: deskTrRow
+                            required property int index
+                            required property var item
+                            width: ListView.view.width
+                            height: Math.round(22 * root.px)
+                            color: (root.view.trace?.cursor ?? 0) === deskTrRow.index ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.margins: Math.round(6 * root.px)
+                                text: deskTrRow.item.summary ?? ""
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                elide: Text.ElideRight
+                            }
+                            TapHandler { onTapped: root.debugModel.selectTraceRow(deskTrRow.index) }
+                        }
+                    }
+                }
+
+                // Panel 10C: Hardware Event Viewer (Raster Canvas + Crosshair + Category Filters + Step Scanline/Dot).
+                ColumnLayout {
+                    objectName: "desktopDebugEvents"
+                    visible: root.activeTab === (root.keys.events ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Rectangle {
+                            height: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: (root.view.hwEvents?.armed ?? false) ? ThemeInk.coronaSoft : Kit.Tokens.accent
+                            width: deskEvArmTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskEvArmTxt
+                                anchors.centerIn: parent
+                                text: (root.view.hwEvents?.armed ?? false) ? (root.labels.disarmBtn ?? "") : (root.labels.armBtn ?? "")
+                                color: (root.view.hwEvents?.armed ?? false) ? ThemeInk.textStrong : Kit.Tokens.overAccent
+                                font.family: Kit.Tokens.faceInterface
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.hwEventsToggleArm() }
+                        }
+                        Rectangle {
+                            height: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskEvSlTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskEvSlTxt
+                                anchors.centerIn: parent
+                                text: root.labels.stepScanlineBtn ?? ""
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.runControl(root.ops.stepScanline ?? "") }
+                        }
+                        Rectangle {
+                            height: Math.round(26 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            width: deskEvDotTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskEvDotTxt
+                                anchors.centerIn: parent
+                                text: root.labels.stepDotBtn ?? ""
+                                color: ThemeInk.textStrong
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.runControl(root.ops.stepDot ?? "") }
+                        }
+                        Repeater {
+                            model: root.view.hwEvents?.categories ?? []
+                            delegate: Rectangle {
+                                id: deskEvCat
+                                required property var modelData
+                                height: Math.round(24 * root.px)
+                                radius: Math.round(5 * root.px)
+                                color: (deskEvCat.modelData.active ?? false) ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                                border.width: 1
+                                border.color: ThemeInk.hairline
+                                width: deskEvCatTxt.implicitWidth + Math.round(10 * root.px)
+                                Text {
+                                    id: deskEvCatTxt
+                                    anchors.centerIn: parent
+                                    text: deskEvCat.modelData.label ?? ""
+                                    color: ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                }
+                                TapHandler { onTapped: root.debugModel.hwEventsToggleCategory(deskEvCat.modelData.bit ?? 0) }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: Math.round(10 * root.px)
+
+                        Item {
+                            id: deskEvCanvasWrap
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: 55
+                            Image {
+                                anchors.fill: parent
+                                fillMode: Image.Stretch
+                                smooth: false
+                                cache: false
+                                source: root.view.hwEventsImageUrl ?? ""
+                            }
+                            Rectangle {
+                                visible: (root.view.hwEventsImageUrl ?? "").length > 0
+                                x: (root.view.hwEvents?.crosshairX ?? 0) * deskEvCanvasWrap.width
+                                y: 0
+                                width: 1
+                                height: deskEvCanvasWrap.height
+                                color: ThemeInk.corona
+                            }
+                            Rectangle {
+                                visible: (root.view.hwEventsImageUrl ?? "").length > 0
+                                x: 0
+                                y: (root.view.hwEvents?.crosshairY ?? 0) * deskEvCanvasWrap.height
+                                width: deskEvCanvasWrap.width
+                                height: 1
+                                color: ThemeInk.corona
+                            }
+                            TapHandler {
+                                onTapped: (pt) => root.debugModel.probeHwEventAt(
+                                    pt.position.x / Math.max(1, deskEvCanvasWrap.width),
+                                    pt.position.y / Math.max(1, deskEvCanvasWrap.height)
+                                )
+                            }
+                        }
+
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: 45
+                            clip: true
+                            spacing: Math.round(2 * root.px)
+                            model: deskHwEventsModel
+                            delegate: Rectangle {
+                                id: deskEvRow
+                                required property int index
+                                required property var item
+                                width: ListView.view.width
+                                height: Math.round(22 * root.px)
+                                color: (root.view.hwEvents?.cursor ?? 0) === deskEvRow.index ? ThemeInk.coronaSoft : ThemeInk.surfaceRaised
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.margins: Math.round(6 * root.px)
+                                    text: deskEvRow.item.summary ?? ""
+                                    color: ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                    elide: Text.ElideRight
+                                }
+                                TapHandler { onTapped: root.debugModel.selectHwEvent(deskEvRow.index) }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: root.view.hwEvents?.rasterText ?? ""
+                        color: ThemeInk.corona
+                        font.family: Kit.Tokens.faceCode
+                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                    }
+                }
+
+                // Panel 10D: Decoded MMIO Bitfield Inspector & Hardware Units.
+                ColumnLayout {
+                    objectName: "desktopDebugUnits"
+                    visible: root.activeTab === (root.keys.units ?? "") && root.panelNotice.length === 0
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(8 * root.px)
+
+                    Flow {
+                        visible: (root.view.mmio?.groups ?? []).length > 0
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * root.px)
+                        Rectangle {
+                            height: Math.round(24 * root.px)
+                            radius: Math.round(5 * root.px)
+                            color: (root.view.mmio?.selectedGroup ?? "").length === 0 ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                            width: deskMmioAllTxt.implicitWidth + Math.round(12 * root.px)
+                            Text {
+                                id: deskMmioAllTxt
+                                anchors.centerIn: parent
+                                text: root.labels.mmioAllGroups ?? ""
+                                color: (root.view.mmio?.selectedGroup ?? "").length === 0 ? Kit.Tokens.overAccent : ThemeInk.text
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                            }
+                            TapHandler { onTapped: root.debugModel.selectMmioGroup("") }
+                        }
+                        Repeater {
+                            model: root.view.mmio?.groups ?? []
+                            delegate: Rectangle {
+                                id: deskMmioGrp
+                                required property var modelData
+                                readonly property bool active: (root.view.mmio?.selectedGroup ?? "") === (deskMmioGrp.modelData ?? "")
+                                height: Math.round(24 * root.px)
+                                radius: Math.round(5 * root.px)
+                                color: deskMmioGrp.active ? Kit.Tokens.accent : ThemeInk.surfaceRaised
+                                width: deskMmioGrpTxt.implicitWidth + Math.round(12 * root.px)
+                                Text {
+                                    id: deskMmioGrpTxt
+                                    anchors.centerIn: parent
+                                    text: deskMmioGrp.modelData ?? ""
+                                    color: deskMmioGrp.active ? Kit.Tokens.overAccent : ThemeInk.text
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                }
+                                TapHandler { onTapped: root.debugModel.selectMmioGroup(deskMmioGrp.modelData ?? "") }
+                            }
+                        }
+                    }
+
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: Math.round(6 * root.px)
+                        model: deskMmioModel
+                        delegate: Rectangle {
+                            id: deskMmioRow
+                            required property int index
+                            required property var item
+                            width: ListView.view.width
+                            height: deskMmioCol.implicitHeight + Math.round(12 * root.px)
+                            radius: Math.round(6 * root.px)
+                            color: ThemeInk.surfaceRaised
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            Column {
+                                id: deskMmioCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: Math.round(6 * root.px)
+                                spacing: Math.round(4 * root.px)
+                                RowLayout {
+                                    width: parent.width
+                                    Text {
+                                        text: deskMmioRow.item.title ?? ""
+                                        color: ThemeInk.corona
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: deskMmioRow.item.valueHex ?? ""
+                                        color: ThemeInk.textStrong
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    }
+                                    TapHandler { onTapped: root.debugModel.selectMmioReg(deskMmioRow.index) }
+                                }
+                                Flow {
+                                    width: parent.width
+                                    spacing: Math.round(4 * root.px)
+                                    Repeater {
+                                        model: deskMmioRow.item.fields ?? []
+                                        delegate: Rectangle {
+                                            id: deskFChip
+                                            required property int index
+                                            required property var modelData
+                                            height: Math.round(20 * root.px)
+                                            radius: Math.round(4 * root.px)
+                                            color: (deskFChip.modelData.active ?? false) ? ThemeInk.coronaSoft : ThemeInk.inputSurface
+                                            border.width: 1
+                                            border.color: ThemeInk.hairline
+                                            width: deskFChipTxt.implicitWidth + Math.round(10 * root.px)
+                                            Text {
+                                                id: deskFChipTxt
+                                                anchors.centerIn: parent
+                                                text: deskFChip.modelData.chipText ?? ""
+                                                color: ThemeInk.textStrong
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(9, Math.round(10 * root.px))
+                                            }
+                                            TapHandler {
+                                                onTapped: {
+                                                    if (deskFChip.modelData.canToggle ?? false) {
+                                                        root.debugModel.toggleMmioField(deskMmioRow.index, deskFChip.index)
+                                                    } else {
+                                                        root.debugModel.selectMmioReg(deskMmioRow.index)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -102,7 +102,19 @@ pub fn debug_picture(buffers: &Buffers, runtime: Option<&Runtime>, session: Opti
         "tile_sheet" => unpack_rgba(svc.tile_sheet(sid).ok()??),
         "palette_swatch" => unpack_rgba(svc.palette_swatch(sid).ok()??),
         "frame" | "live_frame" => pictures::picture(rt, sid, "now"),
-        _ => what.strip_prefix("gfx/").and_then(|v| unpack_rgba(svc.gfx_view(sid, v).ok()??)),
+        "hw_events" => svc
+            .has_hw_events_op()
+            .then(|| svc.hw_events_canvas(sid, 0, None, true).ok())
+            .flatten()
+            .and_then(unpack_rgba),
+        _ => {
+            if let Some(rest) = what.strip_prefix("gfx_tilemap_") {
+                let view = format!("tilemap:{rest}");
+                svc.gfx_view(sid, &view).ok().flatten().and_then(unpack_rgba)
+            } else {
+                what.strip_prefix("gfx/").and_then(|v| unpack_rgba(svc.gfx_view(sid, v).ok()??))
+            }
+        }
     }
 }
 

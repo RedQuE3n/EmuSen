@@ -146,6 +146,9 @@ pub struct Dsp {
     pub echo_length: u16,
     /// The left sample made at cycle 26, held until the right one at 27 so that the pair leaves whole (§69).
     pub left: i16,
+    /// Host-only muted mix accumulators and left latch; not in the saved state.
+    pub host_main: [i32; 2],
+    pub host_left: i16,
     /// Per-voice mute bitmask (bit n mutes voice n); not in the saved state.
     pub mute_mask: u8,
     /// Optional BRR sample byte addresses fetched when APURAM CDL is armed; not in the saved state.
@@ -188,6 +191,8 @@ impl Default for Dsp {
             echo_offset: 0,
             echo_length: 0,
             left: 0,
+            host_main: [0; 2],
+            host_left: 0,
             mute_mask: 0,
             cdl_pcm: None,
         }
@@ -321,6 +326,8 @@ impl Dsp {
             }
         }
         self.left = u.u16() as i16;
+        self.host_main = self.main;
+        self.host_left = self.left;
     }
 
     pub fn read(&self, address: u8) -> u8 {
@@ -366,6 +373,16 @@ impl Dsp {
 
     /// One DSP step, in the SPC700 cycle it shares; `writable` is TEST bit 1, `out` takes the stereo sample.
     pub fn step(&mut self, ram: &mut [u8], writable: bool, out: &mut Vec<i16>) {
+        if self.cdl_pcm.is_some() {
+            self.step_inner::<true>(ram, writable, out);
+        } else {
+            self.step_inner::<false>(ram, writable, out);
+        }
+    }
+
+    /// Monomorphized DSP step so plain frames have no `cdl_pcm` branch in `s3b`.
+    #[inline]
+    pub(crate) fn step_inner<const CDL: bool>(&mut self, ram: &mut [u8], writable: bool, out: &mut Vec<i16>) {
         let s = self.step;
         self.step = (s + 1) & 31;
         match s {
@@ -375,7 +392,7 @@ impl Dsp {
             }
             1 => {
                 self.s6(0);
-                self.s3(1, ram);
+                self.s3::<CDL>(1, ram);
             }
             2 => {
                 self.s7(0);
@@ -390,7 +407,7 @@ impl Dsp {
             4 => {
                 self.s9(0);
                 self.s6(1);
-                self.s3(2, ram);
+                self.s3::<CDL>(2, ram);
             }
             5 => {
                 self.s7(1);
@@ -405,7 +422,7 @@ impl Dsp {
             7 => {
                 self.s9(1);
                 self.s6(2);
-                self.s3(3, ram);
+                self.s3::<CDL>(3, ram);
             }
             8 => {
                 self.s7(2);
@@ -420,7 +437,7 @@ impl Dsp {
             10 => {
                 self.s9(2);
                 self.s6(3);
-                self.s3(4, ram);
+                self.s3::<CDL>(4, ram);
             }
             11 => {
                 self.s7(3);
@@ -435,7 +452,7 @@ impl Dsp {
             13 => {
                 self.s9(3);
                 self.s6(4);
-                self.s3(5, ram);
+                self.s3::<CDL>(5, ram);
             }
             14 => {
                 self.s7(4);
@@ -450,7 +467,7 @@ impl Dsp {
             16 => {
                 self.s9(4);
                 self.s6(5);
-                self.s3(6, ram);
+                self.s3::<CDL>(6, ram);
             }
             17 => {
                 self.s1(0);
@@ -465,7 +482,7 @@ impl Dsp {
             19 => {
                 self.s9(5);
                 self.s6(6);
-                self.s3(7, ram);
+                self.s3::<CDL>(7, ram);
             }
             20 => {
                 self.s1(1);
@@ -498,7 +515,7 @@ impl Dsp {
                 }
             }
             25 => {
-                self.s3b(0, ram);
+                self.s3b::<CDL>(0, ram);
                 self.s9(7);
                 self.t_ffc[6] = self.regs[0x6F] as i8;
                 self.t_ffc[7] = self.regs[0x7F] as i8;
@@ -570,9 +587,9 @@ impl Dsp {
         x.adsr1 = adsr1;
     }
 
-    fn s3(&mut self, v: usize, ram: &[u8]) {
+    fn s3<const CDL: bool>(&mut self, v: usize, ram: &[u8]) {
         self.s3a(v);
-        self.s3b(v, ram);
+        self.s3b::<CDL>(v, ram);
         self.s3c(v);
     }
 
@@ -585,16 +602,18 @@ impl Dsp {
         self.voices[v].pitch = p;
     }
 
-    fn s3b(&mut self, v: usize, ram: &[u8]) {
+    fn s3b<const CDL: bool>(&mut self, v: usize, ram: &[u8]) {
         let x = &mut self.voices[v];
         let hdr = x.brr_addr;
         let dat = hdr.wrapping_add(x.brr_offset as u16);
         x.header = ram[hdr as usize];
         x.data = ram[dat as usize];
-        if let Some(log) = self.cdl_pcm.as_mut() {
-            log.push(hdr);
-            log.push(dat);
-            log.push(dat.wrapping_add(1));
+        if CDL {
+            if let Some(log) = self.cdl_pcm.as_mut() {
+                log.push(hdr);
+                log.push(dat);
+                log.push(dat.wrapping_add(1));
+            }
         }
     }
 
@@ -652,9 +671,9 @@ impl Dsp {
         let muted = self.mute_mask & (1 << v) != 0;
         let x = &mut self.voices[v];
         let side = clamp16((x.out * vol) >> 6);
-        if !muted {
-            self.main[0] = clamp16(self.main[0] + side);
-        }
+        self.main[0] = clamp16(self.main[0] + side);
+        let host_side = if muted { 0 } else { side };
+        self.host_main[0] = clamp16(self.host_main[0] + host_side);
         if eon {
             self.echo[0] = clamp16(self.echo[0] + side);
         }
@@ -678,9 +697,9 @@ impl Dsp {
         let muted = self.mute_mask & bit != 0;
         let x = &mut self.voices[v];
         let side = clamp16((x.out * vol) >> 6);
-        if !muted {
-            self.main[1] = clamp16(self.main[1] + side);
-        }
+        self.main[1] = clamp16(self.main[1] + side);
+        let host_side = if muted { 0 } else { side };
+        self.host_main[1] = clamp16(self.host_main[1] + host_side);
         if eon {
             self.echo[1] = clamp16(self.echo[1] + side);
         }
@@ -735,19 +754,28 @@ impl Dsp {
         let fir = self.fir(side);
         self.fir_out[side] = fir;
         let (mvol, evol) = if side == 0 { (reg::MVOLL, reg::EVOLL) } else { (reg::MVOLR, reg::EVOLR) };
-        let main = ((self.main[side] * self.regs[mvol] as i8 as i32) >> 7) as i16 as i32;
-        let echo = if self.mute_mask == 0xFF { 0 } else { ((fir * self.regs[evol] as i8 as i32) >> 7) as i16 as i32 };
-        let mut sample = clamp16(main + echo);
+        let mvol_v = self.regs[mvol] as i8 as i32;
+        let evol_v = self.regs[evol] as i8 as i32;
+        let echo = ((fir * evol_v) >> 7) as i16 as i32;
+        let hw_main = ((self.main[side] * mvol_v) >> 7) as i16 as i32;
+        let mut hw_sample = clamp16(hw_main + echo);
+        let host_main = ((self.host_main[side] * mvol_v) >> 7) as i16 as i32;
+        let host_echo = if self.mute_mask == 0xFF { 0 } else { echo };
+        let mut host_sample = clamp16(host_main + host_echo);
         if self.regs[reg::FLG] & 0x40 != 0 {
-            sample = 0;
+            hw_sample = 0;
+            host_sample = 0;
         }
         if side == 0 {
-            self.left = sample as i16;
+            self.left = hw_sample as i16;
+            self.host_left = host_sample as i16;
         } else {
-            out.extend([self.left, sample as i16]);
+            out.extend([self.host_left, host_sample as i16]);
             self.left = 0;
+            self.host_left = 0;
         }
         self.main[side] = 0;
+        self.host_main[side] = 0;
         if side == 0 {
             self.t_efb = self.regs[reg::EFB] as i8;
         }

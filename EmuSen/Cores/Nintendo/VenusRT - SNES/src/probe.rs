@@ -18,9 +18,7 @@ pub struct Probe {
     /// Instruction trace state and buffered records when tracing this processor.
     pub trace: bool,
     pub trace_flags: u32,
-    pub trace_limit: usize,
     pub trace_records: Vec<TraceRecord>,
-    pub ring_full: bool,
     /// Last memory access captured for the current traced instruction: (addr, val, trace_rec flags).
     pub trace_mem: Option<(u32, u8, u32)>,
     /// APURAM CDL tracking marks (address, cdl_bits) when armed.
@@ -30,16 +28,16 @@ pub struct Probe {
     pub halted: Option<u32>,
     /// The next step is taken without its check: the one a halt was resumed from.
     pub resume: bool,
-    /// The step in progress, for stamping its stores, and the end of its fetched instruction bytes.
+    /// Current instruction address and fetched byte length for stamping stores and filtering fetches.
     pub at: u32,
-    pub insn_end: u32,
+    pub insn_len: u32,
 }
 
 impl Probe {
     /// Before the step at `pc`: true to stop in front of it.
     #[inline]
     pub fn before(&mut self, pc: u32) -> bool {
-        if self.halted.is_some() || self.ring_full {
+        if self.halted.is_some() {
             return true;
         }
         if std::mem::take(&mut self.resume) {
@@ -47,15 +45,11 @@ impl Probe {
             self.halted = Some(pc);
             return true;
         }
-        if self.trace && self.trace_records.len() >= self.trace_limit {
-            self.ring_full = true;
-            return true;
-        }
         if self.coverage {
             self.steps.push(pc);
         }
         self.at = pc;
-        self.insn_end = pc;
+        self.insn_len = 0;
         self.trace_mem = None;
         false
     }
@@ -75,14 +69,17 @@ impl Probe {
 
     #[inline]
     pub fn load(&mut self, address: u32, value: u8) {
-        let is_fetch = self.insn_end > self.at && address >= self.at && address < self.insn_end;
+        let is_fetch = self.insn_len > 0 && ((address.wrapping_sub(self.at) & 0xFFFF) < self.insn_len);
+        if is_fetch {
+            return;
+        }
         if let Some(log) = self.reads.as_mut() {
             log.push((address, value, self.at));
         }
-        if !is_fetch && self.trace && (self.trace_flags & emusen_native::debug::trace_cfg::MEMORY != 0) && self.trace_mem.is_none() {
+        if self.trace && (self.trace_flags & emusen_native::debug::trace_cfg::MEMORY != 0) && self.trace_mem.is_none() {
             self.trace_mem = Some((address, value, emusen_native::debug::trace_rec::MEM_READ));
         }
-        if !is_fetch && self.cdl {
+        if self.cdl {
             self.cdl_marks.push((address, emusen_native::debug::cdl::DATA_READ as u8));
         }
     }

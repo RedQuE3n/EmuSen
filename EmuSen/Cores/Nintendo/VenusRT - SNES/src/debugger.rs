@@ -103,26 +103,46 @@ impl Default for DebugV120 {
 }
 
 /// Checks whether stepping from `(f0, l0, d0)` to `(f1, l1, d1)` reached the armed raster target.
-fn raster_crossed(before: (u64, u16, u16), after: (u64, u16, u16), stop_scanline: i32, stop_dot: i32) -> u32 {
+fn raster_crossed(before: (u64, u16, u16), after: (u64, u16, u16), lines_before: u16, stop_scanline: i32, stop_dot: i32) -> u32 {
     if stop_scanline == raster::NONE {
         return 0;
     }
+    if stop_dot != raster::NONE && (stop_dot < 0 || stop_dot >= 340) {
+        return 0;
+    }
     if stop_scanline == raster::ANY {
-        let td = stop_dot as u16;
-        let hit = if before.0 == after.0 && before.1 == after.1 {
-            before.2 < td && after.2 >= td
+        if stop_dot == raster::NONE {
+            return 0;
+        }
+        let td = stop_dot;
+        let bd = before.2 as i32;
+        let ad = after.2 as i32;
+        let lines_elapsed = if before.0 == after.0 {
+            (after.1 as i64) - (before.1 as i64)
         } else {
-            before.2 < td || after.2 >= td
+            (lines_before as i64 - before.1 as i64) + (after.1 as i64)
+        };
+        let hit = match lines_elapsed {
+            0 => bd < td && ad >= td,
+            1 => bd < td || ad >= td,
+            _ => true,
         };
         return if hit { stop::DOT } else { 0 };
     }
-    let tl = stop_scanline as u16;
-    let td = if stop_dot == raster::NONE { 0 } else { stop_dot as u16 };
-    let pos = |l: u16, d: u16| (l as u32) * 512 + (d as u32);
-    let target = pos(tl, td);
-    let b = pos(before.1, before.2);
-    let a = pos(after.1, after.2);
-    let hit = if before.0 == after.0 { b < target && a >= target } else { b < target || a >= target };
+    if stop_scanline < 0 {
+        return 0;
+    }
+    let pos = |l: i64, d: i64| l * 512 + d;
+    let td = if stop_dot == raster::NONE { 0 } else { stop_dot as i64 };
+    let target = pos(stop_scanline as i64, td);
+    let b = pos(before.1 as i64, before.2 as i64);
+    let a = pos(after.1 as i64, after.2 as i64);
+    let frame_end = pos(lines_before as i64, 0);
+    let hit = if before.0 == after.0 {
+        b < target && a >= target
+    } else {
+        (b < target && target < frame_end) || a >= target
+    };
     if !hit {
         0
     } else if stop_dot == raster::NONE {
@@ -483,10 +503,13 @@ impl Machine {
 
     /// Configures 8-bit CDL tracking on supported spaces (CpuBus=0, WRAM=2, VRAM=3, SRAM=6, APURAM=7).
     pub fn debug_set_cdl_space(&mut self, space: u32, flags: u32) -> Result<(), i32> {
-        if !matches!(space, 0 | 2 | 3 | 6 | 7) {
+        if flags & !cdl_cfg::ALL != 0 {
             return Err(status::NOT_SUPPORTED);
         }
         let size = <Machine as emusen_native::core::Core>::space_size(self, space)? as usize;
+        if !matches!(space, 0 | 2 | 3 | 6 | 7) {
+            return Err(status::NOT_SUPPORTED);
+        }
         let idx = space as usize;
         if flags & cdl_cfg::CLEAR != 0 {
             self.debug_v120.cdl_maps[idx].fill(0);
@@ -506,6 +529,7 @@ impl Machine {
 
     /// Returns the CDL bitmap slice for `space` (empty if never armed or written).
     pub fn debug_cdl_slice(&self, space: u32) -> Result<&[u8], i32> {
+        <Machine as emusen_native::core::Core>::space_size(self, space)?;
         if !matches!(space, 0 | 2 | 3 | 6 | 7) {
             return Err(status::NOT_SUPPORTED);
         }
@@ -514,10 +538,13 @@ impl Machine {
 
     /// Writes or ORs `data` into `space`'s CDL bitmap, lazily allocating it to the space's size.
     pub fn debug_cdl_write_space(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
-        if !matches!(space, 0 | 2 | 3 | 6 | 7) {
+        if mode > cdl_write::OR {
             return Err(status::NOT_SUPPORTED);
         }
         let size = <Machine as emusen_native::core::Core>::space_size(self, space)? as usize;
+        if !matches!(space, 0 | 2 | 3 | 6 | 7) {
+            return Err(status::NOT_SUPPORTED);
+        }
         let map = &mut self.debug_v120.cdl_maps[space as usize];
         if map.len() < size {
             map.resize(size, 0);
@@ -585,8 +612,6 @@ impl Machine {
 
     /// Fits each probe and bus observer the active tables ask for and removes the others.
     fn arm(&mut self, resume: u32) {
-        let cap = self.hooks.capacity;
-        let trace_remaining = cap.saturating_sub(self.debug_v120.trace_queue.len());
         let trace_flags = self.debug_v120.trace_flags;
         for n in 1..=2u32 {
             let breakpoints = self.debug_breakpoints[n as usize - 1].clone();
@@ -604,11 +629,9 @@ impl Machine {
             p.breakpoints = breakpoints;
             p.coverage = coverage;
             p.halted = None;
-            p.ring_full = false;
             p.resume = resume == n;
             p.trace = trace;
             p.trace_flags = trace_flags;
-            p.trace_limit = trace_remaining;
             p.cdl = cdl_on;
             if !stores {
                 p.stores = None;
@@ -822,7 +845,7 @@ impl Machine {
             let pc = self.cpu.pc_address();
             if !unchecked {
                 let mut why = self.hooks.stop_before(pc);
-                if trace_cpu && self.debug_v120.trace_queue.len() >= self.hooks.capacity {
+                if self.debug_v120.trace_mask != 0 && self.debug_v120.trace_queue.len() >= self.hooks.capacity {
                     why |= stop::RING;
                 }
                 if self.hooks.reads && !self.hooks.read_break_ranges.is_empty() && !(self.cpu.waiting || self.cpu.stopped) {
@@ -840,6 +863,7 @@ impl Machine {
             self.hooks.record(pc);
             let idle = self.cpu.waiting || self.cpu.stopped;
             let beam_before = self.sys.beam();
+            let lines_before = self.sys.timing.lines();
             let frame_before = self.sys.timing.frame;
             let clock_before = self.sys.timing.clock;
             let cpu_before = self.cpu;
@@ -866,7 +890,7 @@ impl Machine {
                 obs.last_mem = None;
             }
             self.took = 0;
-            self.step();
+            self.step_observed();
             let new_pc = self.cpu.pc_address();
             self.note_flow(pc, opcode, idle);
             if let Some(log) = self.sys.stores.as_mut() {
@@ -1022,6 +1046,7 @@ impl Machine {
                 let rwhy = raster_crossed(
                     (frame_before, beam_before.line, beam_before.dot),
                     (frame_after, beam_after.line, beam_after.dot),
+                    lines_before,
                     self.debug_v120.stop_scanline,
                     self.debug_v120.stop_dot,
                 );
@@ -1071,14 +1096,6 @@ impl Machine {
 
     /// Catches up SPC700 and DSP probes, drains their observations, and returns any halting processor and reason.
     fn observe_others(&mut self) -> Option<(u32, u32)> {
-        let cap = self.hooks.capacity;
-        let rem = cap.saturating_sub(self.debug_v120.trace_queue.len());
-        for n in 1..=2u32 {
-            if let Some(Some(p)) = self.probe_slot(n) {
-                p.trace_limit = rem;
-                p.ring_full = false;
-            }
-        }
         let clock = self.sys.timing.clock;
         self.sys.apu.run_to(clock);
         if let Some((dsp, _)) = self.sys.cart.dsp.as_mut() {
@@ -1094,8 +1111,6 @@ impl Machine {
             let cdl_marks = std::mem::take(&mut p.cdl_marks);
             if p.halted.is_some() && halted.is_none() {
                 halted = Some((n, stop::BREAKPOINT));
-            } else if p.ring_full && halted.is_none() {
-                halted = Some((n, stop::RING));
             }
             for pc in steps {
                 self.hooks.record_on(n as usize, pc);

@@ -204,13 +204,15 @@ impl Ppu {
         self.regs[0x00] & 0x80 != 0
     }
 
-    /// Marks a VRAM word's two bytes as fetched by PPU rendering when VRAM CDL is armed.
+    /// Marks a VRAM word's two bytes as fetched by PPU rendering when `CDL` is enabled.
     #[inline(always)]
-    fn mark_vram(&mut self, word: usize) {
-        if let Some(cdl) = self.vram_cdl.as_mut() {
-            let a = (word & 0x7FFF) * 2;
-            cdl[a] |= emusen_native::debug::cdl::DRAWN_PPU as u8;
-            cdl[a + 1] |= emusen_native::debug::cdl::DRAWN_PPU as u8;
+    fn mark_vram<const CDL: bool>(&mut self, word: usize) {
+        if CDL {
+            if let Some(cdl) = self.vram_cdl.as_mut() {
+                let a = (word & 0x7FFF) * 2;
+                cdl[a] |= emusen_native::debug::cdl::DRAWN_PPU as u8;
+                cdl[a + 1] |= emusen_native::debug::cdl::DRAWN_PPU as u8;
+            }
         }
     }
 
@@ -489,6 +491,14 @@ impl Ppu {
     /// first 32 in range from the first sprite, then up to 34 tiles loaded from the last of them back, setting
     /// $213E's flags. The tiles are decoded a row at a time into the line's sprite pixels unless the picture is skipped.
     fn evaluate(&mut self, line: u16) {
+        if self.vram_cdl.is_some() {
+            self.evaluate_inner::<true>(line);
+        } else {
+            self.evaluate_inner::<false>(line);
+        }
+    }
+
+    fn evaluate_inner<const CDL: bool>(&mut self, line: u16) {
         if !self.skip {
             self.obj_line.fill(0);
         }
@@ -546,7 +556,7 @@ impl Ppu {
                 tiles += 1;
                 if !self.skip {
                     let column = if attr & 0x40 != 0 { columns - 1 - c } else { c };
-                    self.draw_obj_tile(i, attr, column, row, x + 8 * c as i16);
+                    self.draw_obj_tile::<CDL>(i, attr, column, row, x + 8 * c as i16);
                 }
             }
         }
@@ -561,7 +571,7 @@ impl Ppu {
 
     /// One 8-pixel row of an OBJ's tile, decoded once, into the line's sprite pixels at screen X `at`; a sprite loaded
     /// later is one nearer the first, so it covers what is there.
-    fn draw_obj_tile(&mut self, i: usize, attr: u8, column: u16, row: u16, at: i16) {
+    fn draw_obj_tile<const CDL: bool>(&mut self, i: usize, attr: u8, column: u16, row: u16, at: i16) {
         let obsel = self.regs[0x01] as u16;
         let c = self.oam[i * 4 + 2] as u16;
         // The tile table is 16 by 16 and wraps in each direction (anomie, "Character table in VRAM").
@@ -569,8 +579,8 @@ impl Ppu {
         let name = if attr & 1 != 0 { (((obsel >> 3) & 3) + 1) << 12 } else { 0 };
         let word = (((obsel & 7) << 13) + (tile << 4) + name + (row & 7)) & 0x7FFF;
         let word2 = (word + 8) & 0x7FFF;
-        self.mark_vram(word as usize);
-        self.mark_vram(word2 as usize);
+        self.mark_vram::<CDL>(word as usize);
+        self.mark_vram::<CDL>(word2 as usize);
         let (w0, w1) = (self.vram[word as usize], self.vram[word2 as usize]);
         let palette = 128 + (((attr >> 1) & 7) as u16) * 16;
         let priority = ((attr >> 4) & 3) as u16;
@@ -589,6 +599,14 @@ impl Ppu {
 
     /// Draws the pixels of `line` not yet drawn, up to `to`, from the registers as they stand.
     pub fn draw_to(&mut self, line: u16, to: u16) {
+        if self.vram_cdl.is_some() {
+            self.draw_to_inner::<true>(line, to);
+        } else {
+            self.draw_to_inner::<false>(line, to);
+        }
+    }
+
+    fn draw_to_inner<const CDL: bool>(&mut self, line: u16, to: u16) {
         let from = self.drawn;
         if to <= from {
             return;
@@ -612,7 +630,7 @@ impl Ppu {
                 self.narrow[row + from as usize * 4..row + to as usize * 4].chunks_exact_mut(4).for_each(|px| px[..3].fill(0));
                 return;
             }
-            self.fill_backgrounds(line, from, to);
+            self.fill_backgrounds::<CDL>(line, from, to);
             self.draw_span(from, to, brightness, false, row, 1);
             return;
         }
@@ -625,7 +643,7 @@ impl Ppu {
             }
             return;
         }
-        self.fill_backgrounds(line, from, to);
+        self.fill_backgrounds::<CDL>(line, from, to);
         self.draw_span(from, to, brightness, hires, row, 2);
     }
 
@@ -686,14 +704,14 @@ impl Ppu {
 
     /// Each background's pixels from `from` to `to` into its line buffer, for the layers either screen shows;
     /// mosaic then repeats each block's first pixel (fullsnes, MOSAIC; D-15 for the rows).
-    fn fill_backgrounds(&mut self, line: u16, from: u16, to: u16) {
+    fn fill_backgrounds<const CDL: bool>(&mut self, line: u16, from: u16, to: u16) {
         let mode = self.regs[0x05] & 7;
         let depths = DEPTHS[mode as usize];
         let shown = self.regs[0x2C] | self.regs[0x2D];
         let mosaic = self.regs[0x06];
         let size = (mosaic >> 4) as u16 + 1;
         if mode == 7 {
-            self.fill_mode7(line, from, to, shown, mosaic, size);
+            self.fill_mode7::<CDL>(line, from, to, shown, mosaic, size);
             return;
         }
         for bg in 0..4 {
@@ -705,7 +723,7 @@ impl Ppu {
             // In half-lines the picture's line L is rows 2L and 2L+1, the field choosing which.
             // A mosaic block there is two half-lines high at the least, so both fields show the even one (anomie, "Mosaic").
             let row = if self.half_lines() { 2 * row + (self.field && !blocks) as u16 } else { row };
-            self.fill_row(bg, mode, row, from, to);
+            self.fill_row::<CDL>(bg, mode, row, from, to);
             if blocks && matches!(mode, 5 | 6) {
                 // In true hi-res a block's first half-pixel, a sub-screen one, fills both screens' (fullsnes, "Hires Notes").
                 for x in from..to {
@@ -724,7 +742,7 @@ impl Ppu {
 
     /// Mode 7's BG1, and with EXTBG its BG2 from the same pixels, for `from` to `to`. Mosaic repeats as for the other
     /// modes, but EXTBG's BG2 takes its vertical blocks from BG1's enable bit and its horizontal ones from its own (anomie).
-    fn fill_mode7(&mut self, line: u16, from: u16, to: u16, shown: u8, mosaic: u8, size: u16) {
+    fn fill_mode7<const CDL: bool>(&mut self, line: u16, from: u16, to: u16, shown: u8, mosaic: u8, size: u16) {
         let extbg = self.regs[0x33] & 0x40 != 0;
         let direct = self.regs[0x30] & 1 != 0;
         for (bg, vertical, horizontal) in [(0usize, mosaic & 1 != 0, mosaic & 1 != 0), (1, mosaic & 1 != 0, mosaic & 2 != 0)] {
@@ -734,7 +752,7 @@ impl Ppu {
             let row = if vertical { line - self.mosaic_row as u16 } else { line };
             for x in from..to {
                 let sx = if horizontal { x - x % size } else { x };
-                let p = self.mode7_pixel(sx, row);
+                let p = self.mode7_pixel::<CDL>(sx, row);
                 self.bg_line[bg][x as usize] = match (bg, p) {
                     (_, 0) => 0,
                     (0, p) if direct => 0x8000 | DIRECT | p as u16,
@@ -749,7 +767,7 @@ impl Ppu {
     /// The 8-bit pixel of mode 7's playing field that screen pixel (sx, sy) shows, 0 if transparent: fullsnes's and
     /// anomie's formula, the origin's products and the line's rounded to 1/4 pixel, the screen flipped by M7SEL, and
     /// the outside of the 1024-pixel field wrapped, transparent or tile 0's.
-    fn mode7_pixel(&mut self, sx: u16, sy: u16) -> u8 {
+    fn mode7_pixel<const CDL: bool>(&mut self, sx: u16, sy: u16) -> u8 {
         let sel = self.regs[0x1A];
         let signed13 = |v: u16| ((v as i32) << 19) >> 19;
         let clip = |v: i32| if v & 0x2000 != 0 { v | !0x3FF } else { v & 0x3FF };
@@ -768,31 +786,31 @@ impl Ppu {
             0
         } else {
             let map_w = ((((py & 0x3FF) >> 3) << 7) | ((px & 0x3FF) >> 3)) as usize;
-            self.mark_vram(map_w);
+            self.mark_vram::<CDL>(map_w);
             self.vram[map_w] & 0xFF
         };
         let char_w = ((tile << 6) | (((py & 7) as u16) << 3) | (px & 7) as u16) as usize;
-        self.mark_vram(char_w);
+        self.mark_vram::<CDL>(char_w);
         (self.vram[char_w] >> 8) as u8
     }
 
     /// A background's line buffer from `from` to `to`, a tile row decoded once for each 8 pixels of the background it
     /// covers; a span that starts or ends inside a chunk takes the part of it that falls inside.
-    fn fill_row(&mut self, bg: usize, mode: u8, line: u16, from: u16, to: u16) {
+    fn fill_row<const CDL: bool>(&mut self, bg: usize, mode: u8, line: u16, from: u16, to: u16) {
         let mut chunk = [0u16; 8];
         let mut x = from;
         while x < to {
-            let (hofs, vofs) = self.scroll(bg, mode, x);
+            let (hofs, vofs) = self.scroll::<CDL>(bg, mode, x);
             let px = x.wrapping_add(hofs);
             let first = (px & 7) as usize;
             let n = (8 - first).min((to - x) as usize);
             let at = x as usize;
             if matches!(mode, 5 | 6) {
                 let mut sub = [0u16; 8];
-                self.decode_chunk_hires(bg, mode, px & !7, line.wrapping_add(vofs), &mut chunk, &mut sub);
+                self.decode_chunk_hires::<CDL>(bg, mode, px & !7, line.wrapping_add(vofs), &mut chunk, &mut sub);
                 self.bg_sub_line[bg][at..at + n].copy_from_slice(&sub[first..first + n]);
             } else {
-                self.decode_chunk(bg, mode, px & !7, line.wrapping_add(vofs), &mut chunk);
+                self.decode_chunk::<CDL>(bg, mode, px & !7, line.wrapping_add(vofs), &mut chunk);
             }
             // A whole chunk is copied at its fixed length, which compiles to moves rather than a call (VenusRT_Native.md §58).
             if n == 8 {
@@ -806,7 +824,7 @@ impl Ppu {
 
     /// The scroll a background is drawn with at screen X: its registers, or in modes 2 and 4 the offsets BG3's map
     /// holds for the visible tile X is in (anomie's "Mode 2" and "Mode 4"; D-16).
-    fn scroll(&mut self, bg: usize, mode: u8, x: u16) -> (u16, u16) {
+    fn scroll<const CDL: bool>(&mut self, bg: usize, mode: u8, x: u16) -> (u16, u16) {
         let (mut hofs, mut vofs) = (self.hofs[bg], self.vofs[bg]);
         if !matches!(mode, 2 | 4 | 6) || bg > 1 {
             return (hofs, vofs);
@@ -817,11 +835,11 @@ impl Ppu {
         }
         let column = ((tile - 1) << 3).wrapping_add(self.hofs[2] & !7);
         let valid = 0x2000 << bg;
-        let first = self.map_entry(2, column, self.vofs[2]);
+        let first = self.map_entry::<CDL>(2, column, self.vofs[2]);
         let (h, v) = if mode == 4 {
             if first & 0x8000 != 0 { (0, first) } else { (first, 0) }
         } else {
-            (first, self.map_entry(2, column, self.vofs[2].wrapping_add(8)))
+            (first, self.map_entry::<CDL>(2, column, self.vofs[2].wrapping_add(8)))
         };
         if h & valid != 0 {
             hofs = (h & 0x03F8) | (hofs & 7);
@@ -833,7 +851,7 @@ impl Ppu {
     }
 
     /// A background's map entry for the point (px, py) of its plane (anomie, "Tile Maps and Character Maps").
-    fn map_entry(&mut self, bg: usize, px: u16, py: u16) -> u16 {
+    fn map_entry<const CDL: bool>(&mut self, bg: usize, px: u16, py: u16) -> u16 {
         let shift = if self.regs[0x05] & (0x10 << bg) != 0 { 4 } else { 3 };
         // Modes 5 and 6 take tiles 16 half-pixels wide whatever the size bit says, which is 8 pixels (anomie).
         let across = if matches!(self.regs[0x05] & 7, 5 | 6) { 3 } else { shift };
@@ -847,15 +865,15 @@ impl Ppu {
         };
         let base = ((sc as u16 >> 2) << 10).wrapping_add(screen << 10);
         let word = (base.wrapping_add(((ty & 31) << 5) | (tx & 31)) & 0x7FFF) as usize;
-        self.mark_vram(word);
+        self.mark_vram::<CDL>(word);
         self.vram[word]
     }
 
     /// The eight pixels of the background at (px0..px0+8, py), px0 a multiple of 8, in screen order and the line
     /// buffer's encoding: the map entry is read and the tile row's words fetched once for all eight.
-    fn decode_chunk(&mut self, bg: usize, mode: u8, px0: u16, py: u16, out: &mut [u16; 8]) {
+    fn decode_chunk<const CDL: bool>(&mut self, bg: usize, mode: u8, px0: u16, py: u16, out: &mut [u16; 8]) {
         let size = if self.regs[0x05] & (0x10 << bg) != 0 { 16u16 } else { 8 };
-        let entry = self.map_entry(bg, px0, py);
+        let entry = self.map_entry::<CDL>(bg, px0, py);
         let hflip = entry & 0x4000 != 0;
         let mut fx = px0 & (size - 1);
         let mut fy = py & (size - 1);
@@ -866,7 +884,7 @@ impl Ppu {
             fy = size - 1 - fy;
         }
         let depth = DEPTHS[mode as usize][bg] as u16;
-        let words = self.tile_row(bg, depth, (entry & 0x3FF) + (fx >> 3) + ((fy >> 3) << 4), fy);
+        let words = self.tile_row::<CDL>(bg, depth, (entry & 0x3FF) + (fx >> 3) + ((fy >> 3) << 4), fy);
         // All eight pixels' colour numbers at once, one a byte, each plane's byte spread and shifted to its bit.
         let mut pixels = 0u64;
         for (plane, w) in words.iter().enumerate().take(depth as usize / 2) {
@@ -882,9 +900,9 @@ impl Ppu {
 
     /// Modes 5 and 6: the tile is 16 half-pixels wide, two tiles side by side; the even half-pixels are the sub
     /// screen's and the odd ones the main's (anomie, "Mode 5").
-    fn decode_chunk_hires(&mut self, bg: usize, mode: u8, px0: u16, py: u16, main: &mut [u16; 8], sub: &mut [u16; 8]) {
+    fn decode_chunk_hires<const CDL: bool>(&mut self, bg: usize, mode: u8, px0: u16, py: u16, main: &mut [u16; 8], sub: &mut [u16; 8]) {
         let size = if self.regs[0x05] & (0x10 << bg) != 0 { 16u16 } else { 8 };
-        let entry = self.map_entry(bg, px0, py);
+        let entry = self.map_entry::<CDL>(bg, px0, py);
         let hflip = entry & 0x4000 != 0;
         let mut fy = py & (size - 1);
         if entry & 0x8000 != 0 {
@@ -892,7 +910,7 @@ impl Ppu {
         }
         let depth = DEPTHS[mode as usize][bg] as u16;
         let tile = (entry & 0x3FF) + ((fy >> 3) << 4);
-        let pair = [self.tile_row(bg, depth, tile, fy), self.tile_row(bg, depth, tile + 1, fy)];
+        let pair = [self.tile_row::<CDL>(bg, depth, tile, fy), self.tile_row::<CDL>(bg, depth, tile + 1, fy)];
         for half in 0..16u16 {
             let column = if hflip { 15 - half } else { half };
             let value = self.encode(bg, mode, depth, entry, &pair[(column >> 3) as usize], 7 - (column & 7));
@@ -905,13 +923,13 @@ impl Ppu {
     }
 
     /// The words of one row of a tile's bitplanes, two planes a word.
-    fn tile_row(&mut self, bg: usize, depth: u16, tile: u16, fy: u16) -> [u16; 4] {
+    fn tile_row<const CDL: bool>(&mut self, bg: usize, depth: u16, tile: u16, fy: u16) -> [u16; 4] {
         let nba = (self.regs[0x0B + bg / 2] >> (4 * (bg & 1))) as u16 & 0x0F;
         let at = (nba << 12).wrapping_add((tile & 0x3FF).wrapping_mul(4 * depth)).wrapping_add(fy & 7);
         let mut words = [0u16; 4];
         for (plane, w) in words.iter_mut().enumerate().take(depth as usize / 2) {
             let word = (at.wrapping_add(8 * plane as u16) & 0x7FFF) as usize;
-            self.mark_vram(word);
+            self.mark_vram::<CDL>(word);
             *w = self.vram[word];
         }
         words
@@ -1223,13 +1241,13 @@ mod tests {
                     }
                     for (px, py) in [(0u16, 0u16), (8, 3), (136, 77), (512, 250), (1016, 1023)] {
                         let mut out = [0u16; 8];
-                        p.decode_chunk(bg, mode, px, py, &mut out);
+                        p.decode_chunk::<false>(bg, mode, px, py, &mut out);
                         let size = if p.regs[0x05] & (0x10 << bg) != 0 { 16u16 } else { 8 };
-                        let entry = p.map_entry(bg, px, py);
+                        let entry = p.map_entry::<false>(bg, px, py);
                         let hflip = entry & 0x4000 != 0;
                         let fx = if hflip { size - 1 - (px & (size - 1)) } else { px & (size - 1) };
                         let fy = if entry & 0x8000 != 0 { size - 1 - (py & (size - 1)) } else { py & (size - 1) };
-                        let words = p.tile_row(bg, depth, (entry & 0x3FF) + (fx >> 3) + ((fy >> 3) << 4), fy);
+                        let words = p.tile_row::<false>(bg, depth, (entry & 0x3FF) + (fx >> 3) + ((fy >> 3) << 4), fy);
                         for (i, &o) in out.iter().enumerate() {
                             let bit = if hflip { i as u16 } else { 7 - i as u16 };
                             assert_eq!(o, p.encode(bg, mode, depth, entry, &words, bit), "mode {mode} bg {bg} ({px}, {py}) pixel {i}");
@@ -1417,7 +1435,7 @@ mod tests {
         }
         p.cgram[1] = 0x7FFF;
         let lit = |p: &mut Ppu, line: u16| -> Vec<u16> {
-            p.fill_backgrounds(line, 0, 16);
+            p.fill_backgrounds::<false>(line, 0, 16);
             (0..16).filter(|&x| p.bg_line[0][x] != 0).map(|x| x as u16).collect()
         };
         p.end_line(0, 1);
@@ -1447,21 +1465,21 @@ mod tests {
         p.regs[0x09] = 0x10;
         p.hofs[0] = 3;
         p.vofs[0] = 5;
-        assert_eq!(p.scroll(0, 2, 0), (3, 5));
-        assert_eq!(p.scroll(0, 2, 5), (3, 5));
+        assert_eq!(p.scroll::<false>(0, 2, 0), (3, 5));
+        assert_eq!(p.scroll::<false>(0, 2, 5), (3, 5));
         // BG3's map at $1000: column 0 holds tile 1's offsets, H in row 0 and V in row 1.
         p.vram[0x1000] = 0x2000 | 0x48;
         p.vram[0x1020] = 0x2000 | 0x30;
         p.vram[0x1001] = 0x4000 | 0x80;
-        assert_eq!(p.scroll(0, 2, 5), (0x48 | 3, 0x30));
-        assert_eq!(p.scroll(0, 2, 12), (0x48 | 3, 0x30));
+        assert_eq!(p.scroll::<false>(0, 2, 5), (0x48 | 3, 0x30));
+        assert_eq!(p.scroll::<false>(0, 2, 12), (0x48 | 3, 0x30));
         // Tile 2's entry is marked for BG2 only, so BG1 keeps its registers there.
-        assert_eq!(p.scroll(0, 2, 13), (3, 5));
-        assert_eq!(p.scroll(1, 2, 8), (0, 0));
-        assert_eq!(p.scroll(1, 2, 16), (0x80, 0));
+        assert_eq!(p.scroll::<false>(0, 2, 13), (3, 5));
+        assert_eq!(p.scroll::<false>(1, 2, 8), (0, 0));
+        assert_eq!(p.scroll::<false>(1, 2, 16), (0x80, 0));
         // Mode 4 reads one entry: bit 15 makes it the vertical offset.
         p.vram[0x1000] = 0x8000 | 0x2000 | 0x48;
-        assert_eq!(p.scroll(0, 4, 5), (3, 0x48));
+        assert_eq!(p.scroll::<false>(0, 4, 5), (3, 0x48));
     }
 
     // anomie's "Mode 5": a tile is 16 half-pixels wide, the even ones the sub screen's and the odd ones the main's.
@@ -1474,11 +1492,11 @@ mod tests {
         p.vram[0x1000] = 0b1001_0000;
         p.vram[0x1010] = 0b1000_0000;
         let (mut main, mut sub) = ([0u16; 8], [0u16; 8]);
-        p.decode_chunk_hires(0, 5, 0, 0, &mut main, &mut sub);
+        p.decode_chunk_hires::<false>(0, 5, 0, 0, &mut main, &mut sub);
         assert_eq!((sub.map(|v| v & 0xFF), main.map(|v| v & 0xFF)), ([1, 0, 0, 0, 1, 0, 0, 0], [0, 1, 0, 0, 0, 0, 0, 0]));
         // Flipped, half-pixel h shows column 15-h: columns 0, 3 and 8 land on half-pixels 15, 12 and 7.
         p.vram[0] = 0x4000;
-        p.decode_chunk_hires(0, 5, 0, 0, &mut main, &mut sub);
+        p.decode_chunk_hires::<false>(0, 5, 0, 0, &mut main, &mut sub);
         assert_eq!((sub.map(|v| v & 0xFF), main.map(|v| v & 0xFF)), ([0, 0, 0, 0, 0, 0, 1, 0], [0, 0, 0, 1, 0, 0, 0, 1]));
     }
 
@@ -1523,9 +1541,9 @@ mod tests {
         p.vram[1] = 2;
         p.vram[(2 << 6) | (1 << 3) | 1] = 0x5500;
         p.vram[(1 << 3) | 1] = 0x7700;
-        assert_eq!(p.mode7_pixel(9, 1), 0x55);
+        assert_eq!(p.mode7_pixel::<false>(9, 1), 0x55);
         p.regs[0x1A] = 0x01;
-        assert_eq!(p.mode7_pixel(255 - 9, 1), 0x55);
+        assert_eq!(p.mode7_pixel::<false>(255 - 9, 1), 0x55);
         // Scrolled 1016, pixel 9 is 1025, past the field's right edge: wrapped to 1 (tile 0), transparent, or tile 0.
         // The scroll less the centre keeps ten bits and a sign, so 1024 would be 0 (anomie's CLIP).
         p.regs[0x1A] = 0x00;
@@ -1533,11 +1551,11 @@ mod tests {
             p.write(r, v, blank());
         }
         assert_eq!(p.m7[6], 0x03F8);
-        assert_eq!(p.mode7_pixel(9, 1), 0x77);
+        assert_eq!(p.mode7_pixel::<false>(9, 1), 0x77);
         p.regs[0x1A] = 0x80;
-        assert_eq!(p.mode7_pixel(9, 1), 0);
+        assert_eq!(p.mode7_pixel::<false>(9, 1), 0);
         p.regs[0x1A] = 0xC0;
-        assert_eq!(p.mode7_pixel(9, 1), 0x77);
+        assert_eq!(p.mode7_pixel::<false>(9, 1), 0x77);
         // -2 ($FFFE) times $FF (-1) is 2.
         for (r, v) in [(0x1Bu8, 0xFEu8), (0x1B, 0xFF), (0x1C, 0x00), (0x1C, 0xFF)] {
             p.write(r, v, blank());

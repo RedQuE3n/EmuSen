@@ -84,16 +84,15 @@ impl System {
         self.set_reg(channel, r + 1, (v >> 8) as u8);
     }
 
-    /// One byte between the buses, with DMA's own decode: the B-bus at $21xx, the A-bus never at $2100-$21FF,
-    /// $4300-$437F or $420B/$420C, which read open bus and drop writes (fullsnes's DMA notes).
-    fn move_byte(&mut self, a_address: u32, b: u8, to_b: bool) {
+    /// Transfers one byte between A-bus and B-bus under DMA decode rules.
+    fn move_byte<const OBS: bool>(&mut self, a_address: u32, b: u8, to_b: bool) {
         let b_address = 0x2100 | b as u32;
         let a_blocked = a_address & 0x40_0000 == 0 && matches!(a_address as u16, 0x2100..=0x21FF | 0x4300..=0x437F | 0x420B | 0x420C);
         // WRAM cannot be on both buses at once: its port is not reached, and a read of it writes $00 (D-18).
         let a_is_wram = (a_address >> 16) & 0xFE == 0x7E || (a_address & 0x40_0000 == 0 && a_address as u16 <= 0x1FFF);
         if b == 0x80 && a_is_wram {
             if !to_b {
-                self.write_value(a_address, 0);
+                self.write_value::<OBS>(a_address, 0);
             }
             return;
         }
@@ -104,18 +103,18 @@ impl System {
         if to_b {
             let v = if a_blocked { self.mdr } else { self.read_value(a_address, true).unwrap_or(self.mdr) };
             self.mdr = v;
-            if self.obs.is_some() && !a_blocked {
+            if OBS && self.obs.is_some() && !a_blocked {
                 self.note_bus_read(a_address, v, false);
             }
-            self.write_value(b_address, v);
+            self.write_value::<OBS>(b_address, v);
         } else {
             let v = self.read_value(b_address, true).unwrap_or(self.mdr);
             self.mdr = v;
-            if self.obs.is_some() {
+            if OBS && self.obs.is_some() {
                 self.note_bus_read(b_address, v, false);
             }
             if !a_blocked {
-                self.write_value(a_address, v);
+                self.write_value::<OBS>(a_address, v);
             }
         }
     }
@@ -143,7 +142,7 @@ impl System {
         self.after_clock();
     }
 
-    fn run_dma(&mut self, resume: u16) {
+    fn run_dma<const OBS: bool>(&mut self, resume: u16) {
         let start = self.align_before();
         self.advance_paused(8);
         for channel in 0..8 {
@@ -156,7 +155,7 @@ impl System {
             let bank = (self.reg(channel, 4) as u32) << 16;
             let mut address = self.reg16(channel, 2);
             let mut count = self.reg16(channel, 5);
-            if self.obs.is_some() {
+            if OBS && self.obs.is_some() {
                 let beam = self.beam();
                 if let Some(obs) = self.obs.as_mut() {
                     obs.in_dma = true;
@@ -191,7 +190,7 @@ impl System {
                 // The registers hold the DMA's progress as each byte moves, for an HDMA that takes the channel (D-17).
                 self.set_reg16(channel, 2, address);
                 self.set_reg16(channel, 5, count);
-                self.hdma_if_due(resume);
+                self.hdma_if_due::<OBS>(resume);
                 if self.dev.dma_pending & (1 << channel) == 0 {
                     killed = true;
                     break;
@@ -200,7 +199,7 @@ impl System {
                     self.timing.refreshed = true;
                     self.advance_paused(REFRESH);
                 }
-                self.move_byte(bank | address as u32, b.wrapping_add(unit[i % unit.len()]), params & 0x80 == 0);
+                self.move_byte::<OBS>(bank | address as u32, b.wrapping_add(unit[i % unit.len()]), params & 0x80 == 0);
                 self.advance_paused(8);
                 address = (address as i32 + step) as u16;
                 count = count.wrapping_sub(1);
@@ -214,19 +213,20 @@ impl System {
                 self.set_reg16(channel, 5, 0);
             }
         }
-        if let Some(obs) = self.obs.as_mut() {
-            obs.in_dma = false;
-            obs.in_hdma = false;
-            obs.dma_channel = 0xFF;
+        if OBS {
+            if let Some(obs) = self.obs.as_mut() {
+                obs.in_dma = false;
+                obs.in_hdma = false;
+                obs.dma_channel = 0xFF;
+            }
         }
         self.dev.dma_pending = 0;
         self.io[0x20B] = 0;
         self.align_after(start, resume);
     }
 
-    /// A CPU cycle's start: the init when due, and the line's run two cycles after the cycle whose middle saw H-blank
-    /// with a channel enabled, with the channels enabled at the cycle between (D-40).
-    fn hdma_at_cycle(&mut self, clocks: u16) {
+    /// Runs HDMA init or staged line transfer at a CPU cycle boundary (D-40).
+    fn hdma_at_cycle<const OBS: bool>(&mut self, clocks: u16) {
         let t = &self.timing;
         if t.line == 0 && !t.hdma_init_done && t.line_clock >= HDMA_INIT_AT {
             self.hdma_init(clocks);
@@ -249,20 +249,20 @@ impl System {
             2 => {
                 self.dev.hdma_stage = 0;
                 let sel = self.dev.hdma_sel;
-                self.hdma_line_of(clocks, sel);
+                self.hdma_line_of::<OBS>(clocks, sel);
             }
             _ => {}
         }
     }
 
-    fn hdma_if_due(&mut self, resume: u16) {
+    fn hdma_if_due<const OBS: bool>(&mut self, resume: u16) {
         let t = &self.timing;
         if t.line == 0 && !t.hdma_init_done && t.line_clock >= HDMA_INIT_AT {
             self.hdma_init(resume);
         }
         let t = &self.timing;
         if t.line < 225 && !t.hdma_line_done && t.line_clock >= HDMA_AT {
-            self.hdma_line(resume);
+            self.hdma_line::<OBS>(resume);
         }
     }
 
@@ -325,14 +325,13 @@ impl System {
         self.align_after(start, resume);
     }
 
-    /// H=278 of a visible line: every transferring channel's unit, channel 0 first, then every active channel's counter,
-    /// each step 8 clocks and a byte landing at its step's end (D-40, the referee's two phases).
-    fn hdma_line(&mut self, resume: u16) {
+    /// Runs each transferring HDMA channel's unit at H=278 and updates line counters (D-40).
+    fn hdma_line<const OBS: bool>(&mut self, resume: u16) {
         let sel = self.io[0x20C];
-        self.hdma_line_of(resume, sel);
+        self.hdma_line_of::<OBS>(resume, sel);
     }
 
-    fn hdma_line_of(&mut self, resume: u16, sel: u8) {
+    fn hdma_line_of<const OBS: bool>(&mut self, resume: u16, sel: u8) {
         self.timing.hdma_line_done = true;
         self.dev.hdma_stage = 0;
         let active = self.dev.hdma_active & sel;
@@ -350,7 +349,7 @@ impl System {
                 let params = self.reg(channel, 0);
                 let b = self.reg(channel, 1);
                 let indirect = params & 0x40 != 0;
-                if self.obs.is_some() {
+                if OBS && self.obs.is_some() {
                     let beam = self.beam();
                     let src = if indirect {
                         ((self.reg(channel, 7) as u32) << 16) | self.reg16(channel, 5) as u32
@@ -389,12 +388,14 @@ impl System {
                         ((self.reg(channel, 4) as u32) << 16) | at as u32
                     };
                     self.advance_paused(8);
-                    self.move_byte(a, b.wrapping_add(offset), params & 0x80 == 0);
+                    self.move_byte::<OBS>(a, b.wrapping_add(offset), params & 0x80 == 0);
                 }
-                if let Some(obs) = self.obs.as_mut() {
-                    obs.in_dma = false;
-                    obs.in_hdma = false;
-                    obs.dma_channel = 0xFF;
+                if OBS {
+                    if let Some(obs) = self.obs.as_mut() {
+                        obs.in_dma = false;
+                        obs.in_hdma = false;
+                        obs.dma_channel = 0xFF;
+                    }
                 }
             }
         }
@@ -416,13 +417,13 @@ impl System {
     }
 
     /// Before a CPU cycle of `clocks`: HDMA, the refresh, and a DMA whose pause has come.
-    pub(crate) fn before_cycle(&mut self, clocks: u16) {
-        self.hdma_at_cycle(clocks);
+    pub(crate) fn before_cycle<const OBS: bool>(&mut self, clocks: u16) {
+        self.hdma_at_cycle::<OBS>(clocks);
         if self.dev.dma_pending != 0 && self.dev.dma_wait > 0 {
             self.dev.dma_wait -= 1;
             if self.dev.dma_wait == 0 {
-                self.run_dma(clocks);
-                self.hdma_if_due(clocks);
+                self.run_dma::<OBS>(clocks);
+                self.hdma_if_due::<OBS>(clocks);
             }
         }
         if !self.timing.refreshed && self.timing.line_clock >= REFRESH_AT {

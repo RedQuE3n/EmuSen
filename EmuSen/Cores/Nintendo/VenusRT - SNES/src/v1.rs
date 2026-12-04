@@ -666,6 +666,13 @@ impl Core for Machine {
 
     fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
         use emusen_native::debug::trace_cfg;
+        if flags & !trace_cfg::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let valid_mask = if self.chip().is_some() { 0b111 } else { 0b011 };
+        if processor_mask & !valid_mask != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
         if flags & trace_cfg::CLEAR != 0 {
             self.debug_v120.trace_queue.clear();
         }
@@ -687,6 +694,19 @@ impl Core for Machine {
     }
 
     fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        use emusen_native::debug::{hw_event, raster};
+        if categories & !hw_event::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let valid_raster = match stop_scanline {
+            raster::NONE => stop_dot == raster::NONE,
+            raster::ANY => stop_dot >= 0,
+            s if s >= 0 => stop_dot == raster::NONE || stop_dot >= 0,
+            _ => false,
+        };
+        if !valid_raster {
+            return Err(status::NOT_SUPPORTED);
+        }
         self.debug_v120.event_categories = categories;
         self.debug_v120.stop_scanline = stop_scanline;
         self.debug_v120.stop_dot = stop_dot;
@@ -1390,5 +1410,89 @@ mod tests {
         Core::peek_audio(&muted, &mut mute_buf);
         assert!(loud_buf.iter().any(|&s| s.abs() > 100));
         assert!(mute_buf.iter().all(|&s| s == 0));
+        assert_eq!(state(&m), state(&muted), "set_mutes must not alter serialized DSP state");
+    }
+
+    #[test]
+    fn raster_out_of_range_targets_never_trigger_false_halts() {
+        use emusen_native::debug::{raster, stop};
+        let mut m = create(&crate::machine::tests::rom(&[0x80, 0xFE]), Vec::new()).unwrap();
+        let mut detail = 0;
+        for (line, dot) in [(300, raster::NONE), (65546, raster::NONE), (10, 340), (10, 65600), (raster::ANY, 340)] {
+            Core::debug_set_events(&mut m, 0, line, dot).unwrap();
+            for _ in 0..2 {
+                assert_eq!(Core::debug_run_frame(&mut m, 0, &mut detail).unwrap(), stop::FRAME, "target ({line}, {dot})");
+            }
+        }
+    }
+
+    #[test]
+    fn spc700_read_watches_exclude_opcode_fetches_and_capture_data_loads() {
+        use emusen_native::debug::{flag, range, stop};
+        let mut m = create(&crate::machine::tests::rom(&[0x80, 0xFE]), Vec::new()).unwrap();
+        // SPC700 at $0200: MOV A, $50 (E4 50); BRA $0200 (2F FC).
+        m.sys.apu.ram[0x0200..0x0204].copy_from_slice(&[0xE4, 0x50, 0x2F, 0xFC]);
+        m.sys.apu.ram[0x0050] = 0xAB;
+        m.sys.apu.cpu.pc = 0x0200;
+        m.sys.apu.invalidate_peek();
+        m.hooks.configure(flag::READS, i32::MIN, -1);
+        m.hooks.set_ranges(range::READ_WATCH, &[7, 0x0000, 0xFFFF]);
+        let mut detail = 0;
+        assert_eq!(Core::debug_run_frame(&mut m, 0, &mut detail).unwrap(), stop::FRAME);
+        assert!(m.hooks.reads_log.iter().any(|r| r.space == 7 && r.address == 0x50 && r.value == 0xAB && r.pc == 0x0200));
+        assert!(!m.hooks.reads_log.iter().any(|r| r.space == 7 && (0x0200..=0x0203).contains(&r.address)));
+    }
+
+    #[test]
+    fn coprocessor_only_trace_hits_stop_ring_and_preserves_state() {
+        use emusen_native::debug::{run, stop, trace_cfg};
+        let img = crate::machine::tests::rom(&[0x80, 0xFE]);
+        let (mut plain, mut dbg) = (create(&img, Vec::new()).unwrap(), create(&img, Vec::new()).unwrap());
+        dbg.hooks.capacity = 16;
+        Core::debug_set_trace(&mut dbg, 0b10, trace_cfg::CLEAR | trace_cfg::REGISTERS).unwrap();
+        let mut detail = 0;
+        let mut stops = 0usize;
+        let mut total_recs = 0usize;
+        loop {
+            let why = Core::debug_run_frame(&mut dbg, if stops == 0 { 0 } else { run::CONTINUE }, &mut detail).unwrap();
+            let waiting = Core::debug_trace_waiting(&dbg).unwrap();
+            if waiting > 0 {
+                let mut buf = vec![TraceRecord::default(); waiting];
+                let n = Core::debug_trace_drain(&mut dbg, &mut buf).unwrap();
+                assert!(buf[..n].iter().all(|r| r.processor == 1));
+                total_recs += n;
+            }
+            if why == stop::FRAME {
+                break;
+            }
+            assert_ne!(why & stop::RING, 0, "unexpected stop reason {why:#x}");
+            stops += 1;
+            if stops >= 4 {
+                Core::debug_set_trace(&mut dbg, 0, trace_cfg::CLEAR).unwrap();
+            }
+        }
+        assert!(stops >= 1 && total_recs >= 16);
+        Core::advance(&mut plain, &mut detail).unwrap();
+        assert_eq!(state(&plain), state(&dbg));
+    }
+
+    #[test]
+    fn direct_core_v120_validation_matches_ffi_status_codes() {
+        use emusen_native::debug::{cdl_cfg, cdl_write, raster};
+        let mut m = create(&crate::machine::tests::rom(&[0x80, 0xFE]), Vec::new()).unwrap();
+        assert_eq!(Core::debug_set_cdl(&mut m, 99, cdl_cfg::ARM), Err(status::NO_SUCH_SPACE));
+        assert_eq!(Core::debug_cdl_read(&m, 99), Err(status::NO_SUCH_SPACE));
+        assert_eq!(Core::debug_cdl_write(&mut m, 99, 0, &[1], cdl_write::SET), Err(status::NO_SUCH_SPACE));
+        assert_eq!(Core::debug_set_cdl(&mut m, 1, cdl_cfg::ARM), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_cdl_read(&m, 1), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_cdl_write(&mut m, 1, 0, &[1], cdl_write::SET), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_cdl(&mut m, 0, 0x8000), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_cdl_write(&mut m, 0, 0, &[1], 99), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_trace(&mut m, 0b100, 0), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_trace(&mut m, 0b001, 0x8000), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_events(&mut m, 0x8000_0000, raster::NONE, raster::NONE), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_events(&mut m, 0, raster::NONE, 10), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_events(&mut m, 0, raster::ANY, raster::NONE), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_events(&mut m, 0, -5, 0), Err(status::NOT_SUPPORTED));
     }
 }

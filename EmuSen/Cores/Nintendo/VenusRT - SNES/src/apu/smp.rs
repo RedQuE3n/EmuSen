@@ -156,7 +156,7 @@ impl Smp {
                 want_trace = p.trace;
                 want_cdl = p.cdl;
                 trace_flags = p.trace_flags;
-                want_obs = want_trace || want_cdl;
+                want_obs = want_trace || want_cdl || p.reads.is_some();
             }
             if !want_obs {
                 let mut cpu = std::mem::take(&mut self.cpu);
@@ -170,7 +170,7 @@ impl Smp {
             let insn = crate::disasm::spc700::decode(&|a| self.peek_byte(a as u16), pc as u32);
             let insn_len = insn.bytes.len().min(8);
             if let Some(p) = self.probe.as_mut() {
-                p.insn_end = pc as u32 + insn_len as u32;
+                p.insn_len = insn_len as u32;
             }
             let op = insn.bytes.first().copied().unwrap_or(0);
             let mut cpu = std::mem::take(&mut self.cpu);
@@ -331,9 +331,18 @@ impl Smp {
     fn tick(&mut self) {
         // D-27: TEST bits 6-7 stretch every SPC700 cycle to 1, 2, 5 or 10 of the DSP's; bits 4-7 set the timers' step.
         let clk = (self.test >> 6) as usize;
-        for _ in 0..[1, 2, 5, 10][clk] {
-            self.cycles += 1;
-            self.dsp.step(&mut self.ram, self.test & 0x02 != 0, &mut self.out);
+        let n = [1, 2, 5, 10][clk];
+        let writable = self.test & 0x02 != 0;
+        if self.dsp.cdl_pcm.is_some() {
+            for _ in 0..n {
+                self.cycles += 1;
+                self.dsp.step_inner::<true>(&mut self.ram, writable, &mut self.out);
+            }
+        } else {
+            for _ in 0..n {
+                self.cycles += 1;
+                self.dsp.step_inner::<false>(&mut self.ram, writable, &mut self.out);
+            }
         }
     }
 

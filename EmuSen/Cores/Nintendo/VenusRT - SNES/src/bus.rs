@@ -345,10 +345,9 @@ impl System {
         }
     }
 
-    /// A CPU cycle: first whatever pauses the CPU at its boundary (HDMA, DMA, the refresh at the first boundary past
-    /// H=133.5), then the cycle's own clocks.
+    /// A CPU cycle: pauses at its boundary (HDMA, DMA, refresh), then advances the cycle's clocks.
     #[inline]
-    fn clock_cycle(&mut self, clocks: u16) {
+    fn clock_cycle_inner<const OBS: bool>(&mut self, clocks: u16) {
         self.dev.nmi_at_cycle = self.dev.nmi_pending && !self.dev.nmi_hold;
         self.dev.nmi_hold = false;
         self.dev.irq_at_cycle = self.timing.irq_flag || self.cart_irq;
@@ -358,7 +357,7 @@ impl System {
             t.clock += clocks as u64;
             return;
         }
-        self.before_cycle(clocks);
+        self.before_cycle::<OBS>(clocks);
         self.timing.advance(clocks);
         self.after_clock();
         self.timing.schedule();
@@ -720,12 +719,14 @@ impl System {
         }
     }
 
-    pub(crate) fn write_value(&mut self, address: u32, value: u8) {
-        if self.stores.is_some() {
-            self.note_store(address, value);
-        }
-        if self.obs.is_some() {
-            self.note_bus_write(address, value);
+    pub(crate) fn write_value<const OBS: bool>(&mut self, address: u32, value: u8) {
+        if OBS {
+            if self.stores.is_some() {
+                self.note_store(address, value);
+            }
+            if self.obs.is_some() {
+                self.note_bus_write(address, value);
+            }
         }
         let bank = (address >> 16) as u8;
         let offset = address as u16;
@@ -816,51 +817,46 @@ impl System {
             _ => {}
         }
     }
-}
-
-impl Bus for System {
     #[inline]
-    fn read(&mut self, address: u32, pins: u8) -> u8 {
+    fn bus_read<const OBS: bool>(&mut self, address: u32, pins: u8) -> u8 {
         let clocks = self.speed(address);
-        self.clock_cycle(clocks);
+        self.clock_cycle_inner::<OBS>(clocks);
         self.hold_cycle(address, clocks);
         let v = self.read_value(address, true).unwrap_or(self.mdr);
         self.mdr = v;
-        if self.obs.is_some() {
+        if OBS && self.obs.is_some() {
             self.note_bus_read(address, v, pins & pin::VPA != 0);
         }
         self.math_tick();
         v
     }
 
-    /// A write with neither VDA nor VPA selects no memory: an internal cycle, which leaves the MDR alone too.
     #[inline]
-    fn write(&mut self, address: u32, value: u8, pins: u8) {
+    fn bus_write<const OBS: bool>(&mut self, address: u32, value: u8, pins: u8) {
         if pins & (pin::VDA | pin::VPA) == 0 {
-            self.clock_cycle(6);
+            self.clock_cycle_inner::<OBS>(6);
             self.hold_cycle(address, 6);
             self.math_tick();
             return;
         }
         let clocks = self.speed(address);
-        self.clock_cycle(clocks);
+        self.clock_cycle_inner::<OBS>(clocks);
         self.hold_cycle(address, clocks);
         self.math_tick();
         self.mdr = value;
-        self.write_value(address, value);
+        self.write_value::<OBS>(address, value);
     }
 
     #[inline]
-    fn idle(&mut self, address: u32, _pins: u8) {
-        self.clock_cycle(6);
+    fn bus_idle<const OBS: bool>(&mut self, address: u32) {
+        self.clock_cycle_inner::<OBS>(6);
         self.hold_cycle(address, 6);
         self.math_tick();
     }
 
-    /// An internal cycle that still strobes a B-bus register's read, the byte dropped and the MDR kept (D-24).
     #[inline]
-    fn implied_cycle(&mut self, address: u32, _pins: u8) {
-        self.clock_cycle(6);
+    fn bus_implied_cycle<const OBS: bool>(&mut self, address: u32) {
+        self.clock_cycle_inner::<OBS>(6);
         self.hold_cycle(address, 6);
         if address & 0x40_FF00 == 0x2100 {
             let _ = self.read_value(address, true);
@@ -868,9 +864,65 @@ impl Bus for System {
         self.math_tick();
     }
 
-    fn halted(&mut self) {
-        self.clock_cycle(6);
+    #[inline]
+    fn bus_halted<const OBS: bool>(&mut self) {
+        self.clock_cycle_inner::<OBS>(6);
         self.math_tick();
+    }
+}
+
+/// Debugger-observed bus wrapper over `System`; plain frames use `System` directly with zero debug checks.
+pub struct ObsBus<'a>(pub &'a mut System);
+
+impl Bus for System {
+    #[inline]
+    fn read(&mut self, address: u32, pins: u8) -> u8 {
+        self.bus_read::<false>(address, pins)
+    }
+
+    #[inline]
+    fn write(&mut self, address: u32, value: u8, pins: u8) {
+        self.bus_write::<false>(address, value, pins);
+    }
+
+    #[inline]
+    fn idle(&mut self, address: u32, _pins: u8) {
+        self.bus_idle::<false>(address);
+    }
+
+    #[inline]
+    fn implied_cycle(&mut self, address: u32, _pins: u8) {
+        self.bus_implied_cycle::<false>(address);
+    }
+
+    fn halted(&mut self) {
+        self.bus_halted::<false>();
+    }
+}
+
+impl Bus for ObsBus<'_> {
+    #[inline]
+    fn read(&mut self, address: u32, pins: u8) -> u8 {
+        self.0.bus_read::<true>(address, pins)
+    }
+
+    #[inline]
+    fn write(&mut self, address: u32, value: u8, pins: u8) {
+        self.0.bus_write::<true>(address, value, pins);
+    }
+
+    #[inline]
+    fn idle(&mut self, address: u32, _pins: u8) {
+        self.0.bus_idle::<true>(address);
+    }
+
+    #[inline]
+    fn implied_cycle(&mut self, address: u32, _pins: u8) {
+        self.0.bus_implied_cycle::<true>(address);
+    }
+
+    fn halted(&mut self) {
+        self.0.bus_halted::<true>();
     }
 }
 

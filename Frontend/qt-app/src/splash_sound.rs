@@ -182,7 +182,7 @@ impl qobject::SplashSound {
         let opening = self.opening + 1;
         self.as_mut().rust_mut().opening = opening;
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-app-work", "app-splash", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             // The stream opened by a frame of silence, so the start plays at once.
             let opened = bell_player::open_player(&library).and_then(|player| {
                 player.remember(SOUND, &samples).and_then(|()| player.remember(SILENCE, &[0u8; FRAME])).and_then(|()| player.play(SILENCE)).map(|()| player).map_err(|e| e.to_string())

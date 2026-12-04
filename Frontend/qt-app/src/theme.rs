@@ -1589,7 +1589,7 @@ impl qobject::ThemeFeed {
         }
         // Respawn only on first call or if a stale receiver exited after a failed queue.
         let (send, take) = std::sync::mpsc::channel::<FactsRequest>();
-        let handle = std::thread::spawn(move || {
+        let handle = emusen_platform_client::diag::spawn_comm("emu-app-work", "app-theme", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             while let Ok(mut latest) = take.recv() {
                 while let Ok(newer) = take.try_recv() {
                     latest = newer;

@@ -400,7 +400,7 @@ impl qobject::GameModel {
         let asked = self.asked.wrapping_add(1);
         self.as_mut().rust_mut().asked = asked;
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-io", "game-model-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             let rows = crate::games::without(crate::games::from_json(&text), &leave_out);
             let (rows, read) = if section.is_empty() {
                 let all = rows.len();

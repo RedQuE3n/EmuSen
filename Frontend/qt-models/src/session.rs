@@ -8,12 +8,15 @@ use emusen_crystal_client::shapes::SessionId;
 use emusen_crystal_client::FrameInfo;
 use emusen_crystal_client::{frame_info, Open, Runtime};
 use emusen_platform_client::audio::GameSound;
+use emusen_platform_client::diag::{self, EventKind, Level, Subsystem, ThreadPhase, ThreadRole};
 use emusen_platform_client::pace::DisplayClock;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+static NEXT_FRAME_THREAD_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The longest a frame thread waits for a swap before it runs on its own clock.
 const SWAP_BOUND: Duration = Duration::from_millis(100);
@@ -157,7 +160,8 @@ impl Session {
         control.volume.store(io.sound.as_ref().map_or(1.0, GameSound::volume).to_bits(), Ordering::Relaxed);
         // The device's handle crosses to the frame thread as a number; the handle locks itself (emusen_platform.h).
         let device = device.map_or(0, |d| d.as_ptr() as usize);
-        let thread = std::thread::spawn({
+        let frame_id = NEXT_FRAME_THREAD_ID.fetch_add(1, Ordering::Relaxed);
+        let thread = diag::spawn_comm("emu-frame", format!("session-frame:{frame_id}"), ThreadRole::SessionFrame, {
             let control = control.clone();
             move || {
                 let device = NonNull::new(device as *mut std::ffi::c_void);
@@ -231,6 +235,8 @@ impl Drop for Session {
         self.control.stop.store(true, Ordering::Relaxed);
         self.control.notify();
         if let Some(thread) = self.thread.take() {
+            let _closing = diag::phase_guard(ThreadPhase::ClosingJoin, 0);
+            diag::record(Subsystem::Crystal, Level::Info, EventKind::PhaseChange, 0, 0, "session_close_join");
             let _ = thread.join();
         }
     }
@@ -267,6 +273,7 @@ fn run(
         }
     }
     report(Report::Opened { session });
+    diag::record(Subsystem::Crystal, Level::Info, EventKind::PhaseChange, u64::from(session), 0, "session_opened");
     let mut info = frame_info();
     let mut frame = Frame::default();
     let mut audio = vec![0i16; 8192];
@@ -309,6 +316,7 @@ fn run(
         if held && !stepping {
             (ran, counted) = (0, Instant::now());
             handoff.set_running(false);
+            diag::set_phase(ThreadPhase::PausedWait, u64::from(session));
             let guard = control.wake.lock().unwrap_or_else(PoisonError::into_inner);
             let target = *guard;
             let _ = control.wake_cv.wait_timeout_while(guard, SWAP_BOUND, |seq| {
@@ -327,6 +335,7 @@ fn run(
             match &rewind_every {
                 Ok(every) if rewound >= *every => {
                     rewound = 0;
+                    diag::set_phase(ThreadPhase::InRewind, u64::from(session));
                     if let Err(e) = runtime.rewind_step(session, 1, &mut info) {
                         *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(e.to_string());
                         break;
@@ -347,11 +356,13 @@ fn run(
                     break;
                 }
             }
+            diag::set_phase(ThreadPhase::InCoreRunFrame, u64::from(session));
             if let Err(e) = runtime.frame(session, &mut info) {
                 *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(e.to_string());
                 break;
             }
         }
+        diag::set_phase(ThreadPhase::Running, u64::from(session));
         played = true;
         control.played.store(true, Ordering::Relaxed);
         if !stepping {
@@ -379,15 +390,18 @@ fn run(
             // A picture on the device is drawn before the machine runs again, so a frame never waits on a ring slot
             // nobody takes and no lend or ring is remade under a picture still to be drawn (§1.8.7).
             while on_device && handoff.taken() <= taken && !stop.load(Ordering::Relaxed) {
+                diag::set_phase(ThreadPhase::WaitingDeviceTaken, taken);
                 handoff.wait_taken(taken, SWAP_BOUND);
             }
         }
         // A speed whose sound is not played (turbo, unthrottled) drains it and drops it, as the runtime's frame says.
         let playing = if info.play_audio != 0 && !rewinding && !stepping { sound.as_mut() } else { None };
+        diag::set_phase(ThreadPhase::InAudioDrain, u64::from(session));
         if let Err(words) = play_sound(runtime, session, &mut audio, playing, &control.sounded) {
             *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(words);
             break;
         }
+        diag::set_phase(ThreadPhase::Running, u64::from(session));
         if stepping {
             report(Report::DebugStepped);
             next = Instant::now();
@@ -412,10 +426,13 @@ fn run(
             // Locked to the display: the next frame runs once a draw has taken this one, a whole frame before the
             // sync that shows it, so the two never race (EmuSen_Qt.md §1.8.3).
             if handed {
+                diag::set_phase(ThreadPhase::WaitingDeviceTaken, taken);
                 taken = handoff.wait_taken(taken, SWAP_BOUND);
             } else {
+                diag::set_phase(ThreadPhase::WaitingSwap, seen);
                 seen = handoff.wait_swap(seen, SWAP_BOUND);
             }
+            diag::set_phase(ThreadPhase::Running, u64::from(session));
             next = Instant::now();
         } else if info.frame_interval_ns > 0 {
             next += Duration::from_nanos(info.frame_interval_ns);
@@ -428,15 +445,19 @@ fn run(
         }
     }
     handoff.set_running(false);
+    diag::set_phase(ThreadPhase::InPictureWithdraw, u64::from(session));
     handoff.withdraw();
     drop(input);
     // Where the game was left off, written as it closes with its thread stopped, as Mistress's `WriteResumeState` does.
     let left_off = if played && !control.skip_exit_save.load(Ordering::Relaxed) {
+        diag::set_phase(ThreadPhase::InResumeSave, u64::from(session));
         runtime.resume_save(session).err().map(|e| format!("Could not save where you left off: {e}"))
     } else {
         None
     };
+    diag::set_phase(ThreadPhase::Running, u64::from(session));
     let _ = runtime.close(session);
+    diag::record(Subsystem::Crystal, Level::Info, EventKind::PhaseChange, u64::from(session), 0, "session_closed");
     let mut failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
     if failed.is_none() {
         failed = left_off;

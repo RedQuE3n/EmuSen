@@ -2483,7 +2483,7 @@ impl qobject::DesktopModel {
         let Some(source) = lib.source() else { return };
         let games = lib.view().catalog.games.clone();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-io", "desktop-states-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             let mut counts = BTreeMap::new();
             for game in &games {
                 let count = source.state_count(game).unwrap_or(0);
@@ -2509,7 +2509,7 @@ impl qobject::DesktopModel {
         let console = view.systems.iter().find(|s| Some(&s.id) == game.system.as_ref()).map(|s| s.console.clone()).unwrap_or_default();
         self.as_mut().rust_mut().asking_path = path.to_owned();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-io", "desktop-facts-worker", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
             let facts = crate::library::facts_of(source.as_ref(), &game, seconds).unwrap_or_else(|_| GameFacts { path: game.path.clone(), ..Default::default() });
             let size_bytes = std::fs::metadata(&game.path).ok().map(|m| m.len());
             let cheats_count = if console.is_empty() { 0 } else { source.cheats(&console, &game.path).unwrap_or(0) };

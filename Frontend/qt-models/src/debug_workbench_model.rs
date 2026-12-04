@@ -5,7 +5,7 @@ use crate::debug_workbench::{
     build_debug_artifact_path, collect_view, collect_workbench, compute_mmio_field_toggle, dispatch_diag_op, dispatch_run_op,
     format_search_matches, parse_addr, parse_hex_u64, probe_audio_at, probe_bp_at, probe_disasm_at, probe_dma_at, probe_gfx_command,
     probe_hw_event_at, probe_hw_event_near, probe_memory_at, probe_mmio_reg, probe_palette, probe_palette_swatch, probe_register_at,
-    probe_sprite, probe_tile_at, probe_tilemap_at, probe_trace_at, probe_unit_reg, probe_vector_at, probe_watch_at, tool_for_tab, watch_probe,
+    probe_sprite, probe_stack_event_at, probe_stack_thread_at, probe_tile_at, probe_tilemap_at, probe_trace_at, probe_unit_reg, probe_vector_at, probe_watch_at, tool_for_tab, watch_probe,
     CliEntry, LiveDebugSource, WorkbenchState, MEMORY_PAGE_BYTES, MEM_SEARCH_KINDS,
 };
 use crate::help::pair_of;
@@ -82,6 +82,9 @@ pub mod qobject {
         #[qproperty(QString, hw_events_rows_json, cxx_name = "hwEventsRowsJson", READ, NOTIFY)]
         #[qproperty(QString, mem_search_rows_json, cxx_name = "memSearchRowsJson", READ, NOTIFY)]
         #[qproperty(QString, mmio_rows_json, cxx_name = "mmioRowsJson", READ, NOTIFY)]
+        #[qproperty(QString, stack_health_json, cxx_name = "stackHealthJson", READ, NOTIFY)]
+        #[qproperty(QString, stack_threads_rows_json, cxx_name = "stackThreadsRowsJson", READ, NOTIFY)]
+        #[qproperty(QString, stack_events_rows_json, cxx_name = "stackEventsRowsJson", READ, NOTIFY)]
         #[qproperty(QString, empty_object_json, cxx_name = "emptyObjectJson", READ, CONSTANT)]
         #[qproperty(QString, footer_help, cxx_name = "footerHelp", READ, NOTIFY)]
         #[qproperty(QString, action_lines, cxx_name = "actionLines", READ, NOTIFY)]
@@ -510,6 +513,18 @@ pub mod qobject {
         #[cxx_name = "clearTelemetryIf"]
         fn clear_telemetry_if(self: Pin<&mut DebugWorkbenchModel>, ptr_hex: &QString);
 
+        #[qinvokable]
+        #[cxx_name = "dumpStackDiagnostics"]
+        fn dump_stack_diagnostics(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "selectStackThread"]
+        fn select_stack_thread(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "selectStackEvent"]
+        fn select_stack_event(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
         #[qsignal]
         #[cxx_name = "backRequested"]
         fn back_requested(self: Pin<&mut DebugWorkbenchModel>);
@@ -569,6 +584,9 @@ pub struct DebugWorkbenchRust {
     hw_events_rows_json: QString,
     mem_search_rows_json: QString,
     mmio_rows_json: QString,
+    stack_health_json: QString,
+    stack_threads_rows_json: QString,
+    stack_events_rows_json: QString,
     empty_object_json: QString,
     footer_help: QString,
     action_lines: QString,
@@ -649,17 +667,23 @@ fn build_footer_help(zone: i32, tab: &str, hex_pad: bool, cli_typing: bool, cpu_
             "units" => "Toggle Bit",
             "audio" => "Mute / Unmute",
             "cli" => "Type Command",
+            "stack" => "Inspect Row",
             _ => "Inspect / Pin",
+        };
+        let west = match tab {
+            "stack" => "Dump Diagnostics",
+            _ => "View in Mem",
         };
         let secondary = match tab {
             "memory" => "Seek Hex",
             "cpu" | "breakpoints" => "Add BP",
+            "stack" => "Refresh",
             _ => "Watch Addr",
         };
         vec![
             help_row(UiButton::Accept, primary),
             help_row(UiButton::Back, "Rail"),
-            help_row(UiButton::Screensaver, "View in Mem"),
+            help_row(UiButton::Screensaver, west),
             help_row(UiButton::Search, secondary),
             help_row(UiButton::PageUp, "Tools"),
             help_row(UiButton::Menu, "Pause / Run"),
@@ -732,6 +756,9 @@ impl Default for DebugWorkbenchRust {
             hw_events_rows_json: QString::from("[]"),
             mem_search_rows_json: QString::from("[]"),
             mmio_rows_json: QString::from("[]"),
+            stack_health_json: QString::from(doc["stackHealth"].to_string().as_str()),
+            stack_threads_rows_json: QString::from("[]"),
+            stack_events_rows_json: QString::from("[]"),
             empty_object_json: QString::from("{}"),
             footer_help: QString::from(footer.as_str()),
             action_lines: QString::from(build_action_lines(false).as_str()),
@@ -817,6 +844,60 @@ impl qobject::DebugWorkbenchModel {
         if u64::from_str_radix(&ptr_hex.to_string(), 16).ok() == Some((self.telemetry as usize) as u64) {
             self.as_mut().rust_mut().telemetry = std::ptr::null_mut();
         }
+    }
+
+    /// Writes a full stack diagnostics bundle to Galaxia's canonical Logs directory and surfaces the path.
+    pub fn dump_stack_diagnostics(mut self: Pin<&mut Self>) {
+        let lib_path = self.platform_library.to_string();
+        let platform = emusen_platform_client::diag::attached_platform()
+            .or_else(|| (!lib_path.is_empty()).then(|| Platform::load(&lib_path).ok()).flatten());
+        let target = platform
+            .as_ref()
+            .and_then(|p| p.directory(emusen_platform_client::galaxia::consts::DIR_LOGS).ok().flatten())
+            .map(|dir| {
+                let _ = std::fs::create_dir_all(&dir);
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                dir.join(format!("stack-diag-{ts}-{}.json", std::process::id()))
+            });
+        match emusen_platform_client::diag::dump_file(target.as_deref()) {
+            Ok(Some(written)) => {
+                self.as_mut().rust_mut().state.stack_last_dump = written;
+                self.as_mut().set_problem_text("");
+                self.refresh();
+            }
+            Ok(None) => self.as_mut().set_problem_text("Stack diagnostics are not initialized."),
+            Err(err) => self.as_mut().set_problem_text(&format!("Dump Diagnostics failed: {err}")),
+        }
+    }
+
+    pub fn select_stack_thread(mut self: Pin<&mut Self>, index: i32) {
+        let idx = index.max(0) as usize;
+        let probe = probe_stack_thread_at(&self.last_doc, idx);
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.state.stack_pane = 0;
+            r.state.stack_thread_cursor = idx;
+            if probe.is_some() {
+                r.state.probe = probe;
+            }
+        }
+        self.refresh();
+    }
+
+    pub fn select_stack_event(mut self: Pin<&mut Self>, index: i32) {
+        let idx = index.max(0) as usize;
+        let probe = probe_stack_event_at(&self.last_doc, idx);
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.state.stack_pane = 1;
+            r.state.stack_event_cursor = idx;
+            if probe.is_some() {
+                r.state.probe = probe;
+            }
+        }
+        self.refresh();
     }
 
     pub fn clear_problem(mut self: Pin<&mut Self>) {
@@ -934,6 +1015,15 @@ impl qobject::DebugWorkbenchModel {
         if self.open != open {
             self.as_mut().rust_mut().open = open;
             self.as_mut().open_changed();
+            emusen_platform_client::diag::update_window_flag(emusen_platform_client::diag::window_flags::DEBUG_OPEN, open);
+            emusen_platform_client::diag::record(
+                emusen_platform_client::diag::Subsystem::Ui,
+                emusen_platform_client::diag::Level::Info,
+                emusen_platform_client::diag::EventKind::UiScreen,
+                u64::from(open),
+                0,
+                if open { "debug_workbench_open" } else { "debug_workbench_close" },
+            );
         }
     }
 
@@ -1122,6 +1212,9 @@ impl qobject::DebugWorkbenchModel {
         let next_hw_events = if !has_sess || active_id == "events" { json_array_str(doc.get("hwEvents").and_then(|e| e.get("events"))) } else { self.hw_events_rows_json.clone() };
         let next_mem_search = if !has_sess || active_tool_id == "memory" { json_array_str(doc.get("memSearch").and_then(|s| s.get("matches"))) } else { self.mem_search_rows_json.clone() };
         let next_mmio = if !has_sess || active_id == "units" { json_array_str(doc.get("mmio").and_then(|m| m.get("registers"))) } else { self.mmio_rows_json.clone() };
+        let next_stack_health = QString::from(doc.get("stackHealth").map_or_else(|| "{}".to_owned(), Value::to_string).as_str());
+        let next_stack_threads = if active_id == "stack" { json_array_str(doc.get("stackThreads")) } else { self.stack_threads_rows_json.clone() };
+        let next_stack_events = if active_id == "stack" { json_array_str(doc.get("stackEvents")) } else { self.stack_events_rows_json.clone() };
         let doc_str = QString::from(doc.to_string().as_str());
 
         let changed_has = self.has_session != has_sess;
@@ -1153,6 +1246,9 @@ impl qobject::DebugWorkbenchModel {
         let c_hw_events = self.hw_events_rows_json != next_hw_events;
         let c_mem_search = self.mem_search_rows_json != next_mem_search;
         let c_mmio = self.mmio_rows_json != next_mmio;
+        let c_stack_health = self.stack_health_json != next_stack_health;
+        let c_stack_threads = self.stack_threads_rows_json != next_stack_threads;
+        let c_stack_events = self.stack_events_rows_json != next_stack_events;
 
         {
             let mut r = self.as_mut().rust_mut();
@@ -1189,6 +1285,9 @@ impl qobject::DebugWorkbenchModel {
             if c_hw_events { r.hw_events_rows_json = next_hw_events; }
             if c_mem_search { r.mem_search_rows_json = next_mem_search; }
             if c_mmio { r.mmio_rows_json = next_mmio; }
+            if c_stack_health { r.stack_health_json = next_stack_health; }
+            if c_stack_threads { r.stack_threads_rows_json = next_stack_threads; }
+            if c_stack_events { r.stack_events_rows_json = next_stack_events; }
         }
         if changed_has { self.as_mut().has_session_changed(); }
         if changed_sys { self.as_mut().system_label_changed(); }
@@ -1218,6 +1317,9 @@ impl qobject::DebugWorkbenchModel {
         if c_hw_events { self.as_mut().hw_events_rows_json_changed(); }
         if c_mem_search { self.as_mut().mem_search_rows_json_changed(); }
         if c_mmio { self.as_mut().mmio_rows_json_changed(); }
+        if c_stack_health { self.as_mut().stack_health_json_changed(); }
+        if c_stack_threads { self.as_mut().stack_threads_rows_json_changed(); }
+        if c_stack_events { self.as_mut().stack_events_rows_json_changed(); }
         if changed_view { self.as_mut().view_json_changed(); }
         self.as_mut().update_help();
     }
@@ -2621,6 +2723,8 @@ impl qobject::DebugWorkbenchModel {
                 if self.focus_zone == 0 {
                     let next = !self.auto_refresh;
                     self.as_mut().set_auto_refresh(next);
+                } else if self.state.active_tab == "stack" {
+                    self.as_mut().dump_stack_diagnostics();
                 } else {
                     self.as_mut().jump_to_object_memory();
                 }
@@ -2630,6 +2734,8 @@ impl qobject::DebugWorkbenchModel {
                     self.as_mut().select_tool(&QString::from("cli"));
                 } else if self.focus_zone == 2 {
                     self.as_mut().freeze_object_address();
+                } else if self.state.active_tab == "stack" {
+                    self.as_mut().refresh();
                 } else if self.state.active_tab == "memory" {
                     let cur = self.last_doc["memoryCursor"]["addrHex"].as_str().unwrap_or("0").to_owned();
                     self.as_mut().open_hex_pad(&QString::from("memSeek"), &QString::from(cur.as_str()));
@@ -2884,6 +2990,40 @@ impl qobject::DebugWorkbenchModel {
                             self.as_mut().set_focus_zone(2);
                         } else if dy != 0 {
                             self.as_mut().telemetry_scroll_requested(dy * 96);
+                        }
+                        true
+                    }
+                    "stack" => {
+                        if dx < 0 {
+                            if self.state.stack_pane == 1 {
+                                let idx = self.state.stack_thread_cursor as i32;
+                                self.as_mut().select_stack_thread(idx);
+                            } else {
+                                self.as_mut().set_focus_zone(0);
+                            }
+                            return true;
+                        }
+                        if dx > 0 {
+                            if self.state.stack_pane == 0 {
+                                let idx = self.state.stack_event_cursor as i32;
+                                self.as_mut().select_stack_event(idx);
+                            } else {
+                                self.as_mut().set_focus_zone(2);
+                            }
+                            return true;
+                        }
+                        if self.state.stack_pane == 0 {
+                            let len = self.last_doc["stackThreads"].as_array().map_or(0, Vec::len);
+                            if len > 0 {
+                                let next = (self.state.stack_thread_cursor as i32 + dy).clamp(0, len as i32 - 1);
+                                self.as_mut().select_stack_thread(next);
+                            }
+                        } else {
+                            let len = self.last_doc["stackEvents"].as_array().map_or(0, Vec::len);
+                            if len > 0 {
+                                let next = (self.state.stack_event_cursor as i32 + dy).clamp(0, len as i32 - 1);
+                                self.as_mut().select_stack_event(next);
+                            }
                         }
                         true
                     }
@@ -3193,6 +3333,16 @@ impl qobject::DebugWorkbenchModel {
                 }
             }
             KEY_RETURN | KEY_ENTER => match self.state.active_tab.as_str() {
+                "stack" => {
+                    if self.state.stack_pane == 0 {
+                        let idx = self.state.stack_thread_cursor as i32;
+                        self.as_mut().select_stack_thread(idx);
+                    } else {
+                        let idx = self.state.stack_event_cursor as i32;
+                        self.as_mut().select_stack_event(idx);
+                    }
+                    true
+                }
                 "tiles" => {
                     let (cx, cy) = self.state.tile_cursor;
                     self.as_mut().probe_tile(cx as i32, cy as i32);

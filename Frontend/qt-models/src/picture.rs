@@ -3,13 +3,25 @@
 //! clock the frame thread paces by. Chains are compiled off the render thread and swapped in on it without stalling.
 
 use emusen_kit_qt::picture::{Feed, Picture};
+use emusen_platform_client::diag::{self, builder_phase, ThreadPhase, ThreadRole};
 use emusen_platform_client::serenity::{Chain, Device};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+fn current_os_tid() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+        if tid > 0 {
+            return tid as u64;
+        }
+    }
+    0
+}
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -89,6 +101,43 @@ struct Shared {
     live: Mutex<Vec<(String, f32)>>,
     /// The parameters the chain drawn last declares, by id, for a lever to know whether it is set live.
     declared: Mutex<Vec<String>>,
+    /// Active OS thread ID currently inside `draw()`, or `0` when idle.
+    drawing_tid: AtomicU64,
+}
+
+fn publish_feed_diag(shared: &Shared) {
+    let c = &shared.counts;
+    diag::set_feed_state(
+        c.swaps.load(Ordering::Relaxed),
+        c.handed.load(Ordering::Relaxed),
+        c.shown.load(Ordering::Relaxed),
+        c.dropped.load(Ordering::Relaxed),
+        c.repeated.load(Ordering::Relaxed),
+        c.last_swap.load(Ordering::Relaxed),
+        shared.drawing_tid.load(Ordering::Relaxed),
+        shared.builder.phase.load(Ordering::Relaxed),
+    );
+}
+
+struct DrawingDiagGuard<'a> {
+    shared: &'a Shared,
+    _phase: diag::PhaseGuard,
+}
+
+impl<'a> DrawingDiagGuard<'a> {
+    fn enter(shared: &'a Shared) -> Self {
+        shared.drawing_tid.store(current_os_tid(), Ordering::Relaxed);
+        let phase = diag::phase_guard(ThreadPhase::QtRenderDraw, 0);
+        publish_feed_diag(shared);
+        Self { shared, _phase: phase }
+    }
+}
+
+impl Drop for DrawingDiagGuard<'_> {
+    fn drop(&mut self) {
+        self.shared.drawing_tid.store(0, Ordering::Relaxed);
+        publish_feed_diag(self.shared);
+    }
 }
 
 /// A preset document and the uniforms the chain is given over the preset's values.
@@ -164,6 +213,7 @@ struct Builder {
     device: Arc<Device>,
     state: Mutex<BuilderQueue<Chain>>,
     wake: Condvar,
+    phase: AtomicU32,
 }
 
 fn builder_loop(builder: Arc<Builder>) {
@@ -175,14 +225,24 @@ fn builder_loop(builder: Arc<Builder>) {
                     return;
                 }
                 if let Some(next) = st.take_next() {
+                    builder.phase.store(builder_phase::BUILDING, Ordering::Relaxed);
                     break next;
                 }
+                if st.ready.is_none() {
+                    builder.phase.store(builder_phase::IDLE, Ordering::Relaxed);
+                }
+                diag::set_phase(ThreadPhase::Idle, 0);
                 st = builder.wake.wait(st).unwrap_or_else(PoisonError::into_inner);
             }
         };
+        diag::set_phase(ThreadPhase::ShaderCompile, 0);
         let result = build(&builder.device, &target).map_err(|e| e.to_string());
         let mut st = locked(&builder.state);
         st.finish(target, result);
+        builder.phase.store(
+            if st.pending.is_some() { builder_phase::QUEUED } else { builder_phase::READY },
+            Ordering::Relaxed,
+        );
         builder.wake.notify_all();
     }
 }
@@ -224,16 +284,15 @@ impl PictureFeed {
     /// filters asked for later are written under `presets`.
     pub fn new(device: Arc<Device>, preset: Vec<u8>, presets: PathBuf) -> PictureFeed {
         let through = Through { preset, uniforms: Vec::new() };
+        let initial_phase = if through.preset.is_empty() { builder_phase::IDLE } else { builder_phase::QUEUED };
         let builder = Arc::new(Builder {
             device,
             state: Mutex::new(BuilderQueue::new(&through)),
             wake: Condvar::new(),
+            phase: AtomicU32::new(initial_phase),
         });
         let worker_builder = builder.clone();
-        let builder_thread = std::thread::Builder::new()
-            .name("serenity-builder".into())
-            .spawn(move || builder_loop(worker_builder))
-            .ok();
+        let builder_thread = diag::try_spawn_comm("emu-shd-build", "serenity-builder", ThreadRole::SerenityBuilder, move || builder_loop(worker_builder)).ok();
         locked(&builder.state).has_worker = builder_thread.is_some();
         let shared = Arc::new(Shared {
             newest: Mutex::default(),
@@ -248,6 +307,7 @@ impl PictureFeed {
             presets,
             live: Mutex::default(),
             declared: Mutex::default(),
+            drawing_tid: AtomicU64::new(0),
         });
         let render = Render {
             through,
@@ -383,6 +443,7 @@ impl Handoff {
     pub fn draw_through(&self, preset: Vec<u8>, uniforms: Vec<(String, f32)>) {
         let mut st = locked(&self.shared.builder.state);
         if st.enqueue(Through { preset, uniforms }) {
+            self.shared.builder.phase.store(builder_phase::QUEUED, Ordering::Relaxed);
             self.shared.builder.wake.notify_all();
         }
     }
@@ -432,6 +493,11 @@ fn wait_for_ready<C>(
         }
     }
     let cancelled = || clear_epoch.load(Ordering::Acquire) != start_epoch;
+    let should_wait = !st.stop
+        && !cancelled()
+        && (st.pending.is_some() || st.building.is_some())
+        && (!running || (no_chain && st.ready.is_none()));
+    let _shader_wait = should_wait.then(|| diag::phase_guard(ThreadPhase::ShaderCompile, 0));
     if !running {
         st = wake
             .wait_while(st, |s| !s.stop && !cancelled() && (s.pending.is_some() || s.building.is_some()))
@@ -446,6 +512,7 @@ fn wait_for_ready<C>(
 
 /// `Feed::draw`: the newest frame advanced into the chain, the chain made first if it is not, every pass drawn.
 extern "C" fn draw(context: *mut c_void, width: i32, height: i32, out: *mut Picture) -> i32 {
+    diag::ensure_current_thread("qt-render", ThreadRole::QtRender);
     // SAFETY: the context is the feed's own, alive while an item names the feed.
     let context = unsafe { &*context.cast::<Context>() };
     // Wait for shader builds before acquiring `drawing` or holding `render` across compilation.
@@ -482,6 +549,7 @@ extern "C" fn draw(context: *mut c_void, width: i32, height: i32, out: *mut Pict
                 }
             };
             if let Some(target) = target {
+                let _shader_build = diag::phase_guard(ThreadPhase::ShaderCompile, 0);
                 let result = build(&builder.device, &target).map_err(|e| e.to_string());
                 locked(&builder.state).finish(target, result);
             }
@@ -490,6 +558,7 @@ extern "C" fn draw(context: *mut c_void, width: i32, height: i32, out: *mut Pict
         }
     }
     let _drawing = locked(&context.shared.drawing);
+    let _draw_diag = DrawingDiagGuard::enter(&context.shared);
     let mut render = locked(&context.render);
     let render = &mut *render;
     {
@@ -644,6 +713,7 @@ extern "C" fn swapped(context: *mut c_void, nanoseconds: i64) {
         }
     }
     *locked(&shared.swaps) += 1;
+    publish_feed_diag(shared);
     shared.swapped.notify_all();
 }
 

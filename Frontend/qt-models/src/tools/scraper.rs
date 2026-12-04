@@ -83,7 +83,7 @@ impl Scraper {
         let (tx, rx) = channel();
         let (source, test, filter_scope) = (self.source.clone(), self.test.clone(), scope.clone());
         let total = paths.as_ref().map(|p| p.len() as u64).unwrap_or(0);
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-scraper", emusen_platform_client::diag::ThreadRole::ToolWorker, move || {
             let started = if resume {
                 let settings = match source.settings() {
                     Ok(s) => s,

@@ -29,7 +29,7 @@ pub fn start() -> Option<String> {
     let sdl = Sdl::open();
     let pad = sdl.attach("EmuSen gate pad", 0x1209, 0x0001);
     let id = pad.id.to_string();
-    std::thread::spawn(move || {
+    emusen_platform_client::diag::spawn_comm("emu-app-work", "app-gate-pad", emusen_platform_client::diag::ThreadRole::UiWorker, move || {
         let Ok(fifo) = std::fs::File::open(&path) else {
             eprintln!("gate pad: {} cannot be read", path.to_string_lossy());
             return;

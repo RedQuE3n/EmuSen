@@ -718,7 +718,7 @@ impl qobject::GamePageModel {
         let source = self.source.clone();
         let cores = self.cores.to_string();
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-page-work", "game-page:refresh", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let source = match source {
                 Some(s) => Ok(s),
                 None => crate::clients::source_for(&library, &cores).map(Arc::new),
@@ -1037,7 +1037,7 @@ impl qobject::GamePageModel {
     fn play_from(self: Pin<&mut Self>, state: String) {
         let (source, file) = (self.source.clone(), self.file.clone());
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-page-work", "game-page:play-from", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let other = source.map_or(Ok(None), |s| s.other_copy(&file, &state));
             let _ = thread.queue(move |model| {
                 let name = std::path::Path::new(&file.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1259,7 +1259,7 @@ impl qobject::GamePageModel {
         );
         let test: Option<serde_json::Value> = serde_json::from_str(&test).ok();
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-page-work", "game-page:scrape-search", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let enabled = crate::library::LibrarySource::settings(source.as_ref())
                 .ok()
                 .and_then(|s| s.get("Scraping").and_then(serde_json::Value::as_bool))
@@ -1297,7 +1297,7 @@ impl qobject::GamePageModel {
         let test: Option<serde_json::Value> = serde_json::from_str(&test).ok();
         self.as_mut().ran(Some((true, "Starting".into())), "running");
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-page-work", "game-page:scrape", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let started = match pick {
                 Some(p) => crate::scrape_run::start_open(&source, std::slice::from_ref(&file), true, Some(p)),
                 None => crate::scrape_run::start(&source, std::slice::from_ref(&file), true, test.as_ref()),
@@ -1344,7 +1344,7 @@ impl qobject::GamePageModel {
         self.as_mut().shown(false);
         let (key, file) = (job.key, self.file.path.clone());
         let thread = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-page-work", "game-page:package", emusen_platform_client::diag::ThreadRole::LibraryWorker, move || {
             let ended: Result<(), String> = (|| {
                 let mut running = source.start_job(&job.request)?;
                 let mut asked = false;

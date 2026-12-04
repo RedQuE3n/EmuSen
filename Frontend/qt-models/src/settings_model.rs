@@ -2672,7 +2672,7 @@ impl qobject::SettingsModel {
         }
         self.as_mut().shown(false);
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-cfg-work", "settings-worker:theme-check", emusen_platform_client::diag::ThreadRole::ConfigWorker, move || {
             let checked = crate::themes::check(kind, &folder);
             let _ = qt.queue(move |mut model| {
                 if let Some(row) = model.as_mut().rust_mut().view.themes.as_mut().and_then(|l| l.rows.iter_mut().find(|r| r.id == id)) {
@@ -2730,7 +2730,7 @@ impl qobject::SettingsModel {
         self.as_mut().rust_mut().scrape_asked = asked;
         let library = self.platform_library.to_string();
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-cfg-work", "settings-worker:scrape-snap", emusen_platform_client::diag::ThreadRole::ConfigWorker, move || {
             let snap = ClientSettings::open(&library).map(|s| s.scrape_snapshot());
             let _ = qt.queue(move |mut model| {
                 if model.scrape_asked != asked {
@@ -2766,7 +2766,7 @@ impl qobject::SettingsModel {
             self.as_mut().rust_mut().view.scrape.status_note = "Checking account…".to_owned();
             self.as_mut().shown(false);
         }
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-cfg-work", "settings-worker:scrape-task", emusen_platform_client::diag::ThreadRole::ConfigWorker, move || {
             let answer = ClientSettings::open(&library).and_then(|s| Ok((work(&s), s.scrape_snapshot())));
             let _ = qt.queue(move |mut model| {
                 if model.scrape_asked != asked {

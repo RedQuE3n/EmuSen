@@ -20,6 +20,7 @@ Item {
 
     readonly property var view: JSON.parse(root.debugModel.viewJson)
     readonly property var tel: JSON.parse(root.telemetry.snapshotJson)
+    readonly property var stackHealth: JSON.parse(root.debugModel.stackHealthJson)
     readonly property var labels: root.view.labels ?? root.emptyObj
     readonly property var keys: root.view.keys ?? root.emptyObj
     readonly property var ops: root.view.ops ?? root.emptyObj
@@ -39,6 +40,8 @@ Item {
     EclipseListModel { id: deskHwEventsModel; rows: root.debugModel.hwEventsRowsJson }
     EclipseListModel { id: deskMemSearchModel; rows: root.debugModel.memSearchRowsJson }
     EclipseListModel { id: deskMmioModel; rows: root.debugModel.mmioRowsJson }
+    EclipseListModel { id: deskStackThreadsModel; rows: root.debugModel.stackThreadsRowsJson }
+    EclipseListModel { id: deskStackEventsModel; rows: root.debugModel.stackEventsRowsJson }
 
     Rectangle {
         anchors.fill: parent
@@ -443,7 +446,7 @@ Item {
 
                 // Panel notice card for unexposed capabilities or idle session.
                 Rectangle {
-                    visible: root.panelNotice.length > 0 && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.cli ?? "")
+                    visible: root.panelNotice.length > 0 && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.stack ?? "") && root.activeTab !== (root.keys.cli ?? "")
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, Math.round(460 * root.px))
                     height: noticeCol.implicitHeight + Math.round(36 * root.px)
@@ -467,6 +470,320 @@ Item {
                             font.family: Kit.Tokens.faceInterface
                             font.pixelSize: Math.max(12, Math.round(14 * root.px))
                             font.weight: Kit.Tokens.weightTitle
+                        }
+                    }
+                }
+
+                // Panel 1B: Stack Health & Flight Recorder (always active even with no game running).
+                ColumnLayout {
+                    id: deskStackPanel
+                    objectName: "desktopDebugStackHealth"
+                    visible: root.activeTab === (root.keys.stack ?? "")
+                    anchors.fill: parent
+                    anchors.margins: Math.round(14 * root.px)
+                    spacing: Math.round(10 * root.px)
+
+                    // Health Banner + Desktop Dump Diagnostics button.
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: deskStackBannerCol.implicitHeight + Math.round(18 * root.px)
+                        radius: Math.round(10 * root.px)
+                        color: ThemeInk.glass
+                        border.width: 1
+                        border.color: (root.stackHealth.isStall ?? false) ? ThemeInk.error : ((root.stackHealth.isWait ?? false) ? ThemeInk.attention : ThemeInk.hairline)
+
+                        ColumnLayout {
+                            id: deskStackBannerCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: Math.round(9 * root.px)
+                            spacing: Math.round(5 * root.px)
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Math.round(8 * root.px)
+
+                                Rectangle {
+                                    Layout.preferredHeight: Math.round(24 * root.px)
+                                    Layout.preferredWidth: deskStackHealthTxt.implicitWidth + Math.round(14 * root.px)
+                                    radius: height / 2
+                                    color: (root.stackHealth.isStall ?? false) ? ThemeInk.errorFill : ((root.stackHealth.isWait ?? false) ? ThemeInk.attentionFill : ThemeInk.successFill)
+                                    border.width: 1
+                                    border.color: (root.stackHealth.isStall ?? false) ? ThemeInk.error : ((root.stackHealth.isWait ?? false) ? ThemeInk.attention : ThemeInk.success)
+                                    Text {
+                                        id: deskStackHealthTxt
+                                        anchors.centerIn: parent
+                                        text: root.stackHealth.health ?? ""
+                                        color: (root.stackHealth.isStall ?? false) ? ThemeInk.error : ((root.stackHealth.isWait ?? false) ? ThemeInk.attention : ThemeInk.success)
+                                        font.family: Kit.Tokens.faceCode
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    text: root.stackHealth.summaryLine ?? ""
+                                    color: ThemeInk.textStrong
+                                    font.family: Kit.Tokens.faceCode
+                                    font.pixelSize: Math.max(11, Math.round(12 * root.px))
+                                }
+
+                                Rectangle {
+                                    objectName: "desktopDebugStackDumpBtn"
+                                    Layout.preferredHeight: Math.round(26 * root.px)
+                                    implicitWidth: deskStackDumpTxt.implicitWidth + Math.round(16 * root.px)
+                                    radius: Math.round(6 * root.px)
+                                    color: Kit.Tokens.accent
+                                    Text {
+                                        id: deskStackDumpTxt
+                                        anchors.centerIn: parent
+                                        text: root.labels.stackDumpBtn ?? ""
+                                        color: Kit.Tokens.overAccent
+                                        font.family: Kit.Tokens.faceInterface
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                        font.weight: Kit.Tokens.weightTitle
+                                    }
+                                    TapHandler { onTapped: root.debugModel.dumpStackDiagnostics() }
+                                }
+
+                                Rectangle {
+                                    Layout.preferredHeight: Math.round(26 * root.px)
+                                    implicitWidth: deskStackRefTxt.implicitWidth + Math.round(14 * root.px)
+                                    radius: Math.round(6 * root.px)
+                                    color: ThemeInk.surfaceRaised
+                                    border.width: 1
+                                    border.color: ThemeInk.hairline
+                                    Text {
+                                        id: deskStackRefTxt
+                                        anchors.centerIn: parent
+                                        text: root.labels.refreshBtn ?? ""
+                                        color: ThemeInk.textStrong
+                                        font.family: Kit.Tokens.faceInterface
+                                        font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                                    }
+                                    TapHandler { onTapped: root.debugModel.refresh() }
+                                }
+                            }
+
+                            Text {
+                                visible: (root.stackHealth.stallDetail ?? "").length > 0
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: root.stackHealth.stallDetail ?? ""
+                                color: ThemeInk.error
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+
+                            Text {
+                                objectName: "desktopDebugStackDumpPath"
+                                visible: (root.stackHealth.dumpBanner ?? "").length > 0
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: root.stackHealth.dumpBanner ?? ""
+                                color: ThemeInk.success
+                                font.family: Kit.Tokens.faceCode
+                                font.pixelSize: Math.max(10, Math.round(11 * root.px))
+                            }
+                        }
+                    }
+
+                    // 3-Column Subsystem Summary Strip.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(10 * root.px)
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(70 * root.px)
+                            radius: Math.round(10 * root.px)
+                            color: ThemeInk.glass
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            clip: true
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(8 * root.px)
+                                spacing: Math.round(2 * root.px)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: root.labels.stackCrystalHeading ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceInterface; font.pixelSize: Math.max(11, Math.round(12 * root.px)); font.weight: Kit.Tokens.weightTitle }
+                                    Item { Layout.fillWidth: true }
+                                    Text { text: root.stackHealth.crystalGate?.ownerText ?? ""; color: ThemeInk.textStrong; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)); font.weight: Kit.Tokens.weightTitle }
+                                }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.crystalGate?.line1 ?? ""; color: ThemeInk.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)) }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.crystalGate?.line2 ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(10 * root.px)) }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(70 * root.px)
+                            radius: Math.round(10 * root.px)
+                            color: ThemeInk.glass
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            clip: true
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(8 * root.px)
+                                spacing: Math.round(2 * root.px)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: root.labels.stackFeedHeading ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceInterface; font.pixelSize: Math.max(11, Math.round(12 * root.px)); font.weight: Kit.Tokens.weightTitle }
+                                    Item { Layout.fillWidth: true }
+                                    Text { text: root.stackHealth.pictureFeed?.builderPhase ?? ""; color: ThemeInk.success; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)); font.weight: Kit.Tokens.weightTitle }
+                                }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.pictureFeed?.line1 ?? ""; color: ThemeInk.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)) }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.pictureFeed?.line2 ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(10 * root.px)) }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(70 * root.px)
+                            radius: Math.round(10 * root.px)
+                            color: ThemeInk.glass
+                            border.width: 1
+                            border.color: ThemeInk.hairline
+                            clip: true
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(8 * root.px)
+                                spacing: Math.round(2 * root.px)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: root.labels.stackAudioUiHeading ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceInterface; font.pixelSize: Math.max(11, Math.round(12 * root.px)); font.weight: Kit.Tokens.weightTitle }
+                                    Item { Layout.fillWidth: true }
+                                    Text { text: root.stackHealth.audioUi?.screenText ?? ""; color: ThemeInk.textStrong; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)); font.weight: Kit.Tokens.weightTitle }
+                                }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.audioUi?.line1 ?? ""; color: ThemeInk.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)) }
+                                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.audioUi?.line2 ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(10 * root.px)) }
+                            }
+                        }
+                    }
+
+                    // 2-Column Live Threads + Flight Recorder Ring Split.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: Math.round(10 * root.px)
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: 12
+                            radius: Math.round(10 * root.px)
+                            color: ThemeInk.glass
+                            border.width: 1
+                            border.color: (root.stackHealth.pane ?? 0) === 0 ? ThemeInk.corona : ThemeInk.hairline
+                            clip: true
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(10 * root.px)
+                                spacing: Math.round(6 * root.px)
+
+                                Text { text: root.stackHealth.threadsTitle ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceInterface; font.pixelSize: Math.max(12, Math.round(13 * root.px)); font.weight: Kit.Tokens.weightTitle }
+
+                                ListView {
+                                    id: deskStackThreadsList
+                                    objectName: "desktopDebugStackThreadsList"
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    clip: true
+                                    spacing: Math.round(3 * root.px)
+                                    model: deskStackThreadsModel
+                                    delegate: Rectangle {
+                                        id: dStRow
+                                        required property int index
+                                        required property var item
+                                        readonly property bool sel: dStRow.item.selected ?? false
+                                        width: deskStackThreadsList.width
+                                        height: Math.round(28 * root.px)
+                                        radius: Math.round(6 * root.px)
+                                        color: dStRow.sel ? Qt.alpha(ThemeInk.corona, 0.20) : ThemeInk.surfaceRaised
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: Math.round(6 * root.px)
+                                            anchors.rightMargin: Math.round(6 * root.px)
+                                            spacing: Math.round(6 * root.px)
+                                            Rectangle {
+                                                Layout.preferredHeight: Math.round(18 * root.px)
+                                                Layout.preferredWidth: Math.round(42 * root.px)
+                                                radius: height / 2
+                                                color: (dStRow.item.isStall ?? false) ? ThemeInk.errorFill : ((dStRow.item.isWait ?? false) ? ThemeInk.attentionFill : ThemeInk.successFill)
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: dStRow.item.badge ?? ""
+                                                    color: (dStRow.item.isStall ?? false) ? ThemeInk.error : ((dStRow.item.isWait ?? false) ? ThemeInk.attention : ThemeInk.success)
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: Math.max(9, Math.round(9 * root.px))
+                                                    font.weight: Kit.Tokens.weightTitle
+                                                }
+                                            }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: dStRow.item.name ?? ""; color: ThemeInk.textStrong; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.px)) }
+                                            Text { Layout.preferredWidth: Math.round(96 * root.px); elide: Text.ElideRight; text: dStRow.item.phase ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(10 * root.px)) }
+                                            Text { Layout.preferredWidth: Math.round(48 * root.px); horizontalAlignment: Text.AlignRight; elide: Text.ElideRight; text: dStRow.item.ageText ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(10 * root.px)) }
+                                            Text { Layout.preferredWidth: Math.round(100 * root.px); elide: Text.ElideRight; text: dStRow.item.osWchanText ?? ""; color: ThemeInk.dim; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(9, Math.round(10 * root.px)) }
+                                        }
+                                        TapHandler { onTapped: root.debugModel.selectStackThread(dStRow.index) }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: 10
+                            radius: Math.round(10 * root.px)
+                            color: ThemeInk.glass
+                            border.width: 1
+                            border.color: (root.stackHealth.pane ?? 0) === 1 ? ThemeInk.corona : ThemeInk.hairline
+                            clip: true
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(10 * root.px)
+                                spacing: Math.round(6 * root.px)
+
+                                Text { text: root.stackHealth.eventsTitle ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceInterface; font.pixelSize: Math.max(12, Math.round(13 * root.px)); font.weight: Kit.Tokens.weightTitle }
+
+                                ListView {
+                                    id: deskStackEventsList
+                                    objectName: "desktopDebugStackEventsList"
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    clip: true
+                                    spacing: Math.round(3 * root.px)
+                                    model: deskStackEventsModel
+                                    delegate: Rectangle {
+                                        id: dEvRow
+                                        required property int index
+                                        required property var item
+                                        readonly property bool sel: dEvRow.item.selected ?? false
+                                        width: deskStackEventsList.width
+                                        height: Math.round(26 * root.px)
+                                        radius: Math.round(5 * root.px)
+                                        color: dEvRow.sel ? Qt.alpha(ThemeInk.corona, 0.20) : ThemeInk.surfaceRaised
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: Math.round(6 * root.px)
+                                            anchors.rightMargin: Math.round(6 * root.px)
+                                            spacing: Math.round(6 * root.px)
+                                            Text { Layout.preferredWidth: Math.round(42 * root.px); elide: Text.ElideRight; text: dEvRow.item.seqText ?? ""; color: ThemeInk.dim; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(9, Math.round(10 * root.px)) }
+                                            Text { Layout.preferredWidth: Math.round(76 * root.px); elide: Text.ElideRight; text: dEvRow.item.deltaText ?? ""; color: ThemeInk.corona; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(9, Math.round(10 * root.px)) }
+                                            Text { Layout.preferredWidth: Math.round(68 * root.px); elide: Text.ElideRight; text: dEvRow.item.sub ?? ""; color: (dEvRow.item.isError ?? false) ? ThemeInk.error : ((dEvRow.item.isWarn ?? false) ? ThemeInk.attention : ThemeInk.muted); font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(9, Math.round(10 * root.px)) }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: dEvRow.item.msg ?? ""; color: ThemeInk.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(9, Math.round(10 * root.px)) }
+                                        }
+                                        TapHandler { onTapped: root.debugModel.selectStackEvent(dEvRow.index) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3080,7 +3397,7 @@ Item {
             Rectangle {
                 id: objInspector
                 objectName: "desktopDebugInspector"
-                visible: !root.dockedMode && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.cli ?? "")
+                visible: !root.dockedMode && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.stack ?? "") && root.activeTab !== (root.keys.cli ?? "")
                 Layout.fillHeight: true
                 Layout.preferredWidth: Math.round(290 * root.px)
                 color: ThemeInk.glass

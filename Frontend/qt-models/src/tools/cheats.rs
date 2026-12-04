@@ -212,7 +212,7 @@ impl Cheats {
         };
         let (tx, rx) = channel();
         let (source, held) = (self.source.clone(), download.clone());
-        std::thread::spawn(move || drop(tx.send(fetch_and_install(&source, &held, &directory))));
+        emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:install", emusen_platform_client::diag::ThreadRole::ToolWorker, move || drop(tx.send(fetch_and_install(&source, &held, &directory))));
         self.download = Some((download, rx));
         self.outcome = None;
     }
@@ -407,7 +407,7 @@ impl Source for Cheats {
         let read_seq = self.read_seq.clone();
         let read_lock = self.read_lock.clone();
         let req_for_thread = req.clone();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:refresh", emusen_platform_client::diag::ThreadRole::ToolWorker, move || {
             let _guard = read_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if read_seq.load(Ordering::Acquire) != gen {
                 return;

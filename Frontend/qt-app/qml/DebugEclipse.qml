@@ -25,6 +25,7 @@ FocusScope {
     readonly property real boardUnit: Kit.CanvasUnits.designHeight / root.boardHeight
     readonly property var view: JSON.parse(root.debugModel.viewJson)
     readonly property var tel: JSON.parse(root.telemetry.snapshotJson)
+    readonly property var stackHealth: JSON.parse(root.debugModel.stackHealthJson)
     readonly property var emptyObj: JSON.parse(root.debugModel.emptyObjectJson)
     readonly property var labels: root.view.labels ?? root.emptyObj
     readonly property var keys: root.view.keys ?? root.emptyObj
@@ -100,6 +101,8 @@ FocusScope {
     EclipseListModel { id: hwEventsModel; rows: root.debugModel.hwEventsRowsJson }
     EclipseListModel { id: memSearchModel; rows: root.debugModel.memSearchRowsJson }
     EclipseListModel { id: mmioModel; rows: root.debugModel.mmioRowsJson }
+    EclipseListModel { id: stackThreadsModel; rows: root.debugModel.stackThreadsRowsJson }
+    EclipseListModel { id: stackEventsModel; rows: root.debugModel.stackEventsRowsJson }
 
     component ActionPill: Rectangle {
         id: pill
@@ -631,7 +634,7 @@ FocusScope {
 
                             // Honest Notice Card when panel unsupported or idle.
                             Rectangle {
-                                visible: root.panelNotice.length > 0 && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.cli ?? "")
+                                visible: root.panelNotice.length > 0 && root.activeTab !== (root.keys.telemetry ?? "") && root.activeTab !== (root.keys.stack ?? "") && root.activeTab !== (root.keys.cli ?? "")
                                 anchors.centerIn: parent
                                 width: Math.min(parent.width - 40 * root.boardUnit, 560 * root.boardUnit)
                                 height: noticeTxt.implicitHeight + 52 * root.boardUnit
@@ -651,6 +654,403 @@ FocusScope {
                                     size: 18
                                     weight: Font.DemiBold
                                     color: Kit.Tokens.textStrong
+                                }
+                            }
+
+                            // 1B. STACK HEALTH & FLIGHT RECORDER PANEL (Telemetry Sub-Tab).
+                            ColumnLayout {
+                                id: bpStackPanel
+                                objectName: "debugEclipseStackHealth"
+                                visible: root.activeTab === (root.keys.stack ?? "")
+                                anchors.fill: parent
+                                spacing: 12 * root.boardUnit
+
+                                // Health Banner + Dump Diagnostics (X) Control.
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: bpStackBannerCol.implicitHeight + 20 * root.boardUnit
+                                    radius: 14 * root.boardUnit
+                                    color: Kit.Tokens.inputSurface
+                                    border.width: Math.max(1, 1 * root.boardUnit)
+                                    border.color: (root.stackHealth.isStall ?? false) ? ThemeInk.error : ((root.stackHealth.isWait ?? false) ? ThemeInk.attention : ThemeInk.hairline)
+
+                                    ColumnLayout {
+                                        id: bpStackBannerCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 10 * root.boardUnit
+                                        spacing: 6 * root.boardUnit
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10 * root.boardUnit
+
+                                            Rectangle {
+                                                Layout.preferredHeight: 28 * root.boardUnit
+                                                Layout.preferredWidth: bpStackHealthBadgeTxt.implicitWidth + 18 * root.boardUnit
+                                                radius: height / 2
+                                                color: (root.stackHealth.isStall ?? false) ? ThemeInk.errorFill : ((root.stackHealth.isWait ?? false) ? ThemeInk.attentionFill : ThemeInk.successFill)
+                                                border.width: Math.max(1, 1 * root.boardUnit)
+                                                border.color: (root.stackHealth.isStall ?? false) ? ThemeInk.error : ((root.stackHealth.isWait ?? false) ? ThemeInk.attention : ThemeInk.success)
+
+                                                Text {
+                                                    id: bpStackHealthBadgeTxt
+                                                    anchors.centerIn: parent
+                                                    text: root.stackHealth.health ?? ""
+                                                    color: (root.stackHealth.isStall ?? false) ? ThemeInk.error : ((root.stackHealth.isWait ?? false) ? ThemeInk.attention : ThemeInk.success)
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: Math.max(11, Math.round(13 * root.boardUnit))
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                                text: root.stackHealth.summaryLine ?? ""
+                                                color: Kit.Tokens.textStrong
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(11, Math.round(13 * root.boardUnit))
+                                            }
+
+                                            ActionPill {
+                                                objectName: "debugEclipseStackDumpBtn"
+                                                text: root.labels.stackDumpPadBtn ?? ""
+                                                primary: true
+                                                pillHeight: 30 * root.boardUnit
+                                                fontSize: 12
+                                                onTriggered: root.debugModel.dumpStackDiagnostics()
+                                            }
+
+                                            ActionPill {
+                                                objectName: "debugEclipseStackRefreshBtn"
+                                                text: root.labels.refreshBtn ?? ""
+                                                pillHeight: 30 * root.boardUnit
+                                                fontSize: 12
+                                                onTriggered: root.debugModel.refresh()
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: (root.stackHealth.stallDetail ?? "").length > 0
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            text: root.stackHealth.stallDetail ?? ""
+                                            color: ThemeInk.error
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                        }
+
+                                        Text {
+                                            objectName: "debugEclipseStackDumpPath"
+                                            visible: (root.stackHealth.dumpBanner ?? "").length > 0
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            text: root.stackHealth.dumpBanner ?? ""
+                                            color: ThemeInk.success
+                                            font.family: Kit.Tokens.faceCode
+                                            font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                        }
+                                    }
+                                }
+
+                                // 3-Column Subsystem Summary Strip (Crystal Gate / Picture Feed / Audio & UI).
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10 * root.boardUnit
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 82 * root.boardUnit
+                                        radius: 12 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: ThemeInk.hairline
+                                        clip: true
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 10 * root.boardUnit
+                                            spacing: 3 * root.boardUnit
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.stackCrystalHeading ?? ""; size: 13; weight: Font.Bold; color: ThemeInk.corona }
+                                                Item { Layout.fillWidth: true }
+                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.stackHealth.crystalGate?.ownerText ?? ""; size: 11; weight: Font.Bold; color: Kit.Tokens.textStrong }
+                                            }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.crystalGate?.line1 ?? ""; color: Kit.Tokens.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit)) }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.crystalGate?.line2 ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit)) }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 82 * root.boardUnit
+                                        radius: 12 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: ThemeInk.hairline
+                                        clip: true
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 10 * root.boardUnit
+                                            spacing: 3 * root.boardUnit
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.stackFeedHeading ?? ""; size: 13; weight: Font.Bold; color: ThemeInk.corona }
+                                                Item { Layout.fillWidth: true }
+                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.stackHealth.pictureFeed?.builderPhase ?? ""; size: 11; weight: Font.Bold; color: ThemeInk.success }
+                                            }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.pictureFeed?.line1 ?? ""; color: Kit.Tokens.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit)) }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.pictureFeed?.line2 ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit)) }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 82 * root.boardUnit
+                                        radius: 12 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: ThemeInk.hairline
+                                        clip: true
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 10 * root.boardUnit
+                                            spacing: 3 * root.boardUnit
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.stackAudioUiHeading ?? ""; size: 13; weight: Font.Bold; color: ThemeInk.corona }
+                                                Item { Layout.fillWidth: true }
+                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.stackHealth.audioUi?.screenText ?? ""; size: 11; weight: Font.Bold; color: Kit.Tokens.textStrong }
+                                            }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.audioUi?.line1 ?? ""; color: Kit.Tokens.text; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit)) }
+                                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: root.stackHealth.audioUi?.line2 ?? ""; color: ThemeInk.muted; font.family: Kit.Tokens.faceCode; font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit)) }
+                                        }
+                                    }
+                                }
+
+                                // 2-Column Live Threads + Flight Recorder Ring Split.
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    spacing: 12 * root.boardUnit
+
+                                    // Named OS Threads Table.
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.preferredWidth: 12
+                                        radius: 14 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: (root.stackHealth.pane ?? 0) === 0 ? ThemeInk.corona : ThemeInk.hairline
+                                        clip: true
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 12 * root.boardUnit
+                                            spacing: 8 * root.boardUnit
+
+                                            CardLine { unit: root.boardUnit; boardLine: true; text: root.stackHealth.threadsTitle ?? ""; size: 14; weight: Font.Bold; color: ThemeInk.corona }
+
+                                            Text {
+                                                visible: stackThreadsList.count === 0
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: root.labels.stackThreadsEmpty ?? ""
+                                                color: ThemeInk.muted
+                                                font.family: Kit.Tokens.faceInterface
+                                                font.pixelSize: Math.max(11, Math.round(13 * root.boardUnit))
+                                            }
+
+                                            ListView {
+                                                id: stackThreadsList
+                                                objectName: "debugEclipseStackThreadsList"
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+                                                clip: true
+                                                spacing: 4 * root.boardUnit
+                                                model: stackThreadsModel
+                                                delegate: Rectangle {
+                                                    id: stackThrRow
+                                                    required property int index
+                                                    required property var item
+                                                    readonly property bool sel: stackThrRow.item.selected ?? false
+                                                    width: stackThreadsList.width
+                                                    height: 34 * root.boardUnit
+                                                    radius: 8 * root.boardUnit
+                                                    color: stackThrRow.sel ? Qt.alpha(ThemeInk.corona, 0.20) : Kit.Tokens.surfaceRaised
+                                                    border.width: stackThrRow.sel ? Math.max(1, 1 * root.boardUnit) : 0
+                                                    border.color: ThemeInk.corona
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 8 * root.boardUnit
+                                                        anchors.rightMargin: 8 * root.boardUnit
+                                                        spacing: 6 * root.boardUnit
+
+                                                        Rectangle {
+                                                            Layout.preferredHeight: 20 * root.boardUnit
+                                                            Layout.preferredWidth: 46 * root.boardUnit
+                                                            radius: height / 2
+                                                            color: (stackThrRow.item.isStall ?? false) ? ThemeInk.errorFill : ((stackThrRow.item.isWait ?? false) ? ThemeInk.attentionFill : ThemeInk.successFill)
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: stackThrRow.item.badge ?? ""
+                                                                color: (stackThrRow.item.isStall ?? false) ? ThemeInk.error : ((stackThrRow.item.isWait ?? false) ? ThemeInk.attention : ThemeInk.success)
+                                                                font.family: Kit.Tokens.faceCode
+                                                                font.pixelSize: Math.max(9, Math.round(10 * root.boardUnit))
+                                                                font.weight: Font.Bold
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            elide: Text.ElideRight
+                                                            text: stackThrRow.item.name ?? ""
+                                                            color: Kit.Tokens.textStrong
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                            font.weight: Font.DemiBold
+                                                        }
+
+                                                        Text {
+                                                            Layout.preferredWidth: 100 * root.boardUnit
+                                                            elide: Text.ElideRight
+                                                            text: stackThrRow.item.phase ?? ""
+                                                            color: ThemeInk.corona
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit))
+                                                        }
+
+                                                        Text {
+                                                            Layout.preferredWidth: 64 * root.boardUnit
+                                                            horizontalAlignment: Text.AlignRight
+                                                            elide: Text.ElideRight
+                                                            text: stackThrRow.item.ageText ?? ""
+                                                            color: ThemeInk.muted
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit))
+                                                        }
+                                                    }
+
+                                                    TapHandler {
+                                                        onTapped: {
+                                                            root.debugModel.selectStackThread(stackThrRow.index)
+                                                            root.debugModel.focusZone = 1
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Flight Recorder Ring Table.
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.preferredWidth: 10
+                                        radius: 14 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: (root.stackHealth.pane ?? 0) === 1 ? ThemeInk.corona : ThemeInk.hairline
+                                        clip: true
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 12 * root.boardUnit
+                                            spacing: 8 * root.boardUnit
+
+                                            CardLine { unit: root.boardUnit; boardLine: true; text: root.stackHealth.eventsTitle ?? ""; size: 14; weight: Font.Bold; color: ThemeInk.corona }
+
+                                            Text {
+                                                visible: stackEventsList.count === 0
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: root.labels.stackEventsEmpty ?? ""
+                                                color: ThemeInk.muted
+                                                font.family: Kit.Tokens.faceInterface
+                                                font.pixelSize: Math.max(11, Math.round(13 * root.boardUnit))
+                                            }
+
+                                            ListView {
+                                                id: stackEventsList
+                                                objectName: "debugEclipseStackEventsList"
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+                                                clip: true
+                                                spacing: 4 * root.boardUnit
+                                                model: stackEventsModel
+                                                delegate: Rectangle {
+                                                    id: stackEvRow
+                                                    required property int index
+                                                    required property var item
+                                                    readonly property bool sel: stackEvRow.item.selected ?? false
+                                                    width: stackEventsList.width
+                                                    height: 30 * root.boardUnit
+                                                    radius: 6 * root.boardUnit
+                                                    color: stackEvRow.sel ? Qt.alpha(ThemeInk.corona, 0.20) : Kit.Tokens.surfaceRaised
+                                                    border.width: stackEvRow.sel ? Math.max(1, 1 * root.boardUnit) : 0
+                                                    border.color: ThemeInk.corona
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 8 * root.boardUnit
+                                                        anchors.rightMargin: 8 * root.boardUnit
+                                                        spacing: 6 * root.boardUnit
+
+                                                        Text {
+                                                            Layout.preferredWidth: 44 * root.boardUnit
+                                                            elide: Text.ElideRight
+                                                            text: stackEvRow.item.seqText ?? ""
+                                                            color: ThemeInk.dim
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(9, Math.round(11 * root.boardUnit))
+                                                        }
+
+                                                        Text {
+                                                            Layout.preferredWidth: 80 * root.boardUnit
+                                                            elide: Text.ElideRight
+                                                            text: stackEvRow.item.deltaText ?? ""
+                                                            color: ThemeInk.corona
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(9, Math.round(11 * root.boardUnit))
+                                                        }
+
+                                                        Text {
+                                                            Layout.preferredWidth: 72 * root.boardUnit
+                                                            elide: Text.ElideRight
+                                                            text: stackEvRow.item.sub ?? ""
+                                                            color: (stackEvRow.item.isError ?? false) ? ThemeInk.error : ((stackEvRow.item.isWarn ?? false) ? ThemeInk.attention : ThemeInk.muted)
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(9, Math.round(11 * root.boardUnit))
+                                                            font.weight: Font.DemiBold
+                                                        }
+
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            elide: Text.ElideRight
+                                                            text: stackEvRow.item.msg ?? ""
+                                                            color: Kit.Tokens.text
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(9, Math.round(11 * root.boardUnit))
+                                                        }
+                                                    }
+
+                                                    TapHandler {
+                                                        onTapped: {
+                                                            root.debugModel.selectStackEvent(stackEvRow.index)
+                                                            root.debugModel.focusZone = 1
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

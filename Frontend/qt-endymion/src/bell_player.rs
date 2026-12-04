@@ -119,7 +119,7 @@ impl qobject::BellPlayer {
         }
         self.as_mut().rust_mut().opening = true;
         let qt = self.qt_thread();
-        std::thread::spawn(move || {
+        emusen_platform_client::diag::spawn_comm("emu-ui-bell", "ui-bell-player", emusen_platform_client::diag::ThreadRole::AudioWorker, move || {
             let opened = open_player(&path);
             let _ = qt.queue(move |mut player: Pin<&mut qobject::BellPlayer>| {
                 player.as_mut().rust_mut().opening = false;

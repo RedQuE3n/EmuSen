@@ -44,7 +44,7 @@ impl Reader {
     {
         let shared = Arc::new(Shared { stop: AtomicBool::new(false), only: Mutex::new(only.is_some().then_some(only)) });
         let thread_shared = Arc::clone(&shared);
-        let thread = std::thread::Builder::new().name("emusen-pads".into()).spawn(move || {
+        let thread = emusen_platform_client::diag::try_spawn_comm("emu-pads", "emusen-pads", emusen_platform_client::diag::ThreadRole::PadReader, move || {
             let pads = match open() {
                 Ok(pads) => pads,
                 Err(words) => {

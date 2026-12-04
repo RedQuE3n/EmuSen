@@ -23,6 +23,19 @@ fn main() {
     let program = std::env::current_exe().unwrap_or_default();
     let library = start::platform_library(&args, std::env::var("EMUSEN_PLATFORM_LIBRARY").ok(), &program);
     let start = start::read(&library);
+    let _ = emusen_platform_client::diag::init(0);
+    let _diag_gui = emusen_platform_client::diag::ThreadGuard::register("qt-gui", emusen_platform_client::diag::ThreadRole::QtGui);
+    let mut init_flags = emusen_platform_client::diag::window_flags::ACTIVE;
+    if start.full_screen {
+        init_flags |= emusen_platform_client::diag::window_flags::FULLSCREEN;
+    }
+    if start.big_screen {
+        init_flags |= emusen_platform_client::diag::window_flags::BIG_SCREEN;
+    }
+    if start.splash {
+        init_flags |= emusen_platform_client::diag::window_flags::SPLASH;
+    }
+    emusen_platform_client::diag::set_ui_state(0, 0, init_flags);
     QQuickStyle::set_fallback_style(&QString::from("Basic"));
     QQuickStyle::set_style(&QString::from("EmuSen"));
     let mut application = QGuiApplication::new();

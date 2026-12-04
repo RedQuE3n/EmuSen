@@ -9,6 +9,7 @@
 pub mod audio;
 pub mod bindings;
 pub mod cheats;
+pub mod diag;
 pub mod dianash;
 mod error;
 pub mod firmware;

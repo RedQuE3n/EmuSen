@@ -833,6 +833,14 @@ impl cxx_qt::Initialize for qobject::Screens {
                 screens.ask(ask);
             })
             .release();
+        self.as_mut()
+            .on_big_screen_changed(|screens| {
+                emusen_platform_client::diag::update_window_flag(
+                    emusen_platform_client::diag::window_flags::BIG_SCREEN,
+                    screens.big_screen,
+                );
+            })
+            .release();
         self.on_themed_changed(|screens| screens.ask(Ask::Restyled)).release();
     }
 }
@@ -1259,6 +1267,7 @@ impl qobject::Screens {
         if self.shown != screen {
             self.as_mut().rust_mut().shown = screen;
             self.as_mut().shown_changed();
+            emusen_platform_client::diag::set_ui_screen(shown as u32, was as u32, self.big_screen, shown == Shown::Debug);
         }
         if tool_changed {
             self.as_mut().settings_tool_changed();

@@ -72,6 +72,8 @@ pub mod qobject {
         /// Eclipse 2.0 Themes & ES-DE workbench state object.
         #[qproperty(QVariant, workbench, READ, NOTIFY)]
         #[qproperty(QString, workbench_json, cxx_name = "workbenchJson", READ, NOTIFY)]
+        /// Serialized card rows array for scroll-retaining EclipseListModel.
+        #[qproperty(QString, cards_json, cxx_name = "cardsJson", READ, NOTIFY)]
         /// Dynamic EclipseBoardHelpBar entries JSON for the active focus zone or modal.
         #[qproperty(QString, footer_help, cxx_name = "footerHelp", READ, NOTIFY)]
         type ThemesModel = super::ThemesModelRust;
@@ -267,6 +269,7 @@ pub struct ThemesModelRust {
     help: i32,
     workbench: QVariant,
     workbench_json: QString,
+    cards_json: QString,
     footer_help: QString,
     rows: Vec<Row>,
     store: Option<PathBuf>,
@@ -316,6 +319,7 @@ impl Default for ThemesModelRust {
             help: shown_screen(Screen::ThemesChecked),
             workbench: crate::eclipse_list_model::json_to_variant("{}"),
             workbench_json: QString::from("{}"),
+            cards_json: QString::from("[]"),
             footer_help: QString::from("[]"),
             rows: Vec::new(),
             store: None,
@@ -676,7 +680,7 @@ impl qobject::ThemesModel {
     }
 
     fn catalog_entry(&self, id: &str) -> Option<&CatalogTheme> {
-        self.catalog.iter().find(|c| c.id == id)
+        themes::find_catalog_entry(&self.catalog, id)
     }
 
     /// Collects resolved screenshots for a theme id (local files + cached catalog screenshots) and any missing remote URLs to fetch.
@@ -703,8 +707,10 @@ impl qobject::ThemesModel {
                 }
             }
         }
+        let mut cache_id = id.to_owned();
         if raw_shots.is_empty() {
             if let Some(cat) = self.catalog_entry(id) {
+                cache_id = cat.id.clone();
                 for s in &cat.screenshots {
                     raw_shots.push((s.image.clone(), s.caption.clone(), false));
                 }
@@ -718,7 +724,7 @@ impl qobject::ThemesModel {
             if is_local {
                 out.push(json!({ "index": idx, "image": src, "caption": caption, "loading": false }));
             } else if themes::is_allowed_screenshot_url(&src, allow_loopback) {
-                let dest = themes::preview_cache_file(store, id, idx, &src);
+                let dest = themes::preview_cache_file(store, &cache_id, idx, &src);
                 if dest.is_file() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
                     let url = crate::game_model::cover_url(&dest.to_string_lossy());
                     out.push(json!({ "index": idx, "image": url, "caption": caption, "loading": false }));
@@ -770,15 +776,13 @@ impl qobject::ThemesModel {
                 let _ = qt.queue(move |model| model.finish_preview_batch(Vec::new(), failed));
                 return;
             };
-            let mut done = Vec::new();
-            let mut failed = Vec::new();
             for (url, dest) in batch {
-                match download_bytes(&platform, &url, 12_000) {
-                    Ok(bytes) if themes::write_file_atomic(&dest, &bytes).is_ok() => done.push(url),
-                    _ => failed.push(url),
-                }
+                let (done_one, failed_one) = match download_bytes(&platform, &url, 12_000) {
+                    Ok(bytes) if themes::write_file_atomic(&dest, &bytes).is_ok() => (vec![url], Vec::new()),
+                    _ => (Vec::new(), vec![url]),
+                };
+                let _ = qt.queue(move |model| model.finish_preview_batch(done_one, failed_one));
             }
-            let _ = qt.queue(move |model| model.finish_preview_batch(done, failed));
         });
     }
 
@@ -1386,23 +1390,37 @@ impl qobject::ThemesModel {
             self.screenshots_for(&sel_id)
         };
 
-        // Queue lazy first-screenshot downloads for nearby catalog cards so grid thumbnails fill in smoothly.
+        // Queue first-screenshot downloads for cards missing previews in both installed and catalog modes.
         let mut bg_jobs: Vec<(String, PathBuf)> = Vec::new();
+        let mut queued_urls: HashSet<String> = HashSet::new();
         for (_, url, dest) in missing_downloads.drain(..) {
-            bg_jobs.push((url, dest));
+            if queued_urls.insert(url.clone()) {
+                bg_jobs.push((url, dest));
+            }
         }
-        if self.wb_mode == "catalog" && !cards.is_empty() {
+        if !cards.is_empty() {
             let allow_loopback = self.allow_loopback();
             let store = self.store.as_deref();
-            let start = selected_idx.saturating_sub(2);
-            let end = (selected_idx + 8).min(cards.len());
-            for card in &cards[start..end] {
+            let range = if self.wb_mode == "catalog" {
+                selected_idx.saturating_sub(2)..(selected_idx + 12).min(cards.len())
+            } else {
+                0..cards.len()
+            };
+            for card in &cards[range] {
+                if !card["preview"].as_str().unwrap_or("").is_empty() {
+                    continue;
+                }
                 if let Some(cid) = card["id"].as_str() {
                     if let Some(cat) = self.catalog_entry(cid) {
                         if let Some(s) = cat.screenshots.first() {
                             if themes::is_allowed_screenshot_url(&s.image, allow_loopback) {
-                                let dest = themes::preview_cache_file(store, cid, 0, &s.image);
-                                if !dest.is_file() && !self.in_flight_previews.contains(&s.image) && !self.failed_previews.contains(&s.image) {
+                                let dest = themes::preview_cache_file(store, &cat.id, 0, &s.image);
+                                let has_file = dest.is_file() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0);
+                                if !has_file
+                                    && !self.in_flight_previews.contains(&s.image)
+                                    && !self.failed_previews.contains(&s.image)
+                                    && queued_urls.insert(s.image.clone())
+                                {
                                     bg_jobs.push((s.image.clone(), dest));
                                 }
                             }
@@ -1601,6 +1619,8 @@ impl qobject::ThemesModel {
             "inspectorFocus": self.nav.inspector_idx,
             "selectedIndex": selected_idx,
         });
+        let cards_val = Value::Array(cards);
+        let cards_q = QString::from(cards_val.to_string().as_str());
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("previewStageFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::PreviewStage))));
             obj.insert("previewModeFocused".into(), json!(matches!(focused_insp, Some(InspectorRowKind::PreviewMode))));
@@ -1618,7 +1638,7 @@ impl qobject::ThemesModel {
             obj.insert("previewChips".into(), json!(preview_chips));
             obj.insert("words".into(), words);
             obj.insert("notice".into(), json!(active_notice));
-            obj.insert("cards".into(), json!(cards));
+            obj.insert("cards".into(), cards_val);
             obj.insert("selected".into(), selected.clone());
             obj.insert("axes".into(), json!(axes));
             obj.insert("modal".into(), modal_payload);
@@ -1628,6 +1648,10 @@ impl qobject::ThemesModel {
         if self.footer_help != help_str {
             self.as_mut().rust_mut().footer_help = help_str;
             self.as_mut().footer_help_changed();
+        }
+        if self.cards_json != cards_q {
+            self.as_mut().rust_mut().cards_json = cards_q;
+            self.as_mut().cards_json_changed();
         }
         let text = payload.to_string();
         let q = QString::from(text.as_str());

@@ -8,6 +8,11 @@
         "dark",
         "light"
     ],
+    "previews": [
+        "assets/previews/home.png",
+        "assets/previews/consoles.png",
+        "assets/previews/games.png"
+    ],
     "faces": {
         "bigPicture": [
             "home",

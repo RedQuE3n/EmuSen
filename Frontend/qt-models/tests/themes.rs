@@ -69,7 +69,13 @@ fn both_built_ins_come_first_and_a_blank_setting_still_gives_the_reference() {
     // The API version Eclipse's own manifest declares, its one owner.
     let declared: serde_json::Value = serde_json::from_str(ECLIPSE_MANIFEST).expect("Eclipse's theme.json");
     let api = declared["api"].as_str().expect("its api");
-    assert_eq!((eclipse.name.as_str(), eclipse.api.as_str(), eclipse.variants.as_str(), eclipse.preview.as_str()), ("Eclipse", api, "dark and light", ""));
+    assert_eq!(
+        (eclipse.name.as_str(), eclipse.api.as_str(), eclipse.variants.as_str(), eclipse.preview.as_str()),
+        ("Eclipse", api, "dark and light", "qrc:/emusen/themes/eclipse/assets/previews/home.png")
+    );
+    let eclipse_shots = themes::package_previews(ECLIPSE_MANIFEST, &themes::built_in_folder("eclipse"));
+    assert_eq!(eclipse_shots.len(), 3, "Eclipse manifest declares 3 built-in preview screenshots");
+    assert_eq!(eclipse_shots[0].image, "qrc:/emusen/themes/eclipse/assets/previews/home.png");
     assert!(eclipse.checked == Checked::Ok && !eclipse.current && eclipse.usable(), "a built-in is built clean and may be used");
     assert!(listing.rows[0].current, "with nothing stored the reference is in use");
     // A blank setting is the reference's, which the host never loads as a second theme.
@@ -506,4 +512,61 @@ fn three_zone_controller_navigation_and_preview_modal_state_work_cleanly() {
     nav.close_modal();
     assert!(!nav.modal_open);
     assert_eq!(nav.zone, 1, "restores prior zone on close");
+}
+
+#[test]
+fn local_esde_previews_ignores_inc_images_and_detects_screenshots_and_root_previews() {
+    let root = std::env::temp_dir().join(format!("emusen-themes-local-prev-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    // Folder with only internal _inc/images textures must yield zero previews.
+    let internal_only = root.join("internal-only");
+    std::fs::create_dir_all(internal_only.join("_inc/images")).unwrap();
+    std::fs::write(internal_only.join("theme.xml"), "<theme/>").unwrap();
+    std::fs::write(internal_only.join("_inc/images/space.png"), b"png").unwrap();
+    std::fs::write(internal_only.join("_inc/images/shadow.png"), b"png").unwrap();
+    std::fs::write(internal_only.join("logo.png"), b"png").unwrap();
+    assert!(themes::local_esde_previews(&internal_only).is_empty(), "_inc/images textures and non-preview root images are ignored");
+
+    // Folder with screenshots/, previews/, and root *preview*/*screenshot*/*thumb* images detects only those.
+    let rich = root.join("rich-theme");
+    std::fs::create_dir_all(rich.join("_inc/images")).unwrap();
+    std::fs::create_dir_all(rich.join("screenshots")).unwrap();
+    std::fs::create_dir_all(rich.join("previews")).unwrap();
+    std::fs::write(rich.join("theme.xml"), "<theme/>").unwrap();
+    std::fs::write(rich.join("_inc/images/space.png"), b"png").unwrap();
+    std::fs::write(rich.join("_inc/images/drop_shadow.png"), b"png").unwrap();
+    std::fs::write(rich.join("theme-preview.png"), b"png").unwrap();
+    std::fs::write(rich.join("screenshots/system.png"), b"png").unwrap();
+    std::fs::write(rich.join("previews/gamelist.jpg"), b"jpg").unwrap();
+    let found = themes::local_esde_previews(&rich);
+    let urls: Vec<&str> = found.iter().map(|s| s.image.as_str()).collect();
+    assert_eq!(urls.len(), 3, "detected root preview + screenshots + previews: {urls:?}");
+    assert!(urls.iter().any(|u| u.ends_with("theme-preview.png")), "root *preview*.png detected");
+    assert!(urls.iter().any(|u| u.ends_with("screenshots/system.png")), "screenshots/*.png detected");
+    assert!(urls.iter().any(|u| u.ends_with("previews/gamelist.jpg")), "previews/*.jpg detected");
+    assert!(urls.iter().all(|u| !u.contains("space.png") && !u.contains("shadow.png")), "internal _inc/images excluded: {urls:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn catalog_entry_fallback_matching_handles_exact_suffix_and_name_slug() {
+    let raw = r#"{
+        "format": "emusen-themes",
+        "version": 1,
+        "themes": [
+            { "name": "Iconic", "folder": "upstream/iconic-es-de", "author": "Samael", "url": "https://github.com/a/b" },
+            { "name": "Art Book Next", "folder": "upstream/art-book-next-es-de", "author": "anthonycaccese", "url": "https://github.com/a/c" },
+            { "name": "Canvas Editorial", "folder": "upstream/canvas", "author": "anthonycaccese", "url": "https://github.com/a/d" }
+        ]
+    }"#;
+    let catalog = themes::parse_catalog_json(raw).expect("valid catalog");
+    assert_eq!(themes::find_catalog_entry(&catalog, "ICONIC-ES-DE").map(|c| c.id.as_str()), Some("iconic-es-de"));
+    assert_eq!(themes::find_catalog_entry(&catalog, "iconic").map(|c| c.id.as_str()), Some("iconic-es-de"));
+    assert_eq!(themes::find_catalog_entry(&catalog, "canvas-es-de").map(|c| c.id.as_str()), Some("canvas"));
+    assert_eq!(themes::find_catalog_entry(&catalog, "art_book_next").map(|c| c.id.as_str()), Some("art-book-next-es-de"));
+    assert_eq!(themes::find_catalog_entry(&catalog, "Canvas Editorial").map(|c| c.id.as_str()), Some("canvas"));
+    assert_eq!(themes::find_catalog_entry(&catalog, "unmatched-theme"), None);
+    assert_eq!(themes::slugify_id("Art Book Next!"), "art-book-next");
 }

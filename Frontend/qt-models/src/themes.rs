@@ -608,7 +608,7 @@ fn string_array(value: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn slugify_id(raw: &str) -> String {
+pub fn slugify_id(raw: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
     for ch in raw.chars() {
@@ -621,6 +621,34 @@ fn slugify_id(raw: &str) -> String {
         }
     }
     out.trim_matches('-').to_owned()
+}
+
+/// Matches a theme id against catalog entries by exact id, `-es-de`-stripped id, or normalized name slug.
+pub fn find_catalog_entry<'a>(catalog: &'a [CatalogTheme], id: &str) -> Option<&'a CatalogTheme> {
+    let raw = id.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(c) = catalog.iter().find(|c| c.id.eq_ignore_ascii_case(raw)) {
+        return Some(c);
+    }
+    let lower = raw.to_ascii_lowercase();
+    let norm = lower.trim_end_matches("-es-de");
+    if !norm.is_empty() {
+        if let Some(c) = catalog.iter().find(|c| c.id.to_ascii_lowercase().trim_end_matches("-es-de") == norm) {
+            return Some(c);
+        }
+    }
+    let slug = slugify_id(norm);
+    if !slug.is_empty() {
+        if let Some(c) = catalog.iter().find(|c| {
+            let name_slug = slugify_id(&c.name);
+            name_slug == slug || name_slug.trim_end_matches("-es-de") == slug
+        }) {
+            return Some(c);
+        }
+    }
+    None
 }
 
 /// Whether `url` targets a local loopback test server (`http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`).
@@ -902,7 +930,7 @@ fn is_image_file(path: &Path) -> bool {
 pub fn local_esde_previews(folder: &Path) -> Vec<CatalogScreenshot> {
     let root = esde::theme_root(folder);
     let mut dirs = vec![root.clone()];
-    for sub in ["screenshots", "previews", "_inc/images"] {
+    for sub in ["screenshots", "previews"] {
         let p = root.join(sub);
         if p.is_dir() {
             dirs.push(p);

@@ -15,10 +15,15 @@ const EMUSEN_CAP_BATTERY_DIRTY 0x400 @1.0
 const EMUSEN_CAP_BORROW 0x100000 @1.3
 const EMUSEN_CAP_CHEAT_POKES 0x4000 @1.0
 const EMUSEN_CAP_DEBUG 0x1000 @1.0
+const EMUSEN_CAP_DEBUG_CDL 0x200000000 @1.20
 const EMUSEN_CAP_DEBUG_DISASSEMBLE 0x20000 @1.0
+const EMUSEN_CAP_DEBUG_DISASSEMBLE_EX 0x40000000 @1.20
+const EMUSEN_CAP_DEBUG_EVENTS 0x100000000 @1.20
 const EMUSEN_CAP_DEBUG_READS 0x80000 @1.2
 const EMUSEN_CAP_DEBUG_REGISTERS 0x10000 @1.0
+const EMUSEN_CAP_DEBUG_SET_REGISTER 0x20000000 @1.20
 const EMUSEN_CAP_DEBUG_STACK 0x2000 @1.0
+const EMUSEN_CAP_DEBUG_TRACE 0x80000000 @1.20
 const EMUSEN_CAP_DEBUG_TRANSLATE 0x2000000 @1.13
 const EMUSEN_CAP_DEVICE_PICTURE 0x200000 @1.9
 const EMUSEN_CAP_DEVICE_RING 0x8000000 @1.18
@@ -38,9 +43,21 @@ const EMUSEN_CAP_SETTINGS 0x40 @1.0
 const EMUSEN_CAP_SETTING_NOTES 0x8000 @1.0
 const EMUSEN_CAP_SNAPSHOT 0x4 @1.0
 const EMUSEN_CAP_TELEMETRY 0x800000 @1.13
+const EMUSEN_CDL_CFG_ARM 0x1 @1.20
+const EMUSEN_CDL_CFG_CLEAR 0x2 @1.20
+const EMUSEN_CDL_DATA_READ 0x4 @1.20
+const EMUSEN_CDL_DATA_WRITE 0x8 @1.20
+const EMUSEN_CDL_DRAWN_PPU 0x40 @1.20
+const EMUSEN_CDL_EXEC_OPCODE 0x1 @1.20
+const EMUSEN_CDL_EXEC_OPERAND 0x2 @1.20
+const EMUSEN_CDL_JUMP_TARGET 0x10 @1.20
+const EMUSEN_CDL_PCM_AUDIO 0x80 @1.20
+const EMUSEN_CDL_SUB_ENTRY 0x20 @1.20
+const EMUSEN_CDL_WRITE_OR 0x1 @1.20
+const EMUSEN_CDL_WRITE_SET 0x0 @1.20
 const EMUSEN_CORE_ABI_MAJOR 0x1 @1.0
-const EMUSEN_CORE_ABI_MINOR 0x13 @1.19
-const EMUSEN_CORE_ABI_VERSION 0x10013 @1.19
+const EMUSEN_CORE_ABI_MINOR 0x14 @1.20
+const EMUSEN_CORE_ABI_VERSION 0x10014 @1.20
 const EMUSEN_CREATE_LENT 0x1 @1.3
 const EMUSEN_CREATE_SHARED_CONSOLE 0x4 @1.8
 const EMUSEN_CREATE_SHARED_REMOVABLE 0x2 @1.7
@@ -51,12 +68,38 @@ const EMUSEN_DEBUG_INTERRUPTS 0x4 @1.0
 const EMUSEN_DEBUG_PROFILING 0x10 @1.0
 const EMUSEN_DEBUG_READS 0x20 @1.2
 const EMUSEN_DEBUG_WRITES 0x2 @1.0
+const EMUSEN_DISASM_ARM 0x20 @1.20
+const EMUSEN_DISASM_AUTO 0x0 @1.20
+const EMUSEN_DISASM_EMU 0x10 @1.20
+const EMUSEN_DISASM_M16 0x2 @1.20
+const EMUSEN_DISASM_M8 0x1 @1.20
+const EMUSEN_DISASM_MIPS64 0x80 @1.20
+const EMUSEN_DISASM_THUMB 0x40 @1.20
+const EMUSEN_DISASM_X16 0x8 @1.20
+const EMUSEN_DISASM_X8 0x4 @1.20
 const EMUSEN_FILE_BATTERY 0x0 @1.0
 const EMUSEN_FILE_IMAGE 0xffffffff @1.4
 const EMUSEN_FILE_MEDIA 0x10000 @1.1
 const EMUSEN_FILE_NAMED 0x8000 @1.16
 const EMUSEN_FRAME_CHEATS_HELD 0x2 @1.13
 const EMUSEN_FRAME_WALKED 0x1 @1.0
+const EMUSEN_HW_EVENTS_CURRENT_FRAME 0x1 @1.20
+const EMUSEN_HW_EVENTS_LAST_FRAME 0x0 @1.20
+const EMUSEN_HW_EVENT_APU 0x100 @1.20
+const EMUSEN_HW_EVENT_COPROCESSOR 0x800 @1.20
+const EMUSEN_HW_EVENT_DMA 0x20 @1.20
+const EMUSEN_HW_EVENT_FLAG_HDMA 0x2 @1.20
+const EMUSEN_HW_EVENT_FLAG_IGNORED 0x4 @1.20
+const EMUSEN_HW_EVENT_FLAG_LATCH_SECOND 0x1 @1.20
+const EMUSEN_HW_EVENT_GPU_CMD 0x400 @1.20
+const EMUSEN_HW_EVENT_IRQ 0x40 @1.20
+const EMUSEN_HW_EVENT_MAPPER 0x200 @1.20
+const EMUSEN_HW_EVENT_NMI 0x80 @1.20
+const EMUSEN_HW_EVENT_OAM_WRITE 0x10 @1.20
+const EMUSEN_HW_EVENT_PALETTE_WRITE 0x8 @1.20
+const EMUSEN_HW_EVENT_PPU_READ 0x2 @1.20
+const EMUSEN_HW_EVENT_PPU_WRITE 0x1 @1.20
+const EMUSEN_HW_EVENT_VRAM_WRITE 0x4 @1.20
 const EMUSEN_MEDIA_LENT 0x2 @1.3
 const EMUSEN_MEDIA_RESTORE 0x1 @1.1
 const EMUSEN_NO_COMPARE 0xffffffff @1.0
@@ -65,15 +108,33 @@ const EMUSEN_RANGE_BREAK 0x1 @1.2
 const EMUSEN_RANGE_READ_BREAK 0x3 @1.2
 const EMUSEN_RANGE_READ_WATCH 0x2 @1.2
 const EMUSEN_RANGE_WATCH 0x0 @1.2
+const EMUSEN_RASTER_DISPLAY_ENABLED 0x8 @1.20
+const EMUSEN_RASTER_HBLANK 0x2 @1.20
+const EMUSEN_RASTER_ODD_FIELD 0x4 @1.20
+const EMUSEN_RASTER_VBLANK 0x1 @1.20
 const EMUSEN_RUN_CONTINUE 0x2 @1.0
 const EMUSEN_RUN_UNCHECKED 0x1 @1.0
 const EMUSEN_STOP_BREAKPOINT 0x1 @1.0
 const EMUSEN_STOP_DATA 0x8 @1.0
 const EMUSEN_STOP_DEPTH 0x4 @1.0
+const EMUSEN_STOP_DOT 0x100 @1.20
 const EMUSEN_STOP_EACH 0x2 @1.0
 const EMUSEN_STOP_INTERRUPT 0x10 @1.0
 const EMUSEN_STOP_READ 0x40 @1.2
 const EMUSEN_STOP_RING 0x20 @1.0
+const EMUSEN_STOP_SCANLINE 0x80 @1.20
+const EMUSEN_TRACE_CFG_CLEAR 0x1 @1.20
+const EMUSEN_TRACE_CFG_MEMORY 0x2 @1.20
+const EMUSEN_TRACE_CFG_REGISTERS 0x4 @1.20
+const EMUSEN_TRACE_REC_BRANCH_TAKEN 0x20 @1.20
+const EMUSEN_TRACE_REC_CALL 0x40 @1.20
+const EMUSEN_TRACE_REC_INTERRUPT 0x100 @1.20
+const EMUSEN_TRACE_REC_MEM_16 0x4 @1.20
+const EMUSEN_TRACE_REC_MEM_32 0x8 @1.20
+const EMUSEN_TRACE_REC_MEM_64 0x10 @1.20
+const EMUSEN_TRACE_REC_MEM_READ 0x1 @1.20
+const EMUSEN_TRACE_REC_MEM_WRITE 0x2 @1.20
+const EMUSEN_TRACE_REC_RETURN 0x80 @1.20
 enum emusen_axis.EMUSEN_AXIS_LEFT_TRIGGER 4 @1.0
 enum emusen_axis.EMUSEN_AXIS_LEFT_X 0 @1.0
 enum emusen_axis.EMUSEN_AXIS_LEFT_Y 1 @1.0
@@ -120,18 +181,28 @@ export emusen_core_battery_saved required @1.0
 export emusen_core_capabilities required @1.0
 export emusen_core_create required @1.0
 export emusen_core_debug_calls optional EMUSEN_CAP_DEBUG @1.0
+export emusen_core_debug_cdl_read optional EMUSEN_CAP_DEBUG_CDL @1.20
+export emusen_core_debug_cdl_write optional EMUSEN_CAP_DEBUG_CDL @1.20
 export emusen_core_debug_counters optional EMUSEN_CAP_DEBUG @1.0
 export emusen_core_debug_coverage optional EMUSEN_CAP_DEBUG @1.0
 export emusen_core_debug_disassemble optional EMUSEN_CAP_DEBUG_DISASSEMBLE @1.0
+export emusen_core_debug_disassemble_ex optional EMUSEN_CAP_DEBUG_DISASSEMBLE_EX @1.20
+export emusen_core_debug_events optional EMUSEN_CAP_DEBUG_EVENTS @1.20
 export emusen_core_debug_pc optional EMUSEN_CAP_DEBUG @1.0
 export emusen_core_debug_profile optional EMUSEN_CAP_DEBUG @1.0
+export emusen_core_debug_raster optional EMUSEN_CAP_DEBUG_EVENTS @1.20
 export emusen_core_debug_reads optional EMUSEN_CAP_DEBUG_READS @1.2
 export emusen_core_debug_registers optional EMUSEN_CAP_DEBUG_REGISTERS @1.0
 export emusen_core_debug_run_frame optional EMUSEN_CAP_DEBUG @1.0
 export emusen_core_debug_set optional EMUSEN_CAP_DEBUG @1.0
 export emusen_core_debug_set_breakpoints optional EMUSEN_CAP_DEBUG @1.0
+export emusen_core_debug_set_cdl optional EMUSEN_CAP_DEBUG_CDL @1.20
+export emusen_core_debug_set_events optional EMUSEN_CAP_DEBUG_EVENTS @1.20
 export emusen_core_debug_set_ranges optional EMUSEN_CAP_DEBUG @1.0
+export emusen_core_debug_set_register optional EMUSEN_CAP_DEBUG_SET_REGISTER @1.20
 export emusen_core_debug_set_stack optional EMUSEN_CAP_DEBUG_STACK @1.0
+export emusen_core_debug_set_trace optional EMUSEN_CAP_DEBUG_TRACE @1.20
+export emusen_core_debug_trace optional EMUSEN_CAP_DEBUG_TRACE @1.20
 export emusen_core_debug_translate optional EMUSEN_CAP_DEBUG_TRANSLATE @1.13
 export emusen_core_debug_writes optional EMUSEN_CAP_DEBUG @1.0
 export emusen_core_events required @1.0
@@ -237,6 +308,17 @@ field emusen_frame_info.serial offset 40 type int64_t @1.0
 field emusen_frame_info.size offset 0 type uint32_t @1.0
 field emusen_frame_info.stride offset 16 type int32_t @1.0
 field emusen_frame_info.width offset 8 type int32_t @1.0
+field emusen_hw_event.address offset 16 type uint32_t @1.20
+field emusen_hw_event.category offset 4 type uint32_t @1.20
+field emusen_hw_event.channel offset 29 type uint8_t @1.20
+field emusen_hw_event.dot offset 12 type int32_t @1.20
+field emusen_hw_event.flags offset 31 type uint8_t @1.20
+field emusen_hw_event.pc offset 24 type uint32_t @1.20
+field emusen_hw_event.processor offset 28 type uint8_t @1.20
+field emusen_hw_event.scanline offset 8 type int32_t @1.20
+field emusen_hw_event.size offset 0 type uint32_t @1.20
+field emusen_hw_event.value offset 20 type uint32_t @1.20
+field emusen_hw_event.width offset 30 type uint8_t @1.20
 field emusen_media.file_count offset 32 type size_t @1.1
 field emusen_media.file_size offset 40 type size_t @1.1
 field emusen_media.files offset 24 type const emusen_file* @1.1
@@ -245,6 +327,13 @@ field emusen_media.image offset 8 type const uint8_t* @1.1
 field emusen_media.image_len offset 16 type size_t @1.1
 field emusen_media.image_path offset 48 type const char* @1.16
 field emusen_media.size offset 0 type uint32_t @1.1
+field emusen_raster_pos.dot offset 20 type int32_t @1.20
+field emusen_raster_pos.dots_per_scanline offset 28 type uint32_t @1.20
+field emusen_raster_pos.flags offset 4 type uint32_t @1.20
+field emusen_raster_pos.frame offset 8 type uint64_t @1.20
+field emusen_raster_pos.scanline offset 16 type int32_t @1.20
+field emusen_raster_pos.size offset 0 type uint32_t @1.20
+field emusen_raster_pos.total_scanlines offset 24 type uint32_t @1.20
 field emusen_raw_frame.bytes offset 24 type int64_t @1.10
 field emusen_raw_frame.element offset 4 type uint32_t @1.10
 field emusen_raw_frame.height offset 12 type int32_t @1.10
@@ -277,6 +366,22 @@ field emusen_ring_lend.image_size offset 16 type size_t @1.18
 field emusen_ring_lend.images offset 8 type const emusen_ring_image* @1.18
 field emusen_ring_lend.ready offset 24 type uint64_t @1.18
 field emusen_ring_lend.size offset 0 type uint32_t @1.18
+field emusen_trace_record.cycle offset 8 type uint64_t @1.20
+field emusen_trace_record.disasm_flags offset 48 type uint32_t @1.20
+field emusen_trace_record.dot offset 44 type int32_t @1.20
+field emusen_trace_record.flags offset 4 type uint32_t @1.20
+field emusen_trace_record.insn_bytes offset 56 type uint8_t[8] @1.20
+field emusen_trace_record.insn_len offset 53 type uint8_t @1.20
+field emusen_trace_record.mem_addr offset 24 type uint64_t @1.20
+field emusen_trace_record.mem_space offset 55 type uint8_t @1.20
+field emusen_trace_record.mem_value offset 32 type uint64_t @1.20
+field emusen_trace_record.pc offset 16 type uint64_t @1.20
+field emusen_trace_record.processor offset 52 type uint8_t @1.20
+field emusen_trace_record.reg_count offset 54 type uint8_t @1.20
+field emusen_trace_record.reg_indices offset 64 type uint8_t[8] @1.20
+field emusen_trace_record.regs offset 72 type uint64_t[8] @1.20
+field emusen_trace_record.scanline offset 40 type int32_t @1.20
+field emusen_trace_record.size offset 0 type uint32_t @1.20
 fn emusen_core_abi_version () -> uint32_t @1.0
 fn emusen_core_advance (emusen_machine*, uint64_t*) -> int32_t @1.0
 fn emusen_core_audio_buffered (const emusen_machine*) -> int64_t @1.0
@@ -288,18 +393,28 @@ fn emusen_core_battery_saved (emusen_machine*, uint32_t) -> int32_t @1.0
 fn emusen_core_capabilities () -> uint64_t @1.0
 fn emusen_core_create (const emusen_create_params*, int32_t*) -> emusen_machine* @1.0
 fn emusen_core_debug_calls (emusen_machine*, uint32_t*, size_t) -> int64_t @1.0
+fn emusen_core_debug_cdl_read (const emusen_machine*, uint32_t, uint32_t, uint8_t*, size_t) -> int64_t @1.20
+fn emusen_core_debug_cdl_write (emusen_machine*, uint32_t, uint32_t, const uint8_t*, size_t, uint32_t) -> int32_t @1.20
 fn emusen_core_debug_counters (emusen_machine*, int64_t*, size_t) -> int64_t @1.0
 fn emusen_core_debug_coverage (emusen_machine*, uint32_t, uint8_t*, size_t, int64_t*) -> int64_t @1.0
 fn emusen_core_debug_disassemble (emusen_machine*, uint32_t, uint32_t, uint32_t, uint32_t, uint8_t*, size_t) -> int64_t @1.0
+fn emusen_core_debug_disassemble_ex (emusen_machine*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint8_t*, size_t) -> int64_t @1.20
+fn emusen_core_debug_events (const emusen_machine*, uint32_t, emusen_hw_event*, size_t, size_t) -> int64_t @1.20
 fn emusen_core_debug_pc (const emusen_machine*, uint32_t, uint64_t*) -> int32_t @1.0
 fn emusen_core_debug_profile (emusen_machine*, int64_t*, size_t) -> int64_t @1.0
+fn emusen_core_debug_raster (const emusen_machine*, emusen_raster_pos*) -> int32_t @1.20
 fn emusen_core_debug_reads (emusen_machine*, uint32_t*, size_t) -> int64_t @1.2
 fn emusen_core_debug_registers (const emusen_machine*, uint32_t, int64_t*, size_t) -> int64_t @1.0
 fn emusen_core_debug_run_frame (emusen_machine*, uint32_t, uint32_t*, uint64_t*, uint64_t*) -> int32_t @1.0
 fn emusen_core_debug_set (emusen_machine*, uint32_t, int32_t, int32_t) -> int32_t @1.0
 fn emusen_core_debug_set_breakpoints (emusen_machine*, uint32_t, const int32_t*, size_t) -> int32_t @1.0
+fn emusen_core_debug_set_cdl (emusen_machine*, uint32_t, uint32_t) -> int32_t @1.20
+fn emusen_core_debug_set_events (emusen_machine*, uint32_t, int32_t, int32_t) -> int32_t @1.20
 fn emusen_core_debug_set_ranges (emusen_machine*, uint32_t, const uint32_t*, size_t) -> int32_t @1.0
+fn emusen_core_debug_set_register (emusen_machine*, uint32_t, uint32_t, uint64_t) -> int32_t @1.20
 fn emusen_core_debug_set_stack (emusen_machine*, const uint32_t*, size_t) -> int32_t @1.0
+fn emusen_core_debug_set_trace (emusen_machine*, uint32_t, uint32_t) -> int32_t @1.20
+fn emusen_core_debug_trace (emusen_machine*, emusen_trace_record*, size_t, size_t) -> int64_t @1.20
 fn emusen_core_debug_translate (const emusen_machine*, uint32_t, uint32_t, uint32_t*) -> int32_t @1.13
 fn emusen_core_debug_writes (emusen_machine*, uint32_t*, size_t) -> int64_t @1.0
 fn emusen_core_events (emusen_machine*, emusen_event*, size_t, size_t) -> int64_t @1.0
@@ -550,6 +665,8 @@ status EMUSEN_NO_SUCH_DRIVE -267 @1.1
 status EMUSEN_NO_SUCH_PORT -261 @1.0
 status EMUSEN_NO_SUCH_SPACE -257 @1.0
 status EMUSEN_NULL -1 @1.0
+status EMUSEN_RASTER_ANY -2 @1.20
+status EMUSEN_RASTER_NONE -1 @1.20
 status EMUSEN_READ_ONLY -258 @1.0
 status EMUSEN_STATE_VERSION -4 @1.0
 status EMUSEN_TRUNCATED -2 @1.0
@@ -561,8 +678,11 @@ struct emusen_device_lend size 64 align 8 @1.9
 struct emusen_event size 24 align 8 @1.0
 struct emusen_file size 24 align 8 @1.0
 struct emusen_frame_info size 56 align 8 @1.0
+struct emusen_hw_event size 32 align 4 @1.20
 struct emusen_media size 48 align 8 @1.1
+struct emusen_raster_pos size 32 align 8 @1.20
 struct emusen_raw_frame size 32 align 8 @1.10
 struct emusen_ring_frame size 40 align 8 @1.18
 struct emusen_ring_image size 40 align 8 @1.18
 struct emusen_ring_lend size 72 align 8 @1.18
+struct emusen_trace_record size 136 align 8 @1.20

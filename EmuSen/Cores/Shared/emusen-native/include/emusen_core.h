@@ -1,4 +1,4 @@
-/* emusen_core.h - the EmuSen core ABI, version 1.19.
+/* emusen_core.h - the EmuSen core ABI, version 1.20.
  *
  * A core is a shared library exporting the functions below, C calling convention. The normative text is
  * EmuSen_CoreAPI.md in the EmuSen manual; this header is its machine-checked half, and where the two disagree the
@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 #define EMUSEN_CORE_ABI_MAJOR 1u
-#define EMUSEN_CORE_ABI_MINOR 19u
+#define EMUSEN_CORE_ABI_MINOR 20u
 #define EMUSEN_CORE_ABI_VERSION ((EMUSEN_CORE_ABI_MAJOR << 16) | EMUSEN_CORE_ABI_MINOR)
 
 /* An opaque machine. Several may exist at once, from one library. */
@@ -99,8 +99,18 @@ typedef struct emusen_machine emusen_machine;
  * processes, emusen_core_ring_lend and emusen_core_frame_ring. */
 #define EMUSEN_CAP_DEVICE_RING       (1ull << 27)
 /* @since 1.17 (section 6.42): emusen_core_expect, which a host calls before any other export. */
-#define EMUSEN_CAP_EXPECT            (1ull << 28)
-/* Bits 29..47 are for later minors; 48..63 are never assigned, for a core's private use in tests. */
+#define EMUSEN_CAP_EXPECT               (1ull << 28)
+/* @since 1.20, with DEBUG and DEBUG_REGISTERS: emusen_core_debug_set_register. */
+#define EMUSEN_CAP_DEBUG_SET_REGISTER   (1ull << 29)
+/* @since 1.20, with DEBUG and DEBUG_DISASSEMBLE: emusen_core_debug_disassemble_ex. */
+#define EMUSEN_CAP_DEBUG_DISASSEMBLE_EX (1ull << 30)
+/* @since 1.20, with DEBUG: emusen_core_debug_set_trace, emusen_core_debug_trace. */
+#define EMUSEN_CAP_DEBUG_TRACE          (1ull << 31)
+/* @since 1.20, with DEBUG: emusen_core_debug_set_events, emusen_core_debug_events, emusen_core_debug_raster, EMUSEN_STOP_SCANLINE/DOT. */
+#define EMUSEN_CAP_DEBUG_EVENTS         (1ull << 32)
+/* @since 1.20, with DEBUG: emusen_core_debug_set_cdl, emusen_core_debug_cdl_read, emusen_core_debug_cdl_write. */
+#define EMUSEN_CAP_DEBUG_CDL            (1ull << 33)
+/* Bits 34..47 are for later minors; 48..63 are never assigned, for a core's private use in tests. */
 
 /* ---- Flags and small constants ------------------------------------------------------------------ */
 #define EMUSEN_OPTION_SKIP_RENDERING 1u  /* set_options bit 0; every other bit is reserved and ignored */
@@ -159,6 +169,8 @@ typedef struct emusen_machine emusen_machine;
 #define EMUSEN_STOP_INTERRUPT    16u
 #define EMUSEN_STOP_RING         32u  /* a log is full and must be drained */
 #define EMUSEN_STOP_READ         64u  /* @since 1.2: the next instruction's load reads a byte in a READ_BREAK range */
+#define EMUSEN_STOP_SCANLINE     128u /* @since 1.20, DEBUG_EVENTS: raster reached stop_scanline; detail is (scanline<<32)|dot */
+#define EMUSEN_STOP_DOT          256u /* @since 1.20, DEBUG_EVENTS: raster reached stop_dot; detail is (scanline<<32)|dot */
 /* Debug: the flags debug_run_frame takes. */
 #define EMUSEN_RUN_UNCHECKED     1u   /* the first instruction is not checked against the tables */
 #define EMUSEN_RUN_CONTINUE      2u   /* the frame a stop left open, its budget kept */
@@ -169,6 +181,76 @@ typedef struct emusen_machine emusen_machine;
 #define EMUSEN_CALL_NMI          3u
 #define EMUSEN_CALL_BRK          4u
 #define EMUSEN_CALL_COP          5u
+
+/* @since 1.20, DEBUG_DISASSEMBLE_EX: decoder mode overrides; 0 uses live CPU flags; unknown bits return EMUSEN_NOT_SUPPORTED. */
+#define EMUSEN_DISASM_AUTO       0u
+#define EMUSEN_DISASM_M8         1u   /* 65816 accumulator 8-bit (M=1) */
+#define EMUSEN_DISASM_M16        2u   /* 65816 accumulator 16-bit (M=0) */
+#define EMUSEN_DISASM_X8         4u   /* 65816 index 8-bit (X=1) */
+#define EMUSEN_DISASM_X16        8u   /* 65816 index 16-bit (X=0) */
+#define EMUSEN_DISASM_EMU        16u  /* 65816 6502 emulation mode (E=1) */
+#define EMUSEN_DISASM_ARM        32u  /* ARM 32-bit state */
+#define EMUSEN_DISASM_THUMB      64u  /* ARM Thumb 16-bit state */
+#define EMUSEN_DISASM_MIPS64     128u /* MIPS III/IV 64-bit width decode */
+
+/* @since 1.20, DEBUG_TRACE: flags for emusen_core_debug_set_trace and emusen_trace_record.flags. */
+#define EMUSEN_TRACE_CFG_CLEAR     1u   /* clear buffered trace records before applying processor_mask */
+#define EMUSEN_TRACE_CFG_MEMORY    2u   /* populate mem_addr, mem_value and mem_space when an instruction touches memory */
+#define EMUSEN_TRACE_CFG_REGISTERS 4u   /* populate reg_count, reg_indices and regs snapshot before execution */
+
+#define EMUSEN_TRACE_REC_MEM_READ     1u   /* mem_addr/mem_value hold a load */
+#define EMUSEN_TRACE_REC_MEM_WRITE    2u   /* mem_addr/mem_value hold a store */
+#define EMUSEN_TRACE_REC_MEM_16       4u   /* 16-bit memory access (8-bit when 16/32/64 all clear) */
+#define EMUSEN_TRACE_REC_MEM_32       8u   /* 32-bit memory access */
+#define EMUSEN_TRACE_REC_MEM_64       16u  /* 64-bit memory access */
+#define EMUSEN_TRACE_REC_BRANCH_TAKEN 32u  /* conditional or unconditional control transfer taken */
+#define EMUSEN_TRACE_REC_CALL         64u  /* subroutine call instruction */
+#define EMUSEN_TRACE_REC_RETURN       128u /* subroutine/exception return instruction */
+#define EMUSEN_TRACE_REC_INTERRUPT    256u /* hardware interrupt or trap entry */
+
+/* @since 1.20, DEBUG_EVENTS: categories, buffer selector, sentinels and flags. */
+#define EMUSEN_HW_EVENT_PPU_WRITE     1u
+#define EMUSEN_HW_EVENT_PPU_READ      2u
+#define EMUSEN_HW_EVENT_VRAM_WRITE    4u
+#define EMUSEN_HW_EVENT_PALETTE_WRITE 8u
+#define EMUSEN_HW_EVENT_OAM_WRITE     16u
+#define EMUSEN_HW_EVENT_DMA           32u
+#define EMUSEN_HW_EVENT_IRQ           64u
+#define EMUSEN_HW_EVENT_NMI           128u
+#define EMUSEN_HW_EVENT_APU           256u
+#define EMUSEN_HW_EVENT_MAPPER        512u
+#define EMUSEN_HW_EVENT_GPU_CMD       1024u
+#define EMUSEN_HW_EVENT_COPROCESSOR   2048u
+
+#define EMUSEN_HW_EVENTS_LAST_FRAME    0u
+#define EMUSEN_HW_EVENTS_CURRENT_FRAME 1u
+
+#define EMUSEN_HW_EVENT_FLAG_LATCH_SECOND 1u /* second write of a two-write PPU/VDP latch */
+#define EMUSEN_HW_EVENT_FLAG_HDMA         2u /* scanline HDMA transfer rather than general DMA */
+#define EMUSEN_HW_EVENT_FLAG_IGNORED      4u /* write ignored/blocked by active rendering hardware */
+
+#define EMUSEN_RASTER_NONE (-1)
+#define EMUSEN_RASTER_ANY  (-2)
+
+#define EMUSEN_RASTER_VBLANK          1u
+#define EMUSEN_RASTER_HBLANK          2u
+#define EMUSEN_RASTER_ODD_FIELD       4u
+#define EMUSEN_RASTER_DISPLAY_ENABLED 8u
+
+/* @since 1.20, DEBUG_CDL: configuration flags, write modes, and per-byte classification bits. */
+#define EMUSEN_CDL_CFG_ARM     1u /* record classifications into space's CDL bitmap during debug_run_frame */
+#define EMUSEN_CDL_CFG_CLEAR   2u /* zero space's CDL bitmap */
+#define EMUSEN_CDL_WRITE_SET   0u /* overwrite [address .. address+len) in space's CDL bitmap */
+#define EMUSEN_CDL_WRITE_OR    1u /* bitwise-OR data into [address .. address+len) */
+
+#define EMUSEN_CDL_EXEC_OPCODE  1u   /* 0x01: fetched as first byte of an executed instruction */
+#define EMUSEN_CDL_EXEC_OPERAND 2u   /* 0x02: fetched as trailing/immediate byte of an executed instruction */
+#define EMUSEN_CDL_DATA_READ    4u   /* 0x04: read as data by CPU or DMA */
+#define EMUSEN_CDL_DATA_WRITE   8u   /* 0x08: written as data (RAM/WRAM/VRAM spaces) */
+#define EMUSEN_CDL_JUMP_TARGET  16u  /* 0x10: target of a taken branch or jump */
+#define EMUSEN_CDL_SUB_ENTRY    32u  /* 0x20: target of a CALL / JSR / JAL / interrupt vector */
+#define EMUSEN_CDL_DRAWN_PPU    64u  /* 0x40: fetched by PPU/VDP/GPU for background, sprite or texture rendering */
+#define EMUSEN_CDL_PCM_AUDIO    128u /* 0x80: fetched by APU/SPU/DPCM sample DMA */
 
 /* ---- Open enumerations ----------------------------------------------------------------- */
 enum emusen_pixel_format {          /* section 6.6 */
@@ -372,6 +454,52 @@ typedef struct emusen_media {       /* @since 1.1, MEDIA: a disc for a drive (se
     const char *image_path;         /* @since 1.16, IMAGE_PATH: the disc's file, as create's image_path */
 } emusen_media;
 
+/* @since 1.20, DEBUG_TRACE: one executed instruction record; 136 bytes, align 8, zero implicit padding. */
+typedef struct emusen_trace_record {
+    uint32_t size;                  /* sizeof(emusen_trace_record) == 136; array stride is trace's record_size */
+    uint32_t flags;                 /* EMUSEN_TRACE_REC_* */
+    uint64_t cycle;                 /* monotonic processor or master cycle at instruction fetch */
+    uint64_t pc;                    /* instruction address (PBR:PC on 65816, virtual PC on MIPS/SH-2) */
+    uint64_t mem_addr;              /* effective memory address when MEM_READ or MEM_WRITE is set, else 0 */
+    uint64_t mem_value;             /* value loaded or stored when MEM_READ or MEM_WRITE is set, else 0 */
+    int32_t scanline;               /* raster scanline at fetch, or -1 if none */
+    int32_t dot;                    /* raster dot/H-clock at fetch, or -1 if none */
+    uint32_t disasm_flags;          /* EMUSEN_DISASM_* mode active when this instruction executed */
+    uint8_t processor;              /* processor id in machine info's processors[] */
+    uint8_t insn_len;               /* valid bytes in insn_bytes, 0..8 */
+    uint8_t reg_count;              /* valid entries in reg_indices and regs, 0..8 */
+    uint8_t mem_space;              /* space id in machine info's spaces[], or 0xFF when unmapped/bus */
+    uint8_t insn_bytes[8];          /* raw instruction bytes fetched */
+    uint8_t reg_indices[8];         /* indices into processors[processor].registers[] */
+    uint64_t regs[8];               /* register values before execution, corresponding to reg_indices[0..reg_count] */
+} emusen_trace_record;
+
+/* @since 1.20, DEBUG_EVENTS: one hardware/raster event on a frame; 32 bytes, align 4, zero implicit padding. */
+typedef struct emusen_hw_event {
+    uint32_t size;                  /* sizeof(emusen_hw_event) == 32; array stride is debug_events's event_size */
+    uint32_t category;              /* single EMUSEN_HW_EVENT_* bit */
+    int32_t scanline;               /* 0..total_scanlines-1, or -1 if non-raster */
+    int32_t dot;                    /* 0..dots_per_scanline-1, or -1 if non-raster */
+    uint32_t address;               /* MMIO register, VRAM/CGRAM/OAM offset, or bus address */
+    uint32_t value;                 /* value read/written, IRQ vector, or packet/transfer word */
+    uint32_t pc;                    /* originating processor PC (low 32 bits) or DMA source address */
+    uint8_t processor;              /* originating processor id, or 0xFF for autonomous hardware */
+    uint8_t channel;                /* DMA/HDMA/audio channel index, or 0xFF when unused */
+    uint8_t width;                  /* access width in bytes (1, 2, 4, 8), or 0 for signal/interrupt */
+    uint8_t flags;                  /* EMUSEN_HW_EVENT_FLAG_* */
+} emusen_hw_event;
+
+/* @since 1.20, DEBUG_EVENTS: the video hardware's current beam position and frame geometry; 32 bytes, align 8. */
+typedef struct emusen_raster_pos {
+    uint32_t size;                  /* sizeof(emusen_raster_pos) == 32 */
+    uint32_t flags;                 /* EMUSEN_RASTER_* */
+    uint64_t frame;                 /* current frame number */
+    int32_t scanline;               /* current scanline, or -1 if non-raster */
+    int32_t dot;                    /* current dot/H-clock, or -1 if non-raster */
+    uint32_t total_scanlines;       /* scanlines per frame (e.g. 262 NTSC, 312 PAL, 154 GB), or 0 */
+    uint32_t dots_per_scanline;     /* nominal dots per scanline (e.g. 341 NES, 340 SNES, 456 GB), or 0 */
+} emusen_raster_pos;
+
 /* ---- Library-level calls: no machine, any thread, before and after any machine ----------------- */
 uint32_t emusen_core_abi_version(void);                         /* (major << 16) | minor */
 uint64_t emusen_core_capabilities(void);                        /* EMUSEN_CAP_* claimed */
@@ -527,6 +655,32 @@ int64_t emusen_core_debug_reads(emusen_machine *machine, uint32_t *out, size_t l
  * (a TLB consulted, never faulted, nothing changed): 1 with *bus written, 0 where nothing maps it, or a status. */
 int32_t emusen_core_debug_translate(const emusen_machine *machine, uint32_t processor, uint32_t address, uint32_t *bus);
 
+/* @since 1.20, DEBUG_SET_REGISTER: writes register index of processor or unit (>= 256), masked to its declared bit width. */
+int32_t emusen_core_debug_set_register(emusen_machine *machine, uint32_t processor, uint32_t index, uint64_t value);
+/* @since 1.20, DEBUG_DISASSEMBLE_EX: as debug_disassemble with EMUSEN_DISASM_* mode overrides; unknown bits return NOT_SUPPORTED. */
+int64_t emusen_core_debug_disassemble_ex(emusen_machine *machine, uint32_t processor, uint32_t space, uint32_t address,
+                                         uint32_t count, uint32_t flags, uint8_t *out, size_t len);
+/* @since 1.20, DEBUG_TRACE: arms instruction tracing by processor_mask (0 disarms); kept across reset and state_load. */
+int32_t emusen_core_debug_set_trace(emusen_machine *machine, uint32_t processor_mask, uint32_t flags);
+/* @since 1.20, DEBUG_TRACE: drains at most count records at stride record_size (>= 136), or returns waiting count if out is null. */
+int64_t emusen_core_debug_trace(emusen_machine *machine, emusen_trace_record *out, size_t count, size_t record_size);
+/* @since 1.20, DEBUG_EVENTS: arms hardware event logging and raster halt targets (EMUSEN_RASTER_NONE/ANY); kept across reset/load. */
+int32_t emusen_core_debug_set_events(emusen_machine *machine, uint32_t categories, int32_t stop_scanline,
+                                     int32_t stop_dot);
+/* @since 1.20, DEBUG_EVENTS: copies min(count, total) events from which at stride event_size (>= 32), returning total count. */
+int64_t emusen_core_debug_events(const emusen_machine *machine, uint32_t which, emusen_hw_event *out, size_t count,
+                                 size_t event_size);
+/* @since 1.20, DEBUG_EVENTS: writes the current raster position and frame raster dimensions into out. */
+int32_t emusen_core_debug_raster(const emusen_machine *machine, emusen_raster_pos *out);
+/* @since 1.20, DEBUG_CDL: configures 8-bit Code/Data Logger tracking on space (EMUSEN_CDL_CFG_*; 0 disarms without clearing). */
+int32_t emusen_core_debug_set_cdl(emusen_machine *machine, uint32_t space, uint32_t flags);
+/* @since 1.20, DEBUG_CDL: copies min(len, cdl_size - address) CDL bytes from space, or returns total size when out is null. */
+int64_t emusen_core_debug_cdl_read(const emusen_machine *machine, uint32_t space, uint32_t address, uint8_t *out,
+                                   size_t len);
+/* @since 1.20, DEBUG_CDL: overwrites (SET) or bitwise-ORs (OR) len CDL bytes at address in space; returns bytes applied. */
+int32_t emusen_core_debug_cdl_write(emusen_machine *machine, uint32_t space, uint32_t address, const uint8_t *data,
+                                    size_t len, uint32_t mode);
+
 /* ---- Telemetry and presence (sections 6.34, 6.36), @since 1.13 ------------------------ */
 /* TELEMETRY: the values of machine info's "telemetry" entries, in their order, as of the last call that ran the
  * machine; copies min(len, count) and returns the count. Never allocates and never changes the machine. */
@@ -615,6 +769,16 @@ typedef int32_t (*emusen_core_debug_translate_fn)(const emusen_machine *, uint32
 typedef int32_t (*emusen_core_expect_fn)(const char *);
 typedef int32_t (*emusen_core_ring_lend_fn)(emusen_machine *, const emusen_ring_lend *);
 typedef int32_t (*emusen_core_frame_ring_fn)(emusen_machine *, emusen_ring_frame *);
+typedef int32_t (*emusen_core_debug_set_register_fn)(emusen_machine *, uint32_t, uint32_t, uint64_t);
+typedef int64_t (*emusen_core_debug_disassemble_ex_fn)(emusen_machine *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint8_t *, size_t);
+typedef int32_t (*emusen_core_debug_set_trace_fn)(emusen_machine *, uint32_t, uint32_t);
+typedef int64_t (*emusen_core_debug_trace_fn)(emusen_machine *, emusen_trace_record *, size_t, size_t);
+typedef int32_t (*emusen_core_debug_set_events_fn)(emusen_machine *, uint32_t, int32_t, int32_t);
+typedef int64_t (*emusen_core_debug_events_fn)(const emusen_machine *, uint32_t, emusen_hw_event *, size_t, size_t);
+typedef int32_t (*emusen_core_debug_raster_fn)(const emusen_machine *, emusen_raster_pos *);
+typedef int32_t (*emusen_core_debug_set_cdl_fn)(emusen_machine *, uint32_t, uint32_t);
+typedef int64_t (*emusen_core_debug_cdl_read_fn)(const emusen_machine *, uint32_t, uint32_t, uint8_t *, size_t);
+typedef int32_t (*emusen_core_debug_cdl_write_fn)(emusen_machine *, uint32_t, uint32_t, const uint8_t *, size_t, uint32_t);
 
 #ifdef __cplusplus
 }

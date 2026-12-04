@@ -5,7 +5,7 @@
 use std::ffi::CStr;
 use std::ptr::NonNull;
 
-use emusen_native::core::sys::{CreateParams, DeviceFrame, DeviceLend, Event, FileEntry, FrameInfo, Machine as RawMachine, Media, RawFrame, RingFrame, RingLend, caps, status};
+use emusen_native::core::sys::{CreateParams, DeviceFrame, DeviceLend, Event, FileEntry, FrameInfo, HwEvent, Machine as RawMachine, Media, RasterPos, RawFrame, RingFrame, RingLend, TraceRecord, caps, status};
 
 use crate::library::{Library, text};
 
@@ -458,6 +458,88 @@ impl Machine {
             e if e < 0 => Err(e),
             _ => Ok(None),
         }
+    }
+
+    /// `debug_set_register` (since 1.20): writes register `index` of processor or unit `processor`.
+    pub fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), Status> {
+        self.lib.exports().debug_set_register.map_or(Err(status::NOT_SUPPORTED), |f| ok(unsafe { f(self.h(), processor, index, value) }))
+    }
+
+    /// `debug_disassemble_ex` (since 1.20): disassembles with `EMUSEN_DISASM_*` mode overrides.
+    pub fn disassemble_ex(&mut self, processor: u32, space: u32, address: u32, lines: u32, flags: u32) -> Result<String, Status> {
+        let f = self.lib.exports().debug_disassemble_ex.ok_or(status::NOT_SUPPORTED)?;
+        let h = self.h();
+        text(|o, l| unsafe { f(h, processor, space, address, lines, flags, o, l) }).map_err(|e| e as i32)
+    }
+
+    /// `debug_set_trace` (since 1.20): arms instruction tracing by `processor_mask` and `EMUSEN_TRACE_CFG_*` flags.
+    pub fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), Status> {
+        self.lib.exports().debug_set_trace.map_or(Err(status::NOT_SUPPORTED), |f| ok(unsafe { f(self.h(), processor_mask, flags) }))
+    }
+
+    /// `debug_trace` (since 1.20): returns the number of queued trace records without draining.
+    pub fn debug_trace_waiting(&mut self) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_trace.ok_or(status::NOT_SUPPORTED)?;
+        count(unsafe { f(self.h(), std::ptr::null_mut(), 0, 0) })
+    }
+
+    /// `debug_trace` (since 1.20): drains up to `into.len()` trace records into `into`, returning the count copied.
+    pub fn debug_trace(&mut self, into: &mut [TraceRecord]) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_trace.ok_or(status::NOT_SUPPORTED)?;
+        for rec in into.iter_mut() {
+            rec.size = std::mem::size_of::<TraceRecord>() as u32;
+        }
+        count(unsafe { f(self.h(), into.as_mut_ptr(), into.len(), std::mem::size_of::<TraceRecord>()) })
+    }
+
+    /// `debug_set_events` (since 1.20): arms hardware event logging and raster halt targets.
+    pub fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), Status> {
+        self.lib.exports().debug_set_events.map_or(Err(status::NOT_SUPPORTED), |f| ok(unsafe { f(self.h(), categories, stop_scanline, stop_dot) }))
+    }
+
+    /// `debug_events` (since 1.20): returns the total hardware event count in `which` without copying.
+    pub fn debug_events_count(&self, which: u32) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_events.ok_or(status::NOT_SUPPORTED)?;
+        count(unsafe { f(self.h(), which, std::ptr::null_mut(), 0, 0) })
+    }
+
+    /// `debug_events` (since 1.20): non-destructively copies min(into.len(), total) hardware events from `which`, returning total.
+    pub fn debug_events(&self, which: u32, into: &mut [HwEvent]) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_events.ok_or(status::NOT_SUPPORTED)?;
+        for ev in into.iter_mut() {
+            ev.size = std::mem::size_of::<HwEvent>() as u32;
+        }
+        count(unsafe { f(self.h(), which, into.as_mut_ptr(), into.len(), std::mem::size_of::<HwEvent>()) })
+    }
+
+    /// `debug_raster` (since 1.20): reads the current raster beam position and frame raster dimensions.
+    pub fn debug_raster(&self) -> Result<RasterPos, Status> {
+        let f = self.lib.exports().debug_raster.ok_or(status::NOT_SUPPORTED)?;
+        let mut out = RasterPos { size: std::mem::size_of::<RasterPos>() as u32, ..RasterPos::default() };
+        ok(unsafe { f(self.h(), &mut out) }).map(|_| out)
+    }
+
+    /// `debug_set_cdl` (since 1.20): configures 8-bit Code/Data Logger tracking on `space`.
+    pub fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), Status> {
+        self.lib.exports().debug_set_cdl.map_or(Err(status::NOT_SUPPORTED), |f| ok(unsafe { f(self.h(), space, flags) }))
+    }
+
+    /// `debug_cdl_read` (since 1.20): returns the total CDL bitmap size for `space` (0 if never armed).
+    pub fn debug_cdl_size(&self, space: u32) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_cdl_read.ok_or(status::NOT_SUPPORTED)?;
+        count(unsafe { f(self.h(), space, 0, std::ptr::null_mut(), 0) })
+    }
+
+    /// `debug_cdl_read` (since 1.20): copies min(into.len(), cdl_size - address) CDL bytes from `space`.
+    pub fn debug_cdl_read(&self, space: u32, address: u32, into: &mut [u8]) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_cdl_read.ok_or(status::NOT_SUPPORTED)?;
+        count(unsafe { f(self.h(), space, address, into.as_mut_ptr(), into.len()) })
+    }
+
+    /// `debug_cdl_write` (since 1.20): overwrites (`SET`) or bitwise-ORs (`OR`) CDL bytes at `address` in `space`.
+    pub fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, Status> {
+        let f = self.lib.exports().debug_cdl_write.ok_or(status::NOT_SUPPORTED)?;
+        count(unsafe { f(self.h(), space, address, data.as_ptr(), data.len(), mode) as i64 })
     }
 
     /// The machine's log since the last drain, appended to `into`; nothing is allocated when the core logged nothing.

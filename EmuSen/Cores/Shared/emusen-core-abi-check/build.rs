@@ -18,7 +18,7 @@ impl bindgen::callbacks::ParseCallbacks for Macros {
     }
 }
 
-const STRUCTS: [(&str, &str); 12] = [
+const STRUCTS: [(&str, &str); 15] = [
     ("emusen_machine", "Machine"),
     ("emusen_create_params", "CreateParams"),
     ("emusen_file", "FileEntry"),
@@ -31,6 +31,9 @@ const STRUCTS: [(&str, &str); 12] = [
     ("emusen_ring_image", "RingImage"),
     ("emusen_ring_lend", "RingLend"),
     ("emusen_ring_frame", "RingFrame"),
+    ("emusen_trace_record", "TraceRecord"),
+    ("emusen_hw_event", "HwEvent"),
+    ("emusen_raster_pos", "RasterPos"),
 ];
 
 fn main() {

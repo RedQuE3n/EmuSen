@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::lend::{self, Lend, Loan};
 use super::outbox::{Inner, Outbox, Route, library_log};
-use super::sys::{CreateParams, DeviceFrame, DeviceLend, Event, FileEntry, FrameInfo, Machine, RawFrame, RingFrame, RingImage, RingLend, caps, event, flags, kind, status};
+use super::sys::{CreateParams, DeviceFrame, DeviceLend, Event, FileEntry, FrameInfo, HwEvent, Machine, RasterPos, RawFrame, RingFrame, RingImage, RingLend, TraceRecord, caps, event, flags, kind, status};
 use super::{Core, Create, File, Insert, Settings, SettingKind, desc};
 use crate::debug;
 use crate::ffi::{Status, copy_text, input};
@@ -1129,4 +1129,186 @@ pub unsafe fn debug_disassemble<T: Core>(machine: *mut Machine, processor: u32, 
         Ok(list) => unsafe { copy_text(&desc::disassembly_json(&list), out, len) },
         Err(e) => e as i64,
     }
+}
+
+/// `DEBUG_SET_REGISTER` (since 1.20): writes register `index` of processor or unit `processor`.
+pub unsafe fn debug_set_register<T: Core>(machine: *mut Machine, processor: u32, index: u32, value: u64) -> i32 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL };
+    status_of(call(inst, |c| c.debug_set_register(processor, index, value)))
+}
+
+/// `DEBUG_DISASSEMBLE_EX` (since 1.20): disassembles with `EMUSEN_DISASM_*` mode overrides.
+pub unsafe fn debug_disassemble_ex<T: Core>(machine: *mut Machine, processor: u32, space: u32, address: u32, count: u32, mode_flags: u32, out: *mut u8, len: usize) -> i64 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL as i64 };
+    if mode_flags & !debug::disasm::ALL != 0 {
+        return status::NOT_SUPPORTED as i64;
+    }
+    match call(inst, |c| c.debug_disassemble_ex(processor, space, address, count, mode_flags)) {
+        Ok(list) => unsafe { copy_text(&desc::disassembly_json(&list), out, len) },
+        Err(e) => e as i64,
+    }
+}
+
+/// `DEBUG_TRACE` (since 1.20): arms instruction tracing by `processor_mask` and `EMUSEN_TRACE_CFG_*` flags.
+pub unsafe fn debug_set_trace<T: Core>(machine: *mut Machine, processor_mask: u32, trace_flags: u32) -> i32 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL };
+    if trace_flags & !debug::trace_cfg::ALL != 0 {
+        return status::NOT_SUPPORTED;
+    }
+    status_of(call(inst, |c| {
+        if processor_mask != 0 {
+            let procs = c.machine_info().processors;
+            for bit in 0..32u32 {
+                if processor_mask & (1u32 << bit) != 0 && !procs.iter().any(|p| p.id == bit) {
+                    return Err(status::NOT_SUPPORTED);
+                }
+            }
+        }
+        c.debug_set_trace(processor_mask, trace_flags)
+    }))
+}
+
+/// `DEBUG_TRACE` (since 1.20): drains up to `count` trace records at stride `record_size`, or returns waiting count if `out` is null.
+pub unsafe fn debug_trace<T: Core>(machine: *mut Machine, out: *mut TraceRecord, count: usize, record_size: usize) -> i64 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL as i64 };
+    if out.is_null() {
+        return look(inst, |c| c.debug_trace_waiting()).map_or_else(|e| e as i64, |n| n as i64);
+    }
+    if record_size < size_of::<TraceRecord>() || count.checked_mul(record_size).is_none() {
+        return status::BAD_STRUCT as i64;
+    }
+    let waiting = match look(inst, |c| c.debug_trace_waiting()) {
+        Ok(w) => w,
+        Err(e) => return e as i64,
+    };
+    let n = count.min(waiting);
+    if n == 0 {
+        return 0;
+    }
+    let mut buf = vec![TraceRecord::default(); n];
+    let copied = match call(inst, |c| c.debug_trace_drain(&mut buf)) {
+        Ok(c) => c.min(n),
+        Err(e) => return e as i64,
+    };
+    for (i, rec) in buf[..copied].iter().enumerate() {
+        unsafe {
+            let at = (out as *mut u8).add(i * record_size);
+            std::ptr::copy_nonoverlapping((rec as *const TraceRecord as *const u8).add(4), at.add(4), size_of::<TraceRecord>() - 4);
+        }
+    }
+    copied as i64
+}
+
+/// `DEBUG_EVENTS` (since 1.20): arms hardware event logging and raster halt targets.
+pub unsafe fn debug_set_events<T: Core>(machine: *mut Machine, categories: u32, stop_scanline: i32, stop_dot: i32) -> i32 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL };
+    if categories & !debug::hw_event::ALL != 0 {
+        return status::NOT_SUPPORTED;
+    }
+    let valid_raster = match stop_scanline {
+        debug::raster::NONE => stop_dot == debug::raster::NONE,
+        debug::raster::ANY => stop_dot >= 0,
+        s if s >= 0 => stop_dot == debug::raster::NONE || stop_dot >= 0,
+        _ => false,
+    };
+    if !valid_raster {
+        return status::NOT_SUPPORTED;
+    }
+    status_of(call(inst, |c| c.debug_set_events(categories, stop_scanline, stop_dot)))
+}
+
+/// `DEBUG_EVENTS` (since 1.20): copies min(count, total) hardware events from `which` at stride `event_size`, returning total count.
+pub unsafe fn debug_events<T: Core>(machine: *const Machine, which: u32, out: *mut HwEvent, count: usize, event_size: usize) -> i64 {
+    let Some(inst) = (unsafe { shared::<T>(machine) }) else { return NULL as i64 };
+    if which > debug::hw_events::CURRENT_FRAME {
+        return status::NOT_SUPPORTED as i64;
+    }
+    if !out.is_null() && (event_size < size_of::<HwEvent>() || count.checked_mul(event_size).is_none()) {
+        return status::BAD_STRUCT as i64;
+    }
+    match look(inst, |c| c.debug_events(which)) {
+        Ok(events) => {
+            if !out.is_null() {
+                let n = count.min(events.len());
+                for (i, ev) in events[..n].iter().enumerate() {
+                    unsafe {
+                        let at = (out as *mut u8).add(i * event_size);
+                        std::ptr::copy_nonoverlapping((ev as *const HwEvent as *const u8).add(4), at.add(4), size_of::<HwEvent>() - 4);
+                    }
+                }
+            }
+            events.len() as i64
+        }
+        Err(e) => e as i64,
+    }
+}
+
+/// `DEBUG_EVENTS` (since 1.20): writes the current raster position and frame dimensions into `out`.
+pub unsafe fn debug_raster<T: Core>(machine: *const Machine, out: *mut RasterPos) -> i32 {
+    let Some(inst) = (unsafe { shared::<T>(machine) }) else { return NULL };
+    if out.is_null() {
+        return NULL;
+    }
+    if (unsafe { std::ptr::read_unaligned(out as *const u32) } as usize) < size_of::<RasterPos>() {
+        return status::BAD_STRUCT;
+    }
+    match look(inst, |c| c.debug_raster()) {
+        Ok(pos) => {
+            unsafe { std::ptr::copy_nonoverlapping((&pos as *const RasterPos as *const u8).add(4), (out as *mut u8).add(4), size_of::<RasterPos>() - 4) };
+            0
+        }
+        Err(e) => e,
+    }
+}
+
+/// `DEBUG_CDL` (since 1.20): configures 8-bit Code/Data Logger tracking on `space`.
+pub unsafe fn debug_set_cdl<T: Core>(machine: *mut Machine, space: u32, cdl_flags: u32) -> i32 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL };
+    if cdl_flags & !debug::cdl_cfg::ALL != 0 {
+        return status::NOT_SUPPORTED;
+    }
+    status_of(call(inst, |c| {
+        c.space_size(space)?;
+        c.debug_set_cdl(space, cdl_flags)
+    }))
+}
+
+/// `DEBUG_CDL` (since 1.20): copies min(len, cdl_size - address) CDL bytes from `space`, or returns total size when `out` is null.
+pub unsafe fn debug_cdl_read<T: Core>(machine: *const Machine, space: u32, address: u32, out: *mut u8, len: usize) -> i64 {
+    let Some(inst) = (unsafe { shared::<T>(machine) }) else { return NULL as i64 };
+    match look(inst, |c| {
+        c.space_size(space)?;
+        c.debug_cdl_read(space)
+    }) {
+        Ok(bitmap) => {
+            if out.is_null() {
+                return bitmap.len() as i64;
+            }
+            let start = address as usize;
+            if start >= bitmap.len() || len == 0 {
+                return 0;
+            }
+            let n = len.min(bitmap.len() - start);
+            unsafe { slice_mut(out, n) }.copy_from_slice(&bitmap[start..start + n]);
+            n as i64
+        }
+        Err(e) => e as i64,
+    }
+}
+
+/// `DEBUG_CDL` (since 1.20): writes (`SET`) or bitwise-ORs (`OR`) `len` CDL bytes at `address` in `space`.
+pub unsafe fn debug_cdl_write<T: Core>(machine: *mut Machine, space: u32, address: u32, data: *const u8, len: usize, mode: u32) -> i32 {
+    let Some(inst) = (unsafe { mutable::<T>(machine) }) else { return NULL };
+    if mode > debug::cdl_write::OR {
+        return status::NOT_SUPPORTED;
+    }
+    if len > 0 && data.is_null() {
+        return NULL;
+    }
+    let bytes = unsafe { slice(data, len) };
+    call(inst, |c| {
+        c.space_size(space)?;
+        c.debug_cdl_write(space, address, bytes, mode)
+    })
+    .map_or_else(|e| e, |n| i32::try_from(n).unwrap_or(i32::MAX))
 }

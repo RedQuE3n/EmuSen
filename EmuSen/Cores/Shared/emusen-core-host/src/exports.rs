@@ -3,7 +3,7 @@
 
 use std::ffi::c_char;
 
-use emusen_native::core::sys::{CreateParams, DeviceFrame, Event, FrameInfo, Machine as RawMachine, Media, RawFrame, RingFrame, RingLend};
+use emusen_native::core::sys::{CreateParams, DeviceFrame, Event, FrameInfo, HwEvent, Machine as RawMachine, Media, RasterPos, RawFrame, RingFrame, RingLend, TraceRecord};
 
 /// A machine as the exports take it.
 pub type M = *mut RawMachine;
@@ -101,5 +101,15 @@ table! {
         debug_translate: fn(C, u32, u32, *mut u32) -> i32,
         ring_lend: fn(M, *const RingLend) -> i32,
         frame_ring: fn(M, *mut RingFrame) -> i32,
+        debug_set_register: fn(M, u32, u32, u64) -> i32,
+        debug_disassemble_ex: fn(M, u32, u32, u32, u32, u32, *mut u8, usize) -> i64,
+        debug_set_trace: fn(M, u32, u32) -> i32,
+        debug_trace: fn(M, *mut TraceRecord, usize, usize) -> i64,
+        debug_set_events: fn(M, u32, i32, i32) -> i32,
+        debug_events: fn(C, u32, *mut HwEvent, usize, usize) -> i64,
+        debug_raster: fn(C, *mut RasterPos) -> i32,
+        debug_set_cdl: fn(M, u32, u32) -> i32,
+        debug_cdl_read: fn(C, u32, u32, *mut u8, usize) -> i64,
+        debug_cdl_write: fn(M, u32, u32, *const u8, usize, u32) -> i32,
     }
 }

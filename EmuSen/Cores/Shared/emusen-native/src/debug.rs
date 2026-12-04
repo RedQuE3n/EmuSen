@@ -20,6 +20,10 @@ pub mod stop {
     pub const RING: u32 = 32;
     /// Since 1.2: the next instruction's load reads a byte in a read data-breakpoint range; nothing of it has run.
     pub const READ: u32 = 64;
+    /// Since 1.20: raster reached the armed stop scanline.
+    pub const SCANLINE: u32 = 128;
+    /// Since 1.20: raster reached the armed stop dot.
+    pub const DOT: u32 = 256;
 }
 
 /// The flags `emusen_core_debug_set` takes; coverage of processor n is bit `COVERAGE + n`.
@@ -58,6 +62,106 @@ pub mod kind {
     pub const NMI: u32 = 3;
     pub const BRK: u32 = 4;
     pub const COP: u32 = 5;
+}
+
+/// Decoder mode overrides for `emusen_core_debug_disassemble_ex` (since 1.20).
+pub mod disasm {
+    pub const AUTO: u32 = 0;
+    pub const M8: u32 = 1;
+    pub const M16: u32 = 2;
+    pub const X8: u32 = 4;
+    pub const X16: u32 = 8;
+    pub const EMU: u32 = 16;
+    pub const ARM: u32 = 32;
+    pub const THUMB: u32 = 64;
+    pub const MIPS64: u32 = 128;
+    pub const ALL: u32 = M8 | M16 | X8 | X16 | EMU | ARM | THUMB | MIPS64;
+}
+
+/// Configuration flags for `emusen_core_debug_set_trace` (since 1.20).
+pub mod trace_cfg {
+    pub const CLEAR: u32 = 1;
+    pub const MEMORY: u32 = 2;
+    pub const REGISTERS: u32 = 4;
+    pub const ALL: u32 = CLEAR | MEMORY | REGISTERS;
+}
+
+/// Per-record flags on `emusen_trace_record.flags` (since 1.20).
+pub mod trace_rec {
+    pub const MEM_READ: u32 = 1;
+    pub const MEM_WRITE: u32 = 2;
+    pub const MEM_16: u32 = 4;
+    pub const MEM_32: u32 = 8;
+    pub const MEM_64: u32 = 16;
+    pub const BRANCH_TAKEN: u32 = 32;
+    pub const CALL: u32 = 64;
+    pub const RETURN: u32 = 128;
+    pub const INTERRUPT: u32 = 256;
+}
+
+/// Hardware event category bits for `emusen_core_debug_set_events` and `emusen_hw_event.category` (since 1.20).
+pub mod hw_event {
+    pub const PPU_WRITE: u32 = 1;
+    pub const PPU_READ: u32 = 2;
+    pub const VRAM_WRITE: u32 = 4;
+    pub const PALETTE_WRITE: u32 = 8;
+    pub const OAM_WRITE: u32 = 16;
+    pub const DMA: u32 = 32;
+    pub const IRQ: u32 = 64;
+    pub const NMI: u32 = 128;
+    pub const APU: u32 = 256;
+    pub const MAPPER: u32 = 512;
+    pub const GPU_CMD: u32 = 1024;
+    pub const COPROCESSOR: u32 = 2048;
+    pub const ALL: u32 = PPU_WRITE | PPU_READ | VRAM_WRITE | PALETTE_WRITE | OAM_WRITE | DMA | IRQ | NMI | APU | MAPPER | GPU_CMD | COPROCESSOR;
+}
+
+/// Buffer selector for `emusen_core_debug_events` (since 1.20).
+pub mod hw_events {
+    pub const LAST_FRAME: u32 = 0;
+    pub const CURRENT_FRAME: u32 = 1;
+}
+
+/// Per-event flags on `emusen_hw_event.flags` (since 1.20).
+pub mod hw_event_flag {
+    pub const LATCH_SECOND: u32 = 1;
+    pub const HDMA: u32 = 2;
+    pub const IGNORED: u32 = 4;
+}
+
+/// Raster stop sentinels and beam flags (since 1.20).
+pub mod raster {
+    pub const NONE: i32 = -1;
+    pub const ANY: i32 = -2;
+    pub const VBLANK: u32 = 1;
+    pub const HBLANK: u32 = 2;
+    pub const ODD_FIELD: u32 = 4;
+    pub const DISPLAY_ENABLED: u32 = 8;
+}
+
+/// Configuration flags for `emusen_core_debug_set_cdl` (since 1.20).
+pub mod cdl_cfg {
+    pub const ARM: u32 = 1;
+    pub const CLEAR: u32 = 2;
+    pub const ALL: u32 = ARM | CLEAR;
+}
+
+/// Write modes for `emusen_core_debug_cdl_write` (since 1.20).
+pub mod cdl_write {
+    pub const SET: u32 = 0;
+    pub const OR: u32 = 1;
+}
+
+/// Per-byte Code/Data Logger classification bits (since 1.20).
+pub mod cdl {
+    pub const EXEC_OPCODE: u32 = 1;
+    pub const EXEC_OPERAND: u32 = 2;
+    pub const DATA_READ: u32 = 4;
+    pub const DATA_WRITE: u32 = 8;
+    pub const JUMP_TARGET: u32 = 16;
+    pub const SUB_ENTRY: u32 = 32;
+    pub const DRAWN_PPU: u32 = 64;
+    pub const PCM_AUDIO: u32 = 128;
 }
 
 /// A stretch of one memory, numbered as the core's spaces are, both ends included.

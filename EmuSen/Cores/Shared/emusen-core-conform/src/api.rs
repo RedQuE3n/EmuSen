@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use emusen_core_host::Library;
-use emusen_native::core::sys::{CreateParams, DeviceFrame, DeviceLend, Event, FileEntry, FrameInfo, Media, RawFrame, caps, status};
+use emusen_native::core::sys::{CreateParams, DeviceFrame, DeviceLend, Event, FileEntry, FrameInfo, HwEvent, Media, RasterPos, RawFrame, TraceRecord, caps, status};
 
 pub use emusen_core_host::exports::{Exports, M};
 pub use emusen_core_host::library::text;
@@ -379,6 +379,60 @@ impl<'a> Machine<'a> {
         let mut bus = 0u32;
         let r = unsafe { f(self.h, processor, address, &mut bus) };
         (r, bus)
+    }
+
+    /// `debug_set_register` (since 1.20): `NOT_SUPPORTED` where the library lacks it.
+    pub fn debug_set_register(&self, processor: u32, index: u32, value: u64) -> i32 {
+        self.lib.f.debug_set_register.map_or(status::NOT_SUPPORTED, |f| unsafe { f(self.h, processor, index, value) })
+    }
+
+    /// `debug_disassemble_ex` (since 1.20): by length-query idiom, or status.
+    pub fn disassemble_ex(&self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<String, i64> {
+        let Some(f) = self.lib.f.debug_disassemble_ex else { return Err(status::NOT_SUPPORTED as i64) };
+        text(|o, l| unsafe { f(self.h, processor, space, address, count, flags, o, l) })
+    }
+
+    /// `debug_set_trace` (since 1.20): `NOT_SUPPORTED` where the library lacks it.
+    pub fn debug_set_trace(&self, processor_mask: u32, flags: u32) -> i32 {
+        self.lib.f.debug_set_trace.map_or(status::NOT_SUPPORTED, |f| unsafe { f(self.h, processor_mask, flags) })
+    }
+
+    /// `debug_trace` (since 1.20) with caller-provided stride; returns count or status.
+    pub fn debug_trace_sized(&self, count: usize, stride: usize) -> i64 {
+        let Some(f) = self.lib.f.debug_trace else { return status::NOT_SUPPORTED as i64 };
+        if count == 0 {
+            return unsafe { f(self.h, std::ptr::null_mut(), 0, 0) };
+        }
+        let mut buf = vec![0u8; count.saturating_mul(stride.max(std::mem::size_of::<TraceRecord>()))];
+        unsafe { f(self.h, buf.as_mut_ptr() as *mut TraceRecord, count, stride) }
+    }
+
+    /// `debug_set_events` (since 1.20): `NOT_SUPPORTED` where the library lacks it.
+    pub fn debug_set_events(&self, categories: u32, stop_scanline: i32, stop_dot: i32) -> i32 {
+        self.lib.f.debug_set_events.map_or(status::NOT_SUPPORTED, |f| unsafe { f(self.h, categories, stop_scanline, stop_dot) })
+    }
+
+    /// `debug_events` (since 1.20) with caller-provided stride; returns total count or status.
+    pub fn debug_events_sized(&self, which: u32, count: usize, stride: usize) -> i64 {
+        let Some(f) = self.lib.f.debug_events else { return status::NOT_SUPPORTED as i64 };
+        if count == 0 {
+            return unsafe { f(self.h, which, std::ptr::null_mut(), 0, 0) };
+        }
+        let mut buf = vec![0u8; count.saturating_mul(stride.max(std::mem::size_of::<HwEvent>()))];
+        unsafe { f(self.h, which, buf.as_mut_ptr() as *mut HwEvent, count, stride) }
+    }
+
+    /// `debug_raster` (since 1.20) with a struct whose `size` says `size` bytes.
+    pub fn debug_raster_sized(&self, size: u32) -> (i32, RasterPos) {
+        let Some(f) = self.lib.f.debug_raster else { return (status::NOT_SUPPORTED, RasterPos::default()) };
+        let mut out = RasterPos { size, ..RasterPos::default() };
+        let r = unsafe { f(self.h, &mut out) };
+        (r, out)
+    }
+
+    /// `debug_set_cdl` (since 1.20): `NOT_SUPPORTED` where the library lacks it.
+    pub fn debug_set_cdl(&self, space: u32, flags: u32) -> i32 {
+        self.lib.f.debug_set_cdl.map_or(status::NOT_SUPPORTED, |f| unsafe { f(self.h, space, flags) })
     }
 
     pub fn space_write(&self, space: u32, address: u32, value: u8) -> i64 {

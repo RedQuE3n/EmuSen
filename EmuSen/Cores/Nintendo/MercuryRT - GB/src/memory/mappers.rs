@@ -114,20 +114,7 @@ impl Mapper {
     /// `$0000-$7FFF`.
     #[inline(always)]
     pub fn read_rom(&self, cart: &Cartridge, address: u16) -> u8 {
-        let rom = &cart.rom;
-        let bank = match self {
-            Mapper::NoMbc(_) => return rom.get(address as usize).copied().unwrap_or(0xFF),
-            _ if address < 0x4000 => match self {
-                Mapper::Mbc1(m) => m.low_bank(cart),
-                _ => 0,
-            },
-            Mapper::Mbc1(m) => m.high_bank(cart),
-            Mapper::Mbc2(m) => m.rom_bank & rom_mask(cart),
-            Mapper::Mbc3(m) => m.rom_bank & rom_mask(cart),
-            Mapper::Mbc5(m) => m.rom_bank & rom_mask(cart),
-        };
-        let offset = (bank as usize).wrapping_mul(crate::memory::cartridge::ROM_BANK_SIZE).wrapping_add(address as usize & 0x3FFF);
-        rom.get(offset).copied().unwrap_or(0xFF)
+        self.rom_offset(cart, address).map_or(0xFF, |offset| cart.rom[offset])
     }
 
     pub fn write_rom(&mut self, cart: &Cartridge, address: u16, data: u8) {

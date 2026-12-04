@@ -1069,8 +1069,7 @@ impl Machine {
         }
     }
 
-    /// The SPC700 and a NEC DSP caught up to the S-CPU (the SA-1 and the GSU already are), their probes' steps,
-    /// stores, reads, trace records and CDL marks taken in; returns `(processor, stop_reason)` if one halted.
+    /// Catches up SPC700 and DSP probes, drains their observations, and returns any halting processor and reason.
     fn observe_others(&mut self) -> Option<(u32, u32)> {
         let cap = self.hooks.capacity;
         let rem = cap.saturating_sub(self.debug_v120.trace_queue.len());

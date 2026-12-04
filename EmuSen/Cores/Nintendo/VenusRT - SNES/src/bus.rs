@@ -197,6 +197,32 @@ pub struct BusObs {
     pub dma_channel: u8,
 }
 
+impl BusObs {
+    /// Appends one byte-width hardware event if `category` is armed.
+    #[inline]
+    fn push_event(&mut self, category: u32, beam: Beam, address: u32, value: u8, extra_flags: u8) {
+        if self.event_categories & category == 0 {
+            return;
+        }
+        let processor = if self.in_dma { 0xFF } else { 0 };
+        let channel = if self.in_dma { self.dma_channel } else { 0xFF };
+        let hdma = if self.in_hdma { emusen_native::debug::hw_event_flag::HDMA as u8 } else { 0 };
+        self.events.push(emusen_native::core::HwEvent {
+            size: std::mem::size_of::<emusen_native::core::HwEvent>() as u32,
+            category,
+            scanline: beam.line as i32,
+            dot: beam.dot as i32,
+            address,
+            value: value as u32,
+            pc: self.cur_pc,
+            processor,
+            channel,
+            width: 1,
+            flags: hdma | extra_flags,
+        });
+    }
+}
+
 /// What the CPU's bus reaches: the cartridge, WRAM, the I/O registers and the master clock.
 #[derive(Clone, Debug)]
 pub struct System {
@@ -552,7 +578,6 @@ impl System {
     /// Records v1.20 read watches, trace memory, CDL data-read bits, and PPU/APU read events.
     #[cold]
     pub(crate) fn note_bus_read(&mut self, address: u32, value: u8, is_fetch: bool) {
-        use emusen_native::core::HwEvent;
         use emusen_native::debug::{cdl, hw_event, trace_rec};
         let addr = address & 0xFF_FFFF;
         let (bank, offset) = ((addr >> 16) as u8, addr as u16);
@@ -605,37 +630,10 @@ impl System {
             }
         }
         if obs.event_categories != 0 && bank & 0x40 == 0 {
-            let proc_id = if obs.in_dma { 0xFF } else { 0 };
-            let ch = if obs.in_dma { obs.dma_channel } else { 0xFF };
-            let ev_flags = if obs.in_hdma { emusen_native::debug::hw_event_flag::HDMA as u8 } else { 0 };
-            if (0x2100..=0x213F).contains(&offset) && obs.event_categories & hw_event::PPU_READ != 0 {
-                obs.events.push(HwEvent {
-                    size: std::mem::size_of::<HwEvent>() as u32,
-                    category: hw_event::PPU_READ,
-                    scanline: beam.line as i32,
-                    dot: beam.dot as i32,
-                    address: offset as u32,
-                    value: value as u32,
-                    pc: obs.cur_pc,
-                    processor: proc_id,
-                    channel: ch,
-                    width: 1,
-                    flags: ev_flags,
-                });
-            } else if (0x2140..=0x217F).contains(&offset) && obs.event_categories & hw_event::APU != 0 {
-                obs.events.push(HwEvent {
-                    size: std::mem::size_of::<HwEvent>() as u32,
-                    category: hw_event::APU,
-                    scanline: beam.line as i32,
-                    dot: beam.dot as i32,
-                    address: offset as u32,
-                    value: value as u32,
-                    pc: obs.cur_pc,
-                    processor: proc_id,
-                    channel: ch,
-                    width: 1,
-                    flags: ev_flags,
-                });
+            if (0x2100..=0x213F).contains(&offset) {
+                obs.push_event(hw_event::PPU_READ, beam, offset as u32, value, 0);
+            } else if (0x2140..=0x217F).contains(&offset) {
+                obs.push_event(hw_event::APU, beam, offset as u32, value, 0);
             }
         }
     }
@@ -643,7 +641,6 @@ impl System {
     /// Records v1.20 trace memory, CDL data-write bits, and hardware events before a bus write mutates state.
     #[cold]
     fn note_bus_write(&mut self, address: u32, value: u8) {
-        use emusen_native::core::HwEvent;
         use emusen_native::debug::{cdl, hw_event, hw_event_flag, trace_rec};
         let addr = address & 0xFF_FFFF;
         let (bank, offset) = ((addr >> 16) as u8, addr as u16);
@@ -699,103 +696,26 @@ impl System {
             obs.cdl_marks.push((3, vram_byte, cdl::DATA_WRITE as u8));
         }
         if obs.event_categories != 0 {
-            let proc_id = if obs.in_dma { 0xFF } else { 0 };
-            let ch = if obs.in_dma { obs.dma_channel } else { 0xFF };
-            let base_flags = if obs.in_hdma { hw_event_flag::HDMA as u8 } else { 0 };
             if bank & 0x40 == 0 && (0x2100..=0x213F).contains(&offset) {
-                let mut f = base_flags;
+                let mut f = 0u8;
                 if (offset == 0x2118 || offset == 0x2119) && !vram_open {
                     f |= hw_event_flag::IGNORED as u8;
                 }
                 if offset == 0x2122 && cgram_second {
                     f |= hw_event_flag::LATCH_SECOND as u8;
                 }
-                if obs.event_categories & hw_event::PPU_WRITE != 0 {
-                    obs.events.push(HwEvent {
-                        size: std::mem::size_of::<HwEvent>() as u32,
-                        category: hw_event::PPU_WRITE,
-                        scanline: beam.line as i32,
-                        dot: beam.dot as i32,
-                        address: offset as u32,
-                        value: value as u32,
-                        pc: obs.cur_pc,
-                        processor: proc_id,
-                        channel: ch,
-                        width: 1,
-                        flags: f,
-                    });
+                obs.push_event(hw_event::PPU_WRITE, beam, offset as u32, value, f);
+                if offset == 0x2118 || offset == 0x2119 {
+                    obs.push_event(hw_event::VRAM_WRITE, beam, vram_byte, value, f);
+                } else if offset == 0x2122 {
+                    obs.push_event(hw_event::PALETTE_WRITE, beam, cgram_byte, value, f);
+                } else if offset == 0x2104 {
+                    obs.push_event(hw_event::OAM_WRITE, beam, oam_addr, value, 0);
                 }
-                if (offset == 0x2118 || offset == 0x2119) && obs.event_categories & hw_event::VRAM_WRITE != 0 {
-                    obs.events.push(HwEvent {
-                        size: std::mem::size_of::<HwEvent>() as u32,
-                        category: hw_event::VRAM_WRITE,
-                        scanline: beam.line as i32,
-                        dot: beam.dot as i32,
-                        address: vram_byte,
-                        value: value as u32,
-                        pc: obs.cur_pc,
-                        processor: proc_id,
-                        channel: ch,
-                        width: 1,
-                        flags: f,
-                    });
-                } else if offset == 0x2122 && obs.event_categories & hw_event::PALETTE_WRITE != 0 {
-                    obs.events.push(HwEvent {
-                        size: std::mem::size_of::<HwEvent>() as u32,
-                        category: hw_event::PALETTE_WRITE,
-                        scanline: beam.line as i32,
-                        dot: beam.dot as i32,
-                        address: cgram_byte,
-                        value: value as u32,
-                        pc: obs.cur_pc,
-                        processor: proc_id,
-                        channel: ch,
-                        width: 1,
-                        flags: f,
-                    });
-                } else if offset == 0x2104 && obs.event_categories & hw_event::OAM_WRITE != 0 {
-                    obs.events.push(HwEvent {
-                        size: std::mem::size_of::<HwEvent>() as u32,
-                        category: hw_event::OAM_WRITE,
-                        scanline: beam.line as i32,
-                        dot: beam.dot as i32,
-                        address: oam_addr,
-                        value: value as u32,
-                        pc: obs.cur_pc,
-                        processor: proc_id,
-                        channel: ch,
-                        width: 1,
-                        flags: base_flags,
-                    });
-                }
-            } else if bank & 0x40 == 0 && (0x2140..=0x217F).contains(&offset) && obs.event_categories & hw_event::APU != 0 {
-                obs.events.push(HwEvent {
-                    size: std::mem::size_of::<HwEvent>() as u32,
-                    category: hw_event::APU,
-                    scanline: beam.line as i32,
-                    dot: beam.dot as i32,
-                    address: offset as u32,
-                    value: value as u32,
-                    pc: obs.cur_pc,
-                    processor: proc_id,
-                    channel: ch,
-                    width: 1,
-                    flags: base_flags,
-                });
-            } else if is_cop && obs.event_categories & hw_event::COPROCESSOR != 0 {
-                obs.events.push(HwEvent {
-                    size: std::mem::size_of::<HwEvent>() as u32,
-                    category: hw_event::COPROCESSOR,
-                    scanline: beam.line as i32,
-                    dot: beam.dot as i32,
-                    address: addr,
-                    value: value as u32,
-                    pc: obs.cur_pc,
-                    processor: proc_id,
-                    channel: ch,
-                    width: 1,
-                    flags: base_flags,
-                });
+            } else if bank & 0x40 == 0 && (0x2140..=0x217F).contains(&offset) {
+                obs.push_event(hw_event::APU, beam, offset as u32, value, 0);
+            } else if is_cop {
+                obs.push_event(hw_event::COPROCESSOR, beam, addr, value, 0);
             }
         }
     }

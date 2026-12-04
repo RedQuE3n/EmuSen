@@ -341,6 +341,7 @@ impl MemoryBus {
     }
 
     /// Side-effect-free bus read for debugger read-ahead and inspection.
+    #[inline(always)]
     pub fn peek(&self, address: u16) -> u8 {
         match address {
             ..0x8000 => {
@@ -381,39 +382,9 @@ impl MemoryBus {
         std::mem::take(&mut self.stall_cycles)
     }
 
+    #[inline(always)]
     pub fn read(&mut self, address: u16) -> u8 {
-        match address {
-            ..0x8000 => {
-                let value = self.mapper.read_rom(&self.cart, address);
-                if let Some(patches) = &*self.rom_patches
-                    && let Some(table) = patches.get(&address)
-                    && table[value as usize] & 0x100 != 0
-                {
-                    return table[value as usize] as u8;
-                }
-                value
-            }
-            ..0xA000 => {
-                if self.vram_accessible() {
-                    self.vram[self.vram_offset(address)]
-                } else {
-                    0xFF
-                }
-            }
-            ..0xC000 => self.mapper.read_ram(&self.cart, address),
-            ..0xFE00 => self.wram[self.wram_offset(address)],
-            ..0xFEA0 => {
-                if self.oam_accessible() {
-                    self.oam[(address - 0xFE00) as usize]
-                } else {
-                    0xFF
-                }
-            }
-            ..0xFF00 => 0x00,
-            ..0xFF80 => self.read_io(address),
-            ..=0xFFFE => self.high_ram[(address - 0xFF80) as usize],
-            _ => self.interrupt_enable,
-        }
+        self.peek(address)
     }
 
     pub fn write(&mut self, address: u16, data: u8) {

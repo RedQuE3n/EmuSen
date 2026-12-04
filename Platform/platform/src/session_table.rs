@@ -416,7 +416,7 @@ unsafe extern "C" fn profile_op(ctx: *mut c_void, session: u32, processor: u32, 
 
 unsafe extern "C" fn counters_op(ctx: *mut c_void, session: u32, op: u32, args: *const u8, args_len: usize, o: *mut u8, len: usize) -> i64 {
     let args = unsafe { Raw::new(args, args_len) };
-    out(unsafe { table(ctx, session, |c| registries::counters_op(c, { let _ = op; args })) }, o, len)
+    out(unsafe { table(ctx, session, |c| registries::counters_op(c, op, args)) }, o, len)
 }
 
 unsafe extern "C" fn call_stack(ctx: *mut c_void, session: u32, processor: u32, count: u32, o: *mut u8, len: usize) -> i64 {
@@ -582,6 +582,31 @@ unsafe extern "C" fn gfx_view(ctx: *mut c_void, session: u32, view: *const u8, v
     out(unsafe { table(ctx, session, |c| views::gfx_view(c, view)) }, o, len)
 }
 
+unsafe extern "C" fn trace_op(ctx: *mut c_void, session: u32, op: u32, args: *const u8, args_len: usize, o: *mut u8, len: usize) -> i64 {
+    let args = unsafe { Raw::new(args, args_len) };
+    out(unsafe { table(ctx, session, |c| registries::trace_op(c, op, args)) }, o, len)
+}
+
+unsafe extern "C" fn hw_events_op(ctx: *mut c_void, session: u32, op: u32, args: *const u8, args_len: usize, o: *mut u8, len: usize) -> i64 {
+    let args = unsafe { Raw::new(args, args_len) };
+    out(unsafe { table(ctx, session, |c| registries::hw_events_op(c, op, args)) }, o, len)
+}
+
+unsafe extern "C" fn cdl_op(ctx: *mut c_void, session: u32, op: u32, args: *const u8, args_len: usize, o: *mut u8, len: usize) -> i64 {
+    let args = unsafe { Raw::new(args, args_len) };
+    out(unsafe { table(ctx, session, |c| registries::cdl_op(c, op, args)) }, o, len)
+}
+
+unsafe extern "C" fn mmio_registers(ctx: *mut c_void, session: u32, group: *const u8, group_len: usize, o: *mut u8, len: usize) -> i64 {
+    let group = unsafe { Raw::new(group, group_len) };
+    out(unsafe { table(ctx, session, |c| views::mmio_registers(c, group)) }, o, len)
+}
+
+unsafe extern "C" fn space_search(ctx: *mut c_void, session: u32, args: *const u8, args_len: usize, o: *mut u8, len: usize) -> i64 {
+    let args = unsafe { Raw::new(args, args_len) };
+    out(unsafe { table(ctx, session, |c| machine::space_search(c, args)) }, o, len)
+}
+
 // ---- Cheats -----------------------------------------------------------------------------------------------------
 
 /// A cheat op's answer: its record copied out where it has one, else its value.
@@ -703,6 +728,11 @@ fn template() -> emusen_session_v1 {
         debug_caps: Some(debug_caps),
         tilemap_layers: Some(tilemap_layers),
         gfx_view: Some(gfx_view),
+        trace_op: Some(trace_op),
+        hw_events_op: Some(hw_events_op),
+        cdl_op: Some(cdl_op),
+        mmio_registers: Some(mmio_registers),
+        space_search: Some(space_search),
     }
 }
 
@@ -768,5 +798,18 @@ mod tests {
             assert_eq!(unsafe { emusen_crystal_free(rt) }, 0);
             assert!(!TABLES.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&key));
         }
+    }
+
+    #[test]
+    fn no_game_table_refuses_all_five_v17_slots_with_no_session() {
+        let rt = empty_runtime_for_tests();
+        let tbl = unsafe { &*emusen_crystal_session_service(rt, 0, SERVICE_NO_GAME) };
+        let empty = b"{}";
+        assert_eq!(unsafe { (tbl.trace_op.unwrap())(tbl.ctx, 0, 3, empty.as_ptr(), empty.len(), std::ptr::null_mut(), 0) }, i64::from(svc::NO_SESSION));
+        assert_eq!(unsafe { (tbl.hw_events_op.unwrap())(tbl.ctx, 0, 2, empty.as_ptr(), empty.len(), std::ptr::null_mut(), 0) }, i64::from(svc::NO_SESSION));
+        assert_eq!(unsafe { (tbl.cdl_op.unwrap())(tbl.ctx, 0, 3, empty.as_ptr(), empty.len(), std::ptr::null_mut(), 0) }, i64::from(svc::NO_SESSION));
+        assert_eq!(unsafe { (tbl.mmio_registers.unwrap())(tbl.ctx, 0, std::ptr::null(), 0, std::ptr::null_mut(), 0) }, i64::from(svc::NO_SESSION));
+        assert_eq!(unsafe { (tbl.space_search.unwrap())(tbl.ctx, 0, empty.as_ptr(), empty.len(), std::ptr::null_mut(), 0) }, i64::from(svc::NO_SESSION));
+        assert_eq!(unsafe { emusen_crystal_free(rt) }, 0);
     }
 }

@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 
 pub const MAJOR: u32 = 1;
-pub const MINOR: u32 = 6;
+pub const MINOR: u32 = 7;
 pub const VERSION: u32 = (MAJOR << 16) | MINOR;
 
 /// A processor argument naming none: the session's own registries, as a command that names no processor reaches
@@ -42,6 +42,7 @@ pub mod run {
     pub const TO_INTERRUPT: u32 = 6;
     pub const TO_SCANLINE: u32 = 7;
     pub const TO_FRAME: u32 = 8;
+    pub const TO_DOT: u32 = 9;
 }
 
 /// A call-stack frame's kind, and the interrupts `run_control` runs to.
@@ -98,6 +99,35 @@ pub mod counters {
     pub const TOTALS: u32 = 5;
     pub const HOTTEST: u32 = 6;
     pub const UNTOUCHED: u32 = 7;
+    pub const SLICE: u32 = 8;
+}
+
+pub mod trace {
+    pub const ARM: u32 = 0;
+    pub const DISARM: u32 = 1;
+    pub const CLEAR: u32 = 2;
+    pub const STATUS: u32 = 3;
+    pub const TAIL: u32 = 4;
+    pub const EXPORT: u32 = 5;
+    pub const STREAM: u32 = 6;
+}
+
+pub mod hw_events {
+    pub const ARM: u32 = 0;
+    pub const DISARM: u32 = 1;
+    pub const STATUS: u32 = 2;
+    pub const SNAPSHOT: u32 = 3;
+    pub const CANVAS: u32 = 4;
+}
+
+pub mod cdl {
+    pub const ARM: u32 = 0;
+    pub const DISARM: u32 = 1;
+    pub const CLEAR: u32 = 2;
+    pub const STATUS: u32 = 3;
+    pub const SLICE: u32 = 4;
+    pub const EXPORT: u32 = 5;
+    pub const IMPORT: u32 = 6;
 }
 
 pub mod dma_log {
@@ -280,6 +310,12 @@ pub struct emusen_session_v1 {
     pub debug_caps: Option<unsafe extern "C" fn(Ctx, u32, Out, usize) -> i64>,
     pub tilemap_layers: Option<unsafe extern "C" fn(Ctx, u32, Out, usize) -> i64>,
     pub gfx_view: Option<unsafe extern "C" fn(Ctx, u32, In, usize, Out, usize) -> i64>,
+
+    pub trace_op: Option<unsafe extern "C" fn(Ctx, u32, u32, In, usize, Out, usize) -> i64>,
+    pub hw_events_op: Option<unsafe extern "C" fn(Ctx, u32, u32, In, usize, Out, usize) -> i64>,
+    pub cdl_op: Option<unsafe extern "C" fn(Ctx, u32, u32, In, usize, Out, usize) -> i64>,
+    pub mmio_registers: Option<unsafe extern "C" fn(Ctx, u32, In, usize, Out, usize) -> i64>,
+    pub space_search: Option<unsafe extern "C" fn(Ctx, u32, In, usize, Out, usize) -> i64>,
 }
 
 /// The offset of each field, by name, for the test that holds them to a C compiler's.
@@ -296,7 +332,8 @@ pub fn offsets() -> Vec<(&'static str, usize)> {
         label_clear, dma_channels, dma_log_op, register_flow_op, coprocessor_history, vectors, tilemap_entry, tile_pixels,
         sprites, palettes, audio_channels, set_channel_muted, evaluate, symbols, cheat_op, cheat_codecs, trace, trace_off,
         telemetry, tile_sheet, palette_swatch, audio_peek, state_save, state_load, state_default_path, log_switch,
-        log_status, events_drain, games, open_game, open_console, freeze_add_wide, debug_caps, tilemap_layers, gfx_view)
+        log_status, events_drain, games, open_game, open_console, freeze_add_wide, debug_caps, tilemap_layers, gfx_view,
+        trace_op, hw_events_op, cdl_op, mmio_registers, space_search)
 }
 
 /// # Safety: If non-null, `out` must be valid for writes of at least `len.min(src.len())` bytes.
@@ -399,5 +436,10 @@ pub const fn blank_table() -> emusen_session_v1 {
         debug_caps: None,
         tilemap_layers: None,
         gfx_view: None,
+        trace_op: None,
+        hw_events_op: None,
+        cdl_op: None,
+        mmio_registers: None,
+        space_search: None,
     }
 }

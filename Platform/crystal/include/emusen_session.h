@@ -1,4 +1,4 @@
-/* emusen_session.h - the session service, emusen.session@1, version 1.5. Owned by Crystal.
+/* emusen_session.h - the session service, emusen.session@1, version 1.7. Owned by Crystal.
  *
  * What a command module calls to reach a running core, and what a frontend's own windows call for the same thing: one
  * C function table, emusen_session_v1, provided by Crystal and handed to a module by the shell, which never reads it.
@@ -53,7 +53,7 @@ extern "C" {
 #endif
 
 #define EMUSEN_SESSION_MAJOR 1u
-#define EMUSEN_SESSION_MINOR 6u
+#define EMUSEN_SESSION_MINOR 7u
 #define EMUSEN_SESSION_VERSION ((EMUSEN_SESSION_MAJOR << 16) | EMUSEN_SESSION_MINOR)
 
 /* The name a module asks the shell for, with the major after an @. */
@@ -92,6 +92,7 @@ extern "C" {
 #define EMUSEN_SESSION_RUN_TO_INTERRUPT     6u  /* argument: EMUSEN_SESSION_INTERRUPT_* */
 #define EMUSEN_SESSION_RUN_TO_SCANLINE      7u  /* argument: the scanline */
 #define EMUSEN_SESSION_RUN_TO_FRAME         8u  /* argument: the frame number */
+#define EMUSEN_SESSION_RUN_TO_DOT           9u  /* @since 1.7: argument is ((int64_t)scanline << 32) | (uint32_t)dot; scanline -2 is any */
 
 /* The kinds of a call-stack frame, and the interrupts run_control can run to. */
 #define EMUSEN_SESSION_FRAME_CALL           0u
@@ -140,6 +141,32 @@ extern "C" {
 #define EMUSEN_SESSION_COUNTERS_TOTALS      5u  /* {"address","length"} -> the same with "touched_bytes" */
 #define EMUSEN_SESSION_COUNTERS_HOTTEST     6u  /* {"sort":"reads"|"writes"|"executes"|"uninitialized","limit"} */
 #define EMUSEN_SESSION_COUNTERS_UNTOUCHED   7u  /* {"address","length","limit"} -> [address] */
+#define EMUSEN_SESSION_COUNTERS_SLICE       8u  /* @since 1.7: {"address","length"} -> {"space","frame","reads","writes","executes","write_age","read_age"} */
+
+/* @since 1.7: trace_op's op. */
+#define EMUSEN_SESSION_TRACE_ARM            0u  /* {"processors":[u32],"capacity":u32,"condition":str|null,"memory":bool,"registers":bool}; changes */
+#define EMUSEN_SESSION_TRACE_DISARM         1u  /* changes */
+#define EMUSEN_SESSION_TRACE_CLEAR          2u  /* changes */
+#define EMUSEN_SESSION_TRACE_STATUS         3u  /* -> {"supported","armed","processor_mask","capacity","buffered","total_recorded","streaming_path","condition"} */
+#define EMUSEN_SESSION_TRACE_TAIL           4u  /* {"count":u32,"offset":u32,"processor":u32|null} -> {"total","rows":[...]} */
+#define EMUSEN_SESSION_TRACE_EXPORT         5u  /* {"path":str,"count":u32|null} -> {"path","written"} */
+#define EMUSEN_SESSION_TRACE_STREAM         6u  /* {"path":str|null}; changes */
+
+/* @since 1.7: hw_events_op's op. */
+#define EMUSEN_SESSION_HW_EVENTS_ARM        0u  /* {"categories":u32}; changes */
+#define EMUSEN_SESSION_HW_EVENTS_DISARM     1u  /* changes */
+#define EMUSEN_SESSION_HW_EVENTS_STATUS     2u  /* -> {"supported","armed","categories","stop_scanline","stop_dot","raster":{...}} */
+#define EMUSEN_SESSION_HW_EVENTS_SNAPSHOT   3u  /* {"which":0|1,"categories":u32|null,"limit":u32|null} -> {"which","raster":{...},"events":[...]} */
+#define EMUSEN_SESSION_HW_EVENTS_CANVAS     4u  /* {"which":0|1,"categories":u32|null,"backdrop":bool} -> packed [u32_le w][u32_le h][RGBA8888] */
+
+/* @since 1.7: cdl_op's op. */
+#define EMUSEN_SESSION_CDL_ARM              0u  /* {"space":str}; changes */
+#define EMUSEN_SESSION_CDL_DISARM           1u  /* {"space":str}; changes */
+#define EMUSEN_SESSION_CDL_CLEAR            2u  /* {"space":str}; changes */
+#define EMUSEN_SESSION_CDL_STATUS           3u  /* {"space":str|null} -> {"supported","spaces":[{"space","size","armed","code_bytes","data_bytes","drawn_bytes","pcm_bytes","unreached_bytes","sub_entries","jump_targets"}]} */
+#define EMUSEN_SESSION_CDL_SLICE            4u  /* {"space":str,"address":u32,"length":u32} -> raw uint8_t[length] EMUSEN_CDL_* bytes */
+#define EMUSEN_SESSION_CDL_EXPORT           5u  /* {"space":str,"path":str|null} -> {"path","bytes"} or raw bitmap bytes when path is absent */
+#define EMUSEN_SESSION_CDL_IMPORT           6u  /* {"space":str,"path":str,"merge":bool}; changes */
 
 /* dma_log_op's op. */
 #define EMUSEN_SESSION_DMA_LOG_ARM          0u  /* {"capacity"} or {}; changes */
@@ -469,6 +496,23 @@ typedef struct emusen_session_v1 {
     /* reads. Packed [u32_le width][u32_le height][RGBA8888 rows] for image views or JSON command/pipeline records;
      * ABSENT or NOT_SUPPORTED when the view id is unknown or unexposed. */
     int64_t (*gfx_view)(void *ctx, uint32_t session, const uint8_t *view, size_t view_len, uint8_t *out, size_t len);
+
+    /* -- Trace ring, hardware events, CDL, MMIO bitfields and memory search (@since 1.7) --------------------- */
+    /* reads/changes by EMUSEN_SESSION_TRACE_*. */
+    int64_t (*trace_op)(void *ctx, uint32_t session, uint32_t op, const uint8_t *args, size_t args_len,
+                        uint8_t *out, size_t len);
+    /* reads/changes by EMUSEN_SESSION_HW_EVENTS_*. */
+    int64_t (*hw_events_op)(void *ctx, uint32_t session, uint32_t op, const uint8_t *args, size_t args_len,
+                            uint8_t *out, size_t len);
+    /* reads/changes by EMUSEN_SESSION_CDL_*. */
+    int64_t (*cdl_op)(void *ctx, uint32_t session, uint32_t op, const uint8_t *args, size_t args_len,
+                      uint8_t *out, size_t len);
+    /* reads. Structured MMIO/unit register bitfield decode for the session's system; absent group returns all groups. */
+    int64_t (*mmio_registers)(void *ctx, uint32_t session, const uint8_t *group, size_t group_len,
+                              uint8_t *out, size_t len);
+    /* reads. Fast multi-mode search across a memory space -> {"space","total_matches","truncated","matches":[{"address","bytes","preview"}]}. */
+    int64_t (*space_search)(void *ctx, uint32_t session, const uint8_t *args, size_t args_len,
+                            uint8_t *out, size_t len);
 } emusen_session_v1;
 
 #ifdef __cplusplus

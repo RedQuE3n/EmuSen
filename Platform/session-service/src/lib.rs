@@ -665,6 +665,52 @@ impl<'a> Session<'a> {
         let f = req_entry!(self, gfx_view);
         self.bytes(|o, l| unsafe { f(self.ctx(), self.session, view.as_ptr(), view.len(), o, l) })
     }
+
+    pub fn has_trace_op(&self) -> bool {
+        opt_entry!(self, trace_op).is_some()
+    }
+
+    pub fn trace_op(&self, op: u32, args: &str) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, trace_op);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, op, args.as_ptr(), args.len(), o, l) })
+    }
+
+    pub fn has_hw_events_op(&self) -> bool {
+        opt_entry!(self, hw_events_op).is_some()
+    }
+
+    pub fn hw_events_op(&self, op: u32, args: &str) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, hw_events_op);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, op, args.as_ptr(), args.len(), o, l) })
+    }
+
+    pub fn has_cdl_op(&self) -> bool {
+        opt_entry!(self, cdl_op).is_some()
+    }
+
+    pub fn cdl_op(&self, op: u32, args: &str) -> Answer<Vec<u8>> {
+        let f = req_entry!(self, cdl_op);
+        self.bytes(|o, l| unsafe { f(self.ctx(), self.session, op, args.as_ptr(), args.len(), o, l) })
+    }
+
+    pub fn has_mmio_registers(&self) -> bool {
+        opt_entry!(self, mmio_registers).is_some()
+    }
+
+    pub fn mmio_registers(&self, group: Option<&str>) -> Answer<Value> {
+        let f = req_entry!(self, mmio_registers);
+        let (g, gl) = text(group);
+        self.json(|o, l| unsafe { f(self.ctx(), self.session, g, gl, o, l) })
+    }
+
+    pub fn has_space_search(&self) -> bool {
+        opt_entry!(self, space_search).is_some()
+    }
+
+    pub fn space_search(&self, args: &str) -> Answer<Value> {
+        let f = req_entry!(self, space_search);
+        self.json(|o, l| unsafe { f(self.ctx(), self.session, args.as_ptr(), args.len(), o, l) })
+    }
 }
 
 /// Whether a cheat op answers with a record: the reads, and the master switch asked rather than set.
@@ -915,5 +961,48 @@ mod tests {
         assert_eq!(s16.telemetry_counters().unwrap()[0]["value"], 42);
         assert_eq!(s16.telemetry_phases().unwrap()[0]["name"], "cpu");
         assert_eq!(s16.audio_peek().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn v17_endpoints_work_and_v16_reports_not_supported() {
+        unsafe extern "C" fn mock_trace(_ctx: *mut c_void, _s: u32, _op: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"{"supported":true,"armed":false}"#, o, l) }
+        }
+        unsafe extern "C" fn mock_hw(_ctx: *mut c_void, _s: u32, _op: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"{"supported":true,"armed":false}"#, o, l) }
+        }
+        unsafe extern "C" fn mock_cdl(_ctx: *mut c_void, _s: u32, _op: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(&[0x01, 0x04], o, l) }
+        }
+        unsafe extern "C" fn mock_mmio(_ctx: *mut c_void, _s: u32, _g: *const u8, _gl: usize, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"{"system":"nes","groups":["PPU"],"registers":[]}"#, o, l) }
+        }
+        unsafe extern "C" fn mock_search(_ctx: *mut c_void, _s: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"{"space":"RAM","total_matches":1,"truncated":false,"matches":[{"address":16}]}"#, o, l) }
+        }
+        let mut ctx = MockCtx::default();
+        let mut t17 = empty_table(&mut ctx, std::mem::size_of::<emusen_session_v1>() as u32, abi::VERSION);
+        t17.trace_op = Some(mock_trace);
+        t17.hw_events_op = Some(mock_hw);
+        t17.cdl_op = Some(mock_cdl);
+        t17.mmio_registers = Some(mock_mmio);
+        t17.space_search = Some(mock_search);
+        let s17 = unsafe { Session::from_table((&t17 as *const emusen_session_v1).cast()) }.unwrap();
+        assert!(s17.has_trace_op() && s17.has_hw_events_op() && s17.has_cdl_op() && s17.has_mmio_registers() && s17.has_space_search());
+        assert!(String::from_utf8(s17.trace_op(abi::trace::STATUS, "{}").unwrap()).unwrap().contains("\"supported\":true"));
+        assert!(String::from_utf8(s17.hw_events_op(abi::hw_events::STATUS, "{}").unwrap()).unwrap().contains("\"supported\":true"));
+        assert_eq!(s17.cdl_op(abi::cdl::SLICE, "{}").unwrap(), vec![0x01, 0x04]);
+        assert_eq!(s17.mmio_registers(Some("PPU")).unwrap()["system"], "nes");
+        assert_eq!(s17.space_search("{}").unwrap()["total_matches"], 1);
+
+        let v16_size = std::mem::offset_of!(emusen_session_v1, trace_op) as u32;
+        let t16 = empty_table(&mut ctx, v16_size, (1 << 16) | 6);
+        let s16 = unsafe { Session::from_table((&t16 as *const emusen_session_v1).cast()) }.unwrap();
+        assert!(!s16.has_trace_op() && !s16.has_hw_events_op() && !s16.has_cdl_op() && !s16.has_mmio_registers() && !s16.has_space_search());
+        assert!(s16.trace_op(abi::trace::STATUS, "{}").unwrap_err().is(abi::status::NOT_SUPPORTED));
+        assert!(s16.hw_events_op(abi::hw_events::STATUS, "{}").unwrap_err().is(abi::status::NOT_SUPPORTED));
+        assert!(s16.cdl_op(abi::cdl::STATUS, "{}").unwrap_err().is(abi::status::NOT_SUPPORTED));
+        assert!(s16.mmio_registers(None).unwrap_err().is(abi::status::NOT_SUPPORTED));
+        assert!(s16.space_search("{}").unwrap_err().is(abi::status::NOT_SUPPORTED));
     }
 }

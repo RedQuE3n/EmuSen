@@ -186,6 +186,18 @@ pub fn debugcaps(call: &Call, parts: &[String]) -> Run {
         if caps.flag("has_tile_addr") { "yes" } else { "no" },
     );
     let views = caps.list("gfx_views");
+    if caps.field("can_trace").is_some() {
+        out += &format!(
+            "v1.7 caps: setreg={} disasm_ex={} trace={} hw_events={} cdl={} mmio={} tilemaps_rgba={}\n",
+            if caps.flag("can_set_register") { "yes" } else { "no" },
+            if caps.flag("can_disassemble_ex") { "yes" } else { "no" },
+            if caps.flag("can_trace") { "yes" } else { "no" },
+            if caps.flag("can_hw_events") { "yes" } else { "no" },
+            if caps.flag("can_cdl") { "yes" } else { "no" },
+            if caps.flag("has_mmio_schema") { "yes" } else { "no" },
+            if caps.flag("has_rendered_tilemaps") { "yes" } else { "no" },
+        );
+    }
     if views.is_empty() {
         out += "Gfx views: (none)";
     } else {
@@ -317,6 +329,48 @@ pub fn gfxview(call: &Call, parts: &[String]) -> Run {
     Ok(Answer::ok(format!("{view_id}: {} bytes", raw.len())))
 }
 
+pub fn mmio(call: &Call, parts: &[String]) -> Run {
+    let (pos, flags) = split_common_flags(&parts[1..])?;
+    let session = session(call)?;
+    let group = pos.first().map(String::as_str);
+    let doc = session.mmio_registers(group)?;
+    if flags.json {
+        return Ok(Answer::ok(doc.to_string()));
+    }
+    let regs = doc.list("registers");
+    if regs.is_empty() {
+        let groups: Vec<&str> = doc.list("groups").iter().filter_map(Value::as_str).collect();
+        return Ok(Answer::ok(if groups.is_empty() {
+            format!("No MMIO schema defined for '{}'.", doc.text("system"))
+        } else {
+            format!("No MMIO registers matched. Available groups: {}", groups.join(", "))
+        }));
+    }
+    let mut out = format!("{} MMIO registers ({}):\n", doc.text("system").to_uppercase(), regs.len());
+    let mut cur_group = String::new();
+    for r in regs {
+        let g = r.text("group");
+        if g != cur_group {
+            cur_group = g;
+            out += &format!("[{cur_group}]\n");
+        }
+        let bits = r.int("bits").max(8);
+        let digits = ((bits + 3) / 4) as usize;
+        let val = r.field("value").and_then(Value::as_u64).unwrap_or(0);
+        let status = if r.flag("available") { format!("0x{val:0digits$X}") } else { "(unavailable)".to_string() };
+        out += &format!("  {:<10} {:<10} {}  [{}]\n", r.text("addr_text"), r.text("name"), status, r.text("label"));
+        if r.flag("available") {
+            for f in r.list("fields") {
+                let msb = f.int("msb");
+                let lsb = f.int("lsb");
+                let range = if msb == lsb { format!("b{msb}") } else { format!("b{msb}:{lsb}") };
+                out += &format!("      {:<6} {:<24} = {}\n", range, f.text("name"), f.text("text"));
+            }
+        }
+    }
+    Ok(Answer::ok(out.trim_end()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,14 +399,33 @@ mod tests {
         }
     }
 
+    unsafe extern "C" fn mock_mmio(_: *mut c_void, _: u32, _: *const u8, _: usize, o: *mut u8, l: usize) -> i64 {
+        unsafe {
+            abi::copy_answer(
+                br#"{"system":"nes","groups":["PPU"],"registers":[{"group":"PPU","address":8192,"addr_text":"$2000","name":"PPUCTRL","label":"PPU Control","bits":8,"access":"wo","value":128,"available":true,"unit_id":256,"unit_name":"PPU","unit_reg":"PPUCTRL","writable":true,"fields":[{"name":"NMI Enable","msb":7,"lsb":7,"raw":1,"text":"On","kind":"bool"}]}]}"#,
+                o,
+                l,
+            )
+        }
+    }
+    unsafe extern "C" fn mock_spaces(_: *mut c_void, _: u32, o: *mut u8, l: usize) -> i64 {
+        unsafe { abi::copy_answer(br#"[{"name":"RAM","size":256,"writable":true,"side_effects":false,"byte_order":"little"}]"#, o, l) }
+    }
+    unsafe extern "C" fn mock_search(_: *mut c_void, _: u32, _: *const u8, _: usize, o: *mut u8, l: usize) -> i64 {
+        unsafe { abi::copy_answer(br#"{"space":"RAM","total_matches":1,"truncated":false,"matches":[{"address":32,"bytes":[169,15],"preview":"A9 0F","context":"A9 0F"}]}"#, o, l) }
+    }
+
     #[test]
-    fn debugcaps_tilemaps_gfxview_and_sprites_work_in_shell() {
+    fn debugcaps_tilemaps_gfxview_sprites_mmio_and_mem_find_work_in_shell() {
         let mut table = abi::blank_table();
         table.info = Some(mock_info);
+        table.spaces = Some(mock_spaces);
         table.sprites = Some(mock_sprites);
         table.debug_caps = Some(mock_caps);
         table.tilemap_layers = Some(mock_tilemaps);
         table.gfx_view = Some(mock_gfx);
+        table.mmio_registers = Some(mock_mmio);
+        table.space_search = Some(mock_search);
         let mut sh = Shell::new(Config { sessions: false, ..Config::default() });
         sh.add_module(&crate::MODULE).unwrap();
         sh.set_service_table(abi::SERVICE, abi::MAJOR, abi::MINOR, (&table as *const emusen_session_v1).cast()).unwrap();
@@ -375,5 +448,13 @@ mod tests {
         assert_eq!(sh.submit(0, "sprites").unwrap(), Submitted::Done);
         let spr = sh.take_output();
         assert!(spr.contains("oam=OAM:0x0000") && spr.contains("tile_addr=CHR:0x0050"), "{spr}");
+
+        assert_eq!(sh.submit(0, "mmio PPU").unwrap(), Submitted::Done);
+        let mm = sh.take_output();
+        assert!(mm.contains("PPUCTRL") && mm.contains("NMI Enable") && mm.contains("= On"), "{mm}");
+
+        assert_eq!(sh.submit(0, "mem find RAM \"A9 0F\"").unwrap(), Submitted::Done);
+        let mf = sh.take_output();
+        assert!(mf.contains("1 match(es) in RAM") && mf.contains("0x000020: A9 0F"), "{mf}");
     }
 }

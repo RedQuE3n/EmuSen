@@ -827,6 +827,207 @@ pub fn dma(call: &Call, parts: &[String]) -> Run {
     }
 }
 
+fn parse_event_categories(spec: &str) -> Result<u32, String> {
+    let trimmed = spec.trim();
+    if trimmed.eq_ignore_ascii_case("all") {
+        return Ok(0xFFF);
+    }
+    if let Ok(mask) = parse_hex(trimmed) {
+        return Ok(mask as u32);
+    }
+    let mut mask = 0u32;
+    for part in trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let bit = match part.to_ascii_lowercase().as_str() {
+            "ppu" | "ppu_write" => 1,
+            "ppu_read" => 2,
+            "vram" | "vram_write" => 4,
+            "pal" | "palette" | "palette_write" => 8,
+            "oam" | "oam_write" => 16,
+            "dma" => 32,
+            "irq" => 64,
+            "nmi" => 128,
+            "apu" => 256,
+            "mapper" => 512,
+            "gpu" | "gpu_cmd" => 1024,
+            "cop" | "coprocessor" => 2048,
+            other => return Err(format!("unknown event category '{other}'")),
+        };
+        mask |= bit;
+    }
+    Ok(mask)
+}
+
+pub fn events(call: &Call, parts: &[String]) -> Run {
+    let session = match required(call) {
+        Ok(session) => session,
+        Err(refused) => return Ok(refused),
+    };
+    if parts.len() < 2 {
+        return Ok(Answer::ok(crate::usage("events")));
+    }
+    match parts[1].to_ascii_lowercase().as_str() {
+        "on" => {
+            let mask = if let Some(spec) = parts.get(2) { parse_event_categories(spec)? } else { 0xFFF };
+            session.hw_events_op(abi::hw_events::ARM, &json!({"categories": mask}).to_string())?;
+            Ok(Answer::ok(format!("Hardware events armed (mask 0x{mask:03X}).")))
+        }
+        "off" => {
+            session.hw_events_op(abi::hw_events::DISARM, "{}")?;
+            Ok(Answer::ok("Hardware events disabled."))
+        }
+        "status" => {
+            let json_out = parts.iter().any(|p| p == "--json");
+            let doc = record(session.hw_events_op(abi::hw_events::STATUS, "{}"))?;
+            if json_out {
+                return Ok(Answer::ok(doc.to_string()));
+            }
+            let r = doc.field("raster");
+            let sl = r.map_or(-1, |x| x.int("scanline"));
+            let dot = r.map_or(-1, |x| x.int("dot"));
+            let total_sl = r.map_or(0, |x| x.int("total_scanlines"));
+            let total_dot = r.map_or(0, |x| x.int("dots_per_scanline"));
+            Ok(Answer::ok(format!(
+                "Events: supported={} armed={} categories=0x{:03X} stop=({},{}) raster=({sl}/{total_sl}, {dot}/{total_dot})",
+                doc.flag("supported"),
+                doc.flag("armed"),
+                doc.int("categories"),
+                doc.int("stop_scanline"),
+                doc.int("stop_dot")
+            )))
+        }
+        "list" => {
+            let mut limit = 40i64;
+            let mut which = 0u32;
+            let mut json_out = false;
+            for p in &parts[2..] {
+                match p.as_str() {
+                    "--json" => json_out = true,
+                    "--current" => which = 1,
+                    other => {
+                        if let Ok(n) = other.parse::<i64>() {
+                            limit = n;
+                        }
+                    }
+                }
+            }
+            let args = json!({"which": which, "limit": limit}).to_string();
+            let doc = record(session.hw_events_op(abi::hw_events::SNAPSHOT, &args))?;
+            if json_out {
+                return Ok(Answer::ok(doc.to_string()));
+            }
+            let list = doc.list("events");
+            if list.is_empty() {
+                return Ok(Answer::ok("No hardware events captured."));
+            }
+            let mut lines = Vec::with_capacity(list.len());
+            for ev in list {
+                lines.push(format!(
+                    "  SL:{:03} D:{:03} {:<14} addr=0x{:04X} val=0x{:04X} PC=0x{:06X}",
+                    ev.int("scanline"),
+                    ev.int("dot"),
+                    ev.text("category_name"),
+                    ev.int("address"),
+                    ev.int("value"),
+                    ev.int("pc")
+                ));
+            }
+            Ok(Answer::ok(lines.join("\n")))
+        }
+        other => Ok(Answer::ok(format!("Unknown 'events' subcommand '{other}'.{} Try on/off/status/list.", emusen_suggest::hint(other, &["on", "off", "status", "list"], 2)))),
+    }
+}
+
+pub fn cdl(call: &Call, parts: &[String]) -> Run {
+    let session = match required(call) {
+        Ok(session) => session,
+        Err(refused) => return Ok(refused),
+    };
+    if parts.len() < 2 {
+        return Ok(Answer::ok(crate::usage("cdl")));
+    }
+    match parts[1].to_ascii_lowercase().as_str() {
+        "on" => {
+            if parts.len() < 3 {
+                return Ok(Answer::ok("Usage: cdl on <space>"));
+            }
+            let sp = find(&session, &parts[2])?;
+            session.cdl_op(abi::cdl::ARM, &json!({"space": sp.name}).to_string())?;
+            Ok(Answer::ok(format!("CDL armed on {}.", sp.name)))
+        }
+        "off" => {
+            if parts.len() < 3 {
+                return Ok(Answer::ok("Usage: cdl off <space>"));
+            }
+            let sp = find(&session, &parts[2])?;
+            session.cdl_op(abi::cdl::DISARM, &json!({"space": sp.name}).to_string())?;
+            Ok(Answer::ok(format!("CDL disarmed on {}.", sp.name)))
+        }
+        "clear" => {
+            if parts.len() < 3 {
+                return Ok(Answer::ok("Usage: cdl clear <space>"));
+            }
+            let sp = find(&session, &parts[2])?;
+            session.cdl_op(abi::cdl::CLEAR, &json!({"space": sp.name}).to_string())?;
+            Ok(Answer::ok(format!("CDL cleared on {}.", sp.name)))
+        }
+        "status" => {
+            let json_out = parts.iter().any(|p| p == "--json");
+            let space_filter = parts.get(2).filter(|p| !p.starts_with("--")).map(|s| s.as_str());
+            let args = json!({"space": space_filter}).to_string();
+            let doc = record(session.cdl_op(abi::cdl::STATUS, &args))?;
+            if json_out {
+                return Ok(Answer::ok(doc.to_string()));
+            }
+            if !doc.flag("supported") {
+                return Ok(Answer::ok("CDL is not supported by this core."));
+            }
+            let spaces = doc.list("spaces");
+            if spaces.is_empty() {
+                return Ok(Answer::ok("CDL supported; no spaces armed or recorded yet."));
+            }
+            let mut lines = Vec::with_capacity(spaces.len());
+            for s in spaces {
+                let size = s.int("size").max(1) as f64;
+                let reached = (s.int("size") - s.int("unreached_bytes")) as f64;
+                lines.push(format!(
+                    "  {:<8} {:<7} size={} code={} data={} drawn={} pcm={} subs={} jumps={} ({:.1}% classified)",
+                    s.text("space"),
+                    if s.flag("armed") { "armed" } else { "idle" },
+                    s.int("size"),
+                    s.int("code_bytes"),
+                    s.int("data_bytes"),
+                    s.int("drawn_bytes"),
+                    s.int("pcm_bytes"),
+                    s.int("sub_entries"),
+                    s.int("jump_targets"),
+                    reached * 100.0 / size
+                ));
+            }
+            Ok(Answer::ok(lines.join("\n")))
+        }
+        "save" => {
+            if parts.len() < 4 {
+                return Ok(Answer::ok("Usage: cdl save <space> <path>"));
+            }
+            let sp = find(&session, &parts[2])?;
+            let Ok(path) = call.resolve(&parts[3]) else { return Ok(Answer::fail(format!("Path outside this sandbox: {}", parts[3]))) };
+            let doc = record(session.cdl_op(abi::cdl::EXPORT, &json!({"space": sp.name, "path": path}).to_string()))?;
+            Ok(Answer::ok(format!("Saved {} CDL byte(s) of {} to {}.", doc.int("bytes"), sp.name, parts[3])))
+        }
+        "load" => {
+            if parts.len() < 4 {
+                return Ok(Answer::ok("Usage: cdl load <space> <path> [--merge]"));
+            }
+            let sp = find(&session, &parts[2])?;
+            let merge = parts.iter().any(|p| p == "--merge");
+            let Ok(path) = call.resolve(&parts[3]) else { return Ok(Answer::fail(format!("Path outside this sandbox: {}", parts[3]))) };
+            session.cdl_op(abi::cdl::IMPORT, &json!({"space": sp.name, "path": path, "merge": merge}).to_string())?;
+            Ok(Answer::ok(format!("Loaded CDL for {} from {}{}.", sp.name, parts[3], if merge { " (merged)" } else { "" })))
+        }
+        other => Ok(Answer::ok(format!("Unknown 'cdl' subcommand '{other}'.{} Try on/off/clear/status/save/load.", emusen_suggest::hint(other, &["on", "off", "clear", "status", "save", "load"], 2)))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use emusen_dianash::shell::{Config, Shell, Submitted};
@@ -949,5 +1150,75 @@ mod tests {
         assert_eq!(ws["space"], "RDRAM");
         assert_eq!(ws["hits"][0]["pc"], "PC=$80012340");
         assert_eq!(ws["hits"][0]["count"], 7);
+    }
+
+    #[test]
+    fn trace_events_cdl_and_runto_dot_work_in_shell() {
+        unsafe extern "C" fn mock_run_control(_c: *mut c_void, _s: u32, op: u32, _p: u32, arg: i64) -> i64 {
+            assert_eq!(op, abi::run::TO_DOT);
+            assert_eq!((arg >> 32) as i32, 120);
+            assert_eq!((arg as u32) as i32, 88);
+            0
+        }
+        unsafe extern "C" fn mock_trace_op(_c: *mut c_void, _s: u32, op: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            let body: &[u8] = match op {
+                abi::trace::STATUS => br#"{"supported":true,"armed":true,"processor_mask":1,"capacity":65536,"buffered":1,"total_recorded":1,"streaming_path":null,"condition":null}"#,
+                abi::trace::TAIL => br#"{"total":1,"rows":[{"seq":1,"cycle":42,"scanline":10,"dot":20,"processor":0,"cpu_name":"6502","pc":32768,"pc_text":"$8000","bytes_text":"EA","mnemonic":"NOP","operands":"","label":null,"regs_text":"A:00","mem_text":"","flags":0}]}"#,
+                _ => b"",
+            };
+            unsafe { abi::copy_answer(body, o, l) }
+        }
+        unsafe extern "C" fn mock_hw_events_op(_c: *mut c_void, _s: u32, op: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            let body: &[u8] = match op {
+                abi::hw_events::STATUS => br#"{"supported":true,"armed":true,"categories":33,"stop_scanline":-1,"stop_dot":-1,"raster":{"frame":5,"scanline":10,"dot":20,"total_scanlines":262,"dots_per_scanline":341,"flags":8}}"#,
+                abi::hw_events::SNAPSHOT => br#"{"which":0,"raster":{"frame":5,"scanline":10,"dot":20,"total_scanlines":262,"dots_per_scanline":341,"flags":8},"events":[{"category":1,"category_name":"ppu_write","scanline":10,"dot":20,"address":8192,"value":128,"pc":32768,"processor":0,"channel":255,"width":1,"flags":0}]}"#,
+                _ => b"",
+            };
+            unsafe { abi::copy_answer(body, o, l) }
+        }
+        unsafe extern "C" fn mock_cdl_op(_c: *mut c_void, _s: u32, op: u32, _a: *const u8, _al: usize, o: *mut u8, l: usize) -> i64 {
+            let body: &[u8] = match op {
+                abi::cdl::STATUS => br#"{"supported":true,"spaces":[{"space":"RDRAM","size":64,"armed":true,"code_bytes":10,"data_bytes":6,"drawn_bytes":0,"pcm_bytes":0,"unreached_bytes":48,"sub_entries":1,"jump_targets":2}]}"#,
+                _ => b"",
+            };
+            unsafe { abi::copy_answer(body, o, l) }
+        }
+        unsafe extern "C" fn mock_procs(_c: *mut c_void, _s: u32, o: *mut u8, l: usize) -> i64 {
+            unsafe { abi::copy_answer(br#"[]"#, o, l) }
+        }
+
+        let mut fake = FakeTrace { ram: vec![0u8; 64], freezes: RefCell::new(Vec::new()), watches: RefCell::new(Vec::new()) };
+        let table = emusen_session_v1 {
+            ctx: (&mut fake as *mut FakeTrace).cast(),
+            info: Some(fake_info),
+            spaces: Some(fake_spaces),
+            processors: Some(mock_procs),
+            run_control: Some(mock_run_control),
+            trace_op: Some(mock_trace_op),
+            hw_events_op: Some(mock_hw_events_op),
+            cdl_op: Some(mock_cdl_op),
+            ..abi::blank_table()
+        };
+        let mut sh = Shell::new(Config { sessions: false, ..Config::default() });
+        sh.add_module(&crate::MODULE).unwrap();
+        sh.set_service_table(abi::SERVICE, abi::MAJOR, abi::MINOR, (&table as *const emusen_session_v1).cast()).unwrap();
+
+        assert_eq!(sh.submit(0, "runto dot 120 88").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("scanline 120 dot 88"));
+
+        assert_eq!(sh.submit(0, "trace on --cap 1024").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("Trace armed"));
+        assert_eq!(sh.submit(0, "trace tail 5").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("NOP"));
+
+        assert_eq!(sh.submit(0, "events on ppu,dma").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("0x021"));
+        assert_eq!(sh.submit(0, "events list 10").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("ppu_write"));
+
+        assert_eq!(sh.submit(0, "cdl on RDRAM").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("CDL armed on RDRAM"));
+        assert_eq!(sh.submit(0, "cdl status").unwrap(), Submitted::Done);
+        assert!(sh.take_output().contains("25.0% classified"));
     }
 }

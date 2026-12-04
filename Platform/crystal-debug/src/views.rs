@@ -247,13 +247,28 @@ pub fn tilemap_layers(system: &str, m: &mut dyn Memory, units: &[Unit]) -> Vec<T
     }
 }
 
-/// Decodes a named hardware image view (`ps1_vram` or `n64_tmem`) for its matching system.
-pub fn gfx_image(system: &str, m: &mut dyn Memory, view: &str) -> Option<Picture> {
+/// Decodes a named hardware image view (`ps1_vram`, `n64_tmem`, or `tilemap:<index>[?scroll=1&sprites=1&grid=1]`).
+pub fn gfx_image(system: &str, m: &mut dyn Memory, units: &[Unit], view: &str) -> Option<Picture> {
+    if let Some(query) = emusen_systems::tilemap_render::parse_query(view) {
+        return emusen_systems::tilemap_render::render_tilemap(system, m, units, query);
+    }
     match (system, view) {
         ("psx", "ps1_vram") => psx::views::vram_image(m),
         ("n64", "n64_tmem") => n64::views::tmem_image(m),
         _ => None,
     }
+}
+
+/// Decodes declarative MMIO bitfield registers for `system`.
+pub fn mmio_registers(
+    system: &str,
+    group: Option<&str>,
+    m: &mut dyn Memory,
+    units: &[Unit],
+    unit_ids: &[(String, u32)],
+    writable_units: bool,
+) -> Vec<emusen_systems::mmio::DecodedMmioReg> {
+    emusen_systems::mmio::decode(system, group, m, units, unit_ids, writable_units)
 }
 
 /// Decodes a named hardware command/pipeline view (`n64_rdp` or `ps1_gp0_ot`) for its matching system.

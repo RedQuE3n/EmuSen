@@ -11,15 +11,19 @@
 pub use debugger::{Debugger, Ran};
 
 pub mod breakpoints;
+pub mod cdl;
 pub mod conditions;
 pub mod context;
+pub mod counters;
 pub mod coverage;
 pub mod debugger;
 pub mod expr;
+pub mod hw_events;
 pub mod info;
 pub mod labels;
 pub mod machined;
 mod ordered;
 pub mod ring;
+pub mod trace;
 pub mod views;
 pub mod watches;

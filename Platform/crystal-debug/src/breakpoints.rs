@@ -463,6 +463,13 @@ impl BreakpointRegistry {
         self.last_event_break = format!("scanline {scanline} reached");
     }
 
+    /// Records a hardware raster stop (`EMUSEN_STOP_SCANLINE` / `EMUSEN_STOP_DOT`) for `halt_state`.
+    pub fn record_raster_halt(&mut self, reason: String) {
+        self.run_to_scanline = -1;
+        self.last_event_break = reason.clone();
+        self.last_break_reason = reason;
+    }
+
     /// `NoteFrame`: once a completed frame, with its number.
     pub fn note_frame(&mut self, frame: i64) {
         if self.run_to_frame < 0 || frame < self.run_to_frame {

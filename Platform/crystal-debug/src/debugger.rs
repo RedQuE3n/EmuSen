@@ -4,15 +4,19 @@
 //! the frame's points (EmuSen_Backend.md §29.4, §29.30, §29.34).
 
 use crate::breakpoints::{BreakpointRegistry, CallKind, Evaluate, Unprepared};
+use crate::cdl::CdlManager;
 use crate::conditions;
 use crate::context::{CpuContext, Extra, Live, Register, Set, Source, TargetContext, UnitContext, UnitSymbols, own_names};
+use crate::counters::AccessCounterRegistry;
 use crate::coverage::{CallStackRegistry, CoverageRegistry};
 use crate::expr::{self, Evaluator};
+use crate::hw_events::HwEventsTracker;
 use crate::info::{Info, ProcessorInfo};
 use crate::expr::Context;
 use crate::labels::LabelRegistry;
 use crate::machined::{self, Machined, ViewMemory};
 use crate::ring::Ring;
+use crate::trace::TraceLogger;
 use crate::views;
 use crate::watches::{FrameLogRegistry, FreezeRegistry, WatchKind, WatchRegistry};
 use emusen_cheats::registry::{Applied, CheatRegistry};
@@ -131,6 +135,10 @@ pub struct Debugger {
     pub labels: LabelRegistry,
     pub call_stack: CallStackRegistry,
     pub cheats: CheatRegistry,
+    pub trace: TraceLogger,
+    pub hw_events: HwEventsTracker,
+    pub cdl: CdlManager,
+    pub access_counters: AccessCounterRegistry,
     applied: Applied,
     /// Processor n's breakpoints, the main processor's first; one at least.
     breakpoints: Vec<BreakpointRegistry>,
@@ -198,6 +206,10 @@ impl Debugger {
             labels: LabelRegistry::default(),
             call_stack: CallStackRegistry::new(),
             cheats: CheatRegistry::new(),
+            trace: TraceLogger::new(),
+            hw_events: HwEventsTracker::new(),
+            cdl: CdlManager::new(),
+            access_counters: AccessCounterRegistry::new(),
             applied: Applied::default(),
             breakpoints: vec![BreakpointRegistry::new()],
             coverage: Vec::new(),
@@ -334,15 +346,24 @@ impl Debugger {
         if !self.supported || !self.attached {
             return false;
         }
-        self.call_stack.is_profiling() || self.listening() || self.breakpoints.iter().any(|b| !b.is_quiet()) || self.coverage.iter().any(CoverageRegistry::is_armed)
+        self.call_stack.is_profiling()
+            || self.listening()
+            || self.breakpoints.iter().any(|b| !b.is_quiet())
+            || self.coverage.iter().any(CoverageRegistry::is_armed)
+            || self.trace.is_armed()
+            || self.hw_events.is_armed()
+            || self.cdl.is_any_armed()
     }
 
     fn listening(&self) -> bool {
-        self.watches.has_watches() || self.breakpoints.iter().any(BreakpointRegistry::watches_writes)
+        self.watches.has_watches() || self.access_counters.is_armed() || self.breakpoints.iter().any(BreakpointRegistry::watches_writes)
     }
 
     fn listening_to_reads(&self) -> bool {
-        self.reads && (self.watches.watches().iter().any(|w| w.kind != WatchKind::Write) || self.breakpoints.iter().any(|b| b.data_breakpoints().iter().any(|d| d.on_read)))
+        self.reads
+            && (self.watches.watches().iter().any(|w| w.kind != WatchKind::Write)
+                || self.access_counters.is_armed()
+                || self.breakpoints.iter().any(|b| b.data_breakpoints().iter().any(|d| d.on_read)))
     }
 
     /// `CanHalt`: whether processor `n` takes breakpoints.
@@ -359,16 +380,35 @@ impl Debugger {
             let answer = machine.debug_run_frame(flags);
             let noted = self.drain(machine);
             flags = run::UNCHECKED | run::CONTINUE;
-            let (reasons, stopped, pc, _) = match answer {
+            let (reasons, stopped, pc, detail) = match answer {
                 Ok(a) => a,
                 Err(status) => return Err((status, 0)),
             };
+            let bits = reasons as u32;
             // An interrupt stopped for with none in the call log, as a loop that dispatches interrupts outside it reports.
-            if reasons as u32 & stop::INTERRUPT != 0 && !noted {
+            if bits & stop::INTERRUPT != 0 && !noted {
                 self.breakpoints[0].note_interrupt(CallKind::Irq);
             }
-            if reasons == 0 {
+            if bits == 0 {
                 return Ok(Ran::Completed);
+            }
+            if bits & (stop::SCANLINE | stop::DOT) != 0 {
+                self.hw_events.clear_raster_stop(machine);
+                let (scanline, dot) = if bits & (stop::DATA | stop::INTERRUPT | stop::READ) == 0 {
+                    ((detail >> 32) as u32 as i32, (detail as u32) as i32)
+                } else {
+                    machine.debug_raster().map_or((-1, -1), |r| (r.scanline, r.dot))
+                };
+                let reason = if bits & stop::DOT != 0 {
+                    format!("scanline {scanline} dot {dot} reached")
+                } else {
+                    format!("scanline {scanline} reached")
+                };
+                self.breakpoints[0].record_raster_halt(reason);
+                return Ok(Ran::Halted { processor: stopped, address: pc as u32 });
+            }
+            if bits == stop::RING {
+                continue;
             }
             let n = if (stopped as usize) < self.breakpoints.len() { stopped as usize } else { 0 };
             if !self.breakpoints[n].could_break() {
@@ -410,6 +450,7 @@ impl Debugger {
         if self.freezes.count() > 0 {
             self.freezes.enforce(|s, a| plain.borrow_mut().read(s, a), |s, a, v| plain.borrow_mut().write(s, a, v));
         }
+        self.access_counters.set_frame(frame);
         self.breakpoints[0].note_frame(frame);
     }
 
@@ -534,13 +575,27 @@ impl Debugger {
             let kind = if b.on_read { range::READ_BREAK } else { range::BREAK };
             self.ranges[kind as usize].extend([space, b.address as u32, b.end as u32]);
         }
+        if self.access_counters.is_armed() {
+            let space_name = self.access_counters.space().to_string();
+            let last = (self.access_counters.size() as u32).saturating_sub(1);
+            if let Some(space) = self.reported_space(&space_name, false) {
+                self.ranges[range::WATCH as usize].extend([space, 0, last]);
+            }
+            if self.reads {
+                if let Some(space) = self.reported_space(&space_name, true) {
+                    self.ranges[range::READ_WATCH as usize].extend([space, 0, last]);
+                }
+            }
+        }
         let _ = machine.debug_set_ranges(range::WATCH, &self.ranges[0]);
         let _ = machine.debug_set_ranges(range::BREAK, &self.ranges[1]);
-        if !self.reads {
-            return;
+        if self.reads {
+            let _ = machine.debug_set_ranges(range::READ_WATCH, &self.ranges[2]);
+            let _ = machine.debug_set_ranges(range::READ_BREAK, &self.ranges[3]);
         }
-        let _ = machine.debug_set_ranges(range::READ_WATCH, &self.ranges[2]);
-        let _ = machine.debug_set_ranges(range::READ_BREAK, &self.ranges[3]);
+        self.trace.sync_to_machine(machine);
+        self.hw_events.sync_to_machine(machine);
+        self.cdl.sync_to_machine(machine);
     }
 
     fn grow<T: Default + Clone>(buffer: &mut Vec<T>, needed: usize) {
@@ -562,6 +617,7 @@ impl Debugger {
                 let e = [self.events[4 * i], self.events[4 * i + 1], self.events[4 * i + 2], self.events[4 * i + 3]];
                 let Some(space) = self.info.spaces.iter().find(|s| s.id == e[0]).map(|s| s.name.clone()) else { continue };
                 let (address, value, pc) = (e[1] as i32, e[2] as u8, e[3]);
+                self.access_counters.note_write(&space, address, self.event_frame);
                 self.watches.record(WatchKind::Write, &space, address, value, || format!("PC=${pc:04X}"));
                 for n in 0..self.breakpoints.len() {
                     self.with_registry(machine, n, |r, eval| r.note_write(&space, address, value, eval));
@@ -577,6 +633,7 @@ impl Debugger {
                     let e = [self.events[5 * i], self.events[5 * i + 1], self.events[5 * i + 2], self.events[5 * i + 3], self.events[5 * i + 4]];
                     let Some(space) = self.info.spaces.iter().find(|s| s.id == e[0]).map(|s| s.name.clone()) else { continue };
                     let (address, value, pc) = (e[1] as i32, e[2] as u8, e[3]);
+                    self.access_counters.note_read(&space, address, self.event_frame);
                     if e[4] == range::READ_WATCH {
                         self.watches.record(WatchKind::Read, &space, address, value, || format!("PC=${pc:04X}"));
                     } else {
@@ -630,6 +687,9 @@ impl Debugger {
                     self.coverage[n].merge(&bits[..length.min(bits.len())], recorded);
                 }
             }
+        }
+        if self.trace.is_armed() {
+            self.trace.drain(machine, &self.info, &self.labels);
         }
         interrupted
     }
@@ -937,6 +997,7 @@ impl Debugger {
         if !self.attached {
             return Vec::new();
         }
+        let writable = machine.library().claims(caps::DEBUG_SET_REGISTER);
         self.info
             .units
             .iter()
@@ -954,9 +1015,22 @@ impl Debugger {
                     .enumerate()
                     .map(|(i, (n, bits))| Register { name: n.clone(), value: values.get(i).copied().unwrap_or(0) as u64, bits: *bits })
                     .collect();
-                UnitSnapshot { id: u.id, name: u.name.clone(), kind: u.kind.clone(), label, writable_registers: false, registers }
+                UnitSnapshot { id: u.id, name: u.name.clone(), kind: u.kind.clone(), label, writable_registers: writable, registers }
             })
             .collect()
+    }
+
+    /// Writes register `index` of processor or hardware unit `id`, refreshing cached register snapshots on success.
+    pub fn set_register(&mut self, machine: &mut Machine, id: u32, index: u32, value: u64) -> Result<(), (i32, String)> {
+        machine
+            .debug_set_register(id, index, value)
+            .map_err(|code| (code, machine.words(i64::from(code))))?;
+        self.refresh_registers(machine);
+        self.refresh_units(machine, Set::Video);
+        self.refresh_units(machine, Set::Apu);
+        self.refresh_units(machine, Set::Dma);
+        self.refresh_units(machine, Set::Board);
+        Ok(())
     }
 
     /// The units with their registers read live, `LiveUnits`.
@@ -1202,7 +1276,17 @@ impl Debugger {
         if !self.attached {
             return None;
         }
-        self.with_view_memory(machine, |s, m, _| views::gfx_image(s, m, view))
+        self.with_view_memory(machine, |s, m, u| views::gfx_image(s, m, u, view))
+    }
+
+    /// Decodes declarative MMIO bitfields for the active system, optionally filtered to one group.
+    pub fn mmio_registers(&mut self, machine: &mut Machine, group: Option<&str>) -> Vec<emusen_systems::mmio::DecodedMmioReg> {
+        if !self.attached {
+            return Vec::new();
+        }
+        let writable = machine.library().claims(caps::DEBUG_SET_REGISTER);
+        let unit_ids: Vec<(String, u32)> = self.info.units.iter().map(|u| (u.name.clone(), u.id)).collect();
+        self.with_view_memory(machine, |s, m, u| views::mmio_registers(s, group, m, u, &unit_ids, writable))
     }
 
     pub fn gfx_command_view(&mut self, machine: &mut Machine, view: &str) -> Option<emusen_systems::debug::GfxCommandView> {
@@ -1249,14 +1333,22 @@ impl Debugger {
 
     /// Disassembles `count` instructions for `processor` over `space` via `DEBUG_DISASSEMBLE` or the system pack.
     pub fn disassemble_processor(&mut self, machine: &mut Machine, processor: usize, space: &str, address: i32, count: i32) -> Vec<Instruction> {
+        self.disassemble_processor_ex(machine, processor, space, address, count, 0).unwrap_or_default()
+    }
+
+    /// Disassembles `count` instructions with optional `EMUSEN_DISASM_*` mode override flags.
+    pub fn disassemble_processor_ex(&mut self, machine: &mut Machine, processor: usize, space: &str, address: i32, count: i32, flags: u32) -> Result<Vec<Instruction>, (i32, String)> {
         if !self.attached {
-            return Vec::new();
+            return Ok(Vec::new());
+        }
+        if flags != 0 && !machine.library().claims(caps::DEBUG_DISASSEMBLE_EX) {
+            return Err((-1103, "This core does not support disassembly mode overrides.".to_string()));
         }
         if !machine.library().claims(caps::DEBUG_DISASSEMBLE) {
             if !views::has(&self.info.system) {
-                return Vec::new();
+                return Ok(Vec::new());
             }
-            let Some(i) = self.space_index(space) else { return Vec::new() };
+            let Some(i) = self.space_index(space) else { return Ok(Vec::new()) };
             let name = self.info.spaces[i].name.clone();
             let listed = self.with_view_memory(machine, |s, m, _| {
                 let mut live = LiveSpace { memory: m, index: i };
@@ -1270,13 +1362,19 @@ impl Debugger {
                 };
                 out.push(Instruction { address: at, bytes, mnemonic, operands });
             }
-            return out;
+            return Ok(out);
         }
-        let Some(id) = self.info.space_named(space).map(|s| s.id) else { return Vec::new() };
+        let Some(id) = self.info.space_named(space).map(|s| s.id) else { return Ok(Vec::new()) };
         let proc_id = self.info.processors.get(processor).map_or(processor as u32, |p| p.id);
-        let text = match machine.disassemble(proc_id, id, address as u32, count.max(0) as u32) {
-            Ok(t) if !t.is_empty() => t,
-            _ => "[]".to_string(),
+        let text = if flags != 0 {
+            machine
+                .disassemble_ex(proc_id, id, address as u32, count.max(0) as u32, flags)
+                .map_err(|code| (code, machine.words(i64::from(code))))?
+        } else {
+            match machine.disassemble(proc_id, id, address as u32, count.max(0) as u32) {
+                Ok(t) if !t.is_empty() => t,
+                _ => "[]".to_string(),
+            }
         };
         let doc = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
         let mut out = Vec::new();
@@ -1300,7 +1398,7 @@ impl Debugger {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// `ClassifyStaticReference`: what the last listing said the instruction at `address` names.

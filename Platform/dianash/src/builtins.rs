@@ -30,12 +30,13 @@ pub enum Builtin {
     Test,
     Bracket,
     History,
+    Set,
     Shutdown,
 }
 
 impl Builtin {
     /// In the order `help` has always listed them, relative to one another.
-    pub const ALL: [Builtin; 19] = [
+    pub const ALL: [Builtin; 20] = [
         Builtin::Echo,
         Builtin::Cd,
         Builtin::Pwd,
@@ -54,6 +55,7 @@ impl Builtin {
         Builtin::Test,
         Builtin::Bracket,
         Builtin::History,
+        Builtin::Set,
         Builtin::Shutdown,
     ];
 
@@ -77,6 +79,7 @@ impl Builtin {
             Builtin::Test => "test",
             Builtin::Bracket => "[",
             Builtin::History => "history",
+            Builtin::Set => "set",
             Builtin::Shutdown => "shutdown",
         }
     }
@@ -117,6 +120,7 @@ impl Builtin {
                 "  history clear                 forget all recorded history\n",
                 "  !N / !!                       re-run history entry N / the last command (typed at the prompt)"
             ),
+            Builtin::Set => "  set [+-eux] [+-o pipefail] [-- args...]  toggle shell options or set positional parameters",
             Builtin::Shutdown => "  shutdown | quit | exit        terminate the process",
         }
     }
@@ -277,7 +281,80 @@ pub(crate) fn run(builtin: Builtin, interp: &mut Interp, world: &mut World, args
         Builtin::Tmux => tmux(world, session, args),
         Builtin::Ps => ps(interp, world)?,
         Builtin::Kill => kill(interp, world, args)?,
+        Builtin::Set => set_builtin(interp, args),
     })
+}
+
+fn set_builtin(interp: &mut Interp, args: &[String]) -> Outcome {
+    if args.len() == 1 {
+        let mut pairs: Vec<(String, String)> = interp.all_variables().filter(|(k, _)| k.as_str() != "?").map(|(k, v)| (k.clone(), v.clone())).collect();
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        return Outcome::ok(pairs.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n"));
+    }
+    let mut i = 1usize;
+    let mut lines = Vec::new();
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            interp.set_positional_args(&args[i + 1..]);
+            return Outcome::ok(lines.join("\n"));
+        }
+        let enable = if arg.starts_with('-') && arg.len() > 1 {
+            true
+        } else if arg.starts_with('+') && arg.len() > 1 {
+            false
+        } else {
+            interp.set_positional_args(&args[i..]);
+            return Outcome::ok(lines.join("\n"));
+        };
+        let chars: Vec<char> = arg[1..].chars().collect();
+        let mut j = 0usize;
+        while j < chars.len() {
+            match chars[j] {
+                'e' => interp.opts.errexit = enable,
+                'u' => interp.opts.nounset = enable,
+                'x' => interp.opts.xtrace = enable,
+                'o' => {
+                    let opt_name = if j + 1 < chars.len() {
+                        let rest: String = chars[j + 1..].iter().collect();
+                        j = chars.len();
+                        Some(rest)
+                    } else if i + 1 < args.len() && !args[i + 1].starts_with(['-', '+']) {
+                        i += 1;
+                        Some(args[i].clone())
+                    } else {
+                        None
+                    };
+                    match opt_name.as_deref() {
+                        None => {
+                            let opts = [
+                                ("errexit", interp.opts.errexit),
+                                ("nounset", interp.opts.nounset),
+                                ("pipefail", interp.opts.pipefail),
+                                ("xtrace", interp.opts.xtrace),
+                            ];
+                            for (name, on) in opts {
+                                if enable {
+                                    lines.push(format!("{name:<15} {}", if on { "on" } else { "off" }));
+                                } else {
+                                    lines.push(format!("set {}o {name}", if on { "-" } else { "+" }));
+                                }
+                            }
+                        }
+                        Some("errexit") => interp.opts.errexit = enable,
+                        Some("nounset") => interp.opts.nounset = enable,
+                        Some("pipefail") => interp.opts.pipefail = enable,
+                        Some("xtrace") => interp.opts.xtrace = enable,
+                        Some(other) => return Outcome::fail(format!("set: {other}: invalid option name")),
+                    }
+                }
+                other => return Outcome::fail(format!("set: {}{other}: invalid option", if enable { '-' } else { '+' })),
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    Outcome::ok(lines.join("\n"))
 }
 
 /// `clear`: the screen of the process's own terminal cleared by its escape, as `Console.Clear` did; nothing where

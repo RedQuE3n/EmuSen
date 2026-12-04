@@ -8,6 +8,7 @@
 pub mod accounts;
 pub mod ast;
 pub mod builtins;
+pub mod complete;
 mod host;
 mod interp;
 mod settings;
@@ -22,9 +23,10 @@ pub mod table;
 /// The module ABI's types, owned by the crate a module is written with.
 pub use dianash_module::abi;
 
+pub use complete::Completion;
 pub use shell::{Config, Request, Shell, Submitted};
 
 /// The host API's version: a major expected never to change, a minor grown by addition (§11).
 pub const HOST_ABI_MAJOR: u32 = 1;
-pub const HOST_ABI_MINOR: u32 = 1;
+pub const HOST_ABI_MINOR: u32 = 2;
 pub const HOST_ABI_VERSION: u32 = (HOST_ABI_MAJOR << 16) | HOST_ABI_MINOR;

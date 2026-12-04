@@ -94,6 +94,7 @@ fn dianash_awaiting int32_t (dianash_shell *, uint32_t) @1.0
 fn dianash_banner int64_t (dianash_shell *, uint8_t *, size_t) @1.0
 fn dianash_cancel int32_t (dianash_shell *) @1.0
 fn dianash_commands int64_t (dianash_shell *, uint32_t, uint8_t *, size_t) @1.0
+fn dianash_complete int64_t (dianash_shell *, uint32_t, const uint8_t *, size_t, size_t, uint8_t *, size_t) @1.2
 fn dianash_free int32_t (dianash_shell *) @1.0
 fn dianash_history int64_t (dianash_shell *, uint32_t, uint8_t *, size_t) @1.0
 fn dianash_is_read_only int32_t (dianash_shell *, uint32_t, const uint8_t *, size_t) @1.0

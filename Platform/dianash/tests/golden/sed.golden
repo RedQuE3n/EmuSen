@@ -76,7 +76,7 @@ out 68
 Error: Malformed s/pattern/replacement/[flags] expression: 's///-/'.
 status 1
 action none
-$ echo price | sed s/price/$5/
+$ echo price | sed 's/price/$5/'
 out 2
 $5
 status 0

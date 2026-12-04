@@ -11,23 +11,25 @@ For the C header contracts powering DianaSh see [Platform C Interfaces](Platform
 `Platform/dianash-program` builds two standalone executables:
 
 - **`dianash`:** Starts with its virtual root `/` mapped to Galaxia's home directory (`tree::tree().home()`).
-  - **Interactive mode:** Running `dianash` on an interactive terminal opens the prompt (`DianaSh #: `) with command history, line editing (`editor.rs`), and `Ctrl+C` cancellation wired directly to the shell's cancel flag. Standalone `dianash` loads `dianash-text`, `emusen-dev-module`, and `emusen-testing-module` out of the box.
+  - **Interactive mode:** Running `dianash` on an interactive terminal opens the prompt (`DianaSh #: `) with command history, reverse incremental search (`Ctrl+R`), Emacs-style editing (`Ctrl+A`/`E`/`W`/`U`/`K`/`L`), multi-line terminal wrapping, contextual `Tab` completion, and `Ctrl+C` cancellation wired directly to the shell's cancel flag. Standalone `dianash` loads `dianash-text`, `emusen-dev-module`, and `emusen-testing-module` out of the box.
   - **Script / one-shot mode:** `dianash -c <line> [<line>...]` executes each argument as a shell line non-interactively and exits with the last line's `$?` status code.
 - **`nano <path>`:** Full-screen terminal text editor shipped beside `dianash`. Honors the `DIANASH_ROOT` sandbox environment variable, refuses paths outside the sandbox or non-interactive redirected terminals with exit status `1`, and supports cursor navigation, `Home`, `End`, `Page Up`, `Page Down`, `Enter`, `Backspace`, `Delete`, `^O` to save, and `^X` to exit.
 
-When created through `emusen_platform` (`dianash.h`), the host supplies live service tables (`emusen.session`, `emusen.library`, `emusen.games`, `emusen.scrape`) and loads all EmuSen emulator, library, save-media, and debugging modules.
+When created through `emusen_platform` (`dianash.h` v1.2, including `dianash_complete`), the host supplies live service tables (`emusen.session`, `emusen.library`, `emusen.games`, `emusen.scrape`) and loads all EmuSen emulator, library, save-media, and debugging modules.
 
 ---
 
 ## 2. Shell Syntax, Builtins, Sandbox, and `man`
 
-`Platform/dianash/src/{lexer,parser,interp,builtins,sandbox,man}.rs` implements a compact POSIX-inspired shell language:
+`Platform/dianash/src/{lexer,ast,parser,interp,builtins,complete,sandbox,man}.rs` implements a POSIX/bash-compatible shell language:
 
-- **Variables & quoting:** Variable assignment (`VAR=value`), expansion (`$VAR`, `${VAR}`), last command exit code (`$?`), and single/double quote escaping.
-- **Pipelines & redirection:** Command pipes (`|`), output and append redirection (`>`, `>>`), input redirection (`<`), and command substitution (`$(...)`).
-- **Control flow & sequencing:** `if ...; then ...; elif ...; else ...; fi`, `for ... in ...; do ...; done`, `while ...; do ...; done`, `break`, `continue`, and list operators (`;`, `&&`, `||`).
-- **Built-in commands (`builtins.rs`):** `echo`, `cd`, `pwd`, `clear`, `true`, `false`, `test` (`[`), `history`, `help`, `man`, `ps`, `kill`, `tmux`, `whoami`, `who`, `su`, `useradd`, `userdel`, `passwd`, and `shutdown`.
-- **Path sandbox (`sandbox.rs`):** Resolves paths chroot-style inside Galaxia's home directory (`DIANASH_ROOT` or `tree().home()`). A leading `/` refers to the sandbox root (such as `/Logs`, `/Cheats`, `/Games`, `/Media`); paths resolving outside the root (including after canonicalizing symlinks) are rejected. The sandbox provides a clean, portable workspace layout (a walled garden rather than an OS security boundary).
+- **Quoting & expansion:** Single quotes (`'...'`), double quotes (`"..."` with `\"`, `\\`, `\$`, `` \` `` escapes), `\<newline>` line continuation outside single quotes, ANSI-C quoting (`$'...'` supporting `\n`, `\r`, `\t`, `\\`, `\'`, `\xHH`, `\uHHHH`), leading unquoted tilde (`~` -> `/`), brace expansion (`{a,b}`, `{1..5}`), and sandbox-bounded pathname globbing (`*`, `?`, `[...]` with linear-time matching and POSIX literal fallback).
+- **Variables, parameters & arithmetic:** Variable assignment (`VAR=value`), positional parameters (`$0`..`$9`, `$#`, `$@`, `$*`, passed into `source <path> [args...]` and functions), parameter operators (`${#var}`, `${var:-def}`, `${var:=def}`, `${var:+alt}`, `${var:?err}`, `${var#pat}`, `${var##pat}`, `${var%pat}`, `${var%%pat}`), command substitution (`$(...)` and `` `...` ``), checked 64-bit integer arithmetic (`$((...))`), and last exit status (`$?`).
+- **Pipelines, grouping & redirection:** Command pipes (`|`) and combined stdout+stderr pipes (`|&`); output/error redirections (`>`, `>>`, `2>`, `2>>`, `2>&1`, `1>&2`, `&>`, `&>>`), virtual `/dev/null` sink, input redirection (`<`), and here-strings (`<<<`); isolated subshells `( ... )` and current-shell brace groups `{ ...; }` with group-level redirections.
+- **Control flow, functions & options:** `if ...; then ...; elif ...; else ...; fi`, `for ... in ...; do ...; done`, `while` / `until ...; do ...; done`, `case ... in pat) ... ;; esac`, `break [N]`, `continue [N]`, list operators (`;`, `&&`, `||`, `!`), shell functions (`name() { ...; }` with `local` and `return`, capped at call depth 32), and `set` (`-e`, `-u`, `-x`, `-o pipefail`, `+e`/`+u`/`+x`/`+o pipefail`, `--`).
+- **Built-in commands (`builtins.rs`):** `echo`, `cd`, `pwd`, `clear`, `true`, `false`, `test` (`[`), `history`, `set`, `help`, `man`, `ps`, `kill`, `tmux`, `whoami`, `who`, `su`, `useradd`, `userdel`, `passwd`, `shutdown`, plus language keywords `export`, `unset`, `source` (`.`), `local`, `return`, `which`, `command`, and `trust`.
+- **Contextual completion (`complete.rs` / `dianash_complete`):** Completes command names, aliases, shell functions, variables, command subcommands (`bp`, `stack`, `trace`, `cores`, `cheat`, and others), live session spaces/CPUs/labels, and sandbox paths.
+- **Path sandbox (`sandbox.rs`):** Resolves paths chroot-style per session (`session.cwd`) inside Galaxia's home directory (`DIANASH_ROOT` or `tree().home()`). A leading `/` refers to the sandbox root (such as `/Logs`, `/Cheats`, `/Games`, `/Media`); paths resolving outside the root (including after canonicalizing symlinks) are rejected. The sandbox provides a clean, portable workspace layout (a walled garden rather than an OS security boundary).
 - **Online manual (`man`):** `man <command>` and `man -k <keyword>` display the plain-text manual pages shipped in `Docs/man/`.
 
 ---

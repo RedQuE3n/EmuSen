@@ -416,6 +416,24 @@ pub unsafe extern "C" fn dianash_commands(sh: *mut DianashShell, session: u32, o
     answer(shell.commands_json(session).map_err(session_fail), out, len)
 }
 
+/// Contextual completions for `line` at byte offset `cursor`, as JSON (since 1.2); `line` and `out` must be valid for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dianash_complete(sh: *mut DianashShell, session: u32, line: *const u8, line_len: usize, cursor: usize, out: *mut u8, len: usize) -> i64 {
+    let text = match unsafe { bytes(line, line_len) } {
+        Ok(Some(text)) => text,
+        Ok(None) => return fail(status::NULL, "the line is null") as i64,
+        Err(code) => return code as i64,
+    };
+    let mut shell = match unsafe { lock(sh) } {
+        Ok(shell) => shell,
+        Err(code) => return code as i64,
+    };
+    RUNNING.with_borrow_mut(|r| r.push(sh as usize));
+    let res = shell.complete_json(session, text, cursor).map_err(session_fail);
+    RUNNING.with_borrow_mut(|r| r.retain(|s| *s != sh as usize));
+    answer(res, out, len)
+}
+
 /// The account a session runs as.
 ///
 /// # Safety
@@ -544,5 +562,42 @@ pub unsafe extern "C" fn dianash_session_replace(sh: *mut DianashShell, session:
     match shell.session_replace(session, replacement) {
         Ok(()) => status::OK,
         Err(code) => session_fail(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dianash_complete_abi_returns_json_candidates() {
+        let dir = std::env::temp_dir().join(format!("dianash-c-complete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Logs")).unwrap();
+        let root_str = dir.to_string_lossy().into_owned();
+        let cfg = dianash_config {
+            size: std::mem::size_of::<dianash_config>() as u32,
+            flags: 0,
+            root: emusen_dianash::abi::dianash_bytes::of(root_str.as_bytes()),
+            budget_ms: 5000,
+        };
+        let sh = unsafe { dianash_new(&cfg) };
+        assert!(!sh.is_null());
+        assert_eq!(dianash_abi_version(), (1 << 16) | 2);
+
+        let line = b"stack ";
+        let needed = unsafe { dianash_complete(sh, 0, line.as_ptr(), line.len(), line.len(), std::ptr::null_mut(), 0) };
+        assert!(needed > 0, "needed={needed}");
+        let mut buf = vec![0u8; needed as usize];
+        let written = unsafe { dianash_complete(sh, 0, line.as_ptr(), line.len(), line.len(), buf.as_mut_ptr(), buf.len()) };
+        assert_eq!(written, needed);
+        let doc: serde_json::Value = serde_json::from_slice(&buf).unwrap();
+        assert_eq!(doc["start"], 6);
+        assert_eq!(doc["end"], 6);
+        let cands: Vec<&str> = doc["candidates"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert!(cands.contains(&"status"), "{cands:?}");
+
+        assert_eq!(unsafe { dianash_free(sh) }, status::OK);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

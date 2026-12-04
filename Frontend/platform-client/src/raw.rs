@@ -248,8 +248,8 @@ pub const DIANASH_SETTINGS_CONSOLE: u32 = 0;
 pub const DIANASH_SETTINGS_GAME: u32 = 1;
 pub const DIANASH_SETTINGS_DENIED: i32 = -274;
 pub const DIANASH_ABI_MAJOR: u32 = 1;
-pub const DIANASH_ABI_MINOR: u32 = 1;
-pub const DIANASH_ABI_VERSION: u32 = 65537;
+pub const DIANASH_ABI_MINOR: u32 = 2;
+pub const DIANASH_ABI_VERSION: u32 = 65538;
 pub const DIANASH_DONE: u32 = 0;
 pub const DIANASH_NEEDS_MORE: u32 = 1;
 pub const DIANASH_EXIT: u32 = 2;
@@ -1849,6 +1849,15 @@ pub struct PlatformLibrary {
     pub dianash_history: unsafe extern "C" fn(sh: *mut dianash_shell, session: u32, out: *mut u8, len: usize) -> i64,
     pub dianash_banner: unsafe extern "C" fn(sh: *mut dianash_shell, out: *mut u8, len: usize) -> i64,
     pub dianash_commands: unsafe extern "C" fn(sh: *mut dianash_shell, session: u32, out: *mut u8, len: usize) -> i64,
+    pub dianash_complete: unsafe extern "C" fn(
+        sh: *mut dianash_shell,
+        session: u32,
+        line: *const u8,
+        line_len: usize,
+        cursor: usize,
+        out: *mut u8,
+        len: usize,
+    ) -> i64,
     pub dianash_user: unsafe extern "C" fn(sh: *mut dianash_shell, session: u32, out: *mut u8, len: usize) -> i64,
     pub dianash_set_user: unsafe extern "C" fn(sh: *mut dianash_shell, session: u32, name: *const u8, len: usize) -> i32,
     pub dianash_sessions: unsafe extern "C" fn(sh: *mut dianash_shell, out: *mut u8, len: usize) -> i64,
@@ -2179,6 +2188,7 @@ impl PlatformLibrary {
         let dianash_history = unsafe { __library.get(b"dianash_history\0") }.map(|sym| *sym)?;
         let dianash_banner = unsafe { __library.get(b"dianash_banner\0") }.map(|sym| *sym)?;
         let dianash_commands = unsafe { __library.get(b"dianash_commands\0") }.map(|sym| *sym)?;
+        let dianash_complete = unsafe { __library.get(b"dianash_complete\0") }.map(|sym| *sym)?;
         let dianash_user = unsafe { __library.get(b"dianash_user\0") }.map(|sym| *sym)?;
         let dianash_set_user = unsafe { __library.get(b"dianash_set_user\0") }.map(|sym| *sym)?;
         let dianash_sessions = unsafe { __library.get(b"dianash_sessions\0") }.map(|sym| *sym)?;
@@ -2497,6 +2507,7 @@ impl PlatformLibrary {
             dianash_history,
             dianash_banner,
             dianash_commands,
+            dianash_complete,
             dianash_user,
             dianash_set_user,
             dianash_sessions,
@@ -4236,6 +4247,18 @@ impl PlatformLibrary {
     }
     pub unsafe fn dianash_commands(&self, sh: *mut dianash_shell, session: u32, out: *mut u8, len: usize) -> i64 {
         unsafe { (self.dianash_commands)(sh, session, out, len) }
+    }
+    pub unsafe fn dianash_complete(
+        &self,
+        sh: *mut dianash_shell,
+        session: u32,
+        line: *const u8,
+        line_len: usize,
+        cursor: usize,
+        out: *mut u8,
+        len: usize,
+    ) -> i64 {
+        unsafe { (self.dianash_complete)(sh, session, line, line_len, cursor, out, len) }
     }
     pub unsafe fn dianash_user(&self, sh: *mut dianash_shell, session: u32, out: *mut u8, len: usize) -> i64 {
         unsafe { (self.dianash_user)(sh, session, out, len) }

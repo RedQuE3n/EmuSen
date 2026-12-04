@@ -345,9 +345,9 @@ out 3
 a\b
 status 0
 action none
-$ echo `date`
-out 6
-`date`
+$ echo `echo ok`
+out 2
+ok
 status 0
 action none
 $ echo $
@@ -356,8 +356,8 @@ $
 status 0
 action none
 $ echo $1
-out 2
-$1
+out 0
+
 status 0
 action none
 $ echo ${

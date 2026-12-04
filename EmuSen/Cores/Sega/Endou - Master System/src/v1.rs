@@ -336,7 +336,20 @@ pub fn make_empty(request: &Create<'_>) -> Result<Machine, i32> {
 }
 
 impl Core for Machine {
-    const CAPABILITIES: u64 = caps::ROM_PATCHES | caps::DEBUG | caps::DEBUG_STACK | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE;
+    const CAPABILITIES: u64 = caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::PHASES
+        | caps::ROM_PATCHES
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         Info {
@@ -410,15 +423,19 @@ impl Core for Machine {
         } else {
             Video { base_width: WIDTH, base_height: HEIGHT, max_width: WIDTH, max_height: MAX_HEIGHT, aspect: (4, 3), formats: vec![pixel::RGBA8888] }
         };
+        let mut channels: Vec<String> = ["Tone 1", "Tone 2", "Tone 3", "Noise"].into_iter().map(String::from).collect();
+        if self.model().fm().is_some() {
+            channels.push("FM".into());
+        }
         MachineInfo {
             system: self.console().id().into(),
             region: Some(if self.pal() { Region::Pal } else { Region::Ntsc }),
             frame_rate: self.frame_rate(),
             video,
-            audio: Audio { rate: AUDIO_RATE, channels: Vec::new() },
+            audio: Audio { rate: AUDIO_RATE, channels },
             ports: (0..self.ports()).map(|p| Port { port: p, controller: Some(pad.into()) }).collect(),
-            spaces: std::iter::once(Space { read_only: true, view: true, reports_stores: true, ..Space::new(Z80BUS_ID, "Z80BUS") })
-                .chain(self.spaces().into_iter().map(|(id, name, read_only)| Space { read_only, cheats: id == RAM_ID, reports_stores: debug::reports_stores(id), ..Space::new(id, name) }))
+            spaces: std::iter::once(Space { read_only: true, view: true, reports_stores: true, reports_loads: true, ..Space::new(Z80BUS_ID, "Z80BUS") })
+                .chain(self.spaces().into_iter().map(|(id, name, read_only)| Space { read_only, cheats: id == RAM_ID, reports_stores: debug::reports_stores(id), reports_loads: debug::reports_loads(id), ..Space::new(id, name) }))
                 .collect(),
             processors: vec![Processor {
                 id: 0,
@@ -433,7 +450,7 @@ impl Core for Machine {
                 version: STATE_VERSION as i64,
                 loads_from: if self.model().fm().is_none() { vec![STATE_VERSION_BEFORE_FM as i64, STATE_VERSION as i64] } else { vec![STATE_VERSION as i64] },
             },
-            phases: Vec::new(),
+            phases: vec!["Run".into(), "Picture".into(), "Audio".into()],
             patches: Some((0, PATCH_HIGH as u32)),
             skip_rendering_state_neutral: true,
             firmware: bios_file(self.model())
@@ -454,6 +471,10 @@ impl Core for Machine {
 
     fn frame_count(&self) -> i64 {
         self.frames
+    }
+
+    fn phases(&self) -> Vec<i64> {
+        self.phases_ns.to_vec()
     }
 
     fn frame_info(&self) -> FrameInfo {
@@ -482,6 +503,11 @@ impl Core for Machine {
 
     fn peek_audio(&self, out: &mut [i16]) -> usize {
         self.audio.peek(out)
+    }
+
+    fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
+        self.bus.sound.set_mutes(mask);
+        Ok(())
     }
 
     fn set_buttons(&mut self, port: u32, mask: u32, changed: u32) -> Result<(), i32> {
@@ -535,8 +561,8 @@ impl Core for Machine {
         Some(&mut self.hooks)
     }
 
-    fn debug_run_frame(&mut self, flags: u32, _detail: &mut u64) -> Result<u32, i32> {
-        Ok(self.run_frame_debug(flags))
+    fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
+        Ok(self.run_frame_debug_with(flags, detail))
     }
 
     fn debug_pc(&self, processor: u32) -> Option<u64> {
@@ -563,6 +589,53 @@ impl Core for Machine {
         Machine::debug_disassemble(self, space, address, count).ok_or(status::NO_SUCH_SPACE)
     }
 
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        debug::set_register(self, processor, index, value)
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        debug::disassemble_ex(self, processor, space, address, count, flags)
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        self.debug.configure_trace(processor_mask, flags)
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.debug.trace_ring.len())
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        Ok(self.debug.drain_trace(out))
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        self.debug.configure_events(categories, stop_scanline, stop_dot)
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        self.debug.events_for(which)
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Ok(debug::raster_pos(self))
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        let len = self.space_size(space)? as usize;
+        self.debug.configure_cdl(space, len, flags)
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        self.space_size(space)?;
+        Ok(&self.debug.cdl_maps[space as usize])
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        let len = self.space_size(space)? as usize;
+        self.debug.apply_cdl(space, len, address, data, mode)
+    }
+
     /// File 0 is the cartridge's RAM where its board keeps it with a battery, else empty.
     fn battery(&self, which: u32) -> Result<(&[u8], u32), i32> {
         match which {
@@ -573,7 +646,23 @@ impl Core for Machine {
     }
 }
 
-emusen_native::core_exports!(Machine; rom_patches, debug, debug_stack, debug_registers, debug_disassemble);
+emusen_native::core_exports!(
+    Machine;
+    phases,
+    audio_peek,
+    mutes,
+    rom_patches,
+    debug,
+    debug_stack,
+    debug_registers,
+    debug_disassemble,
+    debug_reads,
+    debug_set_register,
+    debug_disassemble_ex,
+    debug_trace,
+    debug_events,
+    debug_cdl,
+);
 
 #[cfg(test)]
 mod tests {
@@ -777,5 +866,72 @@ mod tests {
         assert_eq!(markets, [Model::JapaneseGameGear, Model::GameGear, Model::JapaneseGameGear, Model::GameGear]);
         assert_eq!(bios_key(Model::JapaneseGameGear), Some("bios_gg"), "both units share the boot ROM's setting");
         assert!(schema().iter().any(|s| s.key == "bios_gg" && s.hidden), "hidden until J3 offers the Game Gear");
+    }
+
+    #[test]
+    fn ffi_v120_debug_and_audio_exports_work() {
+        let cap = unsafe { emusen_core_capabilities() };
+        let need = caps::AUDIO_PEEK
+            | caps::MUTES
+            | caps::PHASES
+            | caps::DEBUG_READS
+            | caps::DEBUG_SET_REGISTER
+            | caps::DEBUG_DISASSEMBLE_EX
+            | caps::DEBUG_TRACE
+            | caps::DEBUG_EVENTS
+            | caps::DEBUG_CDL;
+        assert_eq!(cap & need, need);
+        let rom = cartridge(0x8000, 4);
+        let params = sys::CreateParams {
+            size: std::mem::size_of::<sys::CreateParams>() as u32,
+            host_abi_version: sys::ABI_VERSION,
+            image: rom.as_ptr(),
+            image_len: rom.len(),
+            settings: std::ptr::null(),
+            settings_len: 0,
+            files: std::ptr::null(),
+            file_count: 0,
+            file_size: std::mem::size_of::<sys::FileEntry>(),
+            pixel_formats: 1,
+            error: std::ptr::null_mut(),
+            error_len: 0,
+            flags: 0,
+            device: std::ptr::null(),
+            system: std::ptr::null(),
+            image_path: std::ptr::null(),
+        };
+        let mut st = 0;
+        let m = unsafe { emusen_core_create(&params, &mut st) };
+        assert!(!m.is_null() && st == 0);
+        unsafe {
+            assert_eq!(emusen_core_debug_set_register(m, 0, 1, 0x1234), 0);
+            assert_eq!(emusen_core_debug_set_register(m, debug::VDP, 11, 0), status::READ_ONLY);
+            assert!(emusen_core_debug_disassemble_ex(m, 0, Z80BUS_ID, 0, 2, 0, std::ptr::null_mut(), 0) > 0);
+            assert_eq!(emusen_core_debug_disassemble_ex(m, 0, Z80BUS_ID, 0, 1, 1, std::ptr::null_mut(), 0), status::NOT_SUPPORTED as i64);
+            assert_eq!(emusen_core_debug_set_trace(m, 1, emusen_native::debug::trace_cfg::REGISTERS), 0);
+            assert_eq!(emusen_core_debug_set_events(m, emusen_native::debug::hw_event::PPU_WRITE, 10, -1), 0);
+            assert_eq!(emusen_core_debug_set_cdl(m, RAM_ID, emusen_native::debug::cdl_cfg::ARM), 0);
+            let mut proc_id = 0u32;
+            let mut pc = 0u64;
+            let mut det = 0u64;
+            let why = emusen_core_debug_run_frame(m, 0, &mut proc_id, &mut pc, &mut det);
+            assert_ne!((why as u32) & emusen_native::debug::stop::SCANLINE, 0);
+            let mut rp = RasterPos { size: std::mem::size_of::<RasterPos>() as u32, ..RasterPos::default() };
+            assert_eq!(emusen_core_debug_raster(m, &mut rp), 0);
+            assert_eq!((rp.scanline, rp.total_scanlines, rp.dots_per_scanline), (10, 262, 342));
+            assert!(emusen_core_debug_trace(m, std::ptr::null_mut(), 0, 0) > 0);
+            assert!(emusen_core_debug_events(m, emusen_native::debug::hw_events::CURRENT_FRAME, std::ptr::null_mut(), 0, 0) >= 0);
+            let seed = [0x04u8, 0x08u8];
+            assert_eq!(emusen_core_debug_cdl_write(m, RAM_ID, 0, seed.as_ptr(), seed.len(), emusen_native::debug::cdl_write::SET), 2);
+            let mut cdl_out = [0u8; 2];
+            assert_eq!(emusen_core_debug_cdl_read(m, RAM_ID, 0, cdl_out.as_mut_ptr(), 2), 2);
+            assert_eq!(cdl_out, seed);
+            assert_eq!(emusen_core_debug_reads(m, std::ptr::null_mut(), 0), 0);
+            assert_eq!(emusen_core_set_mutes(m, 0x0F), 0);
+            let mut phases = [0i64; 3];
+            assert_eq!(emusen_core_phases(m, phases.as_mut_ptr(), 3), 3);
+            assert!(emusen_core_audio_peek(m, std::ptr::null_mut(), 0) >= 0);
+            assert_eq!(emusen_core_free(m), 0);
+        }
     }
 }

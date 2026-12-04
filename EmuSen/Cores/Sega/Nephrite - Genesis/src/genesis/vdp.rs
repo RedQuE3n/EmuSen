@@ -165,27 +165,27 @@ pub(in crate::genesis) enum Dma {
 
 pub struct Vdp {
     pub regs: [u8; 24],
-    pending: bool,
-    code: u8,
-    address: u16,
+    pub(in crate::genesis) pending: bool,
+    pub(in crate::genesis) code: u8,
+    pub(in crate::genesis) address: u16,
     pub vram: Vec<u8>,
     pub(crate) cram: Vec<u8>,
     pub(crate) vsram: Vec<u8>,
     /// The four-word write FIFO: a ring whose entries keep their data after they are written out.
     fifo: [Entry; 4],
-    fifo_count: u8,
+    pub(in crate::genesis) fifo_count: u8,
     fifo_next: u8,
     /// The time from which a slot may write each FIFO entry to memory, and the words that have left the FIFO and not
     /// yet reached memory, with theirs (Nephrite_Disputes.md D-11).
     pub(in crate::genesis) fifo_at: [u64; 4],
     pub(in crate::genesis) landing: std::collections::VecDeque<(u64, Entry)>,
     /// The read buffer and whether it holds the word the next data port read returns.
-    read_buf: u16,
+    pub(in crate::genesis) read_buf: u16,
     read_ready: bool,
     pub(in crate::genesis) dma: Dma,
     pub(in crate::genesis) vint_pending: bool,
     pub(in crate::genesis) hint_pending: bool,
-    hint_counter: u8,
+    pub(in crate::genesis) hint_counter: u8,
     pub(in crate::genesis) pal: bool,
     /// The external interrupt, and the HV counter latched by it while register 0's bit 1 is set.
     pub(in crate::genesis) ext_pending: bool,
@@ -778,31 +778,35 @@ impl Vdp {
         v
     }
 
-    /// The status register at `line` and `offset` master clocks into it; reading it ends a command half written.
-    pub(in crate::genesis) fn status(&mut self, line: u32, offset: u64) -> u16 {
-        self.pending = false;
+    /// Non-mutating snapshot of the VDP status register for debugger unit inspection.
+    pub(in crate::genesis) fn status_peek(&self, line: u32, offset: u64) -> u16 {
         let t = self.timing();
         let vl = self.vint_line();
         let vblank = !self.display() || ((line > vl || (line == vl && offset >= t.vblank)) && !(line == self.lines() - 1 && offset >= t.vblank));
         let dma = self.dma != Dma::None;
         let sprites = (self.sprite_overflow as u16) << 6 | (self.sprite_collision as u16) << 5;
-        self.sprite_overflow = false;
-        self.sprite_collision = false;
-        let pending = self.vint_pending;
-        if self.regs[1] & 4 == 0 {
-            // In mode 4 a status read, not the acknowledge, clears the interrupts (MacDonald's `vdpint.txt`).
-            self.vint_pending = false;
-            self.hint_pending = false;
-        }
         sprites
             | (self.fifo_empty() as u16) << 9
             | (self.fifo_full() as u16) << 8
-            | (pending as u16) << 7
+            | (self.vint_pending as u16) << 7
             | ((self.interlace != 0 && self.odd) as u16) << 4
             | (vblank as u16) << 3
             | (t.hblank(offset) as u16) << 2
             | (dma as u16) << 1
             | self.pal as u16
+    }
+
+    /// The status register at `line` and `offset` master clocks into it; reading it ends a command half written.
+    pub(in crate::genesis) fn status(&mut self, line: u32, offset: u64) -> u16 {
+        let value = self.status_peek(line, offset);
+        self.pending = false;
+        self.sprite_overflow = false;
+        self.sprite_collision = false;
+        if self.regs[1] & 4 == 0 {
+            self.vint_pending = false;
+            self.hint_pending = false;
+        }
+        value
     }
 
     /// The V counter's 9-bit value on `line`: NTSC's jump from $EA to $1E5 (MacDonald §5), PAL's from $102 to $1CA in

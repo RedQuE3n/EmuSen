@@ -58,12 +58,15 @@ impl Cartridge {
         n % self.banks() * SLOT
     }
 
-    /// The slots' offsets from the registers. Sega's bank shift is added to every bank when one of $FFFD-$FFFF is
-    /// written, so it is applied by `write`, not here [R "Mappers", "ROM bank shifting"].
-    fn remap(&mut self) {
+    /// Recomputes each 16 KiB slot's ROM offset from the mapper registers.
+    pub(crate) fn remap(&mut self) {
         match self.board.mapper {
-            Mapper::Sega | Mapper::SegaEeprom | Mapper::Codemasters => {
-                self.slots = [self.bank(self.regs[1] as usize), self.bank(self.regs[2] as usize), self.bank(self.regs[3] as usize)];
+            Mapper::Sega | Mapper::SegaEeprom => {
+                let s = self.shift();
+                self.slots = [1, 2, 3].map(|i| self.bank(self.regs[i].wrapping_add(s) as usize));
+            }
+            Mapper::Codemasters => {
+                self.slots = [1, 2, 3].map(|i| self.bank(self.regs[i] as usize));
             }
             _ => {}
         }
@@ -144,6 +147,35 @@ impl Cartridge {
 
     pub fn read_high(&self, a: u16) -> u8 {
         self.ram[(a as usize & 0x3FFF) % self.ram_half()]
+    }
+
+    /// Resolves a cartridge read below $C000 to its backing (space_id, offset) without side effects.
+    pub(crate) fn resolve_read(&self, a: u16) -> Option<(u32, u32)> {
+        use crate::machine::{CARTRAM_ID, ROM_ID};
+        if self.rom.is_empty() {
+            return None;
+        }
+        let a = a as usize;
+        let rom_len = self.rom.len();
+        Some(match self.board.mapper {
+            Mapper::Plain => (ROM_ID, (a % rom_len) as u32),
+            Mapper::SgRam if a >= 0x8000 && !self.ram.is_empty() => (CARTRAM_ID, ((a - 0x8000) % self.ram.len()) as u32),
+            Mapper::SgRam => (ROM_ID, (a % rom_len) as u32),
+            Mapper::Sega | Mapper::SegaEeprom => match a {
+                0..0x400 => (ROM_ID, (a % rom_len) as u32),
+                0x8000.. if self.sega_ram_in_slot_2() => (CARTRAM_ID, (self.ram_bank() + (a & 0x3FFF) % self.ram_half()) as u32),
+                _ => (ROM_ID, ((self.slots[a / SLOT] + (a & 0x3FFF)) % rom_len) as u32),
+            },
+            Mapper::Codemasters => match a {
+                0xA000.. if self.codemasters_ram() => (CARTRAM_ID, ((a & 0x1FFF) % self.ram.len()) as u32),
+                _ => (ROM_ID, ((self.slots[a / SLOT] + (a & 0x3FFF)) % rom_len) as u32),
+            },
+        })
+    }
+
+    /// Resolves a high-area cartridge RAM read at $C000-$FFFF to its CARTRAM offset.
+    pub(crate) fn resolve_high(&self, a: u16) -> u32 {
+        ((a as usize & 0x3FFF) % self.ram_half()) as u32
     }
 
     /// A write anywhere in the address space: the board takes what its registers and RAM decode, and ignores the rest.

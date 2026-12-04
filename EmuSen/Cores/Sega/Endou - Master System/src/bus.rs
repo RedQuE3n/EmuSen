@@ -153,8 +153,28 @@ impl Bus {
         }
     }
 
+    /// Resolves a Z80 memory address to its backing (space_id, offset) without side effects.
+    pub(crate) fn resolve_read(&self, a: u16) -> Option<(u32, u32)> {
+        if a >= 0xC000 {
+            if self.cart.ram_over_work_ram() {
+                return Some((CARTRAM_ID, self.cart.resolve_high(a)));
+            }
+            return self.enabled(WORK_RAM_OFF).then(|| (RAM_ID, (a as usize & (self.ram.len() - 1)) as u32));
+        }
+        let bios_on = !self.bios.is_empty() && self.enabled(BIOS_OFF) && a < self.model.bios_window();
+        if bios_on && self.model.is_game_gear() {
+            return Some((crate::machine::BIOS_ID, (a as usize & (self.bios.len() - 1)) as u32));
+        }
+        if self.enabled(CARTRIDGE_OFF) && !self.cart.eeprom_selected(a) {
+            if let Some(resolved) = self.cart.resolve_read(a) {
+                return Some(resolved);
+            }
+        }
+        bios_on.then(|| (crate::machine::BIOS_ID, (a as usize & (self.bios.len() - 1)) as u32))
+    }
+
     /// The VDP brought to the present.
-    fn catch_up_vdp(&mut self) {
+    pub(crate) fn catch_up_vdp(&mut self) {
         self.vdp.run(self.clock * VDP_PER_Z80);
     }
 

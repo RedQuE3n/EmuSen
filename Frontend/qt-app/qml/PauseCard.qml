@@ -86,6 +86,7 @@ MenuCard {
         onControllersAsked: (index, by) => root.settings?.cardAct(index, by)
         onCheatAsked: (index, on) => root.session.switchCheat(index, on)
         onMasterCheatsAsked: (on) => root.session.setMasterCheats(on)
+        onApplyCheatsAsked: (enabledJson, master) => root.session.applyCheats(enabledJson, master)
         onCheatsToolAsked: root.cheatsToolAsked()
         onRewindWindowAsked: root.rewindWindowAsked()
         onCheatSearchAsked: root.cheatSearchAsked()

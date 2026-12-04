@@ -46,7 +46,7 @@ Kit.Walkable {
     readonly property color ink: root.current ? (root.dimmed ? ThemeInk.overAccentMuted : Kit.Tokens.overAccent) : (root.isDanger ? ThemeInk.rose : (root.dimmed ? Kit.Tokens.muted : Kit.Tokens.textStrong))
     readonly property color mutedInk: root.current ? ThemeInk.overAccentMuted : Kit.Tokens.muted
     readonly property real labelLeft: (root.menu ? 56 : (root.isCompactPair ? 14 : (root.showGlyph && !root.isPrimaryAction ? 58 : 18))) * root.unit
-    readonly property real valueRight: root.isBoolToggle ? root.width - 74 * root.unit : (root.showSteps ? root.width - 44 * root.unit : (root.showChevron ? root.width - (root.isCompactPair ? 30 : 42) * root.unit : root.width - 18 * root.unit))
+    readonly property real valueRight: root.isPrimaryAction ? root.width - 56 * root.unit : (root.isBoolToggle ? root.width - 74 * root.unit : (root.showSteps ? root.width - 44 * root.unit : (root.showChevron ? root.width - (root.isCompactPair ? 30 : 42) * root.unit : root.width - 18 * root.unit)))
     readonly property real maxValuePx: Math.max(56, ((root.valueRight - root.labelLeft) / root.unit - 16) * 0.54)
     readonly property real rightEdge: root.isPrimaryAction ? root.width - 60 * root.unit : (root.isSlider ? sliderTrack.x - 12 * root.unit : (root.isBoolToggle ? togglePill.x - 12 * root.unit : (root.showSteps ? stepPrev.x - 10 * root.unit : (root.value.length > 0 ? valueText.x - 10 * root.unit : (root.showChevron ? chevronMark.x - 10 * root.unit : root.width - 18 * root.unit)))))
     implicitHeight: root.boxH + (root.continueCard ? 14 * root.unit : (root.sectionEnd && !root.compactDrawer ? 14 * root.unit : 0))

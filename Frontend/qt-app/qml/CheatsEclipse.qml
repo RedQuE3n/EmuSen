@@ -21,7 +21,6 @@ FocusScope {
     readonly property var view: root.isCheats ? root.tool.eclipseState : null
     readonly property var dbCard: root.view?.dbCard ?? null
     readonly property var inspector: root.view?.inspector ?? null
-    readonly property var inlineEditor: root.view?.inlineEditor ?? null
     readonly property var addCard: root.view?.addCard ?? null
     readonly property bool overlayOpen: root.view?.overlayOpen === true
     readonly property bool browseOpen: root.view?.browseOpen === true
@@ -32,6 +31,47 @@ FocusScope {
     readonly property int browseFileCursor: root.view?.browseFileCursor ?? -1
     readonly property bool editorOpen: root.view?.editorOpen === true
     readonly property bool editorTyping: root.view?.editorTyping === true
+    readonly property int sysRailCursor: root.view?.sysRailCursor ?? 0
+    readonly property int gameRailCursor: root.view?.gameRailCursor ?? 0
+    readonly property int midActionCursor: root.view?.midActionCursor ?? 0
+    readonly property int inspectorCursor: root.view?.inspectorCursor ?? 0
+    readonly property int dbActionCursor: root.view?.dbActionCursor ?? 0
+    readonly property bool pendingApply: root.view?.pendingApply === true
+    readonly property bool leaveRequested: root.view?.leaveRequested === true
+    readonly property bool ringAllowed: !root.overlayOpen && !root.tool.asking && !root.tool.cardOpen
+    onLeaveRequestedChanged: {
+        if (root.leaveRequested) {
+            root.tool.eclipseActCode(38, "")
+            root.backed()
+        }
+    }
+    onZoneCodeChanged: {
+        if (root.zoneCode === 0 && root.sysRailCursor >= 0 && root.sysRailCursor < cheatsSysList.count)
+            cheatsSysList.positionViewAtIndex(root.sysRailCursor, ListView.Contain)
+        else if (root.zoneCode === 1 && root.gameRailCursor >= 0 && root.gameRailCursor < cheatsGamesList.count)
+            cheatsGamesList.positionViewAtIndex(root.gameRailCursor, ListView.Contain)
+        else if (root.zoneCode === 3 && root.focusedFlatIndex >= 0 && root.focusedFlatIndex < rowsModel.count)
+            cheatsFlick.positionViewAtIndex(root.focusedFlatIndex, ListView.Contain)
+        else if (root.zoneCode >= 7) {
+            const target = root.zoneCode === 7 ? inspectorCard : (root.zoneCode === 8 ? dbCardRect : (root.zoneCode === 9 ? addCheatBox : null))
+            if (target) {
+                const pad = 10 * root.unit
+                const topY = Math.max(0, target.y - pad)
+                const botY = target.y + target.height + pad
+                const maxY = Math.max(0, rightColumnFlick.contentHeight - rightColumnFlick.height)
+                if (topY < rightColumnFlick.contentY) rightColumnFlick.contentY = Math.min(maxY, topY)
+                else if (botY > rightColumnFlick.contentY + rightColumnFlick.height) rightColumnFlick.contentY = Math.min(maxY, botY - rightColumnFlick.height)
+            }
+        }
+    }
+    onSysRailCursorChanged: {
+        if (root.sysRailCursor >= 0 && root.sysRailCursor < cheatsSysList.count)
+            cheatsSysList.positionViewAtIndex(root.sysRailCursor, ListView.Contain)
+    }
+    onGameRailCursorChanged: {
+        if (root.gameRailCursor >= 0 && root.gameRailCursor < cheatsGamesList.count)
+            cheatsGamesList.positionViewAtIndex(root.gameRailCursor, ListView.Contain)
+    }
     onBrowseOpenChanged: {
         if (root.browseOpen) {
             browseSearchInput.text = root.view?.browseQuery ?? ""
@@ -64,7 +104,7 @@ FocusScope {
     }
     readonly property int editorField: root.view?.editorField ?? 0
     readonly property string activeFieldText: root.editorField === 1 ? (root.view?.editorCode ?? "") : (root.view?.editorDesc ?? "")
-    readonly property int zoneCode: root.isCheats ? root.tool.eclipseFocusedZone : 2
+    readonly property int zoneCode: root.isCheats ? root.tool.eclipseFocusedZone : 3
     readonly property int focusedFlatIndex: root.isCheats ? root.tool.eclipseFocusedIndex : -1
     readonly property string focusedOrigKey: root.isCheats ? root.tool.eclipseFocusedKey : ""
     readonly property int browseCursor: root.isCheats ? root.tool.eclipseAuxIndex : 0
@@ -237,78 +277,47 @@ FocusScope {
             y: (parent.height - height) / 2
             spacing: 8 * root.unit
 
-            Rectangle {
+            Item {
                 objectName: "cheatsLiveSearchBtn"
-                width: liveSearchTxt.implicitWidth + 24 * root.unit
-                height: 36 * root.unit
-                radius: 18 * root.unit
-                color: root.view?.canLiveSearch === true ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
-                border.width: 1 * root.unit
-                border.color: root.view?.canLiveSearch === true ? Qt.alpha(root.coronaColor, 0.5) : root.hairlineColor
+                visible: root.view?.hasGame === true
+                width: liveSearchTxt.implicitWidth + 28 * root.unit
+                height: 38 * root.unit
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: root.zoneCode === 5 && root.ringAllowed
+                    radius: 19 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 19 * root.unit
+                    color: root.view?.canLiveSearch === true ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
+                    border.width: (root.zoneCode === 5 && root.ringAllowed) ? 1.5 * root.unit : 1 * root.unit
+                    border.color: (root.zoneCode === 5 && root.ringAllowed) ? root.coronaColor : (root.view?.canLiveSearch === true ? Qt.alpha(root.coronaColor, 0.5) : root.hairlineColor)
+                }
+
                 CardLine {
                     id: liveSearchTxt
                     anchors.centerIn: parent
                     unit: root.unit
                     boardLine: true
                     text: root.view?.ui?.liveSearchLabel ?? ""
-                    size: 13.5
+                    size: 14
                     weight: Font.DemiBold
                     color: root.view?.canLiveSearch === true ? root.coronaColor : root.inkColor
                 }
+
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.tool.eclipseActCode(27, "")
-                }
-            }
-
-            Rectangle {
-                objectName: "cheatsAutoTrimBtn"
-                width: autoTrimTxt.implicitWidth + 24 * root.unit
-                height: 36 * root.unit
-                radius: 18 * root.unit
-                color: root.view?.autoTrimPlanned === true ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
-                border.width: 1 * root.unit
-                border.color: root.view?.autoTrimPlanned === true ? Qt.alpha(root.coronaColor, 0.45) : root.hairlineColor
-                CardLine {
-                    id: autoTrimTxt
-                    anchors.centerIn: parent
-                    unit: root.unit
-                    boardLine: true
-                    text: root.view?.ui?.autoTrimLabel ?? ""
-                    size: 13
-                    weight: Font.Medium
-                    color: root.view?.autoTrimPlanned === true ? root.coronaColor : root.mutedColor
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.tool.eclipseActCode(28, "")
-                }
-            }
-
-            Rectangle {
-                objectName: "cheatsTrimNowBtn"
-                width: trimNowTxt.implicitWidth + 24 * root.unit
-                height: 36 * root.unit
-                radius: 18 * root.unit
-                color: root.raisedColor
-                border.width: 1 * root.unit
-                border.color: root.outlineColor
-                CardLine {
-                    id: trimNowTxt
-                    anchors.centerIn: parent
-                    unit: root.unit
-                    boardLine: true
-                    text: root.view?.ui?.trimNowLabel ?? ""
-                    size: 13
-                    weight: Font.DemiBold
-                    color: root.inkColor
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.tool.eclipseActCode(29, "")
                 }
             }
         }
@@ -551,20 +560,22 @@ FocusScope {
                     boardLine: true
                     text: root.view?.appliedSub ?? ""
                     size: 14
-                    color: root.dimColor
+                    weight: root.pendingApply ? Font.DemiBold : Font.Normal
+                    color: root.pendingApply ? root.coronaColor : root.dimColor
                 }
             }
 
             Item {
                 id: masterPillBox
                 objectName: "masterPill"
+                visible: root.view?.hasGame === true
                 width: masterContent.implicitWidth + 30 * root.unit
                 height: 58 * root.unit
                 y: (parent.height - height) / 2
 
                 Kit.FocusRing {
                     anchors.fill: parent
-                    visible: root.zoneCode === 0
+                    visible: root.zoneCode === 6 && root.ringAllowed
                     radius: 29 * root.unit
                     gap: 3 * root.unit
                     thickness: 2.5 * root.unit
@@ -579,7 +590,7 @@ FocusScope {
                     radius: 29 * root.unit
                     color: root.raisedColor
                     border.width: 1 * root.unit
-                    border.color: root.zoneCode === 0 ? root.coronaColor : root.outlineColor
+                    border.color: (root.zoneCode === 6 && root.ringAllowed) ? root.coronaColor : root.outlineColor
                 }
 
                 Row {
@@ -678,56 +689,81 @@ FocusScope {
                 color: root.dimColor
             }
 
-            Column {
-                id: systemFilterCol
-                width: parent.width
-                spacing: 5 * root.unit
-                Repeater {
-                    model: root.view?.systemFilters ?? null
+            ListView {
+                id: cheatsSysList
+                objectName: "cheatsSysList"
+                x: -6 * root.unit
+                width: parent.width + 12 * root.unit
+                height: Math.min(204 * root.unit, Math.max(46 * root.unit, cheatsSysList.count * 40 * root.unit + 12 * root.unit))
+                topMargin: 6 * root.unit
+                bottomMargin: 6 * root.unit
+                leftMargin: 6 * root.unit
+                rightMargin: 6 * root.unit
+                spacing: 6 * root.unit
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.view?.systemFilters ?? []
+                delegate: Item {
+                    id: sysBtn
+                    required property int index
+                    required property var modelData
+                    readonly property bool sysFocused: root.zoneCode === 0 && root.ringAllowed && sysBtn.index === root.sysRailCursor
+                    objectName: sysBtn.modelData.objectName ?? ""
+                    width: cheatsSysList.width - 12 * root.unit
+                    height: 34 * root.unit
+
+                    Kit.FocusRing {
+                        anchors.fill: parent
+                        visible: sysBtn.sysFocused
+                        radius: 10 * root.unit
+                        gap: 2 * root.unit
+                        thickness: 2 * root.unit
+                        glowColor: Kit.Tokens.glowColor
+                        glowBlur: 20 * root.unit
+                        glowSpread: 3 * root.unit
+                        pixelScale: root.pixelScale
+                    }
+
                     Rectangle {
-                        id: sysBtn
-                        required property var modelData
-                        objectName: sysBtn.modelData.objectName ?? ""
-                        width: parent.width
-                        height: 34 * root.unit
+                        anchors.fill: parent
                         radius: 10 * root.unit
                         color: sysBtn.modelData.active ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
-                        border.width: 1 * root.unit
-                        border.color: sysBtn.modelData.active ? Qt.alpha(root.coronaColor, 0.5) : root.hairlineColor
+                        border.width: sysBtn.sysFocused ? 1.5 * root.unit : 1 * root.unit
+                        border.color: sysBtn.sysFocused ? root.coronaColor : (sysBtn.modelData.active ? Qt.alpha(root.coronaColor, 0.5) : root.hairlineColor)
+                    }
 
-                        Row {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10 * root.unit
-                            anchors.rightMargin: 10 * root.unit
-                            spacing: 6 * root.unit
-                            CardLine {
-                                width: parent.width - sysCntLine.implicitWidth - 6 * root.unit
-                                anchors.verticalCenter: parent.verticalCenter
-                                unit: root.unit
-                                boardLine: true
-                                text: sysBtn.modelData.displayLabel ?? ""
-                                size: 13
-                                weight: sysBtn.modelData.active ? Font.DemiBold : Font.Normal
-                                color: sysBtn.modelData.planned ? root.dimColor : (sysBtn.modelData.active ? root.inkColor : root.mutedColor)
-                                elide: Text.ElideRight
-                            }
-                            CardLine {
-                                id: sysCntLine
-                                anchors.verticalCenter: parent.verticalCenter
-                                unit: root.unit
-                                boardLine: true
-                                text: sysBtn.modelData.planned ? "" : String(sysBtn.modelData.count ?? 0)
-                                family: Kit.Tokens.faceCode
-                                size: 12
-                                color: sysBtn.modelData.active ? root.coronaColor : root.dimColor
-                            }
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10 * root.unit
+                        anchors.rightMargin: 10 * root.unit
+                        spacing: 6 * root.unit
+                        CardLine {
+                            width: parent.width - sysCntLine.implicitWidth - 6 * root.unit
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: sysBtn.modelData.displayLabel ?? ""
+                            size: 13
+                            weight: sysBtn.modelData.active ? Font.DemiBold : Font.Normal
+                            color: sysBtn.modelData.active ? root.inkColor : root.mutedColor
+                            elide: Text.ElideRight
                         }
+                        CardLine {
+                            id: sysCntLine
+                            anchors.verticalCenter: parent.verticalCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: String(sysBtn.modelData.count ?? 0)
+                            family: Kit.Tokens.faceCode
+                            size: 12
+                            color: sysBtn.modelData.active ? root.coronaColor : root.dimColor
+                        }
+                    }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.tool.eclipseActCode(31, sysBtn.modelData.id ?? "")
-                        }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tool.eclipseActCode(31, sysBtn.modelData.id ?? "")
                     }
                 }
             }
@@ -749,22 +785,47 @@ FocusScope {
             }
 
             ListView {
+                id: cheatsGamesList
                 objectName: "cheatsGamesList"
-                width: parent.width
-                height: Math.max(80 * root.unit, parent.height - systemFilterCol.implicitHeight - 76 * root.unit)
+                x: -6 * root.unit
+                width: parent.width + 12 * root.unit
+                height: Math.max(80 * root.unit, parent.height - cheatsSysList.height - 76 * root.unit)
+                topMargin: 6 * root.unit
+                bottomMargin: 6 * root.unit
+                leftMargin: 6 * root.unit
+                rightMargin: 6 * root.unit
                 spacing: 6 * root.unit
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                model: root.view?.gamesStrip ?? null
-                delegate: Rectangle {
+                model: root.view?.gamesStrip ?? []
+                delegate: Item {
                     id: gameSwitchItem
+                    required property int index
                     required property var modelData
-                    width: ListView.view.width
+                    readonly property bool gameFocused: root.zoneCode === 1 && root.ringAllowed && gameSwitchItem.index === root.gameRailCursor
+                    objectName: gameSwitchItem.modelData.objectName ?? ""
+                    width: cheatsGamesList.width - 12 * root.unit
                     height: 50 * root.unit
-                    radius: 12 * root.unit
-                    color: gameSwitchItem.modelData.selected ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
-                    border.width: 1 * root.unit
-                    border.color: gameSwitchItem.modelData.selected ? Qt.alpha(root.coronaColor, 0.55) : root.hairlineColor
+
+                    Kit.FocusRing {
+                        anchors.fill: parent
+                        visible: gameSwitchItem.gameFocused
+                        radius: 12 * root.unit
+                        gap: 2 * root.unit
+                        thickness: 2 * root.unit
+                        glowColor: Kit.Tokens.glowColor
+                        glowBlur: 22 * root.unit
+                        glowSpread: 4 * root.unit
+                        pixelScale: root.pixelScale
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 12 * root.unit
+                        color: gameSwitchItem.modelData.selected ? Qt.alpha(root.coronaColor, 0.14) : root.raisedColor
+                        border.width: gameSwitchItem.gameFocused ? 1.5 * root.unit : 1 * root.unit
+                        border.color: gameSwitchItem.gameFocused ? root.coronaColor : (gameSwitchItem.modelData.selected ? Qt.alpha(root.coronaColor, 0.55) : root.hairlineColor)
+                    }
 
                     Column {
                         anchors.fill: parent
@@ -815,6 +876,7 @@ FocusScope {
         Item {
             id: filterBar
             objectName: "filterBar"
+            visible: root.view?.hasGame === true
             x: 0
             y: 0
             width: parent.width
@@ -836,7 +898,7 @@ FocusScope {
 
                         Kit.FocusRing {
                             anchors.fill: parent
-                            visible: pillItem.modelData.focused === true
+                            visible: root.zoneCode === 2 && root.ringAllowed && pillItem.modelData.focused === true
                             radius: 21 * root.unit
                             gap: 3 * root.unit
                             thickness: 2 * root.unit
@@ -989,7 +1051,7 @@ FocusScope {
                         required property int index
                         required property var model
                         readonly property var modelData: cheatRowItem.model.item
-                        readonly property bool rowFocused: root.zoneCode === 2 && (cheatRowItem.modelData.key ?? "") === root.focusedOrigKey
+                        readonly property bool rowFocused: root.zoneCode === 3 && root.ringAllowed && (cheatRowItem.modelData.key ?? "") === root.focusedOrigKey
                         objectName: cheatRowItem.modelData.objectName ?? ""
                         width: cheatsFlick.width - 16 * root.unit
                         height: 70 * root.unit
@@ -1129,32 +1191,98 @@ FocusScope {
             }
         }
 
-        // Bottom middle-pane quick action row.
+        // Bottom middle-pane action bar (Zone 4: Apply, + Add, Load .cht, Save .cht, Remove, Disable All).
         Row {
             objectName: "cheatsMiddleActions"
+            visible: root.view?.hasGame === true
             anchors.left: parent.left
             anchors.bottom: parent.bottom
             height: 44 * root.unit
-            spacing: 10 * root.unit
+            spacing: 8 * root.unit
 
-            Rectangle {
-                objectName: "cheatsAddCustomBtn"
-                width: addCustomTxt.implicitWidth + 28 * root.unit
-                height: 40 * root.unit
-                radius: 20 * root.unit
-                color: Qt.alpha(root.coronaColor, 0.14)
-                border.width: 1.5 * root.unit
-                border.color: Qt.alpha(root.coronaColor, 0.55)
+            Item {
+                id: applyBtnWrap
+                objectName: "cheatsApplyBtn"
+                width: Math.max(106 * root.unit, applyBtnTxt.implicitWidth + 32 * root.unit)
+                height: 42 * root.unit
+                readonly property bool isFoc: root.zoneCode === 4 && root.ringAllowed && root.midActionCursor === 0
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: applyBtnWrap.isFoc
+                    radius: 21 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 21 * root.unit
+                    color: root.pendingApply ? Kit.Tokens.accent : root.raisedColor
+                    border.width: applyBtnWrap.isFoc ? 2 * root.unit : (root.pendingApply ? 1.5 * root.unit : 1 * root.unit)
+                    border.color: applyBtnWrap.isFoc ? root.coronaColor : (root.pendingApply ? root.coronaColor : root.outlineColor)
+                }
+
                 CardLine {
-                    id: addCustomTxt
+                    id: applyBtnTxt
                     anchors.centerIn: parent
                     unit: root.unit
                     boardLine: true
-                    text: root.view?.ui?.addCustomLabel ?? ""
+                    text: root.view?.applyLabel ?? ""
+                    size: 14.5
+                    weight: Font.DemiBold
+                    color: root.pendingApply ? root.overAccentColor : root.inkColor
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(28, "")
+                }
+            }
+
+            Item {
+                id: addBtnWrap
+                objectName: "cheatsAddBtn"
+                width: Math.max(88 * root.unit, addBtnTxt.implicitWidth + 28 * root.unit)
+                height: 42 * root.unit
+                readonly property bool isFoc: root.zoneCode === 4 && root.ringAllowed && root.midActionCursor === 1
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: addBtnWrap.isFoc
+                    radius: 21 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 21 * root.unit
+                    color: Qt.alpha(root.coronaColor, 0.14)
+                    border.width: addBtnWrap.isFoc ? 2 * root.unit : 1.5 * root.unit
+                    border.color: addBtnWrap.isFoc ? root.coronaColor : Qt.alpha(root.coronaColor, 0.55)
+                }
+
+                CardLine {
+                    id: addBtnTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.addLabel ?? ""
                     size: 14
                     weight: Font.DemiBold
                     color: root.coronaColor
                 }
+
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
@@ -1162,40 +1290,173 @@ FocusScope {
                 }
             }
 
-            Rectangle {
-                objectName: "cheatsBrowseLibretroBtn"
-                width: browseLibTxt.implicitWidth + 28 * root.unit
-                height: 40 * root.unit
-                radius: 20 * root.unit
-                color: root.raisedColor
-                border.width: 1 * root.unit
-                border.color: root.outlineColor
+            Item {
+                id: loadChtWrap
+                objectName: "cheatsLoadChtBtn"
+                width: Math.max(106 * root.unit, loadChtTxt.implicitWidth + 28 * root.unit)
+                height: 42 * root.unit
+                readonly property bool isFoc: root.zoneCode === 4 && root.ringAllowed && root.midActionCursor === 2
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: loadChtWrap.isFoc
+                    radius: 21 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 21 * root.unit
+                    color: root.raisedColor
+                    border.width: loadChtWrap.isFoc ? 2 * root.unit : 1 * root.unit
+                    border.color: loadChtWrap.isFoc ? root.coronaColor : root.outlineColor
+                }
+
                 CardLine {
-                    id: browseLibTxt
+                    id: loadChtTxt
                     anchors.centerIn: parent
                     unit: root.unit
                     boardLine: true
-                    text: root.view?.ui?.browseLibretroLabel ?? ""
+                    text: root.view?.ui?.loadChtLabel ?? ""
                     size: 14
                     weight: Font.DemiBold
                     color: root.inkColor
                 }
+
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.tool.eclipseActCode(3, "")
+                    onClicked: root.tool.eclipseActCode(33, "")
                 }
             }
 
-            Rectangle {
+            Item {
+                id: saveChtWrap
+                objectName: "cheatsSaveChtBtn"
+                width: Math.max(106 * root.unit, saveChtTxt.implicitWidth + 28 * root.unit)
+                height: 42 * root.unit
+                readonly property bool isFoc: root.zoneCode === 4 && root.ringAllowed && root.midActionCursor === 3
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: saveChtWrap.isFoc
+                    radius: 21 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 21 * root.unit
+                    color: root.raisedColor
+                    border.width: saveChtWrap.isFoc ? 2 * root.unit : 1 * root.unit
+                    border.color: saveChtWrap.isFoc ? root.coronaColor : root.outlineColor
+                }
+
+                CardLine {
+                    id: saveChtTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.saveChtLabel ?? ""
+                    size: 14
+                    weight: Font.DemiBold
+                    color: root.inkColor
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(37, "")
+                }
+            }
+
+            Item {
+                id: removeBtnWrap
+                objectName: "cheatsRemoveBtn"
+                width: Math.max(96 * root.unit, removeBtnTxt.implicitWidth + 28 * root.unit)
+                height: 42 * root.unit
+                readonly property bool isEnabled: root.view?.canRemoveFocused === true
+                readonly property bool isFoc: root.zoneCode === 4 && root.ringAllowed && root.midActionCursor === 4 && removeBtnWrap.isEnabled
+                opacity: removeBtnWrap.isEnabled ? 1.0 : 0.45
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: removeBtnWrap.isFoc
+                    radius: 21 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 21 * root.unit
+                    color: removeBtnWrap.isEnabled ? Qt.alpha(Kit.Tokens.error, 0.14) : root.raisedColor
+                    border.width: removeBtnWrap.isFoc ? 2 * root.unit : 1 * root.unit
+                    border.color: removeBtnWrap.isFoc ? root.coronaColor : (removeBtnWrap.isEnabled ? Qt.alpha(Kit.Tokens.error, 0.45) : root.hairlineColor)
+                }
+
+                CardLine {
+                    id: removeBtnTxt
+                    anchors.centerIn: parent
+                    unit: root.unit
+                    boardLine: true
+                    text: root.view?.ui?.removeLabel ?? ""
+                    size: 14
+                    weight: Font.DemiBold
+                    color: removeBtnWrap.isEnabled ? Kit.Tokens.error : root.dimColor
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: removeBtnWrap.isEnabled
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.tool.eclipseActCode(35, "")
+                }
+            }
+
+            Item {
+                id: disableAllWrap
                 objectName: "cheatsDisableAllBtn"
-                width: disableAllTxt.implicitWidth + 28 * root.unit
-                height: 40 * root.unit
-                radius: 20 * root.unit
-                color: root.view?.canDisableAll === true ? Qt.alpha(Kit.Tokens.error, 0.14) : root.raisedColor
-                border.width: 1 * root.unit
-                border.color: root.view?.canDisableAll === true ? Qt.alpha(Kit.Tokens.error, 0.45) : root.hairlineColor
-                opacity: root.view?.canDisableAll === true ? 1.0 : 0.55
+                width: Math.max(112 * root.unit, disableAllTxt.implicitWidth + 28 * root.unit)
+                height: 42 * root.unit
+                readonly property bool isEnabled: root.view?.canDisableAll === true
+                readonly property bool isFoc: root.zoneCode === 4 && root.ringAllowed && root.midActionCursor === 5 && disableAllWrap.isEnabled
+                opacity: disableAllWrap.isEnabled ? 1.0 : 0.45
+
+                Kit.FocusRing {
+                    anchors.fill: parent
+                    visible: disableAllWrap.isFoc
+                    radius: 21 * root.unit
+                    gap: 3 * root.unit
+                    thickness: 2 * root.unit
+                    glowColor: Kit.Tokens.glowColor
+                    glowBlur: 24 * root.unit
+                    glowSpread: 4 * root.unit
+                    pixelScale: root.pixelScale
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 21 * root.unit
+                    color: disableAllWrap.isEnabled ? Qt.alpha(Kit.Tokens.error, 0.14) : root.raisedColor
+                    border.width: disableAllWrap.isFoc ? 2 * root.unit : 1 * root.unit
+                    border.color: disableAllWrap.isFoc ? root.coronaColor : (disableAllWrap.isEnabled ? Qt.alpha(Kit.Tokens.error, 0.45) : root.hairlineColor)
+                }
+
                 CardLine {
                     id: disableAllTxt
                     anchors.centerIn: parent
@@ -1204,11 +1465,12 @@ FocusScope {
                     text: root.view?.ui?.disableAllLabel ?? ""
                     size: 14
                     weight: Font.DemiBold
-                    color: root.view?.canDisableAll === true ? Kit.Tokens.error : root.dimColor
+                    color: disableAllWrap.isEnabled ? Kit.Tokens.error : root.dimColor
                 }
+
                 MouseArea {
                     anchors.fill: parent
-                    enabled: root.view?.canDisableAll === true
+                    enabled: disableAllWrap.isEnabled
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.tool.eclipseActCode(30, "")
                 }
@@ -1216,27 +1478,30 @@ FocusScope {
         }
     }
 
-    // Right column: Inspector & Inline Multi-Line Editor, Local DB card, Add Cheat card (x: 1176, y: 222).
+    // Right column: Inspector + Actions, Local Cheat Database, and Add Cheat card (x: 1176, y: 222).
     Flickable {
         id: rightColumnFlick
         objectName: "rightColumnFlick"
-        x: 1176 * root.unit
-        y: 222 * root.unit
-        width: parent.width - 1176 * root.unit - 88 * root.unit
-        height: parent.height - 222 * root.unit - 94 * root.unit
+        x: 1170 * root.unit
+        y: 216 * root.unit
+        width: parent.width - 1170 * root.unit - 82 * root.unit
+        height: parent.height - 216 * root.unit - 88 * root.unit
         contentWidth: width
-        contentHeight: rightColumn.implicitHeight + 16 * root.unit
+        contentHeight: rightColumn.implicitHeight + 24 * root.unit
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
         Column {
             id: rightColumn
             objectName: "rightColumn"
-            width: parent.width
+            x: 6 * root.unit
+            y: 6 * root.unit
+            width: parent.width - 12 * root.unit
             spacing: 14 * root.unit
 
         // Card 1: Focused Cheat Inspector.
         Rectangle {
+            id: inspectorCard
             objectName: "inspectorCard"
             width: parent.width
             height: inspectorCol.implicitHeight + 48 * root.unit
@@ -1358,243 +1623,156 @@ FocusScope {
                     }
                 }
 
-                // Inline multi-line cheat inspector & editor.
-                Column {
-                    id: inlineEditorSection
-                    objectName: "inlineCheatEditor"
+                // Controller-focusable Inspector action row (Zone 7: Edit Cheat, Duplicate, Remove).
+                Row {
+                    id: inspectorActionsRow
+                    objectName: "inspectorActionsRow"
+                    visible: root.inspector?.hasCheat === true
                     width: parent.width
-                    spacing: 8 * root.unit
+                    height: 44 * root.unit
+                    spacing: 10 * root.unit
 
-                    Rectangle {
-                        width: parent.width
-                        height: 1
-                        color: root.hairlineColor
-                    }
+                    Item {
+                        id: inspectorEditWrap
+                        objectName: "inspectorEditBtn"
+                        width: (parent.width - 20 * root.unit) * 0.36
+                        height: 42 * root.unit
+                        readonly property bool isFoc: root.zoneCode === 7 && root.ringAllowed && root.inspectorCursor === 0
 
-                    Row {
-                        width: parent.width
-                        spacing: 8 * root.unit
+                        Kit.FocusRing {
+                            anchors.fill: parent
+                            visible: inspectorEditWrap.isFoc
+                            radius: 21 * root.unit
+                            gap: 3 * root.unit
+                            thickness: 2 * root.unit
+                            glowColor: Kit.Tokens.glowColor
+                            glowBlur: 24 * root.unit
+                            glowSpread: 4 * root.unit
+                            pixelScale: root.pixelScale
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 21 * root.unit
+                            color: Qt.alpha(root.coronaColor, 0.14)
+                            border.width: inspectorEditWrap.isFoc ? 2 * root.unit : 1.5 * root.unit
+                            border.color: inspectorEditWrap.isFoc ? root.coronaColor : Qt.alpha(root.coronaColor, 0.5)
+                        }
+
                         CardLine {
-                            y: (parent.height - height) / 2
+                            anchors.centerIn: parent
+                            width: parent.width - 16 * root.unit
+                            horizontalAlignment: Text.AlignHCenter
                             unit: root.unit
                             boardLine: true
-                            text: root.inlineEditor?.heading ?? ""
-                            size: 11.5
+                            text: root.inspector?.editLabel ?? ""
+                            size: 14
                             weight: Font.DemiBold
-                            spacing: 1.5
-                            color: root.dimColor
+                            color: root.coronaColor
+                            elide: Text.ElideRight
                         }
-                        Rectangle {
-                            width: plannedCodecTxt.implicitWidth + 14 * root.unit
-                            height: 22 * root.unit
-                            radius: 11 * root.unit
-                            color: root.raisedColor
-                            border.width: 1 * root.unit
-                            border.color: root.hairlineColor
-                            CardLine {
-                                id: plannedCodecTxt
-                                anchors.centerIn: parent
-                                unit: root.unit
-                                boardLine: true
-                                text: root.inlineEditor?.plannedCodec ?? ""
-                                size: 11
-                                color: root.dimColor
-                            }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(36, "")
                         }
                     }
 
-                    Rectangle {
-                        width: parent.width
-                        height: 36 * root.unit
-                        radius: 10 * root.unit
-                        color: root.groundColor
-                        border.width: inlineDescInput.activeFocus ? 1.5 * root.unit : 1 * root.unit
-                        border.color: inlineDescInput.activeFocus ? root.coronaColor : root.hairlineColor
-                        TextInput {
-                            id: inlineDescInput
-                            objectName: "inlineCheatDescInput"
+                    Item {
+                        id: inspectorDupWrap
+                        objectName: "inspectorDuplicateBtn"
+                        width: (parent.width - 20 * root.unit) * 0.34
+                        height: 42 * root.unit
+                        readonly property bool isFoc: root.zoneCode === 7 && root.ringAllowed && root.inspectorCursor === 1
+
+                        Kit.FocusRing {
                             anchors.fill: parent
-                            anchors.leftMargin: 12 * root.unit
-                            anchors.rightMargin: 12 * root.unit
-                            verticalAlignment: TextInput.AlignVCenter
+                            visible: inspectorDupWrap.isFoc
+                            radius: 21 * root.unit
+                            gap: 3 * root.unit
+                            thickness: 2 * root.unit
+                            glowColor: Kit.Tokens.glowColor
+                            glowBlur: 24 * root.unit
+                            glowSpread: 4 * root.unit
+                            pixelScale: root.pixelScale
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 21 * root.unit
+                            color: root.raisedColor
+                            border.width: inspectorDupWrap.isFoc ? 2 * root.unit : 1 * root.unit
+                            border.color: inspectorDupWrap.isFoc ? root.coronaColor : root.outlineColor
+                        }
+
+                        CardLine {
+                            anchors.centerIn: parent
+                            width: parent.width - 16 * root.unit
+                            horizontalAlignment: Text.AlignHCenter
+                            unit: root.unit
+                            boardLine: true
+                            text: root.inspector?.duplicateLabel ?? ""
+                            size: 14
+                            weight: Font.DemiBold
                             color: root.inkColor
-                            font.family: Kit.Tokens.faceText
-                            font.pixelSize: 14 * root.unit
-                            clip: true
-                            text: root.inlineEditor?.desc ?? ""
-                            onTextEdited: root.tool.eclipseSetField(2, inlineDescInput.text)
+                            elide: Text.ElideRight
                         }
-                        CardLine {
-                            visible: inlineDescInput.text.length === 0
-                            x: 12 * root.unit
-                            y: (parent.height - height) / 2
-                            unit: root.unit
-                            boardLine: true
-                            text: root.inlineEditor?.descPlaceholder ?? ""
-                            size: 13
-                            color: root.dimColor
-                        }
-                    }
 
-                    Rectangle {
-                        width: parent.width
-                        height: 76 * root.unit
-                        radius: 10 * root.unit
-                        color: root.groundColor
-                        border.width: inlineCodeEdit.activeFocus ? 1.5 * root.unit : 1 * root.unit
-                        border.color: inlineCodeEdit.activeFocus ? root.coronaColor : root.hairlineColor
-                        TextEdit {
-                            id: inlineCodeEdit
-                            objectName: "inlineCheatCodeEdit"
+                        MouseArea {
                             anchors.fill: parent
-                            anchors.margins: 10 * root.unit
-                            color: root.coronaColor
-                            font.family: Kit.Tokens.faceCode
-                            font.pixelSize: 14 * root.unit
-                            font.weight: Font.Bold
-                            wrapMode: TextEdit.WrapAnywhere
-                            clip: true
-                            text: root.inlineEditor?.code ?? ""
-                            onTextChanged: {
-                                if (inlineCodeEdit.activeFocus)
-                                    root.tool.eclipseSetField(3, inlineCodeEdit.text)
-                            }
-                        }
-                        CardLine {
-                            visible: inlineCodeEdit.text.length === 0
-                            x: 10 * root.unit
-                            y: 10 * root.unit
-                            unit: root.unit
-                            boardLine: true
-                            text: root.inlineEditor?.codePlaceholder ?? ""
-                            family: Kit.Tokens.faceCode
-                            size: 13
-                            color: root.dimColor
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(34, "")
                         }
                     }
 
-                    Rectangle {
-                        width: parent.width
-                        height: 34 * root.unit
-                        radius: 10 * root.unit
-                        color: root.groundColor
-                        border.width: 1 * root.unit
-                        border.color: root.hairlineColor
-                        TextInput {
-                            id: inlineNotesInput
-                            objectName: "inlineCheatNotesInput"
+                    Item {
+                        id: inspectorRemWrap
+                        objectName: "inspectorRemoveBtn"
+                        width: (parent.width - 20 * root.unit) * 0.30
+                        height: 42 * root.unit
+                        readonly property bool isEnabled: root.inspector?.canRemove === true
+                        readonly property bool isFoc: root.zoneCode === 7 && root.ringAllowed && root.inspectorCursor === 2 && inspectorRemWrap.isEnabled
+                        opacity: inspectorRemWrap.isEnabled ? 1.0 : 0.45
+
+                        Kit.FocusRing {
                             anchors.fill: parent
-                            anchors.leftMargin: 12 * root.unit
-                            anchors.rightMargin: 12 * root.unit
-                            verticalAlignment: TextInput.AlignVCenter
-                            color: root.mutedColor
-                            font.family: Kit.Tokens.faceText
-                            font.pixelSize: 13 * root.unit
-                            clip: true
-                            text: root.inlineEditor?.notes ?? ""
-                            onTextEdited: root.tool.eclipseSetField(4, inlineNotesInput.text)
+                            visible: inspectorRemWrap.isFoc
+                            radius: 21 * root.unit
+                            gap: 3 * root.unit
+                            thickness: 2 * root.unit
+                            glowColor: Kit.Tokens.glowColor
+                            glowBlur: 24 * root.unit
+                            glowSpread: 4 * root.unit
+                            pixelScale: root.pixelScale
                         }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 21 * root.unit
+                            color: inspectorRemWrap.isEnabled ? Qt.alpha(Kit.Tokens.error, 0.14) : root.raisedColor
+                            border.width: inspectorRemWrap.isFoc ? 2 * root.unit : 1 * root.unit
+                            border.color: inspectorRemWrap.isFoc ? root.coronaColor : (inspectorRemWrap.isEnabled ? Qt.alpha(Kit.Tokens.error, 0.45) : root.hairlineColor)
+                        }
+
                         CardLine {
-                            visible: inlineNotesInput.text.length === 0
-                            x: 12 * root.unit
-                            y: (parent.height - height) / 2
+                            anchors.centerIn: parent
+                            width: parent.width - 16 * root.unit
+                            horizontalAlignment: Text.AlignHCenter
                             unit: root.unit
                             boardLine: true
-                            text: root.inlineEditor?.notesPlaceholder ?? ""
-                            size: 12.5
-                            color: root.dimColor
-                        }
-                    }
-
-                    CardLine {
-                        visible: (root.inlineEditor?.error ?? "").length > 0
-                        width: parent.width
-                        unit: root.unit
-                        boardLine: true
-                        text: root.inlineEditor?.error ?? ""
-                        size: 13
-                        weight: Font.DemiBold
-                        color: Kit.Tokens.error
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 8 * root.unit
-
-                        Rectangle {
-                            objectName: "inlineSaveBtn"
-                            width: inlineSaveTxt.implicitWidth + 22 * root.unit
-                            height: 34 * root.unit
-                            radius: 17 * root.unit
-                            color: root.coronaColor
-                            CardLine {
-                                id: inlineSaveTxt
-                                anchors.centerIn: parent
-                                unit: root.unit
-                                boardLine: true
-                                text: root.inlineEditor?.saveLabel ?? ""
-                                size: 13
-                                weight: Font.DemiBold
-                                color: root.overAccentColor
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.tool.eclipseActCode(33, "")
-                            }
+                            text: root.inspector?.removeLabel ?? ""
+                            size: 14
+                            weight: Font.DemiBold
+                            color: inspectorRemWrap.isEnabled ? Kit.Tokens.error : root.dimColor
+                            elide: Text.ElideRight
                         }
 
-                        Rectangle {
-                            objectName: "inlineDuplicateBtn"
-                            visible: root.inlineEditor?.hasFocused === true
-                            width: inlineDupTxt.implicitWidth + 20 * root.unit
-                            height: 34 * root.unit
-                            radius: 17 * root.unit
-                            color: root.raisedColor
-                            border.width: 1 * root.unit
-                            border.color: root.outlineColor
-                            CardLine {
-                                id: inlineDupTxt
-                                anchors.centerIn: parent
-                                unit: root.unit
-                                boardLine: true
-                                text: root.inlineEditor?.duplicateLabel ?? ""
-                                size: 13
-                                weight: Font.DemiBold
-                                color: root.inkColor
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.tool.eclipseActCode(34, "")
-                            }
-                        }
-
-                        Rectangle {
-                            objectName: "inlineDeleteBtn"
-                            visible: root.inlineEditor?.hasFocused === true
-                            width: inlineDelTxt.implicitWidth + 20 * root.unit
-                            height: 34 * root.unit
-                            radius: 17 * root.unit
-                            color: Qt.alpha(Kit.Tokens.error, 0.14)
-                            border.width: 1 * root.unit
-                            border.color: Qt.alpha(Kit.Tokens.error, 0.45)
-                            CardLine {
-                                id: inlineDelTxt
-                                anchors.centerIn: parent
-                                unit: root.unit
-                                boardLine: true
-                                text: root.inlineEditor?.deleteLabel ?? ""
-                                size: 13
-                                weight: Font.DemiBold
-                                color: Kit.Tokens.error
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.tool.eclipseActCode(35, "")
-                            }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: inspectorRemWrap.isEnabled
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(35, "")
                         }
                     }
                 }
@@ -1677,6 +1855,7 @@ FocusScope {
 
         // Card 2: Local Cheat Database.
         Rectangle {
+            id: dbCardRect
             objectName: "dbCard"
             width: parent.width
             height: dbCol.implicitHeight + 44 * root.unit
@@ -1733,16 +1912,49 @@ FocusScope {
                 }
 
                 Rectangle {
+                    id: dbProgressTrack
                     width: parent.width
                     height: 8 * root.unit
                     radius: 4 * root.unit
                     color: root.hairlineColor
+                    clip: true
+
                     Rectangle {
-                        width: parent.width * Math.max(0, Math.min(1, root.dbCard?.meterPct ?? 0))
+                        visible: !root.tool.busy || root.tool.progress >= 0
+                        width: parent.width * Math.max(0, Math.min(1, root.tool.busy ? root.tool.progress : (root.dbCard?.meterPct ?? 0)))
                         height: parent.height
                         radius: 4 * root.unit
                         color: root.coronaColor
                     }
+
+                    Rectangle {
+                        id: dbIndeterminateBar
+                        visible: root.tool.busy && root.tool.progress < 0
+                        width: parent.width * 0.32
+                        height: parent.height
+                        radius: 4 * root.unit
+                        color: root.coronaColor
+                        SequentialAnimation on x {
+                            running: dbIndeterminateBar.visible
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 0; to: Math.max(0, dbProgressTrack.width - dbIndeterminateBar.width); duration: 900; easing.type: Easing.InOutQuad }
+                            NumberAnimation { from: Math.max(0, dbProgressTrack.width - dbIndeterminateBar.width); to: 0; duration: 900; easing.type: Easing.InOutQuad }
+                        }
+                    }
+                }
+
+                CardLine {
+                    objectName: "dbLiveProgressText"
+                    visible: root.tool.busy && root.tool.summary.length > 0
+                    width: parent.width
+                    unit: root.unit
+                    boardLine: true
+                    text: root.tool.summary
+                    family: Kit.Tokens.faceCode
+                    size: 13
+                    weight: Font.DemiBold
+                    color: root.coronaColor
+                    elide: Text.ElideRight
                 }
 
                 CardLine {
@@ -1783,18 +1995,25 @@ FocusScope {
                 }
 
                 Row {
+                    id: dbButtonRow
                     width: parent.width
                     spacing: 10 * root.unit
+                    readonly property bool hasBrowse: root.dbCard?.showBrowse === true
+                    readonly property bool hasPrune: root.dbCard?.showPrune === true
+                    readonly property int visCount: (hasBrowse ? 1 : 0) + 1 + (hasPrune ? 1 : 0)
+                    readonly property real slotWidth: (parent.width - (visCount - 1) * 10 * root.unit) / visCount
 
                     Item {
+                        id: dbBrowseWrap
                         objectName: "dbBrowseButton"
-                        visible: root.dbCard?.showBrowse === true
-                        width: (parent.width - 10 * root.unit) / 2
+                        visible: dbButtonRow.hasBrowse
+                        width: dbButtonRow.slotWidth
                         height: 46 * root.unit
+                        readonly property bool isFoc: root.zoneCode === 8 && root.ringAllowed && root.dbActionCursor === 0
 
                         Kit.FocusRing {
                             anchors.fill: parent
-                            visible: root.zoneCode === 3
+                            visible: dbBrowseWrap.isFoc
                             radius: 23 * root.unit
                             gap: 3 * root.unit
                             thickness: 2 * root.unit
@@ -1808,48 +2027,92 @@ FocusScope {
                             anchors.fill: parent
                             radius: 23 * root.unit
                             color: root.raisedColor
-                            border.width: 1.5 * root.unit
-                            border.color: root.zoneCode === 3 ? root.coronaColor : root.outlineColor
+                            border.width: dbBrowseWrap.isFoc ? 2 * root.unit : 1.5 * root.unit
+                            border.color: dbBrowseWrap.isFoc ? root.coronaColor : root.outlineColor
 
-                            Row {
+                            CardLine {
                                 anchors.centerIn: parent
-                                spacing: 10 * root.unit
-                                CardGlyph {
-                                    y: (parent.height - height) / 2
-                                    unit: root.unit
-                                    button: Kit.Pad.Search
-                                    family: root.padFamily
-                                    side: 22
-                                    letterSize: 13
-                                    ink: root.inkColor
-                                    ring: root.outlineColor
-                                }
-                                CardLine {
-                                    y: (parent.height - height) / 2
-                                    unit: root.unit
-                                    boardLine: true
-                                    text: root.dbCard?.browseLabel ?? ""
-                                    size: 15.5
-                                    weight: Font.DemiBold
-                                    color: root.inkColor
-                                }
+                                width: parent.width - 18 * root.unit
+                                horizontalAlignment: Text.AlignHCenter
+                                unit: root.unit
+                                boardLine: true
+                                text: root.dbCard?.browseLabel ?? ""
+                                size: 15
+                                weight: Font.DemiBold
+                                color: root.inkColor
+                                elide: Text.ElideRight
                             }
                         }
 
                         MouseArea {
                             anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: root.tool.eclipseActCode(3, "")
                         }
                     }
 
                     Item {
+                        id: dbUpdateWrap
                         objectName: "dbUpdateButton"
-                        width: root.dbCard?.showBrowse === true ? (parent.width - 10 * root.unit) / 2 : parent.width
+                        width: dbButtonRow.slotWidth
                         height: 46 * root.unit
+                        readonly property bool isDl: root.dbCard?.downloading === true
+                        readonly property bool isMissing: !dbButtonRow.hasPrune && !dbUpdateWrap.isDl
+                        readonly property bool isFoc: root.zoneCode === 8 && root.ringAllowed && root.dbActionCursor === 1
 
                         Kit.FocusRing {
                             anchors.fill: parent
-                            visible: root.zoneCode === 4
+                            visible: dbUpdateWrap.isFoc
+                            radius: 23 * root.unit
+                            gap: 3 * root.unit
+                            thickness: 2 * root.unit
+                            glowColor: Kit.Tokens.glowColor
+                            glowBlur: 24 * root.unit
+                            glowSpread: 4 * root.unit
+                            pixelScale: root.pixelScale
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 23 * root.unit
+                            color: dbUpdateWrap.isDl ? Qt.alpha(Kit.Tokens.error, 0.16) : (dbUpdateWrap.isMissing ? Kit.Tokens.accent : root.raisedColor)
+                            border.width: dbUpdateWrap.isFoc ? 2 * root.unit : 1.5 * root.unit
+                            border.color: dbUpdateWrap.isFoc ? root.coronaColor : (dbUpdateWrap.isDl ? Qt.alpha(Kit.Tokens.error, 0.5) : root.outlineColor)
+
+                            CardLine {
+                                anchors.centerIn: parent
+                                width: parent.width - 18 * root.unit
+                                horizontalAlignment: Text.AlignHCenter
+                                unit: root.unit
+                                boardLine: true
+                                text: root.dbCard?.updateLabel ?? ""
+                                size: 15
+                                weight: Font.DemiBold
+                                color: dbUpdateWrap.isDl ? Kit.Tokens.error : (dbUpdateWrap.isMissing ? root.overAccentColor : root.inkColor)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(5, "")
+                        }
+                    }
+
+                    Item {
+                        id: dbPruneWrap
+                        objectName: "dbPruneButton"
+                        visible: dbButtonRow.hasPrune
+                        width: dbButtonRow.slotWidth
+                        height: 46 * root.unit
+                        readonly property bool isEnabled: root.dbCard?.canPrune === true
+                        readonly property bool isFoc: root.zoneCode === 8 && root.ringAllowed && root.dbActionCursor === 2 && dbPruneWrap.isEnabled
+                        opacity: dbPruneWrap.isEnabled ? 1.0 : 0.45
+
+                        Kit.FocusRing {
+                            anchors.fill: parent
+                            visible: dbPruneWrap.isFoc
                             radius: 23 * root.unit
                             gap: 3 * root.unit
                             thickness: 2 * root.unit
@@ -1863,39 +2126,45 @@ FocusScope {
                             anchors.fill: parent
                             radius: 23 * root.unit
                             color: root.raisedColor
-                            border.width: 1.5 * root.unit
-                            border.color: root.zoneCode === 4 ? root.coronaColor : root.outlineColor
+                            border.width: dbPruneWrap.isFoc ? 2 * root.unit : 1.5 * root.unit
+                            border.color: dbPruneWrap.isFoc ? root.coronaColor : root.outlineColor
 
                             CardLine {
                                 anchors.centerIn: parent
+                                width: parent.width - 18 * root.unit
+                                horizontalAlignment: Text.AlignHCenter
                                 unit: root.unit
                                 boardLine: true
-                                text: root.dbCard?.updateLabel ?? ""
-                                size: 15.5
+                                text: root.dbCard?.pruneLabel ?? ""
+                                size: 15
                                 weight: Font.DemiBold
                                 color: root.inkColor
+                                elide: Text.ElideRight
                             }
                         }
 
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: root.tool.eclipseActCode(5, "")
+                            enabled: dbPruneWrap.isEnabled
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tool.eclipseActCode(29, "")
                         }
                     }
                 }
             }
         }
 
-        // Card 3: Add a cheat code (dashed outline card).
+        // Card 3: Add a cheat code (dashed outline card, Zone 9).
         Item {
             id: addCheatBox
             objectName: "addCheatCard"
+            visible: root.view?.hasGame === true
             width: parent.width
             height: addCol.implicitHeight + 40 * root.unit
 
             Kit.FocusRing {
                 anchors.fill: parent
-                visible: root.zoneCode === 5
+                visible: root.zoneCode === 9 && root.ringAllowed
                 radius: 22 * root.unit
                 gap: 3 * root.unit
                 thickness: 2.5 * root.unit
@@ -1908,7 +2177,7 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 radius: 22 * root.unit
-                color: root.zoneCode === 5 ? root.raisedColor : root.cardColor
+                color: (root.zoneCode === 9 && root.ringAllowed) ? root.raisedColor : root.cardColor
             }
 
             Shape {
@@ -1917,7 +2186,7 @@ FocusScope {
                 ShapePath {
                     readonly property real cr: 22 * root.unit
                     fillColor: root.transparentColor
-                    strokeColor: root.zoneCode === 5 ? root.coronaColor : root.outlineColor
+                    strokeColor: (root.zoneCode === 9 && root.ringAllowed) ? root.coronaColor : root.outlineColor
                     strokeWidth: 1.5 * root.unit
                     strokeStyle: ShapePath.DashLine
                     dashPattern: Kit.Tokens.dashPattern
@@ -1997,6 +2266,7 @@ FocusScope {
     // Bottom footer help bar and position counter (bottom: 34, h: 44).
     Item {
         objectName: "cheatsFooter"
+        z: 20
         x: 88 * root.unit
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 34 * root.unit
@@ -2014,7 +2284,7 @@ FocusScope {
 
         Rectangle {
             objectName: "cheatsPosCounter"
-            visible: (root.isCheats ? root.tool.eclipseCounter : "").length > 0
+            visible: !root.overlayOpen && (root.isCheats ? root.tool.eclipseCounter : "").length > 0
             anchors.right: parent.right
             y: (parent.height - height) / 2
             width: posLine.implicitWidth + 32 * root.unit
@@ -2127,6 +2397,17 @@ FocusScope {
                                     color: (root.view?.browseMatchedOnly === true) ? Kit.Tokens.accent : "transparent"
                                     border.width: (root.browseZone === 2 && root.browseModeCursor === 0) ? 1.5 * root.unit : 0
                                     border.color: root.coronaColor
+                                    Kit.FocusRing {
+                                        anchors.fill: parent
+                                        visible: root.browseZone === 2 && root.browseModeCursor === 0
+                                        radius: 16 * root.unit
+                                        gap: 2 * root.unit
+                                        thickness: 2 * root.unit
+                                        glowColor: Kit.Tokens.glowColor
+                                        glowBlur: 18 * root.unit
+                                        glowSpread: 3 * root.unit
+                                        pixelScale: root.pixelScale
+                                    }
                                     CardLine {
                                         anchors.centerIn: parent
                                         unit: root.unit
@@ -2150,6 +2431,17 @@ FocusScope {
                                     color: !(root.view?.browseMatchedOnly === true) ? Kit.Tokens.accent : "transparent"
                                     border.width: (root.browseZone === 2 && root.browseModeCursor === 1) ? 1.5 * root.unit : 0
                                     border.color: root.coronaColor
+                                    Kit.FocusRing {
+                                        anchors.fill: parent
+                                        visible: root.browseZone === 2 && root.browseModeCursor === 1
+                                        radius: 16 * root.unit
+                                        gap: 2 * root.unit
+                                        thickness: 2 * root.unit
+                                        glowColor: Kit.Tokens.glowColor
+                                        glowBlur: 18 * root.unit
+                                        glowSpread: 3 * root.unit
+                                        pixelScale: root.pixelScale
+                                    }
                                     CardLine {
                                         anchors.centerIn: parent
                                         unit: root.unit
@@ -2169,12 +2461,24 @@ FocusScope {
                         }
 
                         Rectangle {
+                            objectName: "browseSearchBox"
                             width: 310 * root.unit
                             height: 40 * root.unit
                             radius: 20 * root.unit
                             color: root.groundColor
                             border.width: (browseSearchInput.activeFocus || root.browseZone === 3) ? 1.5 * root.unit : 1 * root.unit
                             border.color: (browseSearchInput.activeFocus || root.browseZone === 3) ? root.coronaColor : root.outlineColor
+                            Kit.FocusRing {
+                                anchors.fill: parent
+                                visible: root.browseZone === 3 && !root.browseTyping
+                                radius: 20 * root.unit
+                                gap: 2 * root.unit
+                                thickness: 2 * root.unit
+                                glowColor: Kit.Tokens.glowColor
+                                glowBlur: 20 * root.unit
+                                glowSpread: 3 * root.unit
+                                pixelScale: root.pixelScale
+                            }
                             TextInput {
                                 id: browseSearchInput
                                 objectName: "browseSearchInput"
@@ -2223,8 +2527,19 @@ FocusScope {
                         height: 40 * root.unit
                         radius: 20 * root.unit
                         color: root.raisedColor
-                        border.width: 1 * root.unit
-                        border.color: root.outlineColor
+                        border.width: root.browseZone === 9 ? 2 * root.unit : 1 * root.unit
+                        border.color: root.browseZone === 9 ? root.coronaColor : root.outlineColor
+                        Kit.FocusRing {
+                            anchors.fill: parent
+                            visible: root.browseZone === 9
+                            radius: 20 * root.unit
+                            gap: 2 * root.unit
+                            thickness: 2 * root.unit
+                            glowColor: Kit.Tokens.glowColor
+                            glowBlur: 20 * root.unit
+                            glowSpread: 3 * root.unit
+                            pixelScale: root.pixelScale
+                        }
                         CardGlyph {
                             anchors.centerIn: parent
                             unit: root.unit
@@ -2288,6 +2603,17 @@ FocusScope {
                                 color: (sysPill.modelData.active === true) ? Kit.Tokens.accent : (sysPill.modelData.focused === true ? root.raisedColor : "transparent")
                                 border.width: (sysPill.modelData.focused === true) ? 1.5 * root.unit : 0
                                 border.color: root.coronaColor
+                                Kit.FocusRing {
+                                    anchors.fill: parent
+                                    visible: root.browseZone === 0 && sysPill.modelData.focused === true
+                                    radius: 10 * root.unit
+                                    gap: 2 * root.unit
+                                    thickness: 2 * root.unit
+                                    glowColor: Kit.Tokens.glowColor
+                                    glowBlur: 18 * root.unit
+                                    glowSpread: 3 * root.unit
+                                    pixelScale: root.pixelScale
+                                }
                                 CardLine {
                                     x: 12 * root.unit
                                     y: (parent.height - height) / 2
@@ -2362,6 +2688,17 @@ FocusScope {
                                 color: (fileRow.isSel || fileRow.isFoc) ? root.raisedColor : root.cardColor
                                 border.width: (fileRow.isSel || fileRow.isFoc) ? 1.5 * root.unit : 1 * root.unit
                                 border.color: (fileRow.isSel || fileRow.isFoc) ? root.coronaColor : root.hairlineColor
+                                Kit.FocusRing {
+                                    anchors.fill: parent
+                                    visible: root.browseZone === 1 && fileRow.isFoc
+                                    radius: 12 * root.unit
+                                    gap: 2 * root.unit
+                                    thickness: 2 * root.unit
+                                    glowColor: Kit.Tokens.glowColor
+                                    glowBlur: 18 * root.unit
+                                    glowSpread: 3 * root.unit
+                                    pixelScale: root.pixelScale
+                                }
                                 Column {
                                     x: 14 * root.unit
                                     y: (parent.height - height) / 2
@@ -2466,6 +2803,7 @@ FocusScope {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 8 * root.unit
                                     Rectangle {
+                                        objectName: "browseTargetPill"
                                         visible: root.view?.browseTargetMulti === true
                                         width: switchTargetTxt.width + 20 * root.unit
                                         height: 32 * root.unit
@@ -2473,6 +2811,17 @@ FocusScope {
                                         color: root.raisedColor
                                         border.width: (root.browseZone === 4) ? 1.5 * root.unit : 1 * root.unit
                                         border.color: (root.browseZone === 4) ? root.coronaColor : root.outlineColor
+                                        Kit.FocusRing {
+                                            anchors.fill: parent
+                                            visible: root.browseZone === 4
+                                            radius: 16 * root.unit
+                                            gap: 2 * root.unit
+                                            thickness: 2 * root.unit
+                                            glowColor: Kit.Tokens.glowColor
+                                            glowBlur: 18 * root.unit
+                                            glowSpread: 3 * root.unit
+                                            pixelScale: root.pixelScale
+                                        }
                                         CardLine {
                                             id: switchTargetTxt
                                             anchors.centerIn: parent
@@ -2489,12 +2838,24 @@ FocusScope {
                                         }
                                     }
                                     Rectangle {
+                                        objectName: "browseSelectAllBtn"
                                         width: selectAllTxt.width + 20 * root.unit
                                         height: 32 * root.unit
                                         radius: 16 * root.unit
                                         color: root.raisedColor
                                         border.width: (root.browseZone === 5) ? 1.5 * root.unit : 1 * root.unit
                                         border.color: (root.browseZone === 5) ? root.coronaColor : root.outlineColor
+                                        Kit.FocusRing {
+                                            anchors.fill: parent
+                                            visible: root.browseZone === 5
+                                            radius: 16 * root.unit
+                                            gap: 2 * root.unit
+                                            thickness: 2 * root.unit
+                                            glowColor: Kit.Tokens.glowColor
+                                            glowBlur: 18 * root.unit
+                                            glowSpread: 3 * root.unit
+                                            pixelScale: root.pixelScale
+                                        }
                                         CardLine {
                                             id: selectAllTxt
                                             anchors.centerIn: parent
@@ -2542,7 +2903,7 @@ FocusScope {
                                     required property int index
                                     required property var model
                                     readonly property var modelData: chtRow.model.item
-                                    readonly property bool rowFocused: chtRow.index === root.browseCursor
+                                    readonly property bool rowFocused: root.browseZone === 6 && chtRow.index === root.browseCursor
                                     width: browseListView.width
                                     height: 60 * root.unit
 
@@ -2680,6 +3041,17 @@ FocusScope {
                                         color: root.raisedColor
                                         border.width: (root.browseZone === 7) ? 2 * root.unit : 1.5 * root.unit
                                         border.color: (root.browseZone === 7) ? root.coronaColor : root.outlineColor
+                                        Kit.FocusRing {
+                                            anchors.fill: parent
+                                            visible: root.browseZone === 7
+                                            radius: 22 * root.unit
+                                            gap: 2 * root.unit
+                                            thickness: 2 * root.unit
+                                            glowColor: Kit.Tokens.glowColor
+                                            glowBlur: 20 * root.unit
+                                            glowSpread: 3 * root.unit
+                                            pixelScale: root.pixelScale
+                                        }
                                         CardLine {
                                             id: importSelTxt
                                             anchors.centerIn: parent
@@ -2704,6 +3076,17 @@ FocusScope {
                                         color: Kit.Tokens.accent
                                         border.width: (root.browseZone === 8) ? 2 * root.unit : 0
                                         border.color: root.coronaColor
+                                        Kit.FocusRing {
+                                            anchors.fill: parent
+                                            visible: root.browseZone === 8
+                                            radius: 22 * root.unit
+                                            gap: 2 * root.unit
+                                            thickness: 2 * root.unit
+                                            glowColor: Kit.Tokens.glowColor
+                                            glowBlur: 20 * root.unit
+                                            glowSpread: 3 * root.unit
+                                            pixelScale: root.pixelScale
+                                        }
                                         CardLine {
                                             id: importAllTxt
                                             anchors.centerIn: parent
@@ -2726,18 +3109,30 @@ FocusScope {
                     }
                 }
             }
-            EclipseKeyboard {
-                id: browseKeyboard
+            Rectangle {
+                id: browseKeyboardDock
                 visible: root.browseOpen && root.browseTyping
-                x: 28 * root.unit
-                y: parent.height - height - 24 * root.unit
-                width: parent.width - 56 * root.unit
-                unit: root.unit
-                pixelScale: root.pixelScale
-                typist: browseSearchTypist
-                focus: root.browseOpen && root.browseTyping
-                activeFocusOnKeys: root.browseOpen && root.browseTyping
-                eraseIcon: root.view?.eraseIcon ?? ""
+                x: 20 * root.unit
+                y: parent.height - height - 20 * root.unit
+                width: parent.width - 40 * root.unit
+                height: browseKeyboard.height + 24 * root.unit
+                radius: 18 * root.unit
+                color: root.cardColor
+                border.width: 1 * root.unit
+                border.color: root.outlineColor
+
+                EclipseKeyboard {
+                    id: browseKeyboard
+                    x: 12 * root.unit
+                    y: 12 * root.unit
+                    width: parent.width - 24 * root.unit
+                    unit: root.unit
+                    pixelScale: root.pixelScale
+                    typist: browseSearchTypist
+                    focus: root.browseOpen && root.browseTyping
+                    activeFocusOnKeys: root.browseOpen && root.browseTyping
+                    eraseIcon: root.view?.eraseIcon ?? ""
+                }
             }
         }
     }
@@ -2761,11 +3156,24 @@ FocusScope {
             MouseArea { anchors.fill: parent }
         }
 
-        Column {
+        Rectangle {
+            id: editorModalCard
+            objectName: "cheatsEditorCard"
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 90 * root.unit
-            width: 1446 * root.unit
-            spacing: 20 * root.unit
+            y: Math.max(48 * root.unit, (parent.height - 96 * root.unit - height) / 2)
+            width: 1510 * root.unit
+            height: editorFormCol.implicitHeight + 64 * root.unit
+            radius: 24 * root.unit
+            color: root.cardColor
+            border.width: 1 * root.unit
+            border.color: root.outlineColor
+
+            Column {
+                id: editorFormCol
+                x: 32 * root.unit
+                y: 32 * root.unit
+                width: parent.width - 64 * root.unit
+                spacing: 20 * root.unit
 
             CardLine {
                 objectName: "cheatEditorTitle"
@@ -2806,7 +3214,7 @@ FocusScope {
                         height: 68 * root.unit
                         Kit.FocusRing {
                             anchors.fill: parent
-                            visible: root.editorField === 0
+                            visible: root.editorField === 0 && !root.editorTyping
                             radius: 16 * root.unit
                             gap: 3 * root.unit
                             thickness: 2.5 * root.unit
@@ -2818,7 +3226,7 @@ FocusScope {
                         Rectangle {
                             anchors.fill: parent
                             radius: 16 * root.unit
-                            color: root.cardColor
+                            color: root.raisedColor
                             border.width: 1.5 * root.unit
                             border.color: root.editorField === 0 ? root.coronaColor : root.hairlineColor
                             CardLine {
@@ -2857,7 +3265,7 @@ FocusScope {
                         height: 68 * root.unit
                         Kit.FocusRing {
                             anchors.fill: parent
-                            visible: root.editorField === 1
+                            visible: root.editorField === 1 && !root.editorTyping
                             radius: 16 * root.unit
                             gap: 3 * root.unit
                             thickness: 2.5 * root.unit
@@ -2869,7 +3277,7 @@ FocusScope {
                         Rectangle {
                             anchors.fill: parent
                             radius: 16 * root.unit
-                            color: root.cardColor
+                            color: root.raisedColor
                             border.width: 1.5 * root.unit
                             border.color: root.editorField === 1 ? root.coronaColor : root.hairlineColor
                             CardLine {
@@ -2994,6 +3402,7 @@ FocusScope {
                 focus: root.editorOpen && root.editorTyping
                 activeFocusOnKeys: root.editorOpen && root.editorTyping
                 eraseIcon: root.view?.eraseIcon ?? ""
+            }
             }
         }
     }

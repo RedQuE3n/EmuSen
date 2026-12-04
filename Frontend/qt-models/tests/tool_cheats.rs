@@ -106,3 +106,46 @@ fn a_download_ended_with_no_reason_or_no_archive_says_so_plainly() {
     let empty = cheats::archive(Ok::<_, String>(None)).expect_err("no archive is said");
     assert_eq!(empty.words, "It was downloaded, but there was no archive to install");
 }
+
+#[test]
+fn eclipse_prune_removes_unsupported_system_folders_and_keeps_supported() {
+    let world = sandbox("qt-cheats-prune");
+    let source = Arc::new(emusen_qt_models::clients::source_for(library().to_str().unwrap(), "").unwrap());
+    let db_root = std::path::PathBuf::from(cheats::read(&source).unwrap().directory);
+    let snes_dir = db_root.join(emusen_client_fixture::cheats::SNES);
+    let fake_dir = db_root.join("Unknown - FakeSystem");
+    std::fs::create_dir_all(&snes_dir).unwrap();
+    std::fs::create_dir_all(&fake_dir).unwrap();
+    std::fs::write(snes_dir.join(format!("{GAME}.cht")), emusen_client_fixture::cheats::CHT).unwrap();
+    std::fs::write(fake_dir.join("Fake Game.cht"), emusen_client_fixture::cheats::CHT).unwrap();
+
+    let mut tool = Tool::new(Cheats::new(source, None));
+    tool.set_eclipse(true);
+    tool.refresh();
+    until(&mut tool, "initial eclipse read", 10000, |t| !t.source.running());
+    assert!(fake_dir.exists() && snes_dir.exists());
+
+    // First prune dry-run opens #14 Question describing the unsupported system folder.
+    tool.eclipse_act(emusen_qt_models::tools::cheats_eclipse::ACT_PRUNE_PREVIEW, None);
+    until(&mut tool, "prune preview question", 10000, |t| !t.source.running() && t.question().is_some());
+    let q = tool.question().expect("prune confirmation question");
+    assert_eq!(q.title, "Prune Unsupported Cheat Systems?");
+    assert_eq!(q.choices, vec!["Cancel", "Prune Database"]);
+    assert!(q.sentences[0].contains("1 system folder"), "{}", q.sentences[0]);
+
+    // Confirming executes off-thread prune apply + DB refresh.
+    tool.answer(1);
+    until(&mut tool, "prune apply finished", 10000, |t| !t.source.running() && !fake_dir.exists());
+    assert!(!fake_dir.exists(), "unsupported system directory removed");
+    assert!(snes_dir.exists(), "supported SNES directory preserved");
+    let view = tool.eclipse_view().expect("eclipse view");
+    assert!(view["dbCard"]["statusNote"].as_str().unwrap_or("").contains("Pruned 1 unsupported system"), "{}", view["dbCard"]["statusNote"]);
+
+    // Second prune run reports nothing to prune without opening #14.
+    tool.eclipse_act(emusen_qt_models::tools::cheats_eclipse::ACT_PRUNE_PREVIEW, None);
+    until(&mut tool, "second prune preview", 10000, |t| !t.source.running());
+    assert!(tool.question().is_none(), "second prune should not open confirm modal");
+    let view2 = tool.eclipse_view().expect("eclipse view after second prune");
+    assert!(view2["dbCard"]["statusNote"].as_str().unwrap_or("").contains("Nothing to prune"), "{}", view2["dbCard"]["statusNote"]);
+    drop(world);
+}

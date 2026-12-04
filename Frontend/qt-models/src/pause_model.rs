@@ -285,6 +285,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "masterCheatsAsked"]
         fn master_cheats_asked(self: Pin<&mut PauseModel>, on: bool);
+        /// Eclipse Pause Cheats commits all staged cheat switches and master state atomically.
+        #[qsignal]
+        #[cxx_name = "applyCheatsAsked"]
+        fn apply_cheats_asked(self: Pin<&mut PauseModel>, enabled_json: QString, master: bool);
         /// The Pause Card's Cheats page asks to open the full Cheats tool.
         #[qsignal]
         #[cxx_name = "cheatsToolAsked"]
@@ -466,7 +470,7 @@ impl cxx_qt::Initialize for qobject::PauseModel {
         self.as_mut().on_facts_changed(|mut model| {
             let facts = Facts::from_json(&model.facts.to_string());
             let system = QString::from(&facts.system);
-            model.as_mut().rust_mut().card.facts = facts;
+            model.as_mut().rust_mut().card.take_facts(facts);
             if model.system != system {
                 model.as_mut().rust_mut().system = system;
                 model.as_mut().system_changed();
@@ -645,6 +649,12 @@ impl qobject::PauseModel {
             Outcome::MasterCheats(on) => {
                 self.as_mut().master_cheats_asked(on);
                 self.shown();
+            }
+            Outcome::Staged => self.shown(),
+            Outcome::ApplyCheats { enabled, master } => {
+                self.as_mut().shown();
+                let json = serde_json::to_string(&enabled).unwrap_or_else(|_| "[]".to_owned());
+                self.as_mut().apply_cheats_asked(QString::from(json.as_str()), master);
             }
             Outcome::ManageCheats => self.as_mut().cheats_tool_asked(),
             Outcome::RewindWindow => {

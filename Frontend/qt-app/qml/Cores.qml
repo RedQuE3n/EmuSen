@@ -259,6 +259,8 @@ Kit.NormalizedCanvas {
         title: screen.tool.fileDialogTitle
         currentFolder: screen.tool.fileDialogFolder
         nameFilters: screen.tool.fileDialogFilters
+        fileMode: screen.tool.fileDialogMode === 1 ? FileDialog.SaveFile : FileDialog.OpenFile
+        defaultSuffix: screen.tool.fileDialogDefaultSuffix
         onAccepted: screen.tool.addPatchUrl(patchFileDialog.selectedFile)
         onRejected: screen.tool.cancelPatchFile()
     }

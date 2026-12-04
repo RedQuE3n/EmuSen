@@ -232,6 +232,7 @@ pub fn entries(screen: Screen) -> &'static [Entry] {
         Screen::PauseCheats => &[
             (UiButton::Accept, "Choose", None),
             (UiButton::Back, "Back", None),
+            (UiButton::Search, "Apply cheats", Some(crate::pause::APPLY_CHEATS)),
             (UiButton::Screensaver, "All cheats", Some(crate::pause::MANAGE_CHEATS)),
             (UiButton::Menu, "Resume", Some(crate::pause::RESUME)),
         ],

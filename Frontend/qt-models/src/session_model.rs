@@ -317,6 +317,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setMasterCheats"]
         fn set_master_cheats(self: Pin<&mut SessionModel>, on: bool);
+        /// Atomically saves staged cheat switches, reloads session cheats, and updates the master switch.
+        #[qinvokable]
+        #[cxx_name = "applyCheats"]
+        fn apply_cheats(self: Pin<&mut SessionModel>, enabled_json: &QString, master: bool);
 
         /// Guide held with `button` over the running game (`PadRouter.guideChord`): pause.rs's `guide_chord` says what it asks.
         #[qinvokable]
@@ -1885,6 +1889,72 @@ impl qobject::SessionModel {
             self.as_mut().say(format!("The cheat switch was not set: {words}"), true);
         }
         self.read_card_facts();
+    }
+
+    pub fn apply_cheats(mut self: Pin<&mut Self>, enabled_json: &QString, master: bool) {
+        let enabled: Vec<bool> = match serde_json::from_str(&enabled_json.to_string()) {
+            Ok(v) => v,
+            Err(why) => {
+                self.as_mut().say(format!("Could not read cheat switches: {why}"), true);
+                return;
+            }
+        };
+        if self.master_cheats != master {
+            self.as_mut().rust_mut().master_cheats = master;
+            self.as_mut().master_cheats_changed();
+        }
+        let (Some(runtime), Some(session)) = (self.runtime.clone(), self.opened) else { return };
+        let Ok(platform) = self.as_mut().platform() else { return };
+        let path = self.game.to_string();
+        if path.is_empty() {
+            return;
+        }
+        let console = match runtime.session_info(session) {
+            Ok(info) => info.console,
+            Err(why) => {
+                self.as_mut().say(format!("The cheats were not applied: {why}"), true);
+                return;
+            }
+        };
+        match crate::cheats::List::of(&platform, &console, &path) {
+            Ok(Some(mut list)) => {
+                for (i, &on) in enabled.iter().enumerate() {
+                    let _ = list.set(i, on);
+                }
+                if let Err(words) = list.save(&platform) {
+                    self.as_mut().say(format!("The cheats were not saved: {words}"), true);
+                    self.read_card_facts();
+                    return;
+                }
+            }
+            Ok(None) => {}
+            Err(words) => {
+                self.as_mut().say(format!("The cheats were not loaded: {words}"), true);
+                self.read_card_facts();
+                return;
+            }
+        }
+        match crate::cheats::reload(&platform, &runtime, session, &path) {
+            Ok(given) => self.as_mut().rust_mut().cheats = given,
+            Err(words) => {
+                self.as_mut().say(format!("The cheats were not reloaded: {words}"), true);
+                self.read_card_facts();
+                return;
+            }
+        }
+        if let Err(words) = crate::cheats::set_master(&runtime, session, master) {
+            self.as_mut().say(format!("The cheat switch was not set: {words}"), true);
+            self.read_card_facts();
+            return;
+        }
+        self.as_mut().read_card_facts();
+        let msg = if !master {
+            "Master cheats off (saved cheat list)".to_owned()
+        } else {
+            let active = enabled.iter().filter(|&&b| b).count();
+            format!("Applied {active} active cheat{}", if active == 1 { "" } else { "s" })
+        };
+        self.as_mut().say(msg, false);
     }
 
     pub fn choose_slot(mut self: Pin<&mut Self>, slot: u32) {

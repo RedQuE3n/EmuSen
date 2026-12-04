@@ -67,6 +67,7 @@ FocusScope {
             if (it && root.visible && root.open && !quickStripControl.activeFocus) it.forceActiveFocus()
         } else {
             if (list.currentIndex !== root.current) list.currentIndex = root.current
+            if (root.current >= 0 && root.current < list.count) list.positionViewAtIndex(root.current, ListView.Contain)
             if (slotGrid.currentIndex !== root.current) slotGrid.currentIndex = root.current
         }
     }
@@ -1128,7 +1129,7 @@ FocusScope {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         text: root.drawerLabels?.autoSaveLabel ?? ""
-                        color: Kit.Tokens.success
+                        color: (root.drawerLabels?.pendingApply === true) ? Kit.Tokens.coronaColor : Kit.Tokens.success
                         size: 13
                     }
                 }

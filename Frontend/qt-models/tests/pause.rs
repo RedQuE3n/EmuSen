@@ -699,13 +699,18 @@ fn eclipse_first_page_includes_cheat_search_quick_strip_and_rewind_window() {
     c.back();
     assert_eq!(c.first_free_slot(), 1);
 
-    // Master Cheats Switch prepends Eclipse Cheats subpage.
+    // Master Cheats Switch and Apply Cheats prepend Eclipse Cheats subpage with staged semantics.
     c.facts.cheats = vec![Switch { description: "Infinite HP".into(), on: true }];
     c.act(pause::OPTIONS);
     c.choose(at(&c, "Cheats"));
     assert_eq!(c.rows()[0].key, pause::MASTER_CHEATS);
     assert_eq!(c.rows()[0].value, "On");
-    assert_eq!(c.choose(0), Outcome::MasterCheats(false));
+    assert_eq!(c.rows()[1].key, pause::APPLY_CHEATS);
+    assert_eq!(c.rows()[1].label, "Apply Cheats");
+    assert_eq!(c.choose(0), Outcome::Staged);
+    assert_eq!(c.rows()[1].label, "Apply Cheats (1)");
+    assert_eq!(c.choose(1), Outcome::ApplyCheats { enabled: vec![true], master: false });
+    assert_eq!(c.rows()[1].label, "Apply Cheats");
     c.back();
     c.back();
 
@@ -797,4 +802,81 @@ fn eclipse_rewind_unavailable_uses_compact_badge_and_capitalized_reason_subtitle
 
     let reference = card(Facts { rewind_why: Some(long_why.into()), ..Facts::default() });
     assert_eq!(reference.rows()[1].value, long_why);
+}
+
+#[test]
+fn eclipse_pause_cheats_stages_toggles_discards_on_back_and_commits_on_apply() {
+    let cheats = vec![
+        Switch { description: "Infinite lives".into(), on: true },
+        Switch { description: "Moon jump".into(), on: false },
+    ];
+    let mut c = Card {
+        eclipse: true,
+        facts: Facts { cheats, master_cheats: true, ..Facts::default() },
+        ..Card::default()
+    };
+    c.act(pause::OPTIONS);
+    c.choose(at(&c, "Cheats"));
+    assert_eq!(c.page, Page::Cheats);
+    assert_eq!(c.help(), Screen::PauseCheats);
+    assert_eq!(c.rows()[0].key, pause::MASTER_CHEATS);
+    assert_eq!(c.rows()[1].key, pause::APPLY_CHEATS);
+    assert_eq!(c.rows()[1].label, "Apply Cheats");
+    assert_eq!(c.rows()[1].section_end, true);
+    assert_eq!(c.rows()[2].key, pause::CHEAT);
+    assert_eq!(c.rows()[2].label, "Infinite lives");
+    assert_eq!(c.rows()[3].key, pause::CHEAT);
+    assert_eq!(c.rows()[3].label, "Moon jump");
+    assert_eq!(c.rows()[3].section_end, true);
+    assert_eq!(c.drawer_labels_for("SNES")["pendingApply"], false);
+    assert_eq!(c.drawer_labels_for("SNES")["autoSaveLabel"], "Cheats Synced");
+    assert_eq!(c.drawer_labels_for("SNES")["rowMeta"][1]["isPrimaryAction"], true);
+
+    // Toggling CHEAT and MASTER_CHEATS stages changes locally without emitting Outcome::Cheat.
+    assert_eq!(c.choose(3), Outcome::Staged);
+    assert_eq!(c.step(0, 1, false), Outcome::Staged);
+    assert!(c.cheats_dirty());
+    assert_eq!(c.cheats_pending_count(), 2);
+    assert_eq!(c.rows()[0].value, "Off");
+    assert_eq!(c.rows()[1].label, "Apply Cheats (2)");
+    assert_eq!(c.rows()[3].value, "On");
+    let labels = c.drawer_labels_for("SNES");
+    assert_eq!(labels["pendingApply"], true);
+    assert_eq!(labels["autoSaveLabel"], "Pending Apply");
+    assert_eq!(labels["closeHint"], "[Y] Apply Cheats  \u{00B7}  [B] Back");
+    assert_eq!(c.facts.cheats[1].on, false, "committed facts unchanged before Apply");
+    assert_eq!(c.facts.master_cheats, true, "committed master unchanged before Apply");
+
+    // Back discards staged changes and restores committed facts cleanly.
+    assert_eq!(c.back(), Outcome::Shown);
+    assert_eq!(c.page, Page::Options);
+    assert!(!c.cheats_dirty());
+    c.choose(at(&c, "Cheats"));
+    assert_eq!(c.rows()[0].value, "On");
+    assert_eq!(c.rows()[1].label, "Apply Cheats");
+    assert_eq!(c.rows()[3].value, "Off");
+
+    // Applying via row 1 (A) commits staged toggle and clears dirty badge.
+    assert_eq!(c.choose(3), Outcome::Staged);
+    assert_eq!(c.choose(1), Outcome::ApplyCheats { enabled: vec![true, true], master: true });
+    assert!(!c.cheats_dirty());
+    assert_eq!(c.facts.cheats[1].on, true);
+    assert_eq!(c.rows()[1].label, "Apply Cheats");
+
+    // Applying via Y shortcut (`act(APPLY_CHEATS)`) works from any focused row, and auto-enables master if off without explicit master toggle.
+    c.facts.master_cheats = false;
+    c.facts.cheats[0].on = false;
+    c.facts.cheats[1].on = false;
+    assert_eq!(c.choose(2), Outcome::Staged);
+    assert_eq!(c.act(pause::APPLY_CHEATS), Outcome::ApplyCheats { enabled: vec![true, false], master: true });
+    assert_eq!(c.facts.master_cheats, true);
+
+    // Explicit Master OFF stays false on Apply even when a cheat is enabled.
+    assert_eq!(c.choose(0), Outcome::Staged);
+    assert_eq!(c.act(pause::APPLY_CHEATS), Outcome::ApplyCheats { enabled: vec![true, false], master: false });
+    assert_eq!(c.facts.master_cheats, false);
+
+    // Help bar binds Y (UiButton::Search) to APPLY_CHEATS.
+    assert!(entries(Screen::PauseCheats).iter().any(|(b, _, a)| *b == UiButton::Search && *a == Some(pause::APPLY_CHEATS)));
+    assert!(action_lines(Screen::PauseCheats).contains("applyCheats Search"));
 }

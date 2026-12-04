@@ -118,6 +118,21 @@ impl Smp {
         [1, 2, 5, 10][(self.test >> 6) as usize]
     }
 
+    /// Invalidates the cached lookahead after a debugger register write.
+    pub fn invalidate_peek(&mut self) {
+        self.peeked = None;
+    }
+
+    /// Reads an SPC700 byte without side effects for disassembly or tracing.
+    #[inline]
+    pub fn peek_byte(&self, address: u16) -> u8 {
+        if address >= 0xFFC0 && self.control & 0x80 != 0 {
+            self.boot[(address - 0xFFC0) as usize]
+        } else {
+            self.ram[address as usize]
+        }
+    }
+
     /// Runs the SPC700 an instruction at a time while every cycle of the instruction starts before `clock`, so that
     /// no S-CPU write still to come can be one it should have read (D-37). It stays up to an instruction behind.
     pub fn run_to(&mut self, clock: u64) {
@@ -130,14 +145,103 @@ impl Smp {
                     break;
                 }
             }
+            let mut want_obs = false;
+            let mut want_trace = false;
+            let mut want_cdl = false;
+            let mut trace_flags = 0u32;
             if let Some(p) = self.probe.as_mut() {
                 if p.before(self.cpu.pc as u32) {
                     break;
                 }
+                want_trace = p.trace;
+                want_cdl = p.cdl;
+                trace_flags = p.trace_flags;
+                want_obs = want_trace || want_cdl;
             }
+            if !want_obs {
+                let mut cpu = std::mem::take(&mut self.cpu);
+                cpu.step(self);
+                self.cpu = cpu;
+                continue;
+            }
+            let pc = self.cpu.pc;
+            let cycle_before = self.cycles;
+            let regs_before = [self.cpu.a as u64, self.cpu.x as u64, self.cpu.y as u64, self.cpu.sp as u64, pc as u64, self.cpu.psw as u64];
+            let insn = crate::disasm::spc700::decode(&|a| self.peek_byte(a as u16), pc as u32);
+            let insn_len = insn.bytes.len().min(8);
+            if let Some(p) = self.probe.as_mut() {
+                p.insn_end = pc as u32 + insn_len as u32;
+            }
+            let op = insn.bytes.first().copied().unwrap_or(0);
             let mut cpu = std::mem::take(&mut self.cpu);
             cpu.step(self);
+            let new_pc = cpu.pc;
             self.cpu = cpu;
+            let next_seq = pc.wrapping_add(insn_len as u16);
+            let is_call = matches!(op, 0x3F | 0x4F) || (op & 0x0F == 0x01);
+            let is_ret = matches!(op, 0x6F | 0x7F);
+            let is_irq = op == 0x0F;
+            let is_branch = matches!(op, 0x10 | 0x30 | 0x50 | 0x70 | 0x90 | 0xB0 | 0xD0 | 0xF0 | 0x2F | 0x5F | 0x1F | 0x2E | 0xDE | 0x6E | 0xFE)
+                || (op & 0x0F == 0x03);
+            let branch_taken = is_branch && new_pc != next_seq;
+            if let Some(p) = self.probe.as_mut() {
+                if want_cdl {
+                    use emusen_native::debug::cdl;
+                    p.cdl_marks.push((pc as u32, cdl::EXEC_OPCODE as u8));
+                    for i in 1..insn_len {
+                        p.cdl_marks.push((pc.wrapping_add(i as u16) as u32, cdl::EXEC_OPERAND as u8));
+                    }
+                    if is_call {
+                        p.cdl_marks.push((new_pc as u32, cdl::SUB_ENTRY as u8));
+                    } else if branch_taken {
+                        p.cdl_marks.push((new_pc as u32, cdl::JUMP_TARGET as u8));
+                    }
+                }
+                if want_trace {
+                    use emusen_native::core::TraceRecord;
+                    use emusen_native::debug::{trace_cfg, trace_rec};
+                    let mut flags = 0u32;
+                    if is_call {
+                        flags |= trace_rec::CALL;
+                    }
+                    if is_ret {
+                        flags |= trace_rec::RETURN;
+                    }
+                    if is_irq {
+                        flags |= trace_rec::INTERRUPT;
+                    }
+                    if branch_taken {
+                        flags |= trace_rec::BRANCH_TAKEN;
+                    }
+                    let mut rec = TraceRecord {
+                        size: std::mem::size_of::<TraceRecord>() as u32,
+                        flags,
+                        cycle: cycle_before,
+                        pc: pc as u64,
+                        scanline: -1,
+                        dot: -1,
+                        processor: 1,
+                        insn_len: insn_len as u8,
+                        mem_space: 0xFF,
+                        ..TraceRecord::default()
+                    };
+                    rec.insn_bytes[..insn_len].copy_from_slice(&insn.bytes[..insn_len]);
+                    if let Some((addr, val, mflags)) = p.trace_mem {
+                        rec.flags |= mflags;
+                        rec.mem_addr = addr as u64;
+                        rec.mem_value = val as u64;
+                        rec.mem_space = 7;
+                    }
+                    if trace_flags & trace_cfg::REGISTERS != 0 {
+                        rec.reg_count = 6;
+                        for i in 0..6 {
+                            rec.reg_indices[i] = i as u8;
+                            rec.regs[i] = regs_before[i];
+                        }
+                    }
+                    p.trace_records.push(rec);
+                }
+            }
         }
         Self::land(&mut self.to_cpu, &mut self.to_cpu_q, q);
     }
@@ -399,6 +503,9 @@ impl spc700::Bus for Smp {
             0xFFC0..=0xFFFF if self.control & 0x80 != 0 => self.boot[(address - 0xFFC0) as usize],
             _ => self.ram[address as usize],
         };
+        if let Some(p) = self.probe.as_mut() {
+            p.load(address as u32, v);
+        }
         self.timer_step();
         v
     }

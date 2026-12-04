@@ -49,6 +49,8 @@ pub struct Machine {
     pub debug_stopped: u32,
     pub debug_breakpoints: [Vec<(i32, i32)>; 2],
     pub took: u8,
+    /// v1.20 trace, hardware events, raster stops, CDL bitmaps, and frame phase timing; not in the state.
+    pub debug_v120: crate::debugger::DebugV120,
 }
 
 impl Machine {
@@ -121,6 +123,7 @@ impl Machine {
             debug_stopped: 0,
             debug_breakpoints: [Vec::new(), Vec::new()],
             took: 0,
+            debug_v120: crate::debugger::DebugV120::default(),
         };
         // The datasheet leaves SL uninitialised at power-on; $02 puts S at $01FF after the reset's three stack cycles.
         m.cpu.s = 0x0102;
@@ -148,6 +151,7 @@ impl Machine {
             b.iram.copy_from_slice(&a.iram);
         }
         m.sys.apu = crate::apu::smp::Smp::with_boot(old.timing.pal, old.apu.boot_file.then_some(old.apu.boot));
+        m.sys.apu.dsp.mute_mask = old.apu.dsp.mute_mask;
         m.sys.apu.ram.copy_from_slice(&old.apu.ram);
         m.sys.timing.frame = old.timing.frame;
         m.sys.patches = std::mem::take(&mut old.patches);
@@ -160,6 +164,7 @@ impl Machine {
         m.pokes = std::mem::take(&mut self.pokes);
         m.hooks = self.hooks.clone();
         m.debug_breakpoints = std::mem::take(&mut self.debug_breakpoints);
+        m.debug_v120 = std::mem::take(&mut self.debug_v120);
         *self = m;
     }
 

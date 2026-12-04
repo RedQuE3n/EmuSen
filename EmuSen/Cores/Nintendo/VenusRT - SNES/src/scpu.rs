@@ -104,10 +104,16 @@ impl System {
         if to_b {
             let v = if a_blocked { self.mdr } else { self.read_value(a_address, true).unwrap_or(self.mdr) };
             self.mdr = v;
+            if self.obs.is_some() && !a_blocked {
+                self.note_bus_read(a_address, v, false);
+            }
             self.write_value(b_address, v);
         } else {
             let v = self.read_value(b_address, true).unwrap_or(self.mdr);
             self.mdr = v;
+            if self.obs.is_some() {
+                self.note_bus_read(b_address, v, false);
+            }
             if !a_blocked {
                 self.write_value(a_address, v);
             }
@@ -150,6 +156,29 @@ impl System {
             let bank = (self.reg(channel, 4) as u32) << 16;
             let mut address = self.reg16(channel, 2);
             let mut count = self.reg16(channel, 5);
+            if self.obs.is_some() {
+                let beam = self.beam();
+                if let Some(obs) = self.obs.as_mut() {
+                    obs.in_dma = true;
+                    obs.in_hdma = false;
+                    obs.dma_channel = channel as u8;
+                    if obs.event_categories & emusen_native::debug::hw_event::DMA != 0 {
+                        obs.events.push(emusen_native::core::HwEvent {
+                            size: std::mem::size_of::<emusen_native::core::HwEvent>() as u32,
+                            category: emusen_native::debug::hw_event::DMA,
+                            scanline: beam.line as i32,
+                            dot: beam.dot as i32,
+                            address: 0x2100 | b as u32,
+                            value: if count == 0 { 0x10000 } else { count as u32 },
+                            pc: bank | address as u32,
+                            processor: 0xFF,
+                            channel: channel as u8,
+                            width: 1,
+                            flags: 0,
+                        });
+                    }
+                }
+            }
             let unit = UNIT[(params & 7) as usize];
             let step: i32 = match (params >> 3) & 3 {
                 0 => 1,
@@ -184,6 +213,11 @@ impl System {
                 self.set_reg16(channel, 2, address);
                 self.set_reg16(channel, 5, 0);
             }
+        }
+        if let Some(obs) = self.obs.as_mut() {
+            obs.in_dma = false;
+            obs.in_hdma = false;
+            obs.dma_channel = 0xFF;
         }
         self.dev.dma_pending = 0;
         self.io[0x20B] = 0;
@@ -316,6 +350,34 @@ impl System {
                 let params = self.reg(channel, 0);
                 let b = self.reg(channel, 1);
                 let indirect = params & 0x40 != 0;
+                if self.obs.is_some() {
+                    let beam = self.beam();
+                    let src = if indirect {
+                        ((self.reg(channel, 7) as u32) << 16) | self.reg16(channel, 5) as u32
+                    } else {
+                        ((self.reg(channel, 4) as u32) << 16) | self.reg16(channel, 8) as u32
+                    };
+                    if let Some(obs) = self.obs.as_mut() {
+                        obs.in_dma = true;
+                        obs.in_hdma = true;
+                        obs.dma_channel = channel as u8;
+                        if obs.event_categories & emusen_native::debug::hw_event::DMA != 0 {
+                            obs.events.push(emusen_native::core::HwEvent {
+                                size: std::mem::size_of::<emusen_native::core::HwEvent>() as u32,
+                                category: emusen_native::debug::hw_event::DMA,
+                                scanline: beam.line as i32,
+                                dot: beam.dot as i32,
+                                address: 0x2100 | b as u32,
+                                value: UNIT[(params & 7) as usize].len() as u32,
+                                pc: src,
+                                processor: 0xFF,
+                                channel: channel as u8,
+                                width: UNIT[(params & 7) as usize].len() as u8,
+                                flags: emusen_native::debug::hw_event_flag::HDMA as u8,
+                            });
+                        }
+                    }
+                }
                 for &offset in UNIT[(params & 7) as usize] {
                     let a = if indirect {
                         let at = self.reg16(channel, 5);
@@ -328,6 +390,11 @@ impl System {
                     };
                     self.advance_paused(8);
                     self.move_byte(a, b.wrapping_add(offset), params & 0x80 == 0);
+                }
+                if let Some(obs) = self.obs.as_mut() {
+                    obs.in_dma = false;
+                    obs.in_hdma = false;
+                    obs.dma_channel = 0xFF;
                 }
             }
         }

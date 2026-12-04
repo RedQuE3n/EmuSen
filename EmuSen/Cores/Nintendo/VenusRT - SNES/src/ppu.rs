@@ -75,6 +75,8 @@ pub struct Ppu {
     /// Mosaic's row within its block and the block's height, taken when a block ends (D-15).
     pub mosaic_row: u8,
     pub mosaic_size: u8,
+    /// Optional 64 KiB VRAM CDL bitmap marked with DRAWN_PPU during rendering; not in the saved state.
+    pub vram_cdl: Option<Box<[u8]>>,
 }
 
 impl Default for Ppu {
@@ -128,6 +130,7 @@ impl Default for Ppu {
             m7_old: 0,
             mosaic_row: 0,
             mosaic_size: 1,
+            vram_cdl: None,
         }
     }
 }
@@ -201,8 +204,18 @@ impl Ppu {
         self.regs[0x00] & 0x80 != 0
     }
 
+    /// Marks a VRAM word's two bytes as fetched by PPU rendering when VRAM CDL is armed.
+    #[inline(always)]
+    fn mark_vram(&mut self, word: usize) {
+        if let Some(cdl) = self.vram_cdl.as_mut() {
+            let a = (word & 0x7FFF) * 2;
+            cdl[a] |= emusen_native::debug::cdl::DRAWN_PPU as u8;
+            cdl[a + 1] |= emusen_native::debug::cdl::DRAWN_PPU as u8;
+        }
+    }
+
     /// VMAIN's address translation: the low 8, 9 or 10 bits rotated left by three.
-    fn vram_index(&self) -> usize {
+    pub(crate) fn vram_index(&self) -> usize {
         let a = self.vram_address;
         let translated = match (self.regs[0x15] >> 2) & 3 {
             0 => a,
@@ -222,7 +235,7 @@ impl Ppu {
     }
 
     /// VRAM takes writes in forced blank and in vertical blank (fullsnes: "accessed only during V-Blank, or Forced Blank").
-    fn vram_open(&self, beam: Beam) -> bool {
+    pub(crate) fn vram_open(&self, beam: Beam) -> bool {
         self.forced_blank() || beam.vblank
     }
 
@@ -555,7 +568,10 @@ impl Ppu {
         let tile = ((((c >> 4) + row / 8) & 0x0F) << 4) | (((c & 0x0F) + column) & 0x0F);
         let name = if attr & 1 != 0 { (((obsel >> 3) & 3) + 1) << 12 } else { 0 };
         let word = (((obsel & 7) << 13) + (tile << 4) + name + (row & 7)) & 0x7FFF;
-        let (w0, w1) = (self.vram[word as usize], self.vram[((word + 8) & 0x7FFF) as usize]);
+        let word2 = (word + 8) & 0x7FFF;
+        self.mark_vram(word as usize);
+        self.mark_vram(word2 as usize);
+        let (w0, w1) = (self.vram[word as usize], self.vram[word2 as usize]);
         let palette = 128 + (((attr >> 1) & 7) as u16) * 16;
         let priority = ((attr >> 4) & 3) as u16;
         for p in 0..8u16 {
@@ -733,7 +749,7 @@ impl Ppu {
     /// The 8-bit pixel of mode 7's playing field that screen pixel (sx, sy) shows, 0 if transparent: fullsnes's and
     /// anomie's formula, the origin's products and the line's rounded to 1/4 pixel, the screen flipped by M7SEL, and
     /// the outside of the 1024-pixel field wrapped, transparent or tile 0's.
-    fn mode7_pixel(&self, sx: u16, sy: u16) -> u8 {
+    fn mode7_pixel(&mut self, sx: u16, sy: u16) -> u8 {
         let sel = self.regs[0x1A];
         let signed13 = |v: u16| ((v as i32) << 19) >> 19;
         let clip = |v: i32| if v & 0x2000 != 0 { v | !0x3FF } else { v & 0x3FF };
@@ -751,9 +767,13 @@ impl Ppu {
             }
             0
         } else {
-            self.vram[((((py & 0x3FF) >> 3) << 7) | ((px & 0x3FF) >> 3)) as usize] & 0xFF
+            let map_w = ((((py & 0x3FF) >> 3) << 7) | ((px & 0x3FF) >> 3)) as usize;
+            self.mark_vram(map_w);
+            self.vram[map_w] & 0xFF
         };
-        (self.vram[((tile << 6) | (((py & 7) as u16) << 3) | (px & 7) as u16) as usize] >> 8) as u8
+        let char_w = ((tile << 6) | (((py & 7) as u16) << 3) | (px & 7) as u16) as usize;
+        self.mark_vram(char_w);
+        (self.vram[char_w] >> 8) as u8
     }
 
     /// A background's line buffer from `from` to `to`, a tile row decoded once for each 8 pixels of the background it
@@ -786,7 +806,7 @@ impl Ppu {
 
     /// The scroll a background is drawn with at screen X: its registers, or in modes 2 and 4 the offsets BG3's map
     /// holds for the visible tile X is in (anomie's "Mode 2" and "Mode 4"; D-16).
-    fn scroll(&self, bg: usize, mode: u8, x: u16) -> (u16, u16) {
+    fn scroll(&mut self, bg: usize, mode: u8, x: u16) -> (u16, u16) {
         let (mut hofs, mut vofs) = (self.hofs[bg], self.vofs[bg]);
         if !matches!(mode, 2 | 4 | 6) || bg > 1 {
             return (hofs, vofs);
@@ -813,7 +833,7 @@ impl Ppu {
     }
 
     /// A background's map entry for the point (px, py) of its plane (anomie, "Tile Maps and Character Maps").
-    fn map_entry(&self, bg: usize, px: u16, py: u16) -> u16 {
+    fn map_entry(&mut self, bg: usize, px: u16, py: u16) -> u16 {
         let shift = if self.regs[0x05] & (0x10 << bg) != 0 { 4 } else { 3 };
         // Modes 5 and 6 take tiles 16 half-pixels wide whatever the size bit says, which is 8 pixels (anomie).
         let across = if matches!(self.regs[0x05] & 7, 5 | 6) { 3 } else { shift };
@@ -826,12 +846,14 @@ impl Ppu {
             _ => ((tx >> 5) & 1) + 2 * ((ty >> 5) & 1),
         };
         let base = ((sc as u16 >> 2) << 10).wrapping_add(screen << 10);
-        self.vram[(base.wrapping_add(((ty & 31) << 5) | (tx & 31)) & 0x7FFF) as usize]
+        let word = (base.wrapping_add(((ty & 31) << 5) | (tx & 31)) & 0x7FFF) as usize;
+        self.mark_vram(word);
+        self.vram[word]
     }
 
     /// The eight pixels of the background at (px0..px0+8, py), px0 a multiple of 8, in screen order and the line
     /// buffer's encoding: the map entry is read and the tile row's words fetched once for all eight.
-    fn decode_chunk(&self, bg: usize, mode: u8, px0: u16, py: u16, out: &mut [u16; 8]) {
+    fn decode_chunk(&mut self, bg: usize, mode: u8, px0: u16, py: u16, out: &mut [u16; 8]) {
         let size = if self.regs[0x05] & (0x10 << bg) != 0 { 16u16 } else { 8 };
         let entry = self.map_entry(bg, px0, py);
         let hflip = entry & 0x4000 != 0;
@@ -860,7 +882,7 @@ impl Ppu {
 
     /// Modes 5 and 6: the tile is 16 half-pixels wide, two tiles side by side; the even half-pixels are the sub
     /// screen's and the odd ones the main's (anomie, "Mode 5").
-    fn decode_chunk_hires(&self, bg: usize, mode: u8, px0: u16, py: u16, main: &mut [u16; 8], sub: &mut [u16; 8]) {
+    fn decode_chunk_hires(&mut self, bg: usize, mode: u8, px0: u16, py: u16, main: &mut [u16; 8], sub: &mut [u16; 8]) {
         let size = if self.regs[0x05] & (0x10 << bg) != 0 { 16u16 } else { 8 };
         let entry = self.map_entry(bg, px0, py);
         let hflip = entry & 0x4000 != 0;
@@ -883,12 +905,14 @@ impl Ppu {
     }
 
     /// The words of one row of a tile's bitplanes, two planes a word.
-    fn tile_row(&self, bg: usize, depth: u16, tile: u16, fy: u16) -> [u16; 4] {
+    fn tile_row(&mut self, bg: usize, depth: u16, tile: u16, fy: u16) -> [u16; 4] {
         let nba = (self.regs[0x0B + bg / 2] >> (4 * (bg & 1))) as u16 & 0x0F;
         let at = (nba << 12).wrapping_add((tile & 0x3FF).wrapping_mul(4 * depth)).wrapping_add(fy & 7);
         let mut words = [0u16; 4];
         for (plane, w) in words.iter_mut().enumerate().take(depth as usize / 2) {
-            *w = self.vram[(at.wrapping_add(8 * plane as u16) & 0x7FFF) as usize];
+            let word = (at.wrapping_add(8 * plane as u16) & 0x7FFF) as usize;
+            self.mark_vram(word);
+            *w = self.vram[word];
         }
         words
     }

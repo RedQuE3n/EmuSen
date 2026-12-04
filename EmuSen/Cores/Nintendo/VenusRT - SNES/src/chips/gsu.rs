@@ -472,9 +472,36 @@ impl Gsu {
                 self.clock = target;
                 return;
             }
+            let mut want_trace = false;
+            let mut trace_flags = 0u32;
             if let Some(p) = self.probe.as_mut() {
                 if p.before((self.pbr as u32) << 16 | self.pipe_at as u32) {
                     return;
+                }
+                want_trace = p.trace;
+                trace_flags = p.trace_flags;
+            }
+            if want_trace {
+                let pc24 = ((self.pbr as u32) << 16) | self.pipe_at as u32;
+                let mut rec = emusen_native::core::TraceRecord {
+                    size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
+                    cycle: self.clock,
+                    pc: pc24 as u64,
+                    scanline: -1,
+                    dot: -1,
+                    processor: 2,
+                    insn_len: 1,
+                    mem_space: 0xFF,
+                    ..Default::default()
+                };
+                rec.insn_bytes[0] = self.pipe;
+                if trace_flags & emusen_native::debug::trace_cfg::REGISTERS != 0 {
+                    rec.reg_count = 8;
+                    rec.reg_indices = [0, 1, 2, 3, 14, 15, 16, 17];
+                    rec.regs = [self.r[0] as u64, self.r[1] as u64, self.r[2] as u64, self.r[3] as u64, self.r[14] as u64, self.r[15] as u64, self.sfr as u64, self.pbr as u64];
+                }
+                if let Some(p) = self.probe.as_mut() {
+                    p.trace_records.push(rec);
                 }
             }
             let cycles = self.step(rom, ram);

@@ -42,6 +42,8 @@ pub struct Machine {
     pub frame_open: Skip<bool>,
     /// The console the machine was made as, fixed for its life.
     pub model: Skip<Model>,
+    /// Last frame execution duration in nanoseconds, reported by `PHASES`.
+    pub last_frame_ns: Skip<i64>,
     pub cpu: Cpu,
     pub bus: MemoryBus,
 }
@@ -58,7 +60,7 @@ impl Machine {
         let mapper = Mapper::new(&cart).map_err(LoadError::Rom)?;
         let mut bus = MemoryBus::new(Board { cart, mapper }, Ppu::default(), Apu::default());
         bus.set_model(model, SAMPLE_RATE);
-        let mut m = Machine { total_frames: 0, line_start_clock: 0, cpu_budget: 0, master_clock: 0, cpu_remainder: 0, frame_complete: Skip(false), frame_open: Skip(false), model: Skip(model), cpu: Cpu::default(), bus };
+        let mut m = Machine { total_frames: 0, line_start_clock: 0, cpu_budget: 0, master_clock: 0, cpu_remainder: 0, frame_complete: Skip(false), frame_open: Skip(false), model: Skip(model), last_frame_ns: Skip(0), cpu: Cpu::default(), bus };
         crate::take_fault();
         m.bus.ppu.reset();
         m.bus.apu.reset();
@@ -77,6 +79,7 @@ impl Machine {
         self.cpu_budget = 0;
         *self.frame_complete = false;
         *self.frame_open = false;
+        self.bus.debug.raster_stop_pending = 0;
     }
 
     /// `MoonCore.Reset`: the RESET button - see Moon_Core.md §6.
@@ -127,59 +130,246 @@ impl Machine {
         Ok(())
     }
 
+    /// Checks whether the next 6502 instruction at `pc` will read a byte covered by a read data breakpoint.
+    fn check_read_ahead(&mut self, pc: u16) -> bool {
+        use crate::memory::bus::SPACE_CPU_BUS;
+        use emusen_6502::Mode;
+        if self.cpu.jammed || self.cpu.service_nmi || self.cpu.service_irq {
+            return false;
+        }
+        let opcode = self.bus.peek(pc);
+        let mut addrs = [0u16; 3];
+        let mut count = 0usize;
+        let mut push = |a: u16| {
+            if count < 3 {
+                addrs[count] = a;
+                count += 1;
+            }
+        };
+        let s = self.cpu.s;
+        let is_store = matches!(
+            opcode,
+            0x81 | 0x83 | 0x84 | 0x85 | 0x86 | 0x87 | 0x8C | 0x8D | 0x8E | 0x8F
+                | 0x91 | 0x93 | 0x94 | 0x95 | 0x96 | 0x97 | 0x99 | 0x9B | 0x9C | 0x9D | 0x9E | 0x9F
+        );
+        match opcode {
+            0x28 | 0x68 => push(0x0100 | s.wrapping_add(1) as u16),
+            0x60 => {
+                push(0x0100 | s.wrapping_add(1) as u16);
+                push(0x0100 | s.wrapping_add(2) as u16);
+            }
+            0x40 => {
+                push(0x0100 | s.wrapping_add(1) as u16);
+                push(0x0100 | s.wrapping_add(2) as u16);
+                push(0x0100 | s.wrapping_add(3) as u16);
+            }
+            0x6C => {
+                let lo = self.bus.peek(pc.wrapping_add(1)) as u16;
+                let hi = self.bus.peek(pc.wrapping_add(2)) as u16;
+                let ptr = lo | (hi << 8);
+                push(ptr);
+                push((ptr & 0xFF00) | (ptr.wrapping_add(1) & 0x00FF));
+            }
+            0x20 | 0x4C => {}
+            _ => match emusen_6502::mode_of(opcode) {
+                Mode::ZeroPage if !is_store => push(self.bus.peek(pc.wrapping_add(1)) as u16),
+                Mode::ZeroPageX if !is_store => push(self.bus.peek(pc.wrapping_add(1)).wrapping_add(self.cpu.x) as u16),
+                Mode::ZeroPageY if !is_store => push(self.bus.peek(pc.wrapping_add(1)).wrapping_add(self.cpu.y) as u16),
+                Mode::Absolute if !is_store => {
+                    let lo = self.bus.peek(pc.wrapping_add(1)) as u16;
+                    let hi = self.bus.peek(pc.wrapping_add(2)) as u16;
+                    push(lo | (hi << 8));
+                }
+                Mode::AbsoluteX if !is_store => {
+                    let lo = self.bus.peek(pc.wrapping_add(1)) as u16;
+                    let hi = self.bus.peek(pc.wrapping_add(2)) as u16;
+                    push((lo | (hi << 8)).wrapping_add(self.cpu.x as u16));
+                }
+                Mode::AbsoluteY if !is_store => {
+                    let lo = self.bus.peek(pc.wrapping_add(1)) as u16;
+                    let hi = self.bus.peek(pc.wrapping_add(2)) as u16;
+                    push((lo | (hi << 8)).wrapping_add(self.cpu.y as u16));
+                }
+                Mode::IndexedIndirect => {
+                    let p = self.bus.peek(pc.wrapping_add(1)).wrapping_add(self.cpu.x);
+                    push(p as u16);
+                    push(p.wrapping_add(1) as u16);
+                    if !is_store {
+                        let lo = self.bus.peek(p as u16) as u16;
+                        let hi = self.bus.peek(p.wrapping_add(1) as u16) as u16;
+                        push(lo | (hi << 8));
+                    }
+                }
+                Mode::IndirectIndexed => {
+                    let p = self.bus.peek(pc.wrapping_add(1));
+                    push(p as u16);
+                    push(p.wrapping_add(1) as u16);
+                    if !is_store {
+                        let lo = self.bus.peek(p as u16) as u16;
+                        let hi = self.bus.peek(p.wrapping_add(1) as u16) as u16;
+                        push((lo | (hi << 8)).wrapping_add(self.cpu.y as u16));
+                    }
+                }
+                _ => {}
+            },
+        }
+        let mut hit = false;
+        for &addr in &addrs[..count] {
+            let val = self.bus.peek(addr);
+            if let Some((space, offset)) = self.bus.read_space_offset(addr) {
+                hit |= self.bus.hooks.note_read_ahead(space, offset, val, pc as u32);
+            }
+            hit |= self.bus.hooks.note_read_ahead(SPACE_CPU_BUS, addr as u32, val, pc as u32);
+        }
+        hit
+    }
+
     /// `MoonCore.RunFrame` with its debugger seams, stopping where the hooks say; a stop leaves the frame open (Moon_Native.md §8.4).
-    pub fn run_frame_debug(&mut self, flags: u32) -> Result<u32, Fault> {
+    pub fn run_frame_debug(&mut self, flags: u32, detail: &mut u64) -> Result<u32, Fault> {
+        use emusen_native::core::TraceRecord;
+        use emusen_native::debug::{cdl, run, stop, trace_cfg};
         crate::take_fault();
         *self.frame_complete = false;
         let mut earned = std::mem::take(&mut *self.frame_open);
-        let mut unchecked = flags & emusen_native::debug::run::UNCHECKED != 0;
-        let result = (|| {
-            while !*self.frame_complete {
-                let deadline = self.line_start_clock.wrapping_add(self.model.master_clocks_per_scanline());
-                if !earned {
-                    self.earn(deadline)?;
-                }
-                earned = false;
-                while self.cpu_budget > 0 {
-                    self.cpu_budget -= self.bus.take_pending_dma_cycles() as i64;
-                    if self.cpu_budget <= 0 {
-                        break;
-                    }
-                    let nmi = self.bus.ppu.nmi_output();
-                    self.cpu.set_nmi_line(nmi);
-                    let pc = self.cpu.pc as u32;
-                    if !unchecked {
-                        let why = self.bus.hooks.stop_before(pc);
-                        if why != emusen_native::debug::stop::FRAME {
-                            *self.frame_open = true;
-                            return Ok(why);
-                        }
-                    }
-                    unchecked = false;
-                    self.bus.hooks.record(pc);
-                    let mark = self.bus.hooks.writes_log.len();
-                    self.cpu_budget -= self.cpu.step(&mut Observed(&mut self.bus)) as i64;
-                    self.bus.hooks.stamp(mark, self.cpu.last_instruction_pc as u32);
-                    self.cpu_budget -= self.bus.take_stolen_cycles() as i64;
-                    if !self.bus.ppu.frame_complete {
-                        continue;
-                    }
-                    self.bus.ppu.frame_complete = false;
-                    self.total_frames = self.total_frames.wrapping_add(1);
-                    *self.frame_complete = true;
+        let mut unchecked = flags & run::UNCHECKED != 0;
+        while !*self.frame_complete {
+            let deadline = self.line_start_clock.wrapping_add(self.model.master_clocks_per_scanline());
+            if !earned {
+                self.earn(deadline)?;
+            }
+            earned = false;
+            while self.cpu_budget > 0 {
+                self.cpu_budget -= self.bus.take_pending_dma_cycles() as i64;
+                if self.cpu_budget <= 0 {
                     break;
                 }
-                if deadline > self.master_clock {
-                    self.master_clock = deadline;
+                let nmi = self.bus.ppu.nmi_output();
+                self.cpu.set_nmi_line(nmi);
+                let pc = self.cpu.pc as u32;
+                let raster_why = std::mem::take(&mut self.bus.debug.raster_stop_pending);
+                if !unchecked {
+                    let mut why = self.bus.hooks.stop_before(pc) | raster_why;
+                    if self.bus.debug.trace_armed && self.bus.debug.trace_queue.len() >= self.bus.hooks.capacity {
+                        why |= stop::RING;
+                    }
+                    if (why & (stop::DATA | stop::INTERRUPT | stop::RING)) == 0
+                        && self.bus.hooks.reads
+                        && !self.bus.hooks.read_break_ranges.is_empty()
+                        && self.check_read_ahead(self.cpu.pc)
+                    {
+                        why |= stop::READ;
+                    }
+                    if why != stop::FRAME {
+                        if (why & (stop::SCANLINE | stop::DOT)) != 0 && (why & (stop::DATA | stop::INTERRUPT | stop::READ)) == 0 {
+                            *detail = ((self.bus.ppu.scanline as u32 as u64) << 32) | (self.bus.ppu.cycle as u32 as u64);
+                        }
+                        *self.frame_open = true;
+                        return Ok(why);
+                    }
                 }
-                self.line_start_clock = self.line_start_clock.wrapping_add(self.model.master_clocks_per_scanline());
-                if let Some(fault) = crate::take_fault() {
-                    return Err(fault);
+                unchecked = false;
+                self.bus.hooks.record(pc);
+
+                let trace_on = self.bus.debug.trace_armed;
+                let cdl_cpu_on = self.bus.debug.cdl_cpu_armed;
+                let is_interrupt = self.cpu.service_nmi || self.cpu.service_irq;
+                let is_jammed = self.cpu.jammed;
+                let pc16 = self.cpu.pc;
+                self.bus.debug.begin_step_trace(pc16);
+
+                let mut insn_len = 0u8;
+                let mut insn_bytes = [0u8; 8];
+                if (trace_on || cdl_cpu_on) && !is_interrupt && !is_jammed {
+                    let opcode = self.bus.peek(pc16);
+                    let len = emusen_6502::length_of(opcode) as u8;
+                    insn_len = len;
+                    if trace_on {
+                        for i in 0..len {
+                            insn_bytes[i as usize] = self.bus.peek(pc16.wrapping_add(i as u16));
+                        }
+                    }
+                    if cdl_cpu_on {
+                        if let Some((space, off)) = self.bus.cdl_cpu_target(pc16) {
+                            self.bus.debug.mark_cdl(space, off, cdl::EXEC_OPCODE as u8);
+                        }
+                        let op_bytes = if opcode == 0x00 { 2 } else { len };
+                        for i in 1..op_bytes {
+                            if let Some((space, off)) = self.bus.cdl_cpu_target(pc16.wrapping_add(i as u16)) {
+                                self.bus.debug.mark_cdl(space, off, cdl::EXEC_OPERAND as u8);
+                            }
+                        }
+                    }
                 }
+
+                let trace_pre = if trace_on {
+                    let (reg_count, reg_indices, regs) = if self.bus.debug.trace_flags & trace_cfg::REGISTERS != 0 {
+                        (
+                            6u8,
+                            [0, 1, 2, 3, 4, 5, 0, 0],
+                            [self.cpu.a as u64, self.cpu.x as u64, self.cpu.y as u64, self.cpu.s as u64, pc16 as u64, self.cpu.p as u64, 0, 0],
+                        )
+                    } else {
+                        (0u8, [0; 8], [0; 8])
+                    };
+                    Some((self.cpu.cycles as u64, self.bus.ppu.scanline, self.bus.ppu.cycle, reg_count, reg_indices, regs))
+                } else {
+                    None
+                };
+
+                let mark = self.bus.hooks.writes_log.len();
+                self.cpu_budget -= self.cpu.step(&mut Observed(&mut self.bus)) as i64;
+                self.bus.hooks.stamp(mark, self.cpu.last_instruction_pc as u32);
+                self.cpu_budget -= self.bus.take_stolen_cycles() as i64;
+
+                if let Some((cycle, scanline, dot, reg_count, reg_indices, regs)) = trace_pre {
+                    let st = self.bus.debug.step_trace;
+                    self.bus.debug.trace_queue.push_back(TraceRecord {
+                        size: std::mem::size_of::<TraceRecord>() as u32,
+                        flags: st.flags,
+                        cycle,
+                        pc: pc16 as u64,
+                        mem_addr: st.mem_addr,
+                        mem_value: st.mem_value,
+                        scanline,
+                        dot,
+                        disasm_flags: 0,
+                        processor: 0,
+                        insn_len,
+                        reg_count,
+                        mem_space: st.mem_space,
+                        insn_bytes,
+                        reg_indices,
+                        regs,
+                    });
+                }
+
+                if !self.bus.ppu.frame_complete {
+                    continue;
+                }
+                self.bus.ppu.frame_complete = false;
+                self.total_frames = self.total_frames.wrapping_add(1);
+                self.bus.debug.on_frame_complete();
+                *self.frame_complete = true;
+                let end_raster = std::mem::take(&mut self.bus.debug.raster_stop_pending);
+                if end_raster != 0 {
+                    if deadline > self.master_clock {
+                        self.master_clock = deadline;
+                    }
+                    self.line_start_clock = self.line_start_clock.wrapping_add(self.model.master_clocks_per_scanline());
+                    *detail = ((self.bus.ppu.scanline as u32 as u64) << 32) | (self.bus.ppu.cycle as u32 as u64);
+                    return Ok(end_raster);
+                }
+                break;
             }
-            Ok(emusen_native::debug::stop::FRAME)
-        })();
-        result
+            if deadline > self.master_clock {
+                self.master_clock = deadline;
+            }
+            self.line_start_clock = self.line_start_clock.wrapping_add(self.model.master_clocks_per_scanline());
+            if let Some(fault) = crate::take_fault() {
+                return Err(fault);
+            }
+        }
+        Ok(stop::FRAME)
     }
 
     #[inline(always)]
@@ -369,6 +559,7 @@ impl Machine {
         *self.bus.internal_bus = self.bus.open_bus;
         *self.bus.apu.frame_irq_readable = self.bus.apu.frame_irq_pending;
         self.bus.apu.end_length_cycle();
+        self.bus.debug.raster_stop_pending = 0;
         Ok(())
     }
 }

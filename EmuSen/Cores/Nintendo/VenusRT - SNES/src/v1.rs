@@ -195,7 +195,25 @@ impl Machine {
 }
 
 impl Core for Machine {
-    const CAPABILITIES: u64 = caps::RESET | caps::SNAPSHOT | caps::BATTERY_DIRTY | caps::ROM_PATCHES | caps::CHEAT_POKES | caps::SETTINGS | caps::DEBUG | caps::DEBUG_STACK | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE;
+    const CAPABILITIES: u64 = caps::RESET
+        | caps::SNAPSHOT
+        | caps::BATTERY_DIRTY
+        | caps::ROM_PATCHES
+        | caps::CHEAT_POKES
+        | caps::SETTINGS
+        | caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::PHASES
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         Info {
@@ -293,7 +311,7 @@ impl Core for Machine {
             region: Some(if pal { Region::Pal } else { Region::Ntsc }),
             frame_rate: if pal { PAL_FRAME } else { NTSC_FRAME },
             video: Video { base_width: 256, base_height: 224, max_width: 512, max_height: 448, aspect: (4, 3), formats: vec![pixel::RGBA8888] },
-            audio: Audio { rate: DSP_RATE, channels: Vec::new() },
+            audio: Audio { rate: DSP_RATE, channels: (0..8).map(|i| format!("Voice {i}")).collect() },
             ports: vec![Port { port: 0, controller: Some("snes.pad".into()) }, Port { port: 1, controller: Some("snes.pad".into()) }],
             spaces: SPACES
                 .iter()
@@ -304,13 +322,14 @@ impl Core for Machine {
                     read_only: matches!(name, "IO" | "GSUBUS" | "SA1BUS" | "DSPPRG"),
                     cheats: matches!(name, "CpuBus" | "WRAM"),
                     reports_stores: matches!(name, "CpuBus" | "WRAM" | "SRAM" | "APURAM"),
+                    reports_loads: matches!(name, "CpuBus" | "WRAM" | "SRAM" | "APURAM"),
                     ..Space::new(id as u32, name)
                 })
                 .collect(),
             processors: self.processors(),
             battery: vec![Battery::game(0, ".srm")],
             state: StateFormat { format: "VNRT".into(), version: STATE_VERSION as i64, loads_from: vec![17, 18, 19, 20, 21, STATE_VERSION as i64] },
-            phases: Vec::new(),
+            phases: vec!["emulate".into()],
             patches: Some((0, 0xFF_FFFF)),
             skip_rendering_state_neutral: true,
             firmware: self.firmware_sources(),
@@ -324,9 +343,11 @@ impl Core for Machine {
 
     /// The frame, with nothing of the debugger's fitted, then what follows every frame.
     fn advance(&mut self, _detail: &mut u64) -> Result<(), i32> {
+        let start = std::time::Instant::now();
         self.disarm();
         self.run_frame();
         self.frame_end();
+        self.debug_v120.phase_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
         Ok(())
     }
 
@@ -336,6 +357,10 @@ impl Core for Machine {
 
     fn frame_count(&self) -> i64 {
         self.total_frames()
+    }
+
+    fn phases(&self) -> Vec<i64> {
+        vec![self.debug_v120.phase_ns]
     }
 
     fn frame_info(&self) -> FrameInfo {
@@ -360,6 +385,15 @@ impl Core for Machine {
 
     fn set_audio_limit(&mut self, samples: usize) {
         self.samples.set_limit(samples);
+    }
+
+    fn peek_audio(&self, out: &mut [i16]) -> usize {
+        self.samples.peek(out)
+    }
+
+    fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
+        self.sys.apu.dsp.mute_mask = mask as u8;
+        Ok(())
     }
 
     fn set_buttons(&mut self, port: u32, mask: u32, changed: u32) -> Result<(), i32> {
@@ -507,11 +541,13 @@ impl Core for Machine {
         Ok(())
     }
 
-    fn debug_run_frame(&mut self, flags: u32, _detail: &mut u64) -> Result<u32, i32> {
-        let why = self.run_frame_debug(flags);
-        if why == emusen_native::debug::stop::FRAME {
+    fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
+        let start = std::time::Instant::now();
+        let (why, finished) = self.run_frame_debug_ex(flags, detail);
+        if finished {
             self.frame_end();
         }
+        self.debug_v120.phase_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
         Ok(why)
     }
 
@@ -519,14 +555,26 @@ impl Core for Machine {
         self.debug_stopped
     }
 
+    fn units(&self) -> Vec<Unit> {
+        self.debug_units()
+    }
+
     emusen_native::debug_forwarders!();
 
-    /// The instruction set is the space's where the space is a processor's own (APURAM the SPC700's, GSUBUS and
-    /// GSURAM the GSU's, SA1BUS, SA1IRAM and BWRAM the SA-1's, DSPPRG the DSP's), else `processor`'s.
     fn debug_disassemble(&mut self, processor: u32, space: u32, address: u32, count: u32) -> Result<Vec<Instruction>, i32> {
+        self.debug_disassemble_ex(processor, space, address, count, 0)
+    }
+
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        self.debug_set_register_value(processor, index, value)
+    }
+
+    /// The instruction set is the space's where the space is a processor's own, else `processor`'s; honors 65816 overrides.
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, mode_flags: u32) -> Result<Vec<Instruction>, i32> {
         use crate::debugger::Chip;
         use crate::disasm::{gsu, spc700, upd77c25, w65816};
         use crate::spaces::{BWRAM, DSPPRG, GSUBUS, GSURAM, SA1BUS, SA1IRAM};
+        use emusen_native::debug::disasm;
         #[derive(Clone, Copy, PartialEq)]
         enum Isa {
             Cpu,
@@ -549,11 +597,38 @@ impl Core for Machine {
             (_, 0, _) => Isa::Cpu,
             _ => return Err(status::NOT_SUPPORTED),
         };
+        const W65816_FLAGS: u32 = disasm::M8 | disasm::M16 | disasm::X8 | disasm::X16 | disasm::EMU;
+        if mode_flags != 0 {
+            if !matches!(isa, Isa::Cpu | Isa::Sa1)
+                || mode_flags & !W65816_FLAGS != 0
+                || (mode_flags & disasm::M8 != 0 && mode_flags & disasm::M16 != 0)
+                || (mode_flags & disasm::X8 != 0 && mode_flags & disasm::X16 != 0)
+            {
+                return Err(status::NOT_SUPPORTED);
+            }
+        }
         let cpu = match (isa, self.sys.cart.sa1.as_ref()) {
             (Isa::Sa1, Some(s)) => s.cpu,
             _ => self.cpu,
         };
         let mut widths = w65816::Widths { m: cpu.e || cpu.p & 0x20 != 0, x: cpu.e || cpu.p & 0x10 != 0, e: cpu.e };
+        if mode_flags & disasm::EMU != 0 {
+            widths = w65816::Widths { m: true, x: true, e: true };
+        } else if mode_flags != 0 {
+            if mode_flags & (disasm::M16 | disasm::X16) != 0 {
+                widths.e = false;
+            }
+            if mode_flags & disasm::M8 != 0 {
+                widths.m = true;
+            } else if mode_flags & disasm::M16 != 0 {
+                widths.m = false;
+            }
+            if mode_flags & disasm::X8 != 0 {
+                widths.x = true;
+            } else if mode_flags & disasm::X16 != 0 {
+                widths.x = false;
+            }
+        }
         let mut prefix = match self.sys.cart.gsu.as_ref() {
             Some(g) if Machine::debug_pc(self, 2) == Some(address as u64) => gsu::Prefix { alt: g.alt, b: g.b },
             _ => gsu::Prefix::default(),
@@ -589,6 +664,55 @@ impl Core for Machine {
         Ok(list)
     }
 
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        use emusen_native::debug::trace_cfg;
+        if flags & trace_cfg::CLEAR != 0 {
+            self.debug_v120.trace_queue.clear();
+        }
+        self.debug_v120.trace_mask = processor_mask;
+        self.debug_v120.trace_flags = flags & !trace_cfg::CLEAR;
+        Ok(())
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.debug_v120.trace_queue.len())
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        let n = out.len().min(self.debug_v120.trace_queue.len());
+        for slot in &mut out[..n] {
+            *slot = self.debug_v120.trace_queue.pop_front().unwrap();
+        }
+        Ok(n)
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        self.debug_v120.event_categories = categories;
+        self.debug_v120.stop_scanline = stop_scanline;
+        self.debug_v120.stop_dot = stop_dot;
+        Ok(())
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        self.debug_events_slice(which)
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Ok(self.debug_raster_pos())
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        self.debug_set_cdl_space(space, flags)
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        self.debug_cdl_slice(space)
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        self.debug_cdl_write_space(space, address, data, mode)
+    }
+
     /// Pokes in CpuBus (space 0) and WRAM (space 2), the spaces machine info marks for cheats.
     fn set_cheat_pokes(&mut self, quads: &[u32]) -> Result<(), i32> {
         if quads.chunks_exact(4).any(|q| q[0] != 0 && q[0] != 2) {
@@ -600,7 +724,26 @@ impl Core for Machine {
     }
 }
 
-emusen_native::core_exports!(Machine; reset, rom_patches, cheat_pokes, settings, debug, debug_stack, debug_registers, debug_disassemble);
+emusen_native::core_exports!(
+    Machine;
+    reset,
+    audio_peek,
+    mutes,
+    phases,
+    rom_patches,
+    cheat_pokes,
+    settings,
+    debug,
+    debug_stack,
+    debug_registers,
+    debug_disassemble,
+    debug_reads,
+    debug_set_register,
+    debug_disassemble_ex,
+    debug_trace,
+    debug_events,
+    debug_cdl,
+);
 
 /// The machine from the image and the files: the battery save is file 0, clipped to the cartridge's RAM; file 1 is the
 /// player's SPC700 boot image in place of VenusRT's own program (D-38); file 2 is a NEC DSP's firmware, 8,192 or 53,248
@@ -1017,5 +1160,235 @@ mod tests {
         let info = m.machine_info();
         assert_eq!((info.spaces[0].name.as_str(), info.spaces[2].name.as_str()), ("CpuBus", "WRAM"));
         assert!(info.spaces[0].cheats && info.spaces[2].cheats && info.spaces[1].read_only);
+    }
+
+    #[test]
+    fn units_and_debug_set_register_cover_cpu_spc_and_ppu_registers() {
+        use crate::debugger::{UNIT_APU, UNIT_CPU_IO, UNIT_DMA, UNIT_PPU};
+        let mut m = machine();
+        let units = Core::units(&m);
+        let names: Vec<&str> = units.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(names, ["PPU", "APU", "DMA", "CPU-IO"]);
+        for u in &units {
+            assert_eq!(Core::debug_registers(&m, u.id).unwrap().len(), u.registers.len(), "{}", u.name);
+        }
+        let ppu = units.iter().find(|u| u.name == "PPU").unwrap();
+        for required in [
+            "INIDISP", "OBSEL", "BGMODE", "BG1SC", "BG2SC", "BG3SC", "BG4SC", "BG12NBA", "BG34NBA",
+            "BG1HOFS", "BG1VOFS", "BG2HOFS", "BG2VOFS", "BG3HOFS", "BG3VOFS", "BG4HOFS", "BG4VOFS",
+            "TM", "TS", "CGWSEL", "CGADSUB",
+        ] {
+            assert!(ppu.registers.iter().any(|(n, _)| n == required), "missing PPU reg {required}");
+        }
+        // CPU and SPC register writes with width masking.
+        Core::debug_set_register(&mut m, 0, 0, 0x1_2345).unwrap();
+        assert_eq!(Core::debug_registers(&m, 0).unwrap()[0], 0x2345);
+        Core::debug_set_register(&mut m, 1, 0, 0x1AB).unwrap();
+        assert_eq!(Core::debug_registers(&m, 1).unwrap()[0], 0xAB);
+        // PPU unit register write and read-only rejection.
+        let bgmode_idx = ppu.registers.iter().position(|(n, _)| n == "BGMODE").unwrap() as u32;
+        let tm_idx = ppu.registers.iter().position(|(n, _)| n == "TM").unwrap() as u32;
+        let hofs_idx = ppu.registers.iter().position(|(n, _)| n == "BG1HOFS").unwrap() as u32;
+        let stat77_idx = ppu.registers.iter().position(|(n, _)| n == "STAT77").unwrap() as u32;
+        Core::debug_set_register(&mut m, UNIT_PPU, bgmode_idx, 0x09).unwrap();
+        Core::debug_set_register(&mut m, UNIT_PPU, tm_idx, 0x15).unwrap();
+        Core::debug_set_register(&mut m, UNIT_PPU, hofs_idx, 0x123).unwrap();
+        let ppu_vals = Core::debug_registers(&m, UNIT_PPU).unwrap();
+        assert_eq!((ppu_vals[bgmode_idx as usize], ppu_vals[tm_idx as usize], ppu_vals[hofs_idx as usize]), (0x09, 0x15, 0x123));
+        assert_eq!(Core::debug_set_register(&mut m, UNIT_PPU, stat77_idx, 0), Err(status::READ_ONLY));
+        assert_eq!(Core::debug_set_register(&mut m, UNIT_APU, 15, 0), Err(status::READ_ONLY));
+        assert_eq!(Core::debug_set_register(&mut m, UNIT_DMA, 2, 0), Err(status::READ_ONLY));
+        assert_eq!(Core::debug_set_register(&mut m, UNIT_CPU_IO, 5, 0), Err(status::READ_ONLY));
+        assert_eq!(Core::debug_set_register(&mut m, 99, 0, 0), Err(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_set_register(&mut m, UNIT_PPU, 999, 0), Err(status::NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn disassemble_ex_honors_65816_width_overrides_and_refuses_invalid_flags() {
+        use emusen_native::debug::disasm;
+        // LDA #$1234 (A9 34 12) + LDX #$5678 (A2 78 56) in WRAM.
+        let mut m = machine();
+        Core::space_write(&mut m, 2, 0x0100, &[0xA9, 0x34, 0x12, 0xA2, 0x78, 0x56]).unwrap();
+        let m8 = Core::debug_disassemble_ex(&mut m, 0, 2, 0x0100, 1, disasm::M8).unwrap();
+        assert_eq!((m8[0].bytes.len(), m8[0].operands.as_str()), (2, "#$34"));
+        let m16x16 = Core::debug_disassemble_ex(&mut m, 0, 2, 0x0100, 2, disasm::M16 | disasm::X16).unwrap();
+        assert_eq!((m16x16[0].bytes.len(), m16x16[0].operands.as_str()), (3, "#$1234"));
+        assert_eq!((m16x16[1].bytes.len(), m16x16[1].operands.as_str()), (3, "#$5678"));
+        let emu = Core::debug_disassemble_ex(&mut m, 0, 2, 0x0100, 1, disasm::EMU).unwrap();
+        assert_eq!((emu[0].bytes.len(), emu[0].operands.as_str()), (2, "#$34"));
+        assert_eq!(Core::debug_disassemble_ex(&mut m, 0, 2, 0x0100, 1, disasm::M8 | disasm::M16).err(), Some(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_disassemble_ex(&mut m, 0, 2, 0x0100, 1, disasm::ARM).err(), Some(status::NOT_SUPPORTED));
+        assert_eq!(Core::debug_disassemble_ex(&mut m, 1, 7, 0xFFC0, 1, disasm::M8).err(), Some(status::NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn trace_ring_captures_cpu_and_spc_with_stop_ring_and_memory_regs() {
+        use emusen_native::debug::{run, stop, trace_cfg, trace_rec};
+        // JSR $8010; BRA $8000 / $8010: LDA #$5A; STA $0020; RTS
+        let mut image = crate::machine::tests::rom(&[0x20, 0x10, 0x80, 0x80, 0xFB]);
+        image[0x10..0x16].copy_from_slice(&[0xA9, 0x5A, 0x8D, 0x20, 0x00, 0x60]);
+        let mut m = create(&image, Vec::new()).unwrap();
+        m.hooks.capacity = 32;
+        Core::debug_set_trace(&mut m, 0b11, trace_cfg::CLEAR | trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+        let mut detail = 0;
+        let why = Core::debug_run_frame(&mut m, 0, &mut detail).unwrap();
+        assert_ne!(why & stop::RING, 0, "trace ring should stop frame when full");
+        let waiting = Core::debug_trace_waiting(&m).unwrap();
+        assert!(waiting >= 32, "waiting={waiting}");
+        let mut recs = vec![TraceRecord::default(); waiting];
+        let drained = Core::debug_trace_drain(&mut m, &mut recs).unwrap();
+        assert_eq!(drained, waiting);
+        assert_eq!(Core::debug_trace_waiting(&m).unwrap(), 0);
+        assert!(recs.iter().any(|r| r.processor == 0 && r.pc == 0x8000 && (r.flags & trace_rec::CALL != 0) && r.reg_count == 8 && r.scanline >= 0 && r.dot >= 0));
+        assert!(recs.iter().any(|r| r.processor == 0 && r.pc == 0x8012 && (r.flags & trace_rec::MEM_WRITE != 0) && r.mem_addr == 0x0020 && r.mem_value == 0x5A));
+        assert!(recs.iter().any(|r| r.processor == 1), "SPC700 records should be captured");
+        // Verify trace config persists across reset.
+        Core::reset(&mut m).unwrap();
+        let why2 = Core::debug_run_frame(&mut m, run::UNCHECKED, &mut detail).unwrap();
+        assert_ne!(why2 & stop::RING, 0);
+    }
+
+    #[test]
+    fn hw_events_and_raster_stops_halt_at_exact_scanline_and_dot() {
+        use emusen_native::debug::{hw_event, hw_events, raster, run, stop};
+        // Write INIDISP=$0F, VMAIN=$80, VRAM=$1234, CGRAM=$001F, OAM=$42, APUIO0=$CC, then loop.
+        let prog = [
+            0xA9, 0x8F, 0x8D, 0x00, 0x21, // INIDISP = forced blank
+            0xA9, 0x80, 0x8D, 0x15, 0x21, // VMAIN = $80
+            0xA9, 0x34, 0x8D, 0x18, 0x21, // VMDATAL
+            0xA9, 0x12, 0x8D, 0x19, 0x21, // VMDATAH
+            0x9C, 0x21, 0x21, 0xA9, 0x1F, 0x8D, 0x22, 0x21, 0x9C, 0x22, 0x21, // CGDATA
+            0xA9, 0x42, 0x8D, 0x04, 0x21, // OAMDATA
+            0xA9, 0xCC, 0x8D, 0x40, 0x21, // APUIO0
+            0xA9, 0x0F, 0x8D, 0x00, 0x21, // INIDISP = display on
+            0x80, 0xFE, // BRA $
+        ];
+        let mut m = create(&crate::machine::tests::rom(&prog), Vec::new()).unwrap();
+        let all = hw_event::PPU_WRITE | hw_event::VRAM_WRITE | hw_event::PALETTE_WRITE | hw_event::OAM_WRITE | hw_event::APU;
+        // Stop at scanline 20, dot 100.
+        Core::debug_set_events(&mut m, all, 20, 100).unwrap();
+        let mut detail = 0;
+        let why = Core::debug_run_frame(&mut m, 0, &mut detail).unwrap();
+        assert_eq!(why, stop::SCANLINE | stop::DOT);
+        let rpos = Core::debug_raster(&m).unwrap();
+        assert_eq!((rpos.scanline, rpos.total_scanlines, rpos.dots_per_scanline), (20, 262, 340));
+        assert!(rpos.dot >= 100 && rpos.dot < 140, "dot={}", rpos.dot);
+        assert_eq!(detail, ((rpos.scanline as u64) << 32) | (rpos.dot as u64));
+        assert!(rpos.flags & raster::DISPLAY_ENABLED != 0);
+        let cur = Core::debug_events(&m, hw_events::CURRENT_FRAME).unwrap();
+        assert!(cur.iter().any(|e| e.category == hw_event::PPU_WRITE && e.address == 0x2100));
+        assert!(cur.iter().any(|e| e.category == hw_event::VRAM_WRITE));
+        assert!(cur.iter().any(|e| e.category == hw_event::PALETTE_WRITE));
+        assert!(cur.iter().any(|e| e.category == hw_event::OAM_WRITE));
+        assert!(cur.iter().any(|e| e.category == hw_event::APU));
+        // Stop at scanline 40 (dot = NONE), then any scanline dot 200, then finish frame.
+        Core::debug_set_events(&mut m, all, 40, raster::NONE).unwrap();
+        let why2 = Core::debug_run_frame(&mut m, run::CONTINUE, &mut detail).unwrap();
+        assert_eq!(why2, stop::SCANLINE);
+        assert_eq!(Core::debug_raster(&m).unwrap().scanline, 40);
+        Core::debug_set_events(&mut m, all, raster::ANY, 200).unwrap();
+        let why3 = Core::debug_run_frame(&mut m, run::CONTINUE, &mut detail).unwrap();
+        assert_eq!(why3, stop::DOT);
+        assert!(Core::debug_raster(&m).unwrap().dot >= 200);
+        Core::debug_set_events(&mut m, all, raster::NONE, raster::NONE).unwrap();
+        assert_eq!(Core::debug_run_frame(&mut m, run::CONTINUE, &mut detail).unwrap(), stop::FRAME);
+        assert!(!Core::debug_events(&m, hw_events::LAST_FRAME).unwrap().is_empty());
+        assert!(Core::debug_events(&m, hw_events::CURRENT_FRAME).unwrap().is_empty());
+    }
+
+    #[test]
+    fn cdl_tracks_code_data_vram_drawn_and_supports_read_write() {
+        use emusen_native::debug::{cdl, cdl_cfg, cdl_write, stop};
+        // JSR $8020; BRA $8000 / $8020: LDA #$01; STA $212C; LDA #$0F; STA $2100; LDA $0030; STA $0031; RTS
+        let mut image = crate::machine::tests::rom(&[0x20, 0x20, 0x80, 0x80, 0xFB]);
+        image[0x20..0x33].copy_from_slice(&[
+            0xA9, 0x01, 0x8D, 0x2C, 0x21, // TM = BG1
+            0xA9, 0x0F, 0x8D, 0x00, 0x21, // INIDISP = $0F
+            0xAD, 0x30, 0x00, // LDA $0030
+            0x8D, 0x31, 0x00, // STA $0031
+            0x60, // RTS
+            0xEA, 0xEA,
+        ]);
+        let mut m = create(&image, Vec::new()).unwrap();
+        Core::debug_set_cdl(&mut m, 0, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+        Core::debug_set_cdl(&mut m, 2, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+        Core::debug_set_cdl(&mut m, 3, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+        Core::debug_set_cdl(&mut m, 7, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+        assert_eq!(Core::debug_set_cdl(&mut m, 1, cdl_cfg::ARM), Err(status::NOT_SUPPORTED));
+        let mut detail = 0;
+        assert_eq!(Core::debug_run_frame(&mut m, 0, &mut detail).unwrap(), stop::FRAME);
+        let bus_cdl = Core::debug_cdl_read(&m, 0).unwrap();
+        assert_ne!(bus_cdl[0x8000] & cdl::EXEC_OPCODE as u8, 0);
+        assert_ne!(bus_cdl[0x8001] & cdl::EXEC_OPERAND as u8, 0);
+        assert_ne!(bus_cdl[0x8020] & cdl::SUB_ENTRY as u8, 0);
+        assert_ne!(bus_cdl[0x8000] & cdl::JUMP_TARGET as u8, 0);
+        let wram_cdl = Core::debug_cdl_read(&m, 2).unwrap();
+        assert_ne!(wram_cdl[0x30] & cdl::DATA_READ as u8, 0);
+        assert_ne!(wram_cdl[0x31] & cdl::DATA_WRITE as u8, 0);
+        let vram_cdl = Core::debug_cdl_read(&m, 3).unwrap();
+        assert!(vram_cdl.iter().any(|&b| b & cdl::DRAWN_PPU as u8 != 0), "BG1 rendering should mark VRAM DRAWN_PPU");
+        let apu_cdl = Core::debug_cdl_read(&m, 7).unwrap();
+        assert!(apu_cdl.iter().any(|&b| b & cdl::EXEC_OPCODE as u8 != 0), "SPC700 should mark APURAM EXEC_OPCODE");
+        // Test cdl_write SET and OR modes.
+        assert_eq!(Core::debug_cdl_write(&mut m, 2, 0x100, &[0x04], cdl_write::SET).unwrap(), 1);
+        assert_eq!(Core::debug_cdl_write(&mut m, 2, 0x100, &[0x08], cdl_write::OR).unwrap(), 1);
+        assert_eq!(Core::debug_cdl_read(&m, 2).unwrap()[0x100], 0x0C);
+    }
+
+    #[test]
+    fn debug_reads_audio_peek_mutes_phases_and_state_invariance() {
+        use emusen_native::debug::{flag, range, run, stop};
+        // LDA $0040; STA $0041; BRA $8000
+        let prog = [0xAD, 0x40, 0x00, 0x8D, 0x41, 0x00, 0x80, 0xF8];
+        let img = crate::machine::tests::rom(&prog);
+        let (mut plain, mut dbg) = (create(&img, Vec::new()).unwrap(), create(&img, Vec::new()).unwrap());
+        plain.sys.wram[0x40] = 0x77;
+        dbg.sys.wram[0x40] = 0x77;
+        // Read breakpoint stops BEFORE LDA $0040 runs (A is not yet $77).
+        dbg.hooks.configure(flag::READS, i32::MIN, -1);
+        dbg.hooks.set_ranges(range::READ_WATCH, &[2, 0x40, 0x40]);
+        dbg.hooks.set_ranges(range::READ_BREAK, &[2, 0x40, 0x40]);
+        let mut detail = 0;
+        let why = Core::debug_run_frame(&mut dbg, 0, &mut detail).unwrap();
+        assert_eq!(why, stop::READ);
+        assert_eq!(dbg.cpu.pc, 0x8000);
+        assert_eq!(dbg.cpu.a & 0xFF, 0);
+        assert!(dbg.hooks.reads_log.iter().any(|r| r.space == 2 && r.address == 0x40 && r.value == 0x77 && r.kind == range::READ_BREAK));
+        // Clear read break, keep read watch, finish frame and verify state matches plain advance.
+        dbg.hooks.set_ranges(range::READ_BREAK, &[]);
+        assert_eq!(Core::debug_run_frame(&mut dbg, run::UNCHECKED | run::CONTINUE, &mut detail).unwrap(), stop::FRAME);
+        assert!(dbg.hooks.reads_log.iter().any(|r| r.space == 2 && r.address == 0x40 && r.kind == range::READ_WATCH));
+        Core::advance(&mut plain, &mut detail).unwrap();
+        assert_eq!(state(&plain), state(&dbg));
+        // PHASES and AUDIO_PEEK (non-destructive).
+        assert_eq!(Core::phases(&plain).len(), 1);
+        assert!(Core::phases(&plain)[0] >= 0);
+        let buffered = Core::audio_buffered(&plain);
+        assert!(buffered > 0);
+        let mut peeked = vec![0i16; 64];
+        assert_eq!(Core::peek_audio(&plain, &mut peeked), buffered);
+        assert_eq!(Core::audio_buffered(&plain), buffered);
+        // MUTES silences voice 0 output.
+        let mut m = create(&crate::machine::tests::rom(&[0x80, 0xFE]), Vec::new()).unwrap();
+        Core::advance(&mut m, &mut detail).unwrap();
+        let a = &mut m.sys.apu;
+        a.ram[0x100..0x104].copy_from_slice(&[0x00, 0x02, 0x00, 0x02]);
+        a.ram[0x200] = 0xC3;
+        a.ram[0x201..0x209].fill(0x77);
+        for (r, v) in [(0x5D, 1), (0x00, 0x7F), (0x01, 0x7F), (0x03, 0x10), (0x07, 0x7F), (0x0C, 0x7F), (0x1C, 0x7F), (0x6C, 0x20), (0x4C, 1)] {
+            a.dsp.write(r, v);
+        }
+        let mut muted = m.clone();
+        Core::set_mutes(&mut muted, 0x01).unwrap();
+        for _ in 0..3 {
+            Core::advance(&mut m, &mut detail).unwrap();
+            Core::advance(&mut muted, &mut detail).unwrap();
+        }
+        let mut loud_buf = vec![0i16; Core::audio_buffered(&m)];
+        let mut mute_buf = vec![0i16; Core::audio_buffered(&muted)];
+        Core::peek_audio(&m, &mut loud_buf);
+        Core::peek_audio(&muted, &mut mute_buf);
+        assert!(loud_buf.iter().any(|&s| s.abs() > 100));
+        assert!(mute_buf.iter().all(|&s| s == 0));
     }
 }

@@ -265,7 +265,7 @@ const JOYPAD: u8 = 1 << 4;
 
 impl MemoryBus {
     #[inline(always)]
-    fn vram_offset(&self, address: u16) -> usize {
+    pub(crate) fn vram_offset(&self, address: u16) -> usize {
         (self.vram_bank as usize).wrapping_mul(VRAM_BANK_SIZE).wrapping_add(address as usize - 0x8000)
     }
 
@@ -284,12 +284,12 @@ impl MemoryBus {
 
     /// The CPU loses VRAM while the PPU draws from it, and OAM for the scan too and a whole OAM DMA - see Mercury_Ppu.md §7.
     #[inline(always)]
-    fn vram_accessible(&self) -> bool {
+    pub(crate) fn vram_accessible(&self) -> bool {
         !self.ppu.lcd_enabled() || !self.ppu.is_mode(crate::ppu::PpuMode::Drawing)
     }
 
     #[inline(always)]
-    fn oam_accessible(&self) -> bool {
+    pub(crate) fn oam_accessible(&self) -> bool {
         !self.oam_dma_active() && (!self.ppu.lcd_enabled() || !(self.ppu.is_mode(crate::ppu::PpuMode::OamScan) || self.ppu.is_mode(crate::ppu::PpuMode::Drawing)))
     }
 
@@ -303,6 +303,76 @@ impl MemoryBus {
             0xFE00..0xFEA0 => self.oam_accessible().then(|| (4, (address - 0xFE00) as u32)),
             0xFF80..=0xFFFE => Some((5, (address - 0xFF80) as u32)),
             _ => None,
+        }
+    }
+
+    /// Resolves a CPU bus read address to `(space, physical_offset)` across spaces 0..=5.
+    pub fn reported_read_space(&self, address: u16) -> Option<(u32, u32)> {
+        match address {
+            0x0000..0x8000 => self.mapper.rom_offset(&self.cart, address).map(|o| (0, o as u32)),
+            0x8000..0xA000 => self.vram_accessible().then(|| (1, self.vram_offset(address) as u32)),
+            0xA000..0xC000 => self.mapper.ram_offset(&self.cart, address).map(|o| (2, o as u32)),
+            0xC000..0xFE00 => Some((3, self.wram_offset(address) as u32)),
+            0xFE00..0xFEA0 => self.oam_accessible().then(|| (4, (address - 0xFE00) as u32)),
+            0xFF80..=0xFFFE => Some((5, (address - 0xFF80) as u32)),
+            _ => None,
+        }
+    }
+
+    /// Resolves a DMA source address (bypassing PPU CPU-side blocking) to `(space, physical_offset)`.
+    pub fn reported_dma_read_space(&self, address: u16) -> Option<(u32, u32)> {
+        match address {
+            0x0000..0x8000 => self.mapper.rom_offset(&self.cart, address).map(|o| (0, o as u32)),
+            0x8000..0xA000 => Some((1, self.vram_offset(address) as u32)),
+            0xA000..0xC000 => self.mapper.ram_offset(&self.cart, address).map(|o| (2, o as u32)),
+            _ => Some((3, self.wram_offset(address & 0xDFFF) as u32)),
+        }
+    }
+
+    /// Resolves a CPU bus write address to `(space, physical_offset)` for CDL tracking.
+    pub fn reported_write_cdl_space(&self, address: u16) -> Option<(u32, u32)> {
+        match address {
+            0x8000..0xA000 => self.vram_accessible().then(|| (1, self.vram_offset(address) as u32)),
+            0xA000..0xC000 => self.mapper.ram_offset(&self.cart, address).map(|o| (2, o as u32)),
+            0xC000..0xFE00 => Some((3, self.wram_offset(address) as u32)),
+            0xFF80..=0xFFFE => Some((5, (address - 0xFF80) as u32)),
+            _ => None,
+        }
+    }
+
+    /// Side-effect-free bus read for debugger read-ahead and inspection.
+    pub fn peek(&self, address: u16) -> u8 {
+        match address {
+            ..0x8000 => {
+                let value = self.mapper.read_rom(&self.cart, address);
+                if let Some(patches) = &*self.rom_patches
+                    && let Some(table) = patches.get(&address)
+                    && table[value as usize] & 0x100 != 0
+                {
+                    return table[value as usize] as u8;
+                }
+                value
+            }
+            ..0xA000 => {
+                if self.vram_accessible() {
+                    self.vram[self.vram_offset(address)]
+                } else {
+                    0xFF
+                }
+            }
+            ..0xC000 => self.mapper.read_ram(&self.cart, address),
+            ..0xFE00 => self.wram[self.wram_offset(address)],
+            ..0xFEA0 => {
+                if self.oam_accessible() {
+                    self.oam[(address - 0xFE00) as usize]
+                } else {
+                    0xFF
+                }
+            }
+            ..0xFF00 => 0x00,
+            ..0xFF80 => self.read_io(address),
+            ..=0xFFFE => self.high_ram[(address - 0xFF80) as usize],
+            _ => self.interrupt_enable,
         }
     }
 
@@ -679,6 +749,42 @@ impl MemoryBus {
         self.mapper.tick(&self.cart, if self.double_speed { cycles >> 1 } else { cycles });
     }
 
+    /// Observed cycle step for `run_frame_debug` when raster halt, HW events, or CDL is armed.
+    pub(crate) fn tick_observed(&mut self, cycles: i32, debug: &mut crate::debug::DebugState) {
+        for _ in 0..cycles {
+            let run_base = if self.double_speed {
+                self.base_clock_phase = !self.base_clock_phase;
+                self.base_clock_phase
+            } else {
+                true
+            };
+            if run_base {
+                let hblank = self.ppu.tick_cdl(&mut self.interrupt_flags, &self.vram, &self.oam, *self.cgb, debug.cdl_vram_mut());
+                if self.ppu.lcd_enabled() {
+                    debug.check_raster_hit(self.ppu.ly, self.ppu.dot);
+                }
+                if hblank {
+                    let hdma_runs = self.hdma_is_h_blank_driven && self.hdma_blocks_left > 0 && !*self.cpu_halted;
+                    let (src, dst, blocks) = (self.hdma_source, self.hdma_destination, self.hdma_blocks_left);
+                    self.on_h_blank_started();
+                    if hdma_runs {
+                        debug.note_hdma_block(self, src, dst, blocks);
+                    }
+                }
+                self.apu.tick();
+            }
+            let prev_oam_idx = if debug.cdl_any { self.oam_dma_index } else { 0 };
+            self.step_after_base_clock();
+            if debug.cdl_any && self.oam_dma_index != prev_oam_idx && self.oam_dma_index > 0 {
+                let address = ((self.oam_dma_page as u16) << 8).wrapping_add((self.oam_dma_index - 1) as u16);
+                if let Some((space, offset)) = self.reported_dma_read_space(address) {
+                    debug.mark_cdl(space, offset, emusen_native::debug::cdl::DATA_READ as u8);
+                }
+            }
+        }
+        self.mapper.tick(&self.cart, if self.double_speed { cycles >> 1 } else { cycles });
+    }
+
     /// TIMA counts falling edges of one selected bit of the DIV counter - see Mercury_Memory.md §5.
     #[inline(always)]
     fn step_one_cycle(&mut self) {
@@ -690,7 +796,11 @@ impl MemoryBus {
         } else {
             self.step_base_clock();
         }
+        self.step_after_base_clock();
+    }
 
+    #[inline(always)]
+    fn step_after_base_clock(&mut self) {
         self.step_oam_dma();
         self.div_counter = self.div_counter.wrapping_add(1);
         self.apu.on_div_bit(self.div_counter & if self.double_speed { 0x2000 } else { 0x1000 } != 0);

@@ -2,6 +2,7 @@
 
 use super::timing::increment_coarse_x;
 use super::{Ppu, SCREEN_WIDTH, SPRITES_PER_LINE, palette_offset};
+use crate::debug::DebugState;
 use crate::memory::Board;
 
 /// The 64 NTSC colours as RGB triples; emphasis bits are not applied.
@@ -47,16 +48,16 @@ impl Ppu {
         self.v = (self.v & !0x7BE0) | (self.t & 0x7BE0);
     }
 
-    pub(super) fn render_scanline(&mut self, line: i32, board: &mut Board) {
+    pub(super) fn render_scanline<const OBSERVED: bool>(&mut self, line: i32, board: &mut Board, mut debug: Option<&mut DebugState>) {
         self.bg_line.fill(0);
         if self.show_background() {
-            self.render_background(board);
+            self.render_background::<OBSERVED>(board, debug.as_deref_mut());
         }
         self.evaluate_sprites(line);
         if self.raw.as_ref().is_some_and(|r| r.on) {
-            self.composite_keeping_raw(line, board);
+            self.composite_keeping_raw::<OBSERVED>(line, board, debug);
         } else {
-            self.composite::<false>(line, board);
+            self.composite::<false, OBSERVED>(line, board, debug);
         }
         if self.timing.black_border && !*self.skip_rendering {
             self.draw_border(line);
@@ -82,18 +83,31 @@ impl Ppu {
 
     /// The line composed with `nes.ppu` beside it, out of line so that the line without it compiles as it did (Moon_Native.md §9.7).
     #[inline(never)]
-    fn composite_keeping_raw(&mut self, line: i32, board: &mut Board) {
-        self.composite::<true>(line, board);
+    fn composite_keeping_raw<const OBSERVED: bool>(&mut self, line: i32, board: &mut Board, debug: Option<&mut DebugState>) {
+        self.composite::<true, OBSERVED>(line, board, debug);
+    }
+
+    /// Marks nametable/attribute reads into CIRAM (4) or CHR (3) when PPU CDL is armed.
+    #[inline(always)]
+    fn mark_nametable_drawn(&self, address: u16, board: &Board, debug: &mut DebugState) {
+        if board.mapper.supplies_nametables() {
+            if let Some(off) = board.mapper.nametable_chr_offset(&board.cart, address) {
+                debug.mark_ppu_drawn(3, off);
+            }
+        } else {
+            debug.mark_ppu_drawn(4, self.nametable_offset(address, board));
+        }
     }
 
     /// 33 tiles, so fine X can shift the first partly off the left edge.
-    fn render_background(&mut self, board: &mut Board) {
+    fn render_background<const OBSERVED: bool>(&mut self, board: &mut Board, mut debug: Option<&mut DebugState>) {
         let mut v = self.render_v;
         let fine_y = ((v >> 12) & 0x07) as i32;
         let mut screen_x = -(self.fine_x as i32);
         let base = self.background_pattern_base();
         while screen_x < SCREEN_WIDTH as i32 {
-            let tile = self.read_ciram(0x2000 | (v & 0x0FFF), board) as i32;
+            let nt_address = 0x2000 | (v & 0x0FFF);
+            let tile = self.read_ciram(nt_address, board) as i32;
             let attribute_address = 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
             let attribute = self.read_ciram(attribute_address, board) as i32;
             let quadrant = (((v >> 4) & 0x04) | (v & 0x02)) as i32;
@@ -101,6 +115,18 @@ impl Ppu {
             let pattern_address = base + tile * 16 + fine_y;
             let low = board.mapper.read_chr(&board.cart, pattern_address as u16) as i32;
             let high = board.mapper.read_chr(&board.cart, (pattern_address + 8) as u16) as i32;
+            if OBSERVED {
+                if let Some(d) = debug.as_deref_mut().filter(|d| d.cdl_ppu_armed) {
+                    self.mark_nametable_drawn(nt_address, board, d);
+                    self.mark_nametable_drawn(attribute_address, board, d);
+                    if let Some(off) = board.mapper.chr_space_offset(&board.cart, pattern_address as u16) {
+                        d.mark_ppu_drawn(3, off);
+                    }
+                    if let Some(off) = board.mapper.chr_space_offset(&board.cart, (pattern_address + 8) as u16) {
+                        d.mark_ppu_drawn(3, off);
+                    }
+                }
+            }
             for pixel in 0..8 {
                 let x = screen_x + pixel;
                 if (x as u32) >= SCREEN_WIDTH as u32 {
@@ -134,7 +160,7 @@ impl Ppu {
         }
     }
 
-    fn composite<const RAW: bool>(&mut self, line: i32, board: &mut Board) {
+    fn composite<const RAW: bool, const OBSERVED: bool>(&mut self, line: i32, board: &mut Board, mut debug: Option<&mut DebugState>) {
         let height = if self.sprites_are_8x16() { 16 } else { 8 };
         let frame_offset = line * SCREEN_WIDTH as i32 * 4;
         let show_sprites = self.show_sprites();
@@ -156,7 +182,7 @@ impl Ppu {
                     if !(0..8).contains(&column) {
                         continue;
                     }
-                    let color = self.sprite_pixel(index, line, column, height, false, board);
+                    let color = self.sprite_pixel::<OBSERVED>(index, line, column, height, false, board, debug.as_deref_mut());
                     if color == 0 {
                         continue;
                     }
@@ -218,7 +244,7 @@ impl Ppu {
         if row < 0 || row >= height || !(0..8).contains(&column) {
             return;
         }
-        if self.sprite_pixel(0, self.scanline, column, height, true, board) == 0 {
+        if self.sprite_pixel::<false>(0, self.scanline, column, height, true, board, None) == 0 {
             return;
         }
         let position = x + self.fine_x as i32;
@@ -245,7 +271,7 @@ impl Ppu {
         }
     }
 
-    fn sprite_pixel(&mut self, index: i32, line: i32, column: i32, height: i32, peek: bool, board: &mut Board) -> i32 {
+    fn sprite_pixel<const OBSERVED: bool>(&mut self, index: i32, line: i32, column: i32, height: i32, peek: bool, board: &mut Board, mut debug: Option<&mut DebugState>) -> i32 {
         let tile = self.oam[(index * 4 + 1) as usize] as i32;
         let attributes = self.oam[(index * 4 + 2) as usize] as i32;
         let mut row = line - self.oam[(index * 4) as usize] as i32 - 1;
@@ -270,6 +296,16 @@ impl Ppu {
         let (low, high) = if peek {
             (board.mapper.peek_chr(&board.cart, pattern_address as u16), board.mapper.peek_chr(&board.cart, (pattern_address + 8) as u16))
         } else {
+            if OBSERVED {
+                if let Some(d) = debug.as_deref_mut().filter(|d| d.cdl_ppu_armed) {
+                    if let Some(off) = board.mapper.chr_space_offset(&board.cart, pattern_address as u16) {
+                        d.mark_ppu_drawn(3, off);
+                    }
+                    if let Some(off) = board.mapper.chr_space_offset(&board.cart, (pattern_address + 8) as u16) {
+                        d.mark_ppu_drawn(3, off);
+                    }
+                }
+            }
             (board.mapper.read_chr(&board.cart, pattern_address as u16), board.mapper.read_chr(&board.cart, (pattern_address + 8) as u16))
         };
         let (low, high) = (low as i32, high as i32);

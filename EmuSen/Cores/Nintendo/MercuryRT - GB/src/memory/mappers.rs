@@ -71,6 +71,46 @@ impl Mapper {
         })
     }
 
+    /// Physical offset into `cart.rom` for `$0000-$7FFF`, or `None` if past ROM end.
+    #[inline(always)]
+    pub fn rom_offset(&self, cart: &Cartridge, address: u16) -> Option<usize> {
+        let bank = match self {
+            Mapper::NoMbc(_) => return ((address as usize) < cart.rom.len()).then_some(address as usize),
+            _ if address < 0x4000 => match self {
+                Mapper::Mbc1(m) => m.low_bank(cart),
+                _ => 0,
+            },
+            Mapper::Mbc1(m) => m.high_bank(cart),
+            Mapper::Mbc2(m) => m.rom_bank & rom_mask(cart),
+            Mapper::Mbc3(m) => m.rom_bank & rom_mask(cart),
+            Mapper::Mbc5(m) => m.rom_bank & rom_mask(cart),
+        };
+        let offset = (bank as usize).wrapping_mul(crate::memory::cartridge::ROM_BANK_SIZE).wrapping_add(address as usize & 0x3FFF);
+        (offset < cart.rom.len()).then_some(offset)
+    }
+
+    /// Physical offset into `cart.ram` for `$A000-$BFFF`, or `None` when RAM is disabled, absent, or RTC-selected.
+    pub fn ram_offset(&self, cart: &Cartridge, address: u16) -> Option<usize> {
+        let ram = &cart.ram;
+        let banked = |enabled: bool, bank: i32| -> Option<usize> {
+            if !enabled || ram.is_empty() {
+                return None;
+            }
+            let offset = (bank as usize).wrapping_mul(crate::memory::cartridge::RAM_BANK_SIZE).wrapping_add(address as usize & 0x1FFF);
+            (offset < ram.len()).then_some(offset)
+        };
+        match self {
+            Mapper::NoMbc(_) => {
+                let offset = address as usize - 0xA000;
+                (offset < ram.len()).then_some(offset)
+            }
+            Mapper::Mbc1(m) => banked(m.ram_enabled, m.ram_bank(cart.ram_banks())),
+            Mapper::Mbc2(m) => (m.ram_enabled && !ram.is_empty()).then_some((address as usize - 0xA000) % 512),
+            Mapper::Mbc3(m) => (m.ram_enabled && !m.clock_selected()).then(|| banked(true, m.ram_bank)).flatten(),
+            Mapper::Mbc5(m) => banked(m.ram_enabled, m.ram_bank),
+        }
+    }
+
     /// `$0000-$7FFF`.
     #[inline(always)]
     pub fn read_rom(&self, cart: &Cartridge, address: u16) -> u8 {

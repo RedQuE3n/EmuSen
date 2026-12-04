@@ -1,9 +1,11 @@
 //! MoonRT on the core ABI v1, its only interface since its shim retired: the console's facts its C# shim held are its
 //! descriptors, units and exports here. See EmuSen_CoreAPI.md §13.1, §22 and EmuSen_Backend.md §23.
 
+use std::time::Instant;
+
 use emusen_native::core::{
-    self as v1, Battery, Button, Choice, Control, Controller, Create, Effect, Firmware, FrameInfo, Info, Instruction, MachineInfo, Port, Processor, RawEncoding, RawFrame,
-    Region, Scope, Setting, SettingKind, Space, StateFormat, System, Video, caps, status,
+    self as v1, Battery, Button, Choice, Control, Controller, Create, Effect, Firmware, FrameInfo, HwEvent, Info, Instruction, MachineInfo, Port, Processor, RasterPos, RawEncoding,
+    RawFrame, Region, Scope, Setting, SettingKind, Space, StateFormat, System, TraceRecord, Video, caps, status,
 };
 
 use super::{BATTERY_SPACE, STATUS_NOT_INES, STATUS_PRG_TRUNCATED, STATUS_UNSUPPORTED_BOARD, build_rom_patches, fault_status};
@@ -86,8 +88,22 @@ const PAD: [(u32, Control, &str); 8] = [
 ];
 
 impl v1::Core for Machine {
-    const CAPABILITIES: u64 =
-        caps::RESET | caps::MUTES | caps::ROM_PATCHES | caps::DEBUG | caps::DEBUG_STACK | caps::RAW_PICTURE | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE;
+    const CAPABILITIES: u64 = caps::RESET
+        | caps::PHASES
+        | caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::ROM_PATCHES
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::RAW_PICTURE
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         Info {
@@ -179,8 +195,15 @@ impl v1::Core for Machine {
             spaces: SPACES
                 .iter()
                 .enumerate()
-                .map(|(id, &name)| Space { cheats: id == 0, read_only: id == 1, side_effects: id == 7, reports_stores: matches!(id, 0 | 2 | 7), ..Space::new(id as u32, name) })
-                .chain([PPU_REGISTERS, APU_REGISTERS].iter().map(|w| Space { side_effects: true, reports_stores: true, ..Space::new(w.0, w.1) }))
+                .map(|(id, &name)| Space {
+                    cheats: id == 0,
+                    read_only: id == 1,
+                    side_effects: id == 7,
+                    reports_stores: matches!(id, 0 | 2 | 7),
+                    reports_loads: matches!(id, 0 | 1 | 2 | 7),
+                    ..Space::new(id as u32, name)
+                })
+                .chain([PPU_REGISTERS, APU_REGISTERS].iter().map(|w| Space { side_effects: true, reports_stores: true, reports_loads: true, ..Space::new(w.0, w.1) }))
                 .collect(),
             processors: vec![Processor {
                 id: 0,
@@ -191,7 +214,7 @@ impl v1::Core for Machine {
             }],
             battery: if battery { vec![Battery::game(0, ".srm")] } else { Vec::new() },
             state: StateFormat { format: "MOON".into(), version: self.state_version() as i64, loads_from: (OLDEST_READABLE_VERSION..=STATE_VERSION).map(i64::from).collect() },
-            phases: Vec::new(),
+            phases: vec!["frame".into()],
             patches: Some((0x4020, 0xFFFF)),
             skip_rendering_state_neutral: false,
             firmware: Vec::new(),
@@ -203,9 +226,11 @@ impl v1::Core for Machine {
     }
 
     fn advance(&mut self, _detail: &mut u64) -> Result<(), i32> {
+        let start = Instant::now();
         self.bus.ppu.begin_raw(!*self.frame_open);
         let ran = self.run_frame().map_err(fault_status);
         self.bus.ppu.end_raw();
+        *self.last_frame_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
         ran
     }
 
@@ -215,6 +240,10 @@ impl v1::Core for Machine {
 
     fn frame_count(&self) -> i64 {
         self.total_frames
+    }
+
+    fn phases(&self) -> Vec<i64> {
+        vec![*self.last_frame_ns]
     }
 
     fn frame_info(&self) -> FrameInfo {
@@ -257,6 +286,10 @@ impl v1::Core for Machine {
 
     fn set_audio_limit(&mut self, samples: usize) {
         self.bus.apu.mixer.samples.set_limit(samples);
+    }
+
+    fn peek_audio(&self, out: &mut [i16]) -> usize {
+        self.bus.apu.mixer.samples.peek(out)
     }
 
     fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
@@ -324,12 +357,14 @@ impl v1::Core for Machine {
         Some(&mut self.bus.hooks)
     }
 
-    fn debug_run_frame(&mut self, flags: u32, _detail: &mut u64) -> Result<u32, i32> {
+    fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
+        let start = Instant::now();
         self.bus.ppu.begin_raw(!*self.frame_open);
-        let stopped = self.run_frame_debug(flags).map_err(fault_status);
-        if stopped == Ok(emusen_native::debug::stop::FRAME) {
+        let stopped = self.run_frame_debug(flags, detail).map_err(fault_status);
+        if stopped == Ok(emusen_native::debug::stop::FRAME) || *self.frame_complete {
             self.bus.ppu.end_raw();
         }
+        *self.last_frame_ns = start.elapsed().as_nanos().min(i64::MAX as u128) as i64;
         stopped
     }
 
@@ -394,12 +429,106 @@ impl v1::Core for Machine {
         Ok(list)
     }
 
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        if processor != 0 {
+            return super::units::set_register(self, processor, index, value);
+        }
+        match index {
+            0 => self.cpu.a = (value & 0xFF) as u8,
+            1 => self.cpu.x = (value & 0xFF) as u8,
+            2 => self.cpu.y = (value & 0xFF) as u8,
+            3 => self.cpu.s = (value & 0xFF) as u8,
+            4 => self.cpu.pc = (value & 0xFFFF) as u16,
+            5 => self.cpu.p = (value & 0xFF) as u8,
+            6..=11 => {
+                let bit = [7, 6, 3, 2, 1, 0][(index - 6) as usize];
+                self.cpu.set_flag(1u8 << bit, (value & 1) != 0);
+            }
+            12 => return Err(status::READ_ONLY),
+            _ => return Err(status::NOT_SUPPORTED),
+        }
+        Ok(())
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        if flags != emusen_native::debug::disasm::AUTO {
+            return Err(status::NOT_SUPPORTED);
+        }
+        self.debug_disassemble(processor, space, address, count)
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        self.bus.debug.set_trace(processor_mask, flags)
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.bus.debug.trace_waiting())
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        Ok(self.bus.debug.trace_drain(out))
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        self.bus.debug.set_events(categories, stop_scanline, stop_dot)
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        self.bus.debug.events(which)
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        let p = &*self.bus.ppu;
+        Ok(crate::debug::DebugState::raster_pos(
+            self.total_frames as u64,
+            p.scanline,
+            p.cycle,
+            self.model.scanlines() as u32,
+            p.timing.vblank_scanline,
+            p.timing.pre_render_scanline,
+            p.rendering_enabled(),
+        ))
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        let size = <Machine as v1::Core>::space_size(self, space)? as usize;
+        self.bus.debug.set_cdl(space, size, flags)
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        let size = <Machine as v1::Core>::space_size(self, space)? as usize;
+        self.bus.debug.cdl_read(space, size)
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        let size = <Machine as v1::Core>::space_size(self, space)? as usize;
+        self.bus.debug.cdl_write(space, size, address, data, mode)
+    }
+
     fn end_call() {
         crate::take_fault();
     }
 }
 
-emusen_native::core_exports!(Machine; reset, mutes, rom_patches, debug, debug_stack, raw_picture, debug_registers, debug_disassemble);
+emusen_native::core_exports!(
+    Machine;
+    reset,
+    phases,
+    audio_peek,
+    mutes,
+    rom_patches,
+    debug,
+    debug_stack,
+    raw_picture,
+    debug_registers,
+    debug_disassemble,
+    debug_reads,
+    debug_set_register,
+    debug_disassemble_ex,
+    debug_trace,
+    debug_events,
+    debug_cdl,
+);
 
 #[cfg(test)]
 mod tests {
@@ -662,5 +791,389 @@ mod tests {
         assert_eq!(board.registers.len(), 19);
         assert_eq!((board.registers[0].0.as_str(), board.registers[18].0.as_str()), ("Mapper", "WramEnabled"));
         assert_eq!(m.debug_registers(263).unwrap()[0], 4);
+    }
+
+    #[test]
+    fn debug_set_register_updates_cpu_and_units_and_rejects_read_only() {
+        let mut mmc3 = image(&boot(0x0F, 0, 0), &[0x40]);
+        (mmc3[4], mmc3[6]) = (2, 0x40);
+        mmc3.splice(16..16, mmc3[16..16 + 0x4000].to_vec());
+        let mut m = machine(&mmc3);
+
+        m.debug_set_register(0, 0, 0x1AB).unwrap();
+        m.debug_set_register(0, 1, 0x2CD).unwrap();
+        m.debug_set_register(0, 2, 0x3EF).unwrap();
+        m.debug_set_register(0, 3, 0x456).unwrap();
+        m.debug_set_register(0, 4, 0x1_C123).unwrap();
+        m.debug_set_register(0, 5, 0x00).unwrap();
+        m.debug_set_register(0, 6, 1).unwrap();
+        m.debug_set_register(0, 11, 1).unwrap();
+        let cpu_regs = m.debug_registers(0).unwrap();
+        assert_eq!(cpu_regs[0..6], [0xAB, 0xCD, 0xEF, 0x56, 0xC123, 0x81]);
+        assert_eq!(cpu_regs[6], 1);
+        assert_eq!(cpu_regs[11], 1);
+        assert_eq!(m.debug_set_register(0, 12, 99), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(0, 13, 0), Err(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_set_register(1, 0, 0), Err(status::NOT_SUPPORTED));
+
+        m.debug_set_register(256, 0, 0x188).unwrap();
+        m.debug_set_register(256, 1, 0x1E).unwrap();
+        m.debug_set_register(256, 4, 0xFFFF).unwrap();
+        m.debug_set_register(256, 6, 0xFF).unwrap();
+        m.debug_set_register(256, 7, 3).unwrap();
+        let ppu_regs = m.debug_registers(256).unwrap();
+        assert_eq!((ppu_regs[0], ppu_regs[1], ppu_regs[4], ppu_regs[6], ppu_regs[7]), (0x88, 0x1E, 0x7FFF, 0x07, 1));
+        assert_eq!(m.debug_set_register(256, 2, 0), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(256, 8, 0), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(256, 9, 0), Err(status::READ_ONLY));
+
+        m.debug_set_register(257, 0, 0x9F).unwrap();
+        assert_eq!(m.debug_registers(257).unwrap()[0], 0x9F);
+        assert_eq!(m.debug_set_register(257, 21, 0), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(258, 5, 0), Err(status::READ_ONLY));
+
+        m.debug_set_register(263, 1, 0xFF).unwrap();
+        assert_eq!(m.debug_registers(263).unwrap()[1], 0x07);
+        assert_eq!(m.debug_set_register(263, 0, 0), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(263, 17, 0), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(264, 0, 1), Err(status::READ_ONLY));
+        assert_eq!(m.debug_set_register(265, 0, 0), Err(status::NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn debug_disassemble_ex_delegates_zero_and_rejects_mode_flags() {
+        use emusen_native::debug::disasm;
+        let mut m = machine(&image(&boot(0x0F, 0, 0), &[0x40]));
+        let fmt = |v: Vec<Instruction>| v.into_iter().map(|i| (i.address, i.bytes, i.mnemonic, i.operands, i.reference)).collect::<Vec<_>>();
+        let plain = fmt(m.debug_disassemble(0, CPU_BUS, 0xC000, 4).unwrap());
+        let ex = fmt(m.debug_disassemble_ex(0, CPU_BUS, 0xC000, 4, disasm::AUTO).unwrap());
+        assert_eq!(ex, plain);
+        assert_eq!(m.debug_disassemble_ex(0, CPU_BUS, 0xC000, 1, disasm::M8).err(), Some(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_disassemble_ex(0, CPU_BUS, 0xC000, 1, disasm::THUMB).err(), Some(status::NOT_SUPPORTED));
+    }
+
+    #[test]
+    fn trace_records_instructions_flags_and_stops_on_ring_full() {
+        use emusen_native::debug::{run, stop, trace_cfg, trace_rec};
+        // Subroutine at $C020: LDA $10, RTS; Main: LDA #$55, STA $10, JSR $C020, CMP #$55, BEQ +0, JMP $C000
+        let mut reset = vec![
+            0xA9, 0x55, // $C000: LDA #$55
+            0x85, 0x10, // $C002: STA $10
+            0x20, 0x20, 0xC0, // $C004: JSR $C020
+            0xC9, 0x55, // $C007: CMP #$55
+            0xF0, 0x00, // $C009: BEQ $C00B (taken)
+            0x4C, 0x00, 0xC0, // $C00B: JMP $C000
+        ];
+        reset.resize(0x20, 0xEA);
+        reset.extend([
+            0xA5, 0x10, // $C020: LDA $10
+            0x60, // $C022: RTS
+        ]);
+        let mut m = machine(&image(&reset, &[0x40]));
+        m.debug_hooks().unwrap().capacity = 7;
+        m.debug_set_trace(1, trace_cfg::CLEAR | trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+        assert_eq!(m.debug_set_trace(2, 0), Err(status::NOT_SUPPORTED));
+
+        let mut detail = 0;
+        let stopped = m.debug_run_frame(0, &mut detail).unwrap();
+        assert_eq!(stopped, stop::RING);
+        assert_eq!(m.debug_trace_waiting().unwrap(), 7);
+
+        let mut recs = vec![TraceRecord::default(); 7];
+        assert_eq!(m.debug_trace_drain(&mut recs).unwrap(), 7);
+        assert_eq!(m.debug_trace_waiting().unwrap(), 0);
+
+        assert_eq!((recs[0].pc, recs[0].insn_len, recs[0].insn_bytes[0], recs[0].insn_bytes[1]), (0xC000, 2, 0xA9, 0x55));
+        assert_eq!(recs[0].reg_count, 6);
+        assert_eq!(recs[1].flags & trace_rec::MEM_WRITE, trace_rec::MEM_WRITE);
+        assert_eq!((recs[1].mem_addr, recs[1].mem_value, recs[1].mem_space), (0x10, 0x55, 7));
+        assert_eq!(recs[2].flags & trace_rec::CALL, trace_rec::CALL);
+        assert_eq!(recs[3].pc, 0xC020);
+        assert_eq!(recs[3].flags & trace_rec::MEM_READ, trace_rec::MEM_READ);
+        assert_eq!((recs[3].mem_addr, recs[3].mem_value), (0x10, 0x55));
+        assert_eq!(recs[4].flags & trace_rec::RETURN, trace_rec::RETURN);
+        assert_eq!(recs[6].flags & trace_rec::BRANCH_TAKEN, trace_rec::BRANCH_TAKEN);
+
+        // Continuing drains another batch; reset preserves trace armed state.
+        let stopped2 = m.debug_run_frame(run::CONTINUE, &mut detail).unwrap();
+        assert_eq!(stopped2, stop::RING);
+        m.reset().unwrap();
+        m.debug_set_trace(1, trace_cfg::CLEAR).unwrap();
+        assert_eq!(m.debug_trace_waiting().unwrap(), 0);
+        assert_eq!(m.debug_run_frame(0, &mut detail).unwrap(), stop::RING);
+    }
+
+    #[test]
+    fn hw_events_raster_pos_and_scanline_dot_halt_work() {
+        use emusen_native::debug::{hw_event, hw_event_flag, hw_events, raster, run, stop};
+        let mut reset = boot(0x16, 0x1E, 0x80);
+        // Inject OAM write ($2004), OAM DMA ($4014), APU write ($4000), and mapper write ($8000) before JMP loop.
+        let inject = [
+            0xA9, 0x00, 0x8D, 0x03, 0x20, // STA $2003
+            0xA9, 0x44, 0x8D, 0x04, 0x20, // STA $2004 (OAM_WRITE)
+            0xA9, 0x02, 0x8D, 0x14, 0x40, // STA $4014 (DMA)
+            0xA9, 0x3F, 0x8D, 0x00, 0x40, // STA $4000 (APU)
+            0xA9, 0x01, 0x8D, 0x00, 0x80, // STA $8000 (MAPPER)
+        ];
+        let jmp_at = reset.len() - 3;
+        reset.splice(jmp_at..jmp_at, inject);
+        let loop_pc = 0xC000 + (reset.len() - 3) as u16;
+        let tail = reset.len() - 3;
+        reset[tail..].copy_from_slice(&[0x4C, loop_pc as u8, (loop_pc >> 8) as u8]);
+
+        let mut m = machine(&image(&reset, &[0x40]));
+        m.debug_set_events(hw_event::ALL, raster::NONE, raster::NONE).unwrap();
+        let mut detail = 0;
+        let mut all_events = Vec::new();
+        for _ in 0..4 {
+            assert_eq!(m.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+            all_events.extend_from_slice(m.debug_events(hw_events::LAST_FRAME).unwrap());
+            assert!(m.debug_events(hw_events::CURRENT_FRAME).unwrap().is_empty());
+        }
+        assert!(all_events.iter().any(|e| e.category == hw_event::PPU_READ && e.address == 0x2002));
+        assert!(all_events.iter().any(|e| e.category == hw_event::PPU_WRITE && e.address == 0x2006 && (e.flags as u32 & hw_event_flag::LATCH_SECOND) != 0));
+        assert!(all_events.iter().any(|e| e.category == hw_event::PALETTE_WRITE && e.address == 0x3F00));
+        assert!(all_events.iter().any(|e| e.category == hw_event::OAM_WRITE));
+        assert!(all_events.iter().any(|e| e.category == hw_event::DMA && e.channel == 0));
+        assert!(all_events.iter().any(|e| e.category == hw_event::APU && e.address == 0x4000));
+        assert!(all_events.iter().any(|e| e.category == hw_event::MAPPER && e.address == 0x8000));
+        assert!(all_events.iter().any(|e| e.category == hw_event::NMI));
+
+        // Exact (scanline, dot) halt: scanline-only, (scanline, dot), and any-scanline dot.
+        m.debug_set_events(hw_event::PPU_WRITE, 100, raster::NONE).unwrap();
+        let why = m.debug_run_frame(0, &mut detail).unwrap();
+        assert_eq!(why, stop::SCANLINE);
+        let rp = m.debug_raster().unwrap();
+        assert_eq!(rp.scanline, 100);
+        assert_eq!(rp.total_scanlines, 262);
+        assert_eq!(rp.dots_per_scanline, 341);
+        assert_eq!(rp.flags & raster::DISPLAY_ENABLED, raster::DISPLAY_ENABLED);
+        assert_eq!(detail, ((rp.scanline as u32 as u64) << 32) | (rp.dot as u32 as u64));
+        // Continuing must not immediately re-trigger on scanline 100.
+        assert_eq!(m.debug_run_frame(run::CONTINUE, &mut detail).unwrap(), stop::FRAME);
+
+        m.debug_set_events(0, 120, 150).unwrap();
+        let why = m.debug_run_frame(0, &mut detail).unwrap();
+        assert_eq!(why, stop::SCANLINE | stop::DOT);
+        let rp = m.debug_raster().unwrap();
+        assert_eq!(rp.scanline, 120);
+        assert!(rp.dot >= 150 && rp.dot < 180);
+        assert_eq!(detail, ((rp.scanline as u32 as u64) << 32) | (rp.dot as u32 as u64));
+        assert_eq!(m.debug_run_frame(run::CONTINUE, &mut detail).unwrap(), stop::FRAME);
+
+        m.debug_set_events(0, raster::ANY, 260).unwrap();
+        let why1 = m.debug_run_frame(0, &mut detail).unwrap();
+        assert_eq!(why1, stop::DOT);
+        let rp1 = m.debug_raster().unwrap();
+        assert_eq!(rp1.flags & raster::HBLANK, raster::HBLANK);
+        let why2 = m.debug_run_frame(run::CONTINUE, &mut detail).unwrap();
+        assert_eq!(why2, stop::DOT);
+        let rp2 = m.debug_raster().unwrap();
+        assert_eq!(rp2.scanline, rp1.scanline + 1);
+
+        // PAL raster dimensions check.
+        let r = Create {
+            image: &image(&boot(0x0F, 0, 0), &[0x40]),
+            settings: Settings::from_pairs(vec![(REGION_KEY.into(), "nes.pal".into())]),
+            files: Vec::new(),
+            pixel_formats: 1,
+            host_abi_version: sys::ABI_VERSION,
+            shared_removable: false,
+            shared_console: false,
+            device: None,
+        };
+        let pal_m = <Machine as Core>::create(&r).unwrap();
+        assert_eq!(pal_m.debug_raster().unwrap().total_scanlines, 312);
+    }
+
+    #[test]
+    fn cdl_tracks_all_eight_classifications_and_supports_read_write() {
+        use emusen_native::debug::{cdl, cdl_cfg, cdl_write, stop};
+        // Program: writes RAM, reads RAM, writes PRGRAM, JSR sub, taken branch, enables rendering (DRAWN_PPU), starts DMC at $C400 (PCM_AUDIO).
+        let mut reset = vec![
+            0x78, 0xD8, 0xA2, 0xFF, 0x9A, // SEI, CLD, LDX #$FF, TXS
+            0xA9, 0x42, 0x85, 0x10, // LDA #$42, STA $10 (RAM DATA_WRITE)
+            0xA5, 0x10, // LDA $10 (RAM DATA_READ)
+            0x8D, 0x00, 0x60, // STA $6000 (PRGRAM DATA_WRITE)
+            0x20, 0x60, 0xC0, // JSR $C060 (SUB_ENTRY)
+            0xF0, 0x00, // BEQ next (JUMP_TARGET when Z=1; sub leaves Z=1)
+            0xA9, 0x0F, 0x8D, 0x10, 0x40, // DMC rate max ($4010)
+            0xA9, 0x10, 0x8D, 0x12, 0x40, // DMC sample addr $C000 + $10*64 = $C400
+            0xA9, 0x02, 0x8D, 0x13, 0x40, // DMC length 33 bytes
+            0xA9, 0x10, 0x8D, 0x15, 0x40, // Enable DMC ($4015)
+            0xA9, 0x1E, 0x8D, 0x01, 0x20, // Enable BG+SPR rendering ($2001)
+        ];
+        let loop_pc = 0xC000 + reset.len() as u16;
+        reset.extend([0x4C, loop_pc as u8, (loop_pc >> 8) as u8]);
+        reset.resize(0x60, 0xEA);
+        reset.extend([0xA9, 0x00, 0x60]); // $C060: LDA #$00 (sets Z=1), RTS
+
+        let mut m = machine(&image(&reset, &[0x40]));
+        assert_eq!(m.debug_set_cdl(5, cdl_cfg::ARM), Err(status::NOT_SUPPORTED));
+        assert_eq!(m.debug_set_cdl(10, cdl_cfg::ARM), Err(status::NO_SUCH_SPACE));
+        for space in 0..=4u32 {
+            m.debug_set_cdl(space, cdl_cfg::ARM | cdl_cfg::CLEAR).unwrap();
+        }
+
+        let mut detail = 0;
+        for _ in 0..3 {
+            assert_eq!(m.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+        }
+
+        let ram = m.debug_cdl_read(0).unwrap();
+        assert_eq!(ram[0x10] & (cdl::DATA_READ | cdl::DATA_WRITE) as u8, (cdl::DATA_READ | cdl::DATA_WRITE) as u8);
+
+        let prg = m.debug_cdl_read(1).unwrap();
+        assert_ne!(prg[0x0000] & cdl::EXEC_OPCODE as u8, 0, "opcode at $C000");
+        assert_ne!(prg[0x0003] & cdl::EXEC_OPERAND as u8, 0, "operand of LDX #$FF");
+        assert_ne!(prg[0x0060] & cdl::SUB_ENTRY as u8, 0, "JSR target $C060");
+        assert_ne!(prg[0x0013] & cdl::JUMP_TARGET as u8, 0, "BEQ target $C013");
+        assert_ne!(prg[0x0400] & cdl::PCM_AUDIO as u8, 0, "DMC sample at $C400");
+
+        let prgram = m.debug_cdl_read(2).unwrap();
+        assert_ne!(prgram[0] & cdl::DATA_WRITE as u8, 0);
+
+        let chr = m.debug_cdl_read(3).unwrap();
+        assert!(chr.iter().any(|&b| b & cdl::DRAWN_PPU as u8 != 0), "CHR tiles drawn by PPU");
+
+        let ciram = m.debug_cdl_read(4).unwrap();
+        assert!(ciram.iter().any(|&b| b & cdl::DRAWN_PPU as u8 != 0), "CIRAM nametable drawn by PPU");
+
+        // CDL write SET / OR and disarm-without-clear.
+        assert_eq!(m.debug_cdl_write(0, 0x20, &[0x05], cdl_write::SET).unwrap(), 1);
+        assert_eq!(m.debug_cdl_write(0, 0x20, &[0x10], cdl_write::OR).unwrap(), 1);
+        assert_eq!(m.debug_cdl_read(0).unwrap()[0x20], 0x15);
+        m.debug_set_cdl(0, 0).unwrap();
+        assert_eq!(m.debug_cdl_read(0).unwrap()[0x20], 0x15);
+    }
+
+    #[test]
+    fn debug_reads_logs_watches_and_halts_before_read_breakpoints() {
+        use emusen_native::debug::{flag, range, run, stop};
+        let reset = [
+            0xA9, 0x77, // $C000: LDA #$77
+            0x85, 0x20, // $C002: STA $20
+            0xA9, 0x00, // $C004: LDA #$00
+            0xA5, 0x20, // $C006: LDA $20 (watched & read-breakpoint)
+            0x4C, 0x08, 0xC0, // $C008: JMP $C008
+        ];
+        let mut m = machine(&image(&reset, &[0x40]));
+        let info = m.machine_info();
+        assert!(info.spaces.iter().find(|s| s.id == 0).unwrap().reports_loads);
+        assert!(info.spaces.iter().find(|s| s.id == 7).unwrap().reports_loads);
+
+        let h = m.debug_hooks().unwrap();
+        h.configure(flag::READS, i32::MIN, -1);
+        assert!(h.set_ranges(range::READ_WATCH, &[0, 0x20, 0x20]));
+        assert!(h.set_ranges(range::READ_BREAK, &[0, 0x20, 0x20]));
+
+        let mut detail = 0;
+        let stopped = m.debug_run_frame(0, &mut detail).unwrap();
+        assert_eq!(stopped, stop::READ);
+        assert_eq!(m.cpu.pc, 0xC006);
+        assert_eq!(m.cpu.a, 0x00, "load has not run yet");
+        let reads = &m.debug_hooks().unwrap().reads_log;
+        assert_eq!(reads.len(), 1);
+        assert_eq!((reads[0].space, reads[0].address, reads[0].value, reads[0].pc, reads[0].kind), (0, 0x20, 0x77, 0xC006, range::READ_BREAK));
+        m.debug_hooks().unwrap().reads_log.clear();
+
+        // Continuing with UNCHECKED runs LDA $20 and records READ_WATCH.
+        assert_eq!(m.debug_run_frame(run::CONTINUE | run::UNCHECKED, &mut detail).unwrap(), stop::FRAME);
+        assert_eq!(m.cpu.a, 0x77);
+        let reads = &m.debug_hooks().unwrap().reads_log;
+        assert!(reads.iter().any(|r| r.space == 0 && r.address == 0x20 && r.value == 0x77 && r.kind == range::READ_WATCH));
+    }
+
+    #[test]
+    fn audio_peek_phases_and_save_state_invariance() {
+        use emusen_native::debug::{cdl_cfg, flag, hw_event, raster, stop, trace_cfg};
+        let img = image(&boot(0x16, 0x1E, 0x80), &[0x40]);
+        let (mut plain, mut dbg) = (machine(&img), machine(&img));
+        assert_eq!(plain.machine_info().phases, vec!["frame"]);
+
+        dbg.debug_hooks().unwrap().configure(flag::CALLS | flag::WRITES | flag::READS, i32::MIN, -1);
+        dbg.debug_set_trace(1, trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+        dbg.debug_set_events(hw_event::ALL, raster::NONE, raster::NONE).unwrap();
+        for s in 0..=4u32 {
+            dbg.debug_set_cdl(s, cdl_cfg::ARM).unwrap();
+        }
+
+        let mut detail = 0;
+        for _ in 0..4 {
+            plain.advance(&mut detail).unwrap();
+            assert_eq!(dbg.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+            let mut tmp = vec![TraceRecord::default(); dbg.debug_trace_waiting().unwrap()];
+            dbg.debug_trace_drain(&mut tmp).unwrap();
+        }
+
+        assert_eq!(plain.phases().len(), 1);
+        assert!(plain.phases()[0] >= 0);
+        assert_eq!(dbg.phases().len(), 1);
+        assert!(dbg.phases()[0] >= 0);
+
+        // AUDIO_PEEK copies without draining and matches subsequent drain.
+        let buffered = plain.audio_buffered();
+        assert!(buffered >= 16);
+        let mut peeked = [0i16; 16];
+        assert_eq!(plain.peek_audio(&mut peeked), buffered);
+        assert_eq!(plain.audio_buffered(), buffered);
+        let mut drained = [0i16; 16];
+        assert_eq!(plain.drain_audio(&mut drained, 8), 16);
+        assert_eq!(peeked, drained);
+
+        // Save-state and framebuffer bit-exact invariance, plus config preserved across load_state.
+        assert_eq!(plain.state_size(), dbg.state_size());
+        let (mut s_plain, mut s_dbg) = (vec![0u8; plain.state_size()], vec![0u8; dbg.state_size()]);
+        plain.save_state(&mut s_plain).unwrap();
+        dbg.save_state(&mut s_dbg).unwrap();
+        assert_eq!(s_plain, s_dbg);
+        assert_eq!(plain.frame(), dbg.frame());
+
+        dbg.load_state(&s_plain).unwrap();
+        assert!(dbg.bus.debug.trace_armed);
+        assert_eq!(dbg.bus.debug.event_categories, hw_event::ALL);
+        assert!(dbg.bus.debug.cdl[1].armed);
+    }
+
+    #[test]
+    fn hw_events_and_trace_capture_vram_write_dmc_dma_and_irq() {
+        use emusen_native::debug::{hw_event, hw_events, raster, stop, trace_cfg, trace_rec};
+        let reset = [
+            0xA2, 0xFF, 0x9A, // LDX #$FF, TXS
+            0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, // $2000 into $2006
+            0xA9, 0x33, 0x8D, 0x07, 0x20, // STA $2007 (VRAM_WRITE)
+            0xA9, 0x00, 0x8D, 0x17, 0x40, // 4-step APU mode with IRQ enabled
+            0xA9, 0x0F, 0x8D, 0x10, 0x40, // DMC rate max
+            0xA9, 0x10, 0x8D, 0x12, 0x40, // DMC addr $C400
+            0xA9, 0x01, 0x8D, 0x13, 0x40, // DMC length 17
+            0xA9, 0x10, 0x8D, 0x15, 0x40, // Enable DMC
+            0x58, // CLI (allow APU frame IRQ)
+            0x4C, 0x2B, 0xC0, // JMP self
+        ];
+        // IRQ vector points to $C000 in `image()` helper unless overridden; make a ROM with IRQ at $C100 (RTI after reading $4015).
+        let mut rom = image(&reset, &[0xAD, 0x15, 0x40, 0x40]);
+        let irq_vec = 16 + 0x3FFE;
+        rom[irq_vec] = 0x00;
+        rom[irq_vec + 1] = 0xC1;
+
+        let mut m = machine(&rom);
+        m.debug_set_events(hw_event::ALL, raster::NONE, raster::NONE).unwrap();
+        m.debug_set_trace(1, trace_cfg::CLEAR).unwrap();
+        let mut detail = 0;
+        let mut events = Vec::new();
+        let mut saw_interrupt_trace = false;
+        for _ in 0..3 {
+            assert_eq!(m.debug_run_frame(0, &mut detail).unwrap(), stop::FRAME);
+            events.extend_from_slice(m.debug_events(hw_events::LAST_FRAME).unwrap());
+            let mut recs = vec![TraceRecord::default(); m.debug_trace_waiting().unwrap()];
+            m.debug_trace_drain(&mut recs).unwrap();
+            if recs.iter().any(|r| r.flags & trace_rec::INTERRUPT != 0) {
+                saw_interrupt_trace = true;
+            }
+        }
+        assert!(events.iter().any(|e| e.category == hw_event::VRAM_WRITE && e.address == 0x2000 && e.value == 0x33));
+        assert!(events.iter().any(|e| e.category == hw_event::DMA && e.channel == 1 && e.processor == 0xFF));
+        assert!(events.iter().any(|e| e.category == hw_event::IRQ && e.address == 0xFFFE));
+        assert!(saw_interrupt_trace);
     }
 }

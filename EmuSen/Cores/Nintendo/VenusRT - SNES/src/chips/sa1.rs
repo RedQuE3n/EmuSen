@@ -731,11 +731,29 @@ impl Sa1 {
                 self.timer_check();
                 break;
             }
+            let mut want_trace = false;
+            let mut trace_flags = 0u32;
             if let Some(p) = self.probe.as_mut() {
                 if p.before((cpu.pbr as u32) << 16 | cpu.pc as u32) {
                     break;
                 }
+                want_trace = p.trace;
+                trace_flags = p.trace_flags;
             }
+            let (pc_before, cycle_before, regs_before, insn_bytes, insn_len, disasm_flags) = if want_trace {
+                use emusen_native::debug::disasm;
+                let pc24 = ((cpu.pbr as u32) << 16) | cpu.pc as u32;
+                let mut w = crate::disasm::w65816::Widths { m: cpu.e || cpu.p & 0x20 != 0, x: cpu.e || cpu.p & 0x10 != 0, e: cpu.e };
+                let insn = crate::disasm::w65816::decode(&|a| self.peek(a, rom, bw), pc24, &mut w, cpu.dbr);
+                let mut bytes = [0u8; 8];
+                let len = insn.bytes.len().min(8);
+                bytes[..len].copy_from_slice(&insn.bytes[..len]);
+                let df = if cpu.e { disasm::EMU } else { (if cpu.p & 0x20 != 0 { disasm::M8 } else { disasm::M16 }) | (if cpu.p & 0x10 != 0 { disasm::X8 } else { disasm::X16 }) };
+                let regs = [cpu.a as u64, cpu.x as u64, cpu.y as u64, cpu.s as u64, cpu.d as u64, cpu.pbr as u64, cpu.dbr as u64, cpu.p as u64];
+                (pc24, self.clock, regs, bytes, len as u8, df)
+            } else {
+                (0, 0, [0; 8], [0; 8], 0, 0)
+            };
             {
                 let mut bus = Sa1Bus { s: self, rom, bw };
                 if bus.s.reset_pending {
@@ -752,6 +770,29 @@ impl Sa1 {
                     }
                 } else {
                     cpu.step(&mut bus);
+                }
+            }
+            if want_trace {
+                if let Some(p) = self.probe.as_mut() {
+                    let mut rec = emusen_native::core::TraceRecord {
+                        size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
+                        cycle: cycle_before,
+                        pc: pc_before as u64,
+                        scanline: -1,
+                        dot: -1,
+                        disasm_flags,
+                        processor: 2,
+                        insn_len,
+                        mem_space: 0xFF,
+                        insn_bytes,
+                        ..Default::default()
+                    };
+                    if trace_flags & emusen_native::debug::trace_cfg::REGISTERS != 0 {
+                        rec.reg_count = 8;
+                        rec.reg_indices = [0, 1, 2, 3, 4, 5, 7, 8];
+                        rec.regs = regs_before;
+                    }
+                    p.trace_records.push(rec);
                 }
             }
             self.timer_check();

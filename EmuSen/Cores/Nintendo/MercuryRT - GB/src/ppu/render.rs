@@ -9,16 +9,37 @@ const VRAM_BANK_STRIDE: usize = 0x2000;
 /// Four neutral greys, not the panel's green cast - see Mercury_Ppu.md §6.
 pub const DMG_SHADES: [u8; 4] = [0xFF, 0xAA, 0x55, 0x00];
 
+/// Zero-cost hook for marking VRAM bytes fetched during scanline rendering (CDL `DRAWN_PPU`).
+pub(super) trait VramMark {
+    fn mark(&mut self, addr: usize);
+}
+
+pub(super) struct NoMark;
+impl VramMark for NoMark {
+    #[inline(always)]
+    fn mark(&mut self, _addr: usize) {}
+}
+
+pub(super) struct CdlMark<'a>(pub &'a mut [u8]);
+impl VramMark for CdlMark<'_> {
+    #[inline(always)]
+    fn mark(&mut self, addr: usize) {
+        if let Some(b) = self.0.get_mut(addr) {
+            *b |= emusen_native::debug::cdl::DRAWN_PPU as u8;
+        }
+    }
+}
+
 impl Ppu {
     /// The window, sprites and the window's own line counter, which advances even when rendering is skipped.
-    pub(super) fn render_scanline(&mut self, line: usize, vram: &[u8], oam: &[u8], cgb: bool) {
+    pub(super) fn render_scanline_with<M: VramMark>(&mut self, line: usize, vram: &[u8], oam: &[u8], cgb: bool, mark: &mut M) {
         let window_on_this_line = self.window_enabled() && self.window_triggered && self.wx <= 166;
         if !*self.skip_rendering {
             let mut bg_color = [0u8; SCREEN_WIDTH];
             let mut bg_priority = [false; SCREEN_WIDTH];
-            self.render_background(line, window_on_this_line, vram, cgb, &mut bg_color, &mut bg_priority);
+            self.render_background(line, window_on_this_line, vram, cgb, &mut bg_color, &mut bg_priority, mark);
             if self.lcdc & 0x02 != 0 {
-                self.render_sprites(line, vram, oam, cgb, &bg_color, &bg_priority);
+                self.render_sprites(line, vram, oam, cgb, &bg_color, &bg_priority, mark);
             }
         }
         if window_on_this_line {
@@ -31,7 +52,7 @@ impl Ppu {
         (base + row as isize * 2) as usize
     }
 
-    fn render_background(&mut self, line: usize, window: bool, vram: &[u8], cgb: bool, bg_color: &mut [u8; SCREEN_WIDTH], bg_priority: &mut [bool; SCREEN_WIDTH]) {
+    fn render_background<M: VramMark>(&mut self, line: usize, window: bool, vram: &[u8], cgb: bool, bg_color: &mut [u8; SCREEN_WIDTH], bg_priority: &mut [bool; SCREEN_WIDTH], mark: &mut M) {
         if !cgb && self.lcdc & 0x01 == 0 {
             for x in 0..SCREEN_WIDTH {
                 self.write_shade(line, x, false, 0, 0);
@@ -50,14 +71,22 @@ impl Ppu {
             let map_y = if in_window { self.window_line as usize } else { background_y };
 
             let map_entry = map_base + ((map_y >> 3) << 5) + ((map_x >> 3) & 0x1F);
+            mark.mark(map_entry);
             let tile = vram[map_entry];
-            let attributes = if cgb { vram[map_entry + VRAM_BANK_STRIDE] } else { 0 };
+            let attributes = if cgb {
+                mark.mark(map_entry + VRAM_BANK_STRIDE);
+                vram[map_entry + VRAM_BANK_STRIDE]
+            } else {
+                0
+            };
 
             let mut row = map_y & 7;
             if attributes & 0x40 != 0 {
                 row = 7 - row;
             }
             let address = self.tile_row_address(tile, row) + if attributes & 0x08 != 0 { VRAM_BANK_STRIDE } else { 0 };
+            mark.mark(address);
+            mark.mark(address + 1);
             let column = map_x & 7;
             let bit = if attributes & 0x20 != 0 { column } else { 7 - column };
             let color = ((vram[address] >> bit) & 1) | (((vram[address + 1] >> bit) & 1) << 1);
@@ -72,7 +101,7 @@ impl Ppu {
         }
     }
 
-    fn render_sprites(&mut self, line: usize, vram: &[u8], oam: &[u8], cgb: bool, bg_color: &[u8; SCREEN_WIDTH], bg_priority: &[bool; SCREEN_WIDTH]) {
+    fn render_sprites<M: VramMark>(&mut self, line: usize, vram: &[u8], oam: &[u8], cgb: bool, bg_color: &[u8; SCREEN_WIDTH], bg_priority: &[bool; SCREEN_WIDTH], mark: &mut M) {
         let height: i32 = if self.lcdc & 0x04 != 0 { 16 } else { 8 };
         let mut indices = [0usize; SPRITES_PER_LINE];
         let mut count = 0;
@@ -122,6 +151,8 @@ impl Ppu {
             if cgb && attributes & 0x08 != 0 {
                 address += VRAM_BANK_STRIDE;
             }
+            mark.mark(address);
+            mark.mark(address + 1);
             let (low, high) = (vram[address], vram[address + 1]);
             let palette = if attributes & 0x10 != 0 { self.obp1 } else { self.obp0 };
             let behind = attributes & 0x80 != 0;
@@ -186,7 +217,7 @@ impl Ppu {
     }
 
     /// The PPU reads colour RAM while it draws, so the data ports are closed then and only the index moves (Mercury_Native.md §13.8).
-    fn palette_ram_busy(&self) -> bool {
+    pub(crate) fn palette_ram_busy(&self) -> bool {
         self.lcd_enabled() && self.is_mode(super::PpuMode::Drawing)
     }
 

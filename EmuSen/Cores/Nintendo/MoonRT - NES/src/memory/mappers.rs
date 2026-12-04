@@ -454,6 +454,253 @@ impl Mapper {
         }
     }
 
+    /// Writes a mapper debug register by index (after `Mapper`), masked to its declared bit width.
+    pub fn set_debug_register(&mut self, index: u32, value: u64) -> Result<(), i32> {
+        use emusen_native::core::status;
+        match self {
+            Mapper::Mmc3(m) => match index {
+                0 => m.bank_select = (value & 0x07) as i32,
+                1 => m.prg_mode = (value & 0x01) as i32,
+                2 => m.chr_mode = (value & 0x01) as i32,
+                3..=10 => m.registers[(index - 3) as usize] = (value & 0xFF) as i32,
+                11 => m.irq_reload_value = (value & 0xFF) as i32,
+                12 => m.irq_counter = (value & 0xFF) as i32,
+                13 => m.irq_reload = (value & 0x01) != 0,
+                14 => m.irq_enabled = (value & 0x01) != 0,
+                15 => m.irq_pending = (value & 0x01) != 0,
+                16 => return Err(status::READ_ONLY),
+                17 => m.wram_enabled = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            Mapper::Mmc2(m) => match index {
+                0 => m.prg_bank = (value & 0x0F) as i32,
+                1 => m.left_bank[0] = (value & 0x1F) as i32,
+                2 => m.left_bank[1] = (value & 0x1F) as i32,
+                3 => m.right_bank[0] = (value & 0x1F) as i32,
+                4 => m.right_bank[1] = (value & 0x1F) as i32,
+                5 => m.left_latch = (value & 0x01) as i32,
+                6 => m.right_latch = (value & 0x01) as i32,
+                7 => m.horizontal = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            Mapper::Rambo1(m) => match index {
+                0 => m.bank_select = (value & 0xFF) as i32,
+                1..=10 => m.registers[(index - 1) as usize] = (value & 0xFF) as i32,
+                11 => m.registers[15] = (value & 0xFF) as i32,
+                12 => m.irq_reload_value = (value & 0xFF) as i32,
+                13 => m.irq_counter = (value & 0xFF) as i32,
+                14 => m.irq_cycle_mode = (value & 0x01) != 0,
+                15 => m.irq_enabled = (value & 0x01) != 0,
+                16 => m.irq_pending = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            Mapper::IremH3001(m) => match index {
+                0..=2 => m.prg_banks[index as usize] = (value & 0xFF) as i32,
+                3 => m.irq_reload_value = (value & 0xFFFF) as i32,
+                4 => m.irq_counter = (value & 0xFFFF) as i32,
+                5 => m.irq_enabled = (value & 0x01) != 0,
+                6 => m.irq_pending = (value & 0x01) != 0,
+                7 => m.horizontal = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            Mapper::Sunsoft3(m) => match index {
+                0 => m.prg_bank = (value & 0xFF) as i32,
+                1..=4 => m.chr_banks[(index - 1) as usize] = (value & 0xFF) as i32,
+                5 => m.irq_counter = (value & 0xFFFF) as i32,
+                6 => m.irq_enabled = (value & 0x01) != 0,
+                7 => m.irq_pending = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            Mapper::Sunsoft4(m) => match index {
+                0 => m.prg_bank = (value & 0x07) as i32,
+                1..=4 => m.chr_banks[(index - 1) as usize] = (value & 0xFF) as i32,
+                5 => m.nametable_banks[0] = (value & 0xFF) as i32,
+                6 => m.nametable_banks[1] = (value & 0xFF) as i32,
+                7 => m.use_chr_for_nametables = (value & 0x01) != 0,
+                8 => m.prg_ram_enabled = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            Mapper::SunsoftFme7(m) => match index {
+                0 => m.command = (value & 0x0F) as i32,
+                1..=3 => m.prg_banks[(index - 1) as usize] = (value & 0x3F) as i32,
+                4 => m.window_control = (value & 0xFF) as i32,
+                5 => m.irq_counter = (value & 0xFFFF) as i32,
+                6 => m.irq_enabled = (value & 0x01) != 0,
+                7 => m.irq_counter_enabled = (value & 0x01) != 0,
+                8 => m.irq_pending = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            _ => return Err(status::NOT_SUPPORTED),
+        }
+        Ok(())
+    }
+
+    /// Resolves a CPU address `$4020..=$FFFF` to `(space_id, byte_offset)` in `PRGROM` (1) or `PRGRAM` (2), side-effect-free.
+    pub fn prg_space_offset(&self, cart: &Cartridge, address: u16) -> Option<(u32, usize)> {
+        let prg_len = cart.prg_len();
+        let prg_mod = |off: i32| -> Option<(u32, usize)> {
+            if prg_len <= 0 { None } else { Some((1, off.rem_euclid(prg_len) as usize)) }
+        };
+        let ram = || -> Option<(u32, usize)> {
+            if cart.prg_ram.is_empty() { None } else { Some((2, (address & 0x1FFF) as usize % cart.prg_ram.len())) }
+        };
+        let a = address as i32;
+        match self {
+            Mapper::Nrom | Mapper::CnRom(_) => {
+                if address < 0x8000 { ram() } else if prg_len <= 0 { None } else { Some((1, ((a - 0x8000) & (prg_len - 1)) as usize)) }
+            }
+            Mapper::Mmc1(b) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let last = cart.prg_banks() - 1;
+                let upper = address >= 0xC000;
+                let bank = match (b.control >> 2) & 0x03 {
+                    0 | 1 => (b.prg_bank & 0x0E) + if upper { 1 } else { 0 },
+                    2 => if upper { b.prg_bank } else { 0 },
+                    _ => if upper { last } else { b.prg_bank },
+                };
+                prg_mod(bank * PRG_BANK_SIZE + (a & 0x3FFF))
+            }
+            Mapper::UxRom(b) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let bank = if address < 0xC000 { b.bank } else { cart.prg_banks() - 1 };
+                prg_mod(bank * PRG_BANK_SIZE + (a & 0x3FFF))
+            }
+            Mapper::Mmc3(b) => {
+                if address < 0x8000 {
+                    return if b.wram_enabled { ram() } else { None };
+                }
+                let window = (a - 0x8000) / 0x2000;
+                let last = prg_len / 0x2000 - 1;
+                let bank = if b.prg_mode == 0 {
+                    match window { 0 => b.registers[6], 1 => b.registers[7], 2 => last - 1, _ => last }
+                } else {
+                    match window { 0 => last - 1, 1 => b.registers[7], 2 => b.registers[6], _ => last }
+                };
+                prg_mod(bank * 0x2000 + (a & 0x1FFF))
+            }
+            Mapper::AxRom(AxRom { prg_bank, .. }) => {
+                if address < 0x8000 { ram() } else { prg_mod(prg_bank * 0x8000 + (a & 0x7FFF)) }
+            }
+            Mapper::Mmc2(b) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let window = (a - 0x8000) / 0x2000;
+                let last = prg_len / 0x2000 - 1;
+                let bank = if window == 0 { b.prg_bank } else { last - (3 - window) };
+                prg_mod(bank * 0x2000 + (a & 0x1FFF))
+            }
+            Mapper::ColorDreams(b) | Mapper::GxRom(b) | Mapper::Nina003(b) => {
+                if address < 0x8000 { ram() } else { prg_mod(b.prg_bank * 0x8000 + (a & 0x7FFF)) }
+            }
+            Mapper::Rambo1(b) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let window = (a - 0x8000) / 0x2000;
+                let last = prg_len / 0x2000 - 1;
+                let bank = if window == 3 {
+                    last
+                } else if (b.bank_select & 0x40) != 0 {
+                    match window { 0 => b.registers[15], 1 => b.registers[6], _ => b.registers[7] }
+                } else {
+                    match window { 0 => b.registers[6], 1 => b.registers[7], _ => b.registers[15] }
+                };
+                prg_mod(bank * 0x2000 + (a & 0x1FFF))
+            }
+            Mapper::IremH3001(b) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let window = (a - 0x8000) / 0x2000;
+                let bank = if window == 3 { prg_len / 0x2000 - 1 } else { b.prg_banks[window as usize] };
+                prg_mod(bank * 0x2000 + (a & 0x1FFF))
+            }
+            Mapper::Sunsoft3(Sunsoft3 { prg_bank, .. }) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let last = prg_len / 0x4000 - 1;
+                let bank = if address < 0xC000 { *prg_bank } else { last };
+                prg_mod(bank * 0x4000 + (a & 0x3FFF))
+            }
+            Mapper::Sunsoft4(b) => {
+                if address < 0x8000 {
+                    return if b.prg_ram_enabled { ram() } else { None };
+                }
+                let last = prg_len / 0x4000 - 1;
+                let bank = if address < 0xC000 { b.prg_bank } else { last };
+                prg_mod(bank * 0x4000 + (a & 0x3FFF))
+            }
+            Mapper::SunsoftFme7(b) => {
+                if (0x6000..0x8000).contains(&address) {
+                    if (b.window_control & 0x40) == 0 {
+                        return prg_mod((b.window_control & 0x3F) * 0x2000 + (a & 0x1FFF));
+                    }
+                    return if (b.window_control & 0x80) != 0 { ram() } else { None };
+                }
+                if address < 0x6000 {
+                    return None;
+                }
+                let window = (a - 0x8000) / 0x2000;
+                let bank = if window == 3 { prg_len / 0x2000 - 1 } else { b.prg_banks[window as usize] };
+                prg_mod(bank * 0x2000 + (a & 0x1FFF))
+            }
+            Mapper::Camerica(b) => {
+                if address < 0x8000 {
+                    return ram();
+                }
+                let bank = if address < 0xC000 { b.prg_bank } else { cart.prg_banks() - 1 };
+                prg_mod(bank * PRG_BANK_SIZE + (a & 0x3FFF))
+            }
+        }
+    }
+
+    /// Resolves a PPU pattern address `$0000..=$1FFF` to a byte offset in `CHR` (space 3), side-effect-free.
+    #[inline]
+    pub fn chr_space_offset(&self, cart: &Cartridge, address: u16) -> Option<usize> {
+        let len = cart.chr_len();
+        if len <= 0 {
+            return None;
+        }
+        let off = match self {
+            Mapper::Nrom | Mapper::UxRom(_) | Mapper::AxRom(_) | Mapper::Camerica(_) => (address & 0x1FFF) as i32,
+            Mapper::Mmc2(b) => {
+                let bank = if address < 0x1000 {
+                    b.left_bank.get(b.left_latch as usize).copied().unwrap_or(0)
+                } else {
+                    b.right_bank.get(b.right_latch as usize).copied().unwrap_or(0)
+                };
+                bank * 0x1000 + (address as i32 & 0x0FFF)
+            }
+            _ => self.chr_offset(address),
+        };
+        Some(off.rem_euclid(len) as usize)
+    }
+
+    /// Resolves a Sunsoft-4 nametable address `$2000..=$2FFF` into `CHR` (space 3), side-effect-free.
+    #[inline]
+    pub fn nametable_chr_offset(&self, cart: &Cartridge, address: u16) -> Option<usize> {
+        let Mapper::Sunsoft4(b) = self else { return None };
+        let len = cart.chr_len();
+        if len <= 0 {
+            return None;
+        }
+        let index = (address as i32 - 0x2000) & 0x0FFF;
+        let table = index / 0x0400;
+        let register = match b.mirroring {
+            m::HORIZONTAL => table >> 1,
+            m::VERTICAL => table & 1,
+            m::SINGLE_SCREEN_UPPER => 1,
+            _ => 0,
+        };
+        Some((b.nametable_banks[register as usize] * 0x0400 + (index % 0x0400)).rem_euclid(len) as usize)
+    }
+
     /// `ReadPrg`, CPU `$4020`-`$FFFF`.
     #[inline]
     pub fn read_prg(&self, cart: &Cartridge, address: u16) -> u8 {

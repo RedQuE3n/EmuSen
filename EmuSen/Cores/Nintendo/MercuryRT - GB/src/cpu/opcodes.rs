@@ -292,6 +292,7 @@ impl Cpu {
             0xDA => self.jump(bus, self.flag(FLAG_C)),
             0xE9 => {
                 self.pc = self.hl();
+                bus.note_branch(self.pc);
                 4
             }
 
@@ -474,6 +475,7 @@ impl Cpu {
             return 8;
         }
         self.pc = self.pc.wrapping_add(offset as u16);
+        bus.note_branch(self.pc);
         12
     }
 
@@ -483,6 +485,7 @@ impl Cpu {
             return 12;
         }
         self.pc = target;
+        bus.note_branch(target);
         16
     }
 

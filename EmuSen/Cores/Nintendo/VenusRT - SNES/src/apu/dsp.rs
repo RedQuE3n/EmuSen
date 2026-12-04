@@ -146,6 +146,10 @@ pub struct Dsp {
     pub echo_length: u16,
     /// The left sample made at cycle 26, held until the right one at 27 so that the pair leaves whole (§69).
     pub left: i16,
+    /// Per-voice mute bitmask (bit n mutes voice n); not in the saved state.
+    pub mute_mask: u8,
+    /// Optional BRR sample byte addresses fetched when APURAM CDL is armed; not in the saved state.
+    pub cdl_pcm: Option<Vec<u16>>,
 }
 
 impl Default for Dsp {
@@ -184,6 +188,8 @@ impl Default for Dsp {
             echo_offset: 0,
             echo_length: 0,
             left: 0,
+            mute_mask: 0,
+            cdl_pcm: None,
         }
     }
 }
@@ -581,8 +587,15 @@ impl Dsp {
 
     fn s3b(&mut self, v: usize, ram: &[u8]) {
         let x = &mut self.voices[v];
-        x.header = ram[x.brr_addr as usize];
-        x.data = ram[x.brr_addr.wrapping_add(x.brr_offset as u16) as usize];
+        let hdr = x.brr_addr;
+        let dat = hdr.wrapping_add(x.brr_offset as u16);
+        x.header = ram[hdr as usize];
+        x.data = ram[dat as usize];
+        if let Some(log) = self.cdl_pcm.as_mut() {
+            log.push(hdr);
+            log.push(dat);
+            log.push(dat.wrapping_add(1));
+        }
     }
 
     fn s3c(&mut self, v: usize) {
@@ -636,9 +649,12 @@ impl Dsp {
     fn s4(&mut self, v: usize, ram: &[u8]) {
         let vol = self.vreg(v, 0) as i8 as i32;
         let eon = self.t_eon & (1 << v) != 0;
+        let muted = self.mute_mask & (1 << v) != 0;
         let x = &mut self.voices[v];
         let side = clamp16((x.out * vol) >> 6);
-        self.main[0] = clamp16(self.main[0] + side);
+        if !muted {
+            self.main[0] = clamp16(self.main[0] + side);
+        }
         if eon {
             self.echo[0] = clamp16(self.echo[0] + side);
         }
@@ -659,9 +675,12 @@ impl Dsp {
         let vol = self.vreg(v, 1) as i8 as i32;
         let eon = self.t_eon & (1 << v) != 0;
         let bit = 1u8 << v;
+        let muted = self.mute_mask & bit != 0;
         let x = &mut self.voices[v];
         let side = clamp16((x.out * vol) >> 6);
-        self.main[1] = clamp16(self.main[1] + side);
+        if !muted {
+            self.main[1] = clamp16(self.main[1] + side);
+        }
         if eon {
             self.echo[1] = clamp16(self.echo[1] + side);
         }
@@ -717,7 +736,7 @@ impl Dsp {
         self.fir_out[side] = fir;
         let (mvol, evol) = if side == 0 { (reg::MVOLL, reg::EVOLL) } else { (reg::MVOLR, reg::EVOLR) };
         let main = ((self.main[side] * self.regs[mvol] as i8 as i32) >> 7) as i16 as i32;
-        let echo = ((fir * self.regs[evol] as i8 as i32) >> 7) as i16 as i32;
+        let echo = if self.mute_mask == 0xFF { 0 } else { ((fir * self.regs[evol] as i8 as i32) >> 7) as i16 as i32 };
         let mut sample = clamp16(main + echo);
         if self.regs[reg::FLG] & 0x40 != 0 {
             sample = 0;

@@ -3,7 +3,7 @@
 //! target showed, so a debugger shows what it showed; the channels' and the cartridge's facts are for the NES pack's
 //! views alone (EmuSen_Backend.md §19.4, §22).
 
-use emusen_native::core::{UNIT_FIRST_ID, Unit};
+use emusen_native::core::{UNIT_FIRST_ID, Unit, status};
 
 use crate::apu::channels::{Envelope, PulseChannel};
 use crate::machine::Machine;
@@ -116,4 +116,102 @@ pub fn units(m: &Machine) -> Vec<Unit> {
 /// A unit's values in its registers' order, or `None` for an id no unit has.
 pub fn registers(m: &Machine, id: u32) -> Option<Vec<i64>> {
     unit(m, id).map(|(_, _, r)| r.into_iter().map(|(_, _, v)| v).collect())
+}
+
+fn set_pulse(c: &mut PulseChannel, index: u32, value: u64) -> Result<(), i32> {
+    match index {
+        0 => c.duty = (value & 0x03) as i32,
+        1 => c.timer_period = (value & 0x07FF) as i32,
+        2 => c.sweep_enabled = (value & 0x01) != 0,
+        3 => c.sweep_negate = (value & 0x01) != 0,
+        4 => c.sweep_shift = (value & 0x07) as i32,
+        5 => return Err(status::READ_ONLY),
+        6 => c.length_counter = (value & 0xFF) as i32,
+        7 => c.envelope.constant_volume = (value & 0x01) != 0,
+        8 => c.envelope.volume = (value & 0x0F) as i32,
+        9 => c.envelope.decay = (value & 0x0F) as i32,
+        _ => return Err(status::NOT_SUPPORTED),
+    }
+    Ok(())
+}
+
+/// Writes register `index` of unit `id`, masked to its declared width; rejects read-only wires with `READ_ONLY`.
+pub fn set_register(m: &mut Machine, id: u32, index: u32, value: u64) -> Result<(), i32> {
+    match id {
+        PPU => {
+            let p = &mut *m.bus.ppu;
+            match index {
+                0 => p.control = (value & 0xFF) as u8,
+                1 => p.mask = (value & 0xFF) as u8,
+                2 => return Err(status::READ_ONLY),
+                3 => p.oam_address = (value & 0xFF) as u8,
+                4 => p.v = (value & 0x7FFF) as u16,
+                5 => p.t = (value & 0x7FFF) as u16,
+                6 => p.fine_x = (value & 0x07) as u8,
+                7 => p.write_toggle = (value & 0x01) != 0,
+                8..=11 => return Err(status::READ_ONLY),
+                _ => return Err(status::NOT_SUPPORTED),
+            }
+            Ok(())
+        }
+        APU => match index {
+            0..=19 => {
+                m.bus.apu.write_register(0x4000 + index as u16, (value & 0xFF) as u8);
+                Ok(())
+            }
+            20 => {
+                m.bus.apu.write_register(0x4017, (value & 0xFF) as u8);
+                Ok(())
+            }
+            21 => Err(status::READ_ONLY),
+            _ => Err(status::NOT_SUPPORTED),
+        },
+        PULSE1 => set_pulse(&mut m.bus.apu.pulse1, index, value),
+        PULSE2 => set_pulse(&mut m.bus.apu.pulse2, index, value),
+        TRIANGLE => {
+            let t = &mut m.bus.apu.triangle;
+            match index {
+                0 => t.length_counter = (value & 0xFF) as i32,
+                1 => t.timer_period = (value & 0x07FF) as i32,
+                2 => t.control_flag = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            }
+            Ok(())
+        }
+        NOISE => {
+            let n = &mut m.bus.apu.noise;
+            match index {
+                0 => n.length_counter = (value & 0xFF) as i32,
+                1 => n.period_index = (value & 0x0F) as i32,
+                2 => n.short_mode = (value & 0x01) != 0,
+                3 => n.envelope.constant_volume = (value & 0x01) != 0,
+                4 => n.envelope.volume = (value & 0x0F) as i32,
+                5 => n.envelope.decay = (value & 0x0F) as i32,
+                _ => return Err(status::NOT_SUPPORTED),
+            }
+            Ok(())
+        }
+        DMC => {
+            let d = &mut m.bus.apu.dmc;
+            match index {
+                0 => d.bytes_remaining = (value & 0x0FFF) as i32,
+                1 => d.output_level = (value & 0x7F) as i32,
+                2 => d.rate_index = (value & 0x0F) as i32,
+                3 => d.sample_address = (value & 0xFFFF) as i32,
+                4 => d.sample_length = (value & 0x0FFF) as i32,
+                5 => d.r#loop = (value & 0x01) != 0,
+                _ => return Err(status::NOT_SUPPORTED),
+            }
+            Ok(())
+        }
+        BOARD => match index {
+            0 => Err(status::READ_ONLY),
+            n => m.bus.board.mapper.set_debug_register(n - 1, value),
+        },
+        CARTRIDGE => match index {
+            0..=2 => Err(status::READ_ONLY),
+            _ => Err(status::NOT_SUPPORTED),
+        },
+        _ => Err(status::NOT_SUPPORTED),
+    }
 }

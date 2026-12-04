@@ -1,6 +1,7 @@
 //! C#'s `Ppu.Timing.cs`: the dot-by-dot clock, modelled on Mesen's `NesPpu::Exec`. See Moon_PPU.md §1.
 
 use super::{Ppu, VISIBLE_SCANLINES};
+use crate::debug::DebugState;
 use crate::memory::Board;
 
 pub const LAST_DOT: i32 = 340;
@@ -9,18 +10,35 @@ impl Ppu {
     #[inline(always)]
     pub fn step(&mut self, dots: i32, board: &mut Board) {
         for _ in 0..dots {
-            self.tick(board);
+            self.tick::<false>(board, None);
+        }
+    }
+
+    #[inline(never)]
+    pub fn step_observed(&mut self, dots: i32, board: &mut Board, debug: &mut DebugState) {
+        for _ in 0..dots {
+            self.tick::<true>(board, Some(debug));
         }
     }
 
     #[inline(always)]
-    fn tick(&mut self, board: &mut Board) {
+    fn tick<const OBSERVED: bool>(&mut self, board: &mut Board, mut debug: Option<&mut DebugState>) {
         self.ppu_clock = self.ppu_clock.wrapping_add(1);
         if self.cycle < LAST_DOT {
             self.cycle += 1;
-            self.run_dot(board);
+            if OBSERVED {
+                if let Some(d) = debug.as_deref_mut() {
+                    d.check_raster_dot(self.scanline, self.cycle);
+                }
+            }
+            self.run_dot::<OBSERVED>(board, debug);
         } else {
             self.begin_scanline();
+            if OBSERVED {
+                if let Some(d) = debug.as_deref_mut() {
+                    d.check_raster_dot(self.scanline, self.cycle);
+                }
+            }
         }
     }
 
@@ -36,9 +54,9 @@ impl Ppu {
     }
 
     #[inline(always)]
-    fn run_dot(&mut self, board: &mut Board) {
+    fn run_dot<const OBSERVED: bool>(&mut self, board: &mut Board, debug: Option<&mut DebugState>) {
         if self.scanline < VISIBLE_SCANLINES {
-            self.run_visible_dot(board);
+            self.run_visible_dot::<OBSERVED>(board, debug);
         } else if self.scanline == self.timing.vblank_scanline && self.cycle == 1 {
             if !self.suppress_v_blank {
                 self.status |= 0x80;
@@ -50,13 +68,13 @@ impl Ppu {
     }
 
     #[inline(always)]
-    fn run_visible_dot(&mut self, board: &mut Board) {
+    fn run_visible_dot<const OBSERVED: bool>(&mut self, board: &mut Board, debug: Option<&mut DebugState>) {
         self.fetch_for_dot(board);
         if self.cycle <= 256 && ((self.cycle - 1 - self.oam[3] as i32) as u32) < 8 && (self.status & 0x40) == 0 {
             self.detect_sprite0_hit(board);
         }
         if self.cycle == 256 {
-            self.render_scanline(self.scanline, board);
+            self.render_scanline::<OBSERVED>(self.scanline, board, debug);
             if self.rendering_enabled() {
                 self.increment_y();
             }

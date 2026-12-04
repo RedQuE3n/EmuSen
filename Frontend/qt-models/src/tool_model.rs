@@ -584,12 +584,17 @@ impl qobject::ToolModel {
         let cheats_game = self.cheats_game.to_string();
         let session_game = self.session_game.to_string();
         let master_on = self.master_cheats;
+        let is_open = self.open;
         if let Some(tool) = self.as_mut().rust_mut().shown.as_mut() {
             tool.set_eclipse(e);
             tool.set_console_counts(counts);
-            tool.eclipse_set_cheats_target(&cheats_game, &session_game, master_on);
-            if refresh {
-                tool.refresh();
+            if refresh || !is_open {
+                tool.eclipse_set_cheats_target_no_refresh(&cheats_game, &session_game, master_on);
+                if refresh {
+                    tool.refresh();
+                }
+            } else {
+                tool.eclipse_set_cheats_target(&cheats_game, &session_game, master_on);
             }
         }
         self.fill();

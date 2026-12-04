@@ -30,6 +30,19 @@ pub trait CpuBus {
     /// A return has popped its address; the debugger's seam, empty on the plain bus.
     #[inline(always)]
     fn note_return(&mut self) {}
+    /// A taken jump or relative branch; the debugger's seam, empty on the plain bus.
+    #[inline(always)]
+    fn note_branch(&mut self, _target: u16) {}
+    /// Instruction opcode fetch; defaults to `read` on the plain bus.
+    #[inline(always)]
+    fn fetch_opcode(&mut self, address: u16) -> u8 {
+        self.read(address)
+    }
+    /// Instruction operand or CB-suffix fetch; defaults to `read` on the plain bus.
+    #[inline(always)]
+    fn fetch_operand(&mut self, address: u16) -> u8 {
+        self.read(address)
+    }
 }
 
 /// An opcode no SM83 has; C# throws `NotSupportedException` with its address.
@@ -147,7 +160,7 @@ impl Cpu {
         }
 
         self.last_instruction_pc = self.pc;
-        let opcode = self.fetch(bus);
+        let opcode = self.fetch_opcode(bus);
         if self.halt_bug {
             self.pc = self.pc.wrapping_sub(1);
             self.halt_bug = false;
@@ -200,10 +213,21 @@ impl Cpu {
     }
 
     #[inline(always)]
+    fn fetch_opcode<B: CpuBus>(&mut self, bus: &mut B) -> u8 {
+        let pc = self.pc;
+        self.pc = pc.wrapping_add(1);
+        bus.tick(4);
+        *self.ticked_this_step += 4;
+        bus.fetch_opcode(pc)
+    }
+
+    #[inline(always)]
     fn fetch<B: CpuBus>(&mut self, bus: &mut B) -> u8 {
         let pc = self.pc;
         self.pc = pc.wrapping_add(1);
-        self.read_cycle(bus, pc)
+        bus.tick(4);
+        *self.ticked_this_step += 4;
+        bus.fetch_operand(pc)
     }
 
     #[inline(always)]

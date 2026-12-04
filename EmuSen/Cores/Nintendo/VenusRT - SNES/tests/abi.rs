@@ -17,7 +17,25 @@ fn venusrt_claims_the_snes_images_and_its_capabilities() {
     assert_eq!(1, systems.len());
     let extensions: Vec<&str> = systems[0].get("extensions").and_then(Value::as_array).unwrap().iter().filter_map(Value::as_str).collect();
     assert_eq!(vec![".smc", ".sfc"], extensions);
-    let wanted = caps::RESET | caps::SNAPSHOT | caps::BATTERY_DIRTY | caps::ROM_PATCHES | caps::CHEAT_POKES | caps::SETTINGS | caps::DEBUG | caps::DEBUG_STACK | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE;
+    let wanted = caps::RESET
+        | caps::SNAPSHOT
+        | caps::BATTERY_DIRTY
+        | caps::ROM_PATCHES
+        | caps::CHEAT_POKES
+        | caps::SETTINGS
+        | caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::PHASES
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
     assert_eq!(wanted, lib.capabilities());
 }
 

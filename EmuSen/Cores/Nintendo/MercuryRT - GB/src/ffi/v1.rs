@@ -2,14 +2,16 @@
 //! See EmuSen_CoreAPI.md §13.1, §23, EmuSen_Backend.md §17.
 
 use emusen_native::core::{
-    self as v1, Battery, Button, Choice, Control, Controller, Create, Effect, FrameInfo, Info, Instruction, MachineInfo, Port, Processor, Reference, Region,
-    Scope, Setting, SettingKind, Space, StateFormat, System, UNIT_FIRST_ID, Unit, Video, caps, status,
+    self as v1, Battery, Button, Choice, Control, Controller, Create, Effect, FrameInfo, HwEvent, Info, Instruction, MachineInfo, Port, Processor, RasterPos,
+    Reference, Region, Scope, Setting, SettingKind, Space, StateFormat, System, TraceRecord, UNIT_FIRST_ID, Unit, Video, caps, status,
 };
 
 use super::{BATTERY_SPACE, SCREEN_HEIGHT, SCREEN_WIDTH, STATUS_ILLEGAL_OPCODE, STATUS_TOO_SHORT, STATUS_UNKNOWN_MODEL, STATUS_UNSUPPORTED_BOARD, build_rom_patches};
-use crate::debug::Hooks;
+use crate::cpu::{FLAG_C, FLAG_H, FLAG_N, FLAG_Z};
+use crate::debug::{DebugState, Hooks, cdl_cfg, cdl_write, hw_event, hw_events, raster, trace_cfg};
 use crate::machine::{CPU_CLOCK_HZ, CYCLES_PER_FRAME, Machine, Model, OLDEST_READABLE_VERSION, STATE_VERSION};
 use crate::memory::cartridge::RomError;
+use crate::ppu::{PpuMode, timing::{CYCLES_PER_SCANLINE, TOTAL_SCANLINES}};
 
 /// The spaces, numbered as the ABI numbers them: the cartridge's ROM is read only, as the shim's target showed it, and so are the colour
 /// palette RAM's two halves after CPUBUS (EmuSen_Backend.md §17.2 D5).
@@ -92,6 +94,22 @@ fn pulse_values(p: &crate::apu::channels::PulseChannel, sweep: bool) -> Vec<i64>
     v
 }
 
+fn set_pulse_reg(p: &mut crate::apu::channels::PulseChannel, sweep: bool, index: u32, value: u64) -> Result<(), i32> {
+    match index {
+        0 => p.enabled = value & 1 != 0,
+        1 => p.dac_enabled = value & 1 != 0,
+        2 => p.duty = (value & 3) as i32,
+        3 => p.frequency = (value & 0x7FF) as i32,
+        4 => p.envelope.volume = (value & 0x0F) as i32,
+        5 => p.length.counter = (value & 0xFF) as i32,
+        6 if sweep => p.sweep_period = (value & 7) as i32,
+        7 if sweep => p.sweep_shift = (value & 7) as i32,
+        8 if sweep => p.sweep_negate = value & 1 != 0,
+        _ => return Err(status::NOT_SUPPORTED),
+    }
+    Ok(())
+}
+
 /// The pad's bits (right, left, up, down, A, B, select, start) in `MercuryCore.PadButtons`' order, the order a bindings screen shows them.
 const PAD: [(u32, Control, &str); 8] = [
     (2, Control::Up, "Up"),
@@ -119,7 +137,20 @@ fn pad() -> Controller {
 }
 
 impl v1::Core for Machine {
-    const CAPABILITIES: u64 = caps::AUDIO_PEEK | caps::MUTES | caps::ROM_PATCHES | caps::DEBUG | caps::DEBUG_STACK | caps::DEBUG_REGISTERS | caps::DEBUG_DISASSEMBLE;
+    const CAPABILITIES: u64 = caps::PHASES
+        | caps::AUDIO_PEEK
+        | caps::MUTES
+        | caps::ROM_PATCHES
+        | caps::DEBUG
+        | caps::DEBUG_STACK
+        | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         let system = |id: &str, name: &str, ext: &str| System {
@@ -217,12 +248,19 @@ impl v1::Core for Machine {
             spaces: SPACES
                 .iter()
                 .enumerate()
-                .map(|(id, &name)| Space { cheats: id == 3, side_effects: id == 6, reports_stores: (1..=5).contains(&id), read_only: id == 0 || id >= 7, ..Space::new(id as u32, name) })
+                .map(|(id, &name)| Space {
+                    cheats: id == 3,
+                    side_effects: id == 6,
+                    reports_stores: (1..=5).contains(&id),
+                    reports_loads: (0..=5).contains(&id),
+                    read_only: id == 0 || id >= 7,
+                    ..Space::new(id as u32, name)
+                })
                 .collect(),
             processors: vec![Processor { id: 0, name: "CPU".into(), pc_bits: 16, registers: REGISTERS.iter().map(|&(n, b)| (n.to_owned(), b)).collect(), code_space: None }],
             battery: if battery { vec![Battery::game(0, ".srm")] } else { Vec::new() },
             state: StateFormat { format: "MERC".into(), version: STATE_VERSION as i64, loads_from: (OLDEST_READABLE_VERSION..=STATE_VERSION).map(i64::from).collect() },
-            phases: Vec::new(),
+            phases: vec!["frame".into()],
             patches: Some((0, 0x7FFF)),
             skip_rendering_state_neutral: false,
             firmware: Vec::new(),
@@ -243,6 +281,10 @@ impl v1::Core for Machine {
 
     fn frame_count(&self) -> i64 {
         self.total_frames
+    }
+
+    fn phases(&self) -> Vec<i64> {
+        vec![self.debug.last_frame_ns]
     }
 
     fn frame_info(&self) -> FrameInfo {
@@ -331,7 +373,7 @@ impl v1::Core for Machine {
     }
 
     fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
-        self.run_frame_debug(flags).map_err(|e| {
+        self.run_frame_debug_detail(flags, detail).map_err(|e| {
             *detail = ((e.opcode as u64) << 16) | e.pc as u64;
             v1::detail(&format!("opcode ${:02X} at ${:04X} is no SM83's", e.opcode, e.pc));
             STATUS_ILLEGAL_OPCODE
@@ -458,6 +500,265 @@ impl v1::Core for Machine {
         }
         Ok(out)
     }
+
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        match processor {
+            0 => match index {
+                0 => self.cpu.a = (value & 0xFF) as u8,
+                1 => self.cpu.f = (value & 0xF0) as u8,
+                2 => self.cpu.set_bc((value & 0xFFFF) as u16),
+                3 => self.cpu.set_de((value & 0xFFFF) as u16),
+                4 => self.cpu.set_hl((value & 0xFFFF) as u16),
+                5 => self.cpu.sp = (value & 0xFFFF) as u16,
+                6 => self.cpu.pc = (value & 0xFFFF) as u16,
+                7..=10 => {
+                    let mask = [FLAG_Z, FLAG_N, FLAG_H, FLAG_C][(index - 7) as usize];
+                    if value & 1 != 0 {
+                        self.cpu.f |= mask;
+                    } else {
+                        self.cpu.f &= !mask;
+                    }
+                }
+                11 => {
+                    self.cpu.ime = value & 1 != 0;
+                    self.cpu.ime_scheduled = false;
+                }
+                12 => {
+                    let h = value & 1 != 0;
+                    self.cpu.halted = h;
+                    *self.bus.cpu_halted = h;
+                }
+                13 => self.bus.interrupt_enable = (value & 0xFF) as u8,
+                14 => self.bus.interrupt_flags = (value & 0x1F) as u8,
+                15 => return Err(status::READ_ONLY),
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            PPU => match index {
+                0 => self.bus.ppu.write_lcdc((value & 0xFF) as u8, &mut self.bus.interrupt_flags),
+                1 => self.bus.ppu.write_stat((value & 0xFF) as u8, &mut self.bus.interrupt_flags),
+                2 => self.bus.ppu.scy = (value & 0xFF) as u8,
+                3 => self.bus.ppu.scx = (value & 0xFF) as u8,
+                4 | 11 | 12 | 13 => return Err(status::READ_ONLY),
+                5 => self.bus.ppu.write_lyc((value & 0xFF) as u8, &mut self.bus.interrupt_flags),
+                6 => self.bus.ppu.bgp = (value & 0xFF) as u8,
+                7 => self.bus.ppu.obp0 = (value & 0xFF) as u8,
+                8 => self.bus.ppu.obp1 = (value & 0xFF) as u8,
+                9 => self.bus.ppu.wy = (value & 0xFF) as u8,
+                10 => self.bus.ppu.wx = (value & 0xFF) as u8,
+                14 if *self.bus.cgb => self.bus.vram_bank = (value & 1) as i32,
+                15 if *self.bus.cgb => self.bus.wram_bank = (value & 7) as i32,
+                16 if *self.bus.cgb => self.bus.ppu.write_bg_palette_index((value & 0xFF) as u8),
+                17 if *self.bus.cgb => self.bus.ppu.write_obj_palette_index((value & 0xFF) as u8),
+                18 if *self.bus.cgb => {
+                    self.bus.speed_switch_armed = value & 1 != 0;
+                    self.bus.double_speed = value & 0x80 != 0;
+                }
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            APU => match index {
+                0..=22 => self.bus.apu.write_register(0xFF10 + index as u16, (value & 0xFF) as u8),
+                23 => self.bus.apu.write_register(0xFF26, if value & 1 != 0 { 0x80 } else { 0x00 }),
+                24 => return Err(status::READ_ONLY),
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            TIMER => match index {
+                0 => self.bus.div_counter = ((value & 0xFF) as u16) << 8,
+                1 => self.bus.tima = (value & 0xFF) as u8,
+                2 => self.bus.tma = (value & 0xFF) as u8,
+                3 => self.bus.tac = (value & 0x07) as u8,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            PULSE1 => return set_pulse_reg(&mut self.bus.apu.pulse1, true, index, value),
+            PULSE2 => return set_pulse_reg(&mut self.bus.apu.pulse2, false, index, value),
+            WAVE => match index {
+                0 => self.bus.apu.wave.enabled = value & 1 != 0,
+                1 => self.bus.apu.wave.dac_enabled = value & 1 != 0,
+                2 => self.bus.apu.wave.frequency = (value & 0x7FF) as i32,
+                3 => self.bus.apu.wave.volume_code = (value & 3) as i32,
+                4 => self.bus.apu.wave.length.counter = (value & 0x1FF) as i32,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            NOISE => match index {
+                0 => self.bus.apu.noise.enabled = value & 1 != 0,
+                1 => self.bus.apu.noise.dac_enabled = value & 1 != 0,
+                2 => self.bus.apu.noise.clock_shift = (value & 0x0F) as i32,
+                3 => self.bus.apu.noise.divisor_code = (value & 0x07) as i32,
+                4 => self.bus.apu.noise.short_mode = value & 1 != 0,
+                5 => self.bus.apu.noise.envelope.volume = (value & 0x0F) as i32,
+                6 => self.bus.apu.noise.length.counter = (value & 0xFF) as i32,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            HDMA if *self.bus.cgb => match index {
+                0 => self.bus.hdma_blocks_left = (value & 0xFF) as i32,
+                1 => self.bus.hdma_is_h_blank_driven = value & 1 != 0,
+                2 => self.bus.hdma_source = (value & 0xFFFF) as u16,
+                3 => self.bus.hdma_destination = (value & 0x1FFF) as u16,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            _ => return Err(status::NOT_SUPPORTED),
+        }
+        Ok(())
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        if flags != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        self.debug_disassemble(processor, space, address, count)
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        if flags & !trace_cfg::ALL != 0 || processor_mask & !1 != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        if flags & trace_cfg::CLEAR != 0 {
+            self.debug.trace_queue.clear();
+        }
+        self.debug.trace_mask = processor_mask;
+        self.debug.trace_flags = flags & !trace_cfg::CLEAR;
+        Ok(())
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.debug.trace_queue.len())
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        let n = out.len().min(self.debug.trace_queue.len());
+        for slot in &mut out[..n] {
+            *slot = self.debug.trace_queue.pop_front().unwrap();
+        }
+        Ok(n)
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        if categories & !hw_event::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let valid_raster = match stop_scanline {
+            raster::NONE => stop_dot == raster::NONE,
+            raster::ANY => stop_dot >= 0,
+            s if s >= 0 => stop_dot == raster::NONE || stop_dot >= 0,
+            _ => false,
+        };
+        if !valid_raster {
+            return Err(status::NOT_SUPPORTED);
+        }
+        self.debug.event_categories = categories;
+        self.debug.stop_scanline = stop_scanline;
+        self.debug.stop_dot = stop_dot;
+        self.debug.raster_pending = false;
+        Ok(())
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        match which {
+            hw_events::LAST_FRAME => Ok(&self.debug.last_events),
+            hw_events::CURRENT_FRAME => Ok(&self.debug.current_events),
+            _ => Err(status::NOT_SUPPORTED),
+        }
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        let p = &self.bus.ppu;
+        let mut flags = 0u32;
+        if p.ly >= 144 {
+            flags |= raster::VBLANK;
+        }
+        if p.is_mode(PpuMode::HBlank) {
+            flags |= raster::HBLANK;
+        }
+        if p.lcd_enabled() {
+            flags |= raster::DISPLAY_ENABLED;
+        }
+        Ok(RasterPos {
+            size: std::mem::size_of::<RasterPos>() as u32,
+            flags,
+            frame: self.total_frames.max(0) as u64,
+            scanline: p.ly as i32,
+            dot: p.dot,
+            total_scanlines: TOTAL_SCANLINES as u32,
+            dots_per_scanline: CYCLES_PER_SCANLINE as u32,
+        })
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        if space as usize >= SPACES.len() {
+            return Err(status::NO_SUCH_SPACE);
+        }
+        if flags & !cdl_cfg::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let Some(slot) = DebugState::cdl_slot(space) else {
+            return Err(status::NOT_SUPPORTED);
+        };
+        if flags & cdl_cfg::CLEAR != 0 {
+            self.debug.cdl_maps[slot].fill(0);
+        }
+        let armed = flags & cdl_cfg::ARM != 0;
+        self.debug.cdl_armed[slot] = armed;
+        if armed {
+            let size = Machine::space_size(self, space);
+            self.debug.cdl_maps[slot].resize(size, 0);
+        }
+        self.debug.refresh_cdl_any();
+        Ok(())
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        if space as usize >= SPACES.len() {
+            return Err(status::NO_SUCH_SPACE);
+        }
+        let Some(slot) = DebugState::cdl_slot(space) else {
+            return Err(status::NOT_SUPPORTED);
+        };
+        Ok(&self.debug.cdl_maps[slot])
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        if space as usize >= SPACES.len() {
+            return Err(status::NO_SUCH_SPACE);
+        }
+        if mode > cdl_write::OR {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let Some(slot) = DebugState::cdl_slot(space) else {
+            return Err(status::NOT_SUPPORTED);
+        };
+        let size = Machine::space_size(self, space);
+        if self.debug.cdl_maps[slot].len() != size {
+            self.debug.cdl_maps[slot].resize(size, 0);
+        }
+        let start = address as usize;
+        if start >= size {
+            return Ok(0);
+        }
+        let n = data.len().min(size - start);
+        if mode == cdl_write::OR {
+            for (d, &s) in self.debug.cdl_maps[slot][start..start + n].iter_mut().zip(&data[..n]) {
+                *d |= s;
+            }
+        } else {
+            self.debug.cdl_maps[slot][start..start + n].copy_from_slice(&data[..n]);
+        }
+        Ok(n)
+    }
 }
 
-emusen_native::core_exports!(Machine; audio_peek, mutes, rom_patches, debug, debug_stack, debug_registers, debug_disassemble);
+emusen_native::core_exports!(
+    Machine;
+    phases,
+    audio_peek,
+    mutes,
+    rom_patches,
+    debug,
+    debug_stack,
+    debug_registers,
+    debug_disassemble,
+    debug_reads,
+    debug_set_register,
+    debug_disassemble_ex,
+    debug_trace,
+    debug_events,
+    debug_cdl,
+);

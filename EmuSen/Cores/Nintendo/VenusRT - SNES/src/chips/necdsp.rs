@@ -166,10 +166,37 @@ impl NecDsp {
     pub fn run_to(&mut self, clock: u64) {
         let target = (clock as u128 * self.ratio.0 as u128 / self.ratio.1 as u128) as u64;
         while self.cycles < target {
+            let mut want_trace = false;
+            let mut trace_flags = 0u32;
             if let Some(p) = self.probe.as_mut() {
                 // The debugger's address is the opcode's byte offset in the program, three bytes each.
                 if p.before(self.pc as u32 * 3) {
                     return;
+                }
+                want_trace = p.trace;
+                trace_flags = p.trace_flags;
+            }
+            if want_trace {
+                let op = self.program.get(self.pc as usize).copied().unwrap_or(0).to_le_bytes();
+                let mut rec = emusen_native::core::TraceRecord {
+                    size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
+                    cycle: self.cycles,
+                    pc: self.pc as u64 * 3,
+                    scanline: -1,
+                    dot: -1,
+                    processor: 2,
+                    insn_len: 3,
+                    mem_space: 0xFF,
+                    ..Default::default()
+                };
+                rec.insn_bytes[..3].copy_from_slice(&op[..3]);
+                if trace_flags & emusen_native::debug::trace_cfg::REGISTERS != 0 {
+                    rec.reg_count = 8;
+                    rec.reg_indices = [0, 1, 2, 3, 6, 7, 10, 11];
+                    rec.regs = [self.pc as u64, self.rp as u64, self.dp as u64, self.sp as u64, self.a as u64, self.b as u64, self.sr as u64, self.dr as u64];
+                }
+                if let Some(p) = self.probe.as_mut() {
+                    p.trace_records.push(rec);
                 }
             }
             self.step();

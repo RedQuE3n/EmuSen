@@ -49,6 +49,8 @@ pub struct Machine {
     pub debug_stopped: u32,
     pub debug_breakpoints: [Vec<(i32, i32)>; 2],
     pub took: u8,
+    /// v1.20 trace, hardware events, raster stops, CDL bitmaps, and frame phase timing; not in the state.
+    pub debug_v120: crate::debugger::DebugV120,
 }
 
 impl Machine {
@@ -121,6 +123,7 @@ impl Machine {
             debug_stopped: 0,
             debug_breakpoints: [Vec::new(), Vec::new()],
             took: 0,
+            debug_v120: crate::debugger::DebugV120::default(),
         };
         // The datasheet leaves SL uninitialised at power-on; $02 puts S at $01FF after the reset's three stack cycles.
         m.cpu.s = 0x0102;
@@ -148,6 +151,7 @@ impl Machine {
             b.iram.copy_from_slice(&a.iram);
         }
         m.sys.apu = crate::apu::smp::Smp::with_boot(old.timing.pal, old.apu.boot_file.then_some(old.apu.boot));
+        m.sys.apu.dsp.mute_mask = old.apu.dsp.mute_mask;
         m.sys.apu.ram.copy_from_slice(&old.apu.ram);
         m.sys.timing.frame = old.timing.frame;
         m.sys.patches = std::mem::take(&mut old.patches);
@@ -160,6 +164,7 @@ impl Machine {
         m.pokes = std::mem::take(&mut self.pokes);
         m.hooks = self.hooks.clone();
         m.debug_breakpoints = std::mem::take(&mut self.debug_breakpoints);
+        m.debug_v120 = std::mem::take(&mut self.debug_v120);
         *self = m;
     }
 
@@ -189,11 +194,18 @@ impl Machine {
         self.sys.apu.out.clear();
     }
 
-    /// One instruction, or the interrupt the machine takes instead. The check is made just before an instruction's
-    /// final cycle (anomie's timing document), so it sees the lines as that cycle found them, and the I flag before
-    /// CLI, SEI, PLP, REP or SEP changed it in that cycle. NMI's edge wins over IRQ's level. WAI ends on either line
-    /// with two internal cycles.
+    /// Steps one S-CPU instruction or interrupt on the plain zero-overhead bus.
     pub fn step(&mut self) {
+        self.step_inner::<false>();
+    }
+
+    /// Steps one S-CPU instruction or interrupt through `ObsBus` for debugger observation.
+    pub(crate) fn step_observed(&mut self) {
+        self.step_inner::<true>();
+    }
+
+    #[inline]
+    fn step_inner<const OBS: bool>(&mut self) {
         self.sys.dev.pads = self.pads;
         // What the check saw is taken, though the final cycle cleared or disabled the line (D-10).
         let irq = self.sys.dev.irq_at_cycle;
@@ -203,10 +215,20 @@ impl Machine {
                 self.cpu.waiting = false;
                 self.woke = true;
                 let at = ((self.cpu.pbr as u32) << 16) | self.cpu.pc as u32;
-                crate::cpu::Bus::idle(&mut self.sys, at, 0);
-                crate::cpu::Bus::idle(&mut self.sys, at, 0);
+                if OBS {
+                    let mut bus = crate::bus::ObsBus(&mut self.sys);
+                    crate::cpu::Bus::idle(&mut bus, at, 0);
+                    crate::cpu::Bus::idle(&mut bus, at, 0);
+                } else {
+                    crate::cpu::Bus::idle(&mut self.sys, at, 0);
+                    crate::cpu::Bus::idle(&mut self.sys, at, 0);
+                }
             } else {
-                self.cpu.step(&mut self.sys);
+                if OBS {
+                    self.cpu.step(&mut crate::bus::ObsBus(&mut self.sys));
+                } else {
+                    self.cpu.step(&mut self.sys);
+                }
                 self.instruction_end();
                 return;
             }
@@ -214,14 +236,22 @@ impl Machine {
         if nmi || (self.sys.dev.nmi_pending && self.woke) {
             self.sys.dev.nmi_pending = false;
             self.record(0, 1);
-            self.cpu.interrupt(&mut self.sys, Interrupt::Nmi);
+            if OBS {
+                self.cpu.interrupt(&mut crate::bus::ObsBus(&mut self.sys), Interrupt::Nmi);
+            } else {
+                self.cpu.interrupt(&mut self.sys, Interrupt::Nmi);
+            }
             self.i_checked = true;
             self.woke = false;
             return;
         }
         if (irq || (self.woke && (self.sys.timing.irq_flag || self.sys.cart_irq))) && !self.i_checked && !self.cpu.stopped {
             self.record(0, 2);
-            self.cpu.interrupt(&mut self.sys, Interrupt::Irq);
+            if OBS {
+                self.cpu.interrupt(&mut crate::bus::ObsBus(&mut self.sys), Interrupt::Irq);
+            } else {
+                self.cpu.interrupt(&mut self.sys, Interrupt::Irq);
+            }
             self.i_checked = true;
             self.woke = false;
             return;
@@ -232,7 +262,11 @@ impl Machine {
         let before = self.cpu.p & crate::cpu::flag::I != 0;
         self.record(opcode, 0);
         let clock = self.sys.timing.clock;
-        self.cpu.step(&mut self.sys);
+        if OBS {
+            self.cpu.step(&mut crate::bus::ObsBus(&mut self.sys));
+        } else {
+            self.cpu.step(&mut self.sys);
+        }
         self.instruction_end();
         if let Some(t) = &mut self.trace {
             let n = t.len();

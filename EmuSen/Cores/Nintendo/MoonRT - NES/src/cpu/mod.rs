@@ -175,21 +175,21 @@ impl Cpu {
     }
 
     fn read_vector<B: CpuBus>(&mut self, bus: &mut B, vector: u16) -> u16 {
-        let lo = self.read(bus, vector) as u16;
-        let hi = self.read(bus, vector.wrapping_add(1)) as u16;
+        let lo = self.read_data(bus, vector) as u16;
+        let hi = self.read_data(bus, vector.wrapping_add(1)) as u16;
         lo | (hi << 8)
     }
 
     /// `MemoryBus.Tick`, then the two lines it sets, in C#'s order (Moon_Native.md §2.5).
     #[inline(always)]
     fn tick<B: CpuBus>(&mut self, bus: &mut B) {
-        self.irq_line = bus.tick();
+        self.irq_line = bus.tick_cycle();
     }
 
     /// `MemoryBus.EndCycle`: the third dot, then /NMI as the cycle's end sees it.
     #[inline(always)]
     fn end_cycle<B: CpuBus>(&mut self, bus: &mut B) {
-        let nmi = bus.end_cycle();
+        let nmi = bus.end_bus_cycle();
         self.set_nmi_line(nmi);
     }
 
@@ -200,9 +200,17 @@ impl Cpu {
             self.run_dma(bus, address);
         }
         self.begin_cycle(bus);
-        let value = bus.read(address);
+        let value = bus.bus_read(address);
         self.end_cycle(bus);
         self.sample_interrupts();
+        value
+    }
+
+    /// Data read cycle: performs the bus read and reports logical data reads to observed hooks.
+    #[inline(always)]
+    fn read_data<B: CpuBus>(&mut self, bus: &mut B, address: u16) -> u8 {
+        let value = self.read(bus, address);
+        bus.note_data_read(address, value);
         value
     }
 
@@ -286,7 +294,9 @@ impl Cpu {
                 self.note_dmc_halt(bus, &mut dmc_halt);
             }
             self.begin_cycle(bus);
-            let value = bus.dma_read(source.wrapping_add(i), address, true);
+            let dma_addr = source.wrapping_add(i);
+            let value = bus.dma_read(dma_addr, address, true);
+            bus.note_oam_dma_read(dma_addr, value);
             self.end_cycle(bus);
             self.sample_interrupts();
             self.note_dmc_halt(bus, &mut dmc_halt);
@@ -310,7 +320,7 @@ impl Cpu {
 
     fn halted_read<B: CpuBus>(&mut self, bus: &mut B, address: u16) {
         self.begin_cycle(bus);
-        bus.read(address);
+        bus.bus_read(address);
         self.end_cycle(bus);
         self.sample_interrupts();
     }
@@ -320,6 +330,7 @@ impl Cpu {
         self.begin_cycle(bus);
         let fetch = bus.apu.dmc.dma_address();
         let value = bus.dma_read(fetch, halted, false);
+        bus.note_dmc_dma(fetch, value);
         bus.apu.dmc.complete_dma(value);
         self.end_cycle(bus);
         self.sample_interrupts();
@@ -351,7 +362,7 @@ impl Cpu {
     #[inline(always)]
     fn pull<B: CpuBus>(&mut self, bus: &mut B) -> u8 {
         self.s = self.s.wrapping_add(1);
-        self.read(bus, 0x0100 | self.s as u16)
+        self.read_data(bus, 0x0100 | self.s as u16)
     }
 
     fn pull_with_dummy<B: CpuBus>(&mut self, bus: &mut B) -> u8 {

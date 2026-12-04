@@ -9,13 +9,6 @@ impl Cpu {
     }
 
     #[inline(always)]
-    fn addr_immediate(&mut self) -> u16 {
-        let pc = self.pc;
-        self.pc = pc.wrapping_add(1);
-        pc
-    }
-
-    #[inline(always)]
     fn fetch<B: CpuBus>(&mut self, bus: &mut B) -> u8 {
         let pc = self.pc;
         self.pc = pc.wrapping_add(1);
@@ -57,16 +50,16 @@ impl Cpu {
         let pointer = self.fetch(bus);
         self.read(bus, pointer as u16);
         let indexed = pointer.wrapping_add(self.x);
-        let lo = self.read(bus, indexed as u16) as u16;
-        let hi = self.read(bus, indexed.wrapping_add(1) as u16) as u16;
+        let lo = self.read_data(bus, indexed as u16) as u16;
+        let hi = self.read_data(bus, indexed.wrapping_add(1) as u16) as u16;
         lo | (hi << 8)
     }
 
     #[inline(always)]
     fn addr_indirect_indexed<B: CpuBus>(&mut self, bus: &mut B, always_fixup: bool) -> u16 {
         let pointer = self.fetch(bus);
-        let lo = self.read(bus, pointer as u16) as u16;
-        let hi = self.read(bus, pointer.wrapping_add(1) as u16) as u16;
+        let lo = self.read_data(bus, pointer as u16) as u16;
+        let hi = self.read_data(bus, pointer.wrapping_add(1) as u16) as u16;
         let base = lo | (hi << 8);
         let effective = base.wrapping_add(self.y as u16);
         if always_fixup || (effective & 0xFF00) != (base & 0xFF00) {
@@ -90,8 +83,8 @@ impl Cpu {
 
     fn addr_indirect_indexed_unstable<B: CpuBus>(&mut self, bus: &mut B) -> (u16, u8, bool) {
         let pointer = self.fetch(bus);
-        let lo = self.read(bus, pointer as u16) as u16;
-        let hi = self.read(bus, pointer.wrapping_add(1) as u16);
+        let lo = self.read_data(bus, pointer as u16) as u16;
+        let hi = self.read_data(bus, pointer.wrapping_add(1) as u16);
         let base = lo | ((hi as u16) << 8);
         let effective = base.wrapping_add(self.y as u16);
         let crossed = (effective & 0xFF00) != (base & 0xFF00);
@@ -104,14 +97,14 @@ impl Cpu {
     /// The untouched value goes back before the modified one - see Moon_CPU.md §3.3.
     #[inline(always)]
     fn rmw_fetch<B: CpuBus>(&mut self, bus: &mut B, address: u16) -> u8 {
-        let value = self.read(bus, address);
+        let value = self.read_data(bus, address);
         self.write(bus, address, value);
         value
     }
 
     #[inline(always)]
     fn load<B: CpuBus>(&mut self, bus: &mut B, address: u16) -> u8 {
-        self.read(bus, address)
+        self.read_data(bus, address)
     }
 
     // Arithmetic, logic, shifts.
@@ -233,6 +226,7 @@ impl Cpu {
             self.read(bus, (self.pc & 0xFF00) | (target & 0x00FF));
         }
         self.pc = target;
+        bus.note_branch(target);
     }
 
     fn set_flag_opcode<B: CpuBus>(&mut self, bus: &mut B, flag: u8, value: bool) {
@@ -316,9 +310,10 @@ impl Cpu {
 
     fn op_jmp_indirect<B: CpuBus>(&mut self, bus: &mut B) {
         let pointer = self.addr_absolute(bus);
-        let lo = self.read(bus, pointer) as u16;
-        let hi = self.read(bus, (pointer & 0xFF00) | (pointer.wrapping_add(1) & 0x00FF)) as u16;
+        let lo = self.read_data(bus, pointer) as u16;
+        let hi = self.read_data(bus, (pointer & 0xFF00) | (pointer.wrapping_add(1) & 0x00FF)) as u16;
         self.pc = lo | (hi << 8);
+        bus.note_branch(self.pc);
     }
 
     fn op_jam<B: CpuBus>(&mut self, bus: &mut B) {
@@ -438,9 +433,9 @@ impl Cpu {
             0x06 => { let a = self.addr_zero_page(bus); self.op_asl(bus, a) }
             0x07 => { let a = self.addr_zero_page(bus); self.op_slo(bus, a) }
             0x08 => self.op_php(bus),
-            0x09 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_ora(v) }
+            0x09 => { let v = self.fetch(bus); self.op_ora(v) }
             0x0A => { self.consume_implied(bus); self.a = self.shift_left(self.a) }
-            0x0B => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_anc(v) }
+            0x0B => { let v = self.fetch(bus); self.op_anc(v) }
             0x0C => { let a = self.addr_absolute(bus); self.load(bus, a); }
             0x0D => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.op_ora(v) }
             0x0E => { let a = self.addr_absolute(bus); self.op_asl(bus, a) }
@@ -472,9 +467,9 @@ impl Cpu {
             0x26 => { let a = self.addr_zero_page(bus); self.op_rol(bus, a) }
             0x27 => { let a = self.addr_zero_page(bus); self.op_rla(bus, a) }
             0x28 => self.op_plp(bus),
-            0x29 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_and(v) }
+            0x29 => { let v = self.fetch(bus); self.op_and(v) }
             0x2A => { self.consume_implied(bus); self.a = self.rotate_left(self.a) }
-            0x2B => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_anc(v) }
+            0x2B => { let v = self.fetch(bus); self.op_anc(v) }
             0x2C => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.op_bit(v) }
             0x2D => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.op_and(v) }
             0x2E => { let a = self.addr_absolute(bus); self.op_rol(bus, a) }
@@ -506,10 +501,10 @@ impl Cpu {
             0x46 => { let a = self.addr_zero_page(bus); self.op_lsr(bus, a) }
             0x47 => { let a = self.addr_zero_page(bus); self.op_sre(bus, a) }
             0x48 => self.op_pha(bus),
-            0x49 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_eor(v) }
+            0x49 => { let v = self.fetch(bus); self.op_eor(v) }
             0x4A => { self.consume_implied(bus); self.a = self.shift_right(self.a) }
-            0x4B => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_alr(v) }
-            0x4C => self.pc = self.addr_absolute(bus),
+            0x4B => { let v = self.fetch(bus); self.op_alr(v) }
+            0x4C => { let target = self.addr_absolute(bus); self.pc = target; bus.note_branch(target); }
             0x4D => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.op_eor(v) }
             0x4E => { let a = self.addr_absolute(bus); self.op_lsr(bus, a) }
             0x4F => { let a = self.addr_absolute(bus); self.op_sre(bus, a) }
@@ -540,9 +535,9 @@ impl Cpu {
             0x66 => { let a = self.addr_zero_page(bus); self.op_ror(bus, a) }
             0x67 => { let a = self.addr_zero_page(bus); self.op_rra(bus, a) }
             0x68 => self.op_pla(bus),
-            0x69 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_adc(v) }
+            0x69 => { let v = self.fetch(bus); self.op_adc(v) }
             0x6A => { self.consume_implied(bus); self.a = self.rotate_right(self.a) }
-            0x6B => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_arr(v) }
+            0x6B => { let v = self.fetch(bus); self.op_arr(v) }
             0x6C => self.op_jmp_indirect(bus),
             0x6D => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.op_adc(v) }
             0x6E => { let a = self.addr_absolute(bus); self.op_ror(bus, a) }
@@ -565,7 +560,7 @@ impl Cpu {
             0x7E => { let a = self.addr_absolute_indexed(bus, x, true); self.op_ror(bus, a) }
             0x7F => { let a = self.addr_absolute_indexed(bus, x, true); self.op_rra(bus, a) }
 
-            0x80 | 0x82 | 0x89 | 0xC2 | 0xE2 => { let a = self.addr_immediate(); self.load(bus, a); }
+            0x80 | 0x82 | 0x89 | 0xC2 | 0xE2 => { self.fetch(bus); }
             0x81 => { let a = self.addr_indexed_indirect(bus); self.write(bus, a, self.a) }
             0x83 => { let a = self.addr_indexed_indirect(bus); self.op_sax(bus, a) }
             0x84 => { let a = self.addr_zero_page(bus); self.write(bus, a, self.y) }
@@ -574,7 +569,7 @@ impl Cpu {
             0x87 => { let a = self.addr_zero_page(bus); self.op_sax(bus, a) }
             0x88 => { self.consume_implied(bus); self.y = self.set_zero_negative(self.y.wrapping_sub(1)) }
             0x8A => { self.consume_implied(bus); self.a = self.set_zero_negative(self.x) }
-            0x8B => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_ane(v) }
+            0x8B => { let v = self.fetch(bus); self.op_ane(v) }
             0x8C => { let a = self.addr_absolute(bus); self.write(bus, a, self.y) }
             0x8D => { let a = self.addr_absolute(bus); self.write(bus, a, self.a) }
             0x8E => { let a = self.addr_absolute(bus); self.write(bus, a, self.x) }
@@ -601,18 +596,18 @@ impl Cpu {
             0x9E => { let (e, h, c) = self.addr_absolute_indexed_unstable(bus, y); self.unstable_store(bus, self.x, e, h, c) }
             0x9F => { let (e, h, c) = self.addr_absolute_indexed_unstable(bus, y); self.unstable_store(bus, self.a & self.x, e, h, c) }
 
-            0xA0 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.y = self.set_zero_negative(v) }
+            0xA0 => { let v = self.fetch(bus); self.y = self.set_zero_negative(v) }
             0xA1 => { let a = self.addr_indexed_indirect(bus); let v = self.load(bus, a); self.a = self.set_zero_negative(v) }
-            0xA2 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.x = self.set_zero_negative(v) }
+            0xA2 => { let v = self.fetch(bus); self.x = self.set_zero_negative(v) }
             0xA3 => { let a = self.addr_indexed_indirect(bus); let v = self.load(bus, a); self.op_lax(v) }
             0xA4 => { let a = self.addr_zero_page(bus); let v = self.load(bus, a); self.y = self.set_zero_negative(v) }
             0xA5 => { let a = self.addr_zero_page(bus); let v = self.load(bus, a); self.a = self.set_zero_negative(v) }
             0xA6 => { let a = self.addr_zero_page(bus); let v = self.load(bus, a); self.x = self.set_zero_negative(v) }
             0xA7 => { let a = self.addr_zero_page(bus); let v = self.load(bus, a); self.op_lax(v) }
             0xA8 => { self.consume_implied(bus); self.y = self.set_zero_negative(self.a) }
-            0xA9 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.a = self.set_zero_negative(v) }
+            0xA9 => { let v = self.fetch(bus); self.a = self.set_zero_negative(v) }
             0xAA => { self.consume_implied(bus); self.x = self.set_zero_negative(self.a) }
-            0xAB => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_lxa(v) }
+            0xAB => { let v = self.fetch(bus); self.op_lxa(v) }
             0xAC => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.y = self.set_zero_negative(v) }
             0xAD => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.a = self.set_zero_negative(v) }
             0xAE => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.x = self.set_zero_negative(v) }
@@ -635,7 +630,7 @@ impl Cpu {
             0xBE => { let a = self.addr_absolute_indexed(bus, y, false); let v = self.load(bus, a); self.x = self.set_zero_negative(v) }
             0xBF => { let a = self.addr_absolute_indexed(bus, y, false); let v = self.load(bus, a); self.op_lax(v) }
 
-            0xC0 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.compare(self.y, v) }
+            0xC0 => { let v = self.fetch(bus); self.compare(self.y, v) }
             0xC1 => { let a = self.addr_indexed_indirect(bus); let v = self.load(bus, a); self.compare(self.a, v) }
             0xC3 => { let a = self.addr_indexed_indirect(bus); self.op_dcp(bus, a) }
             0xC4 => { let a = self.addr_zero_page(bus); let v = self.load(bus, a); self.compare(self.y, v) }
@@ -643,9 +638,9 @@ impl Cpu {
             0xC6 => { let a = self.addr_zero_page(bus); self.op_dec(bus, a) }
             0xC7 => { let a = self.addr_zero_page(bus); self.op_dcp(bus, a) }
             0xC8 => { self.consume_implied(bus); self.y = self.set_zero_negative(self.y.wrapping_add(1)) }
-            0xC9 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.compare(self.a, v) }
+            0xC9 => { let v = self.fetch(bus); self.compare(self.a, v) }
             0xCA => { self.consume_implied(bus); self.x = self.set_zero_negative(self.x.wrapping_sub(1)) }
-            0xCB => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_sbx(v) }
+            0xCB => { let v = self.fetch(bus); self.op_sbx(v) }
             0xCC => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.compare(self.y, v) }
             0xCD => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.compare(self.a, v) }
             0xCE => { let a = self.addr_absolute(bus); self.op_dec(bus, a) }
@@ -668,7 +663,7 @@ impl Cpu {
             0xDE => { let a = self.addr_absolute_indexed(bus, x, true); self.op_dec(bus, a) }
             0xDF => { let a = self.addr_absolute_indexed(bus, x, true); self.op_dcp(bus, a) }
 
-            0xE0 => { let a = self.addr_immediate(); let v = self.load(bus, a); self.compare(self.x, v) }
+            0xE0 => { let v = self.fetch(bus); self.compare(self.x, v) }
             0xE1 => { let a = self.addr_indexed_indirect(bus); let v = self.load(bus, a); self.op_sbc(v) }
             0xE3 => { let a = self.addr_indexed_indirect(bus); self.op_isc(bus, a) }
             0xE4 => { let a = self.addr_zero_page(bus); let v = self.load(bus, a); self.compare(self.x, v) }
@@ -676,7 +671,7 @@ impl Cpu {
             0xE6 => { let a = self.addr_zero_page(bus); self.op_inc(bus, a) }
             0xE7 => { let a = self.addr_zero_page(bus); self.op_isc(bus, a) }
             0xE8 => { self.consume_implied(bus); self.x = self.set_zero_negative(self.x.wrapping_add(1)) }
-            0xE9 | 0xEB => { let a = self.addr_immediate(); let v = self.load(bus, a); self.op_sbc(v) }
+            0xE9 | 0xEB => { let v = self.fetch(bus); self.op_sbc(v) }
             0xEA => self.consume_implied(bus),
             0xEC => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.compare(self.x, v) }
             0xED => { let a = self.addr_absolute(bus); let v = self.load(bus, a); self.op_sbc(v) }

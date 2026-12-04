@@ -69,9 +69,30 @@ impl Ppu {
         self.dot_event(iflags, vram, oam, cgb)
     }
 
+    /// Observed T-cycle that also marks VRAM CDL `DRAWN_PPU` when `vram_cdl` is armed.
+    #[inline(always)]
+    pub fn tick_cdl(&mut self, iflags: &mut u8, vram: &[u8], oam: &[u8], cgb: bool, vram_cdl: Option<&mut [u8]>) -> bool {
+        if !self.lcd_enabled() {
+            return false;
+        }
+        self.dot += 1;
+        if self.dot < CYCLES_PER_SCANLINE - 4 && self.dot != OAM_SCAN_CYCLES && self.dot != self.drawing_end {
+            return false;
+        }
+        match vram_cdl {
+            Some(buf) => self.dot_event_with(iflags, vram, oam, cgb, &mut super::render::CdlMark(buf)),
+            None => self.dot_event(iflags, vram, oam, cgb),
+        }
+    }
+
     /// The dots where something happens, a few a line: kept out of the copies of the dot loop the CPU's bus inlines (Mercury_Native.md §14.1).
     #[inline(never)]
     fn dot_event(&mut self, iflags: &mut u8, vram: &[u8], oam: &[u8], cgb: bool) -> bool {
+        self.dot_event_with(iflags, vram, oam, cgb, &mut super::render::NoMark)
+    }
+
+    #[inline(never)]
+    fn dot_event_with<M: super::render::VramMark>(&mut self, iflags: &mut u8, vram: &[u8], oam: &[u8], cgb: bool, mark: &mut M) -> bool {
         // The line's last machine cycle, where a CGB's line-144 mode-2 interrupt comes early, shares the test for the line's end.
         if self.dot >= CYCLES_PER_SCANLINE - 4 {
             if self.dot >= CYCLES_PER_SCANLINE {
@@ -92,7 +113,7 @@ impl Ppu {
             self.enter_mode(PpuMode::Drawing, iflags);
         } else if self.dot == self.drawing_end && self.is_mode(PpuMode::Drawing) {
             let line = self.ly as usize;
-            self.render_scanline(line, vram, oam, cgb);
+            self.render_scanline_with(line, vram, oam, cgb, mark);
             self.enter_mode(PpuMode::HBlank, iflags);
             return true;
         }

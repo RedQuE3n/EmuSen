@@ -2,7 +2,7 @@
 
 use crate::Skip;
 use crate::cpu::{Cpu, IllegalOpcode};
-use crate::debug::{Hooks, ObservedBus, new_hooks, stop};
+use crate::debug::{DebugState, Hooks, ObservedBus, StepTrace, TraceRecord, new_hooks, predict_read_addresses, stop, trace_cfg};
 use crate::memory::bus::MemoryBus;
 use crate::memory::cartridge::{Cartridge, RomError};
 use crate::state::{StateError, StateReader, StateResult, StateWriter};
@@ -58,6 +58,8 @@ pub struct Machine {
     pub bus: MemoryBus,
     /// The debugger's tables and logs; in no state, so a load keeps them - see Mercury_Native.md §8.5.
     pub hooks: Skip<Box<Hooks>>,
+    /// Host-side v1.20 debug state (trace, HW events, raster halt, CDL, frame timing); never serialized.
+    pub debug: Skip<Box<DebugState>>,
 }
 
 impl Machine {
@@ -89,7 +91,7 @@ impl Machine {
             bus.rom_patches = old.rom_patches.clone();
             bus.ppu.skip_rendering = old.ppu.skip_rendering;
         }
-        Machine { total_frames: 0, cycles_into_frame: 0, cpu, bus, hooks: Skip(Box::new(new_hooks())) }
+        Machine { total_frames: 0, cycles_into_frame: 0, cpu, bus, hooks: Skip(Box::new(new_hooks())), debug: Skip(Box::new(DebugState::new())) }
     }
 
     /// True while the machine is a Game Boy Color, whatever its cartridge.
@@ -99,6 +101,13 @@ impl Machine {
 
     /// `MercuryCore.RunFrame` without its debugger seams: until the PPU completes a frame, or a budget for an LCD that is off.
     pub fn run_frame(&mut self) -> Result<(), IllegalOpcode> {
+        let started = std::time::Instant::now();
+        let res = self.run_frame_inner();
+        self.debug.last_frame_ns = started.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+        res
+    }
+
+    fn run_frame_inner(&mut self) -> Result<(), IllegalOpcode> {
         let budget = if self.bus.double_speed { CYCLES_PER_FRAME * 2 } else { CYCLES_PER_FRAME };
         while self.cycles_into_frame < budget {
             let (ie, iflags) = (self.bus.interrupt_enable, self.bus.interrupt_flags);
@@ -126,44 +135,128 @@ impl Machine {
     /// `MercuryCore.RunFrame` with its seams: before each step the tables are asked, and a frame that meets one returns the reasons
     /// (`debug::stop`) with the machine at a step boundary; zero is the frame's end. What it records goes to the hooks' logs.
     pub fn run_frame_debug(&mut self, flags: u32) -> Result<u32, IllegalOpcode> {
-        let Machine { cpu, bus, hooks, cycles_into_frame, total_frames } = self;
+        let mut detail = 0u64;
+        self.run_frame_debug_detail(flags, &mut detail)
+    }
+
+    /// Observed frame step returning stop reasons and filling `detail` on raster halts.
+    pub fn run_frame_debug_detail(&mut self, flags: u32, detail: &mut u64) -> Result<u32, IllegalOpcode> {
+        let started = std::time::Instant::now();
+        let res = self.run_frame_debug_inner(flags, detail);
+        self.debug.last_frame_ns = started.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+        res
+    }
+
+    fn run_frame_debug_inner(&mut self, flags: u32, detail: &mut u64) -> Result<u32, IllegalOpcode> {
+        let Machine { cpu, bus, hooks, debug, cycles_into_frame, total_frames } = self;
         let hooks: &mut Hooks = hooks;
+        let debug: &mut DebugState = debug;
         if flags & RUN_CONTINUING == 0 {
             hooks.budget = if bus.double_speed { CYCLES_PER_FRAME * 2 } else { CYCLES_PER_FRAME };
         }
         let budget = hooks.budget;
         let mut unchecked = flags & RUN_UNCHECKED != 0;
         while *cycles_into_frame < budget {
+            let (ie, iflags) = (bus.interrupt_enable, bus.interrupt_flags);
+            let pending = (ie & iflags & 0x1F) != 0;
             if !unchecked {
-                let why = hooks.stop_before(cpu.pc as u32);
+                let mut why = hooks.stop_before(cpu.pc as u32);
+                if debug.trace_mask & 1 != 0 && debug.trace_queue.len() >= hooks.capacity {
+                    why |= stop::RING;
+                }
+                if debug.raster_pending {
+                    debug.raster_pending = false;
+                    why |= debug.raster_stop_bits();
+                }
+                if hooks.reads && !hooks.read_break_ranges.is_empty() && !(cpu.halted && !pending) && !(cpu.ime && pending) {
+                    let (addrs, count) = predict_read_addresses(cpu, bus);
+                    for &addr in &addrs[..count] {
+                        if let Some((space, offset)) = bus.reported_read_space(addr)
+                            && hooks.note_read_ahead(space, offset, bus.peek(addr), cpu.pc as u32)
+                        {
+                            why |= stop::READ;
+                        }
+                    }
+                }
                 if why != stop::FRAME {
+                    if why & (stop::SCANLINE | stop::DOT) != 0 && why & (stop::DATA | stop::INTERRUPT | stop::READ) == 0 {
+                        *detail = ((bus.ppu.ly as u32 as u64) << 32) | (bus.ppu.dot as u32 as u64);
+                    }
                     return Ok(why);
                 }
+            } else {
+                debug.raster_pending = false;
             }
             unchecked = false;
+
+            let will_trace = debug.trace_mask & 1 != 0 && !(cpu.halted && !pending);
+            let pre_cycle = cpu.cycles as u64;
+            let pre_pc = cpu.pc;
+            let pre_ly = bus.ppu.ly as i32;
+            let pre_dot = bus.ppu.dot;
+            let (reg_count, reg_indices, regs) = if will_trace && debug.trace_flags & trace_cfg::REGISTERS != 0 {
+                (
+                    7u8,
+                    [0, 1, 2, 3, 4, 5, 6, 0],
+                    [cpu.a as u64, cpu.f as u64, cpu.bc() as u64, cpu.de() as u64, cpu.hl() as u64, cpu.sp as u64, cpu.pc as u64, 0],
+                )
+            } else {
+                (0u8, [0u8; 8], [0u64; 8])
+            };
+            let mut step_trace = StepTrace::new(will_trace, debug.trace_flags & trace_cfg::MEMORY != 0);
+
             hooks.record(cpu.pc as u32);
-            let mark = hooks.writes_log.len();
-            let (ie, iflags) = (bus.interrupt_enable, bus.interrupt_flags);
-            let stepped = cpu.step(&mut ObservedBus { bus, hooks }, ie, iflags);
-            hooks.stamp(mark, cpu.last_instruction_pc as u32);
+            let write_mark = hooks.writes_log.len();
+            let read_mark = hooks.reads_log.len();
+            let stepped = cpu.step(&mut ObservedBus { bus, hooks, debug, trace: &mut step_trace, insn_pc: pre_pc }, ie, iflags);
+            hooks.stamp(write_mark, cpu.last_instruction_pc as u32);
+            for r in &mut hooks.reads_log[read_mark..] {
+                r.pc = cpu.last_instruction_pc as u32;
+            }
             let (cycles, serviced) = stepped?;
             if serviced >= 0 {
                 bus.interrupt_flags &= !(1u8 << serviced);
             }
+            if will_trace {
+                debug.trace_queue.push_back(TraceRecord {
+                    size: std::mem::size_of::<TraceRecord>() as u32,
+                    flags: step_trace.flags,
+                    cycle: pre_cycle,
+                    pc: pre_pc as u64,
+                    mem_addr: step_trace.mem_addr,
+                    mem_value: step_trace.mem_value,
+                    scanline: pre_ly,
+                    dot: pre_dot,
+                    disasm_flags: 0,
+                    processor: 0,
+                    insn_len: step_trace.insn_len,
+                    reg_count,
+                    mem_space: step_trace.mem_space,
+                    insn_bytes: step_trace.insn_bytes,
+                    reg_indices,
+                    regs,
+                });
+            }
             let stall = bus.take_pending_stall();
             if stall > 0 {
-                bus.tick(stall);
+                if debug.needs_tick_observed() {
+                    bus.tick_observed(stall, debug);
+                } else {
+                    bus.tick(stall);
+                }
             }
             *cycles_into_frame += (cycles + stall) as i64;
             if bus.ppu.frame_complete {
                 bus.ppu.frame_complete = false;
                 *cycles_into_frame = 0;
                 *total_frames += 1;
+                debug.swap_frame_events();
                 return Ok(stop::FRAME);
             }
         }
         *cycles_into_frame -= budget;
         *total_frames += 1;
+        debug.swap_frame_events();
         Ok(stop::FRAME)
     }
 
@@ -260,8 +353,12 @@ impl Machine {
             let (cart, mapper) = Cartridge::from_image(self.bus.cart.rom.to_vec()).expect("an image a machine was built from builds again");
             let mut rebuilt = Machine::build(cart, mapper, cgb_hardware, Some(&self.bus));
             std::mem::swap(&mut rebuilt.hooks, &mut self.hooks);
+            std::mem::swap(&mut rebuilt.debug, &mut self.debug);
+            let sizes = [rebuilt.bus.cart.rom.len(), rebuilt.bus.vram.len(), rebuilt.bus.cart.ram.len(), rebuilt.bus.wram.len(), 0x7F];
+            rebuilt.debug.sync_cdl_sizes(sizes);
             *self = rebuilt;
         }
+        self.debug.raster_pending = false;
         self.total_frames = r.i64()?; // TotalFrames
         self.cycles_into_frame = r.i64()?; // _cyclesIntoFrame
         if !(0..=CYCLES_PER_FRAME * 2).contains(&self.cycles_into_frame) {

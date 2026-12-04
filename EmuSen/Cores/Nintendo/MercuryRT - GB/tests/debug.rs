@@ -1,8 +1,9 @@
 //! The debugger's hooks driven through the machine alone: what an observed frame stops for, what it records, and that a frame
 //! observed, halted or refused and resumed is the frame run plain. See Mercury_Native.md §8.5.
 
+use emusen_native::core::Core;
 use emusen_native::ffi::StateMachine;
-use mercuryrt::debug::{Call, Range, Write, flag, stop};
+use mercuryrt::debug::{Call, Range, Read, Write, cdl_cfg, flag, hw_event, range, raster, stop, trace_cfg};
 use mercuryrt::machine::{Machine, Model, RUN_CONTINUING, RUN_UNCHECKED};
 use mercuryrt::memory::cartridge::{HEADER_CHECKSUM_ADDRESS, header_checksum};
 
@@ -325,4 +326,74 @@ fn a_state_from_the_other_console_rebuilds_the_machine_and_keeps_its_hooks() {
     assert!(m.cgb_hardware());
     assert_eq!(m.hooks.breakpoints, vec![(0x153, 0x153)]);
     assert_eq!(m.run_frame_debug(0), Ok(stop::BREAKPOINT));
+}
+
+#[test]
+fn debug_reads_logs_watches_and_stops_ahead_of_read_breakpoints() {
+    // LD HL,$C000; LD (HL),$37; LD A,(HL); JR self
+    let mut m = load(rom(&[0x21, 0x00, 0xC0, 0x36, 0x37, 0x7E, 0x18, 0xFE], &[]));
+    m.hooks.configure(flag::READS, i32::MIN, -1);
+    m.hooks.set_ranges(range::READ_WATCH, &[3, 0, 0]);
+    m.hooks.set_ranges(range::READ_BREAK, &[3, 0, 0]);
+
+    // Halts BEFORE `LD A,(HL)` at $0155 executes, with A still untouched.
+    assert_eq!(m.run_frame_debug(0), Ok(stop::READ));
+    assert_eq!(m.cpu.pc, 0x155);
+    assert_ne!(m.cpu.a, 0x37);
+    assert_eq!(m.hooks.reads_log, vec![Read { space: 3, address: 0, value: 0x37, pc: 0x155, kind: range::READ_BREAK }]);
+
+    // Resume runs the load and logs the read watch entry.
+    m.hooks.reads_log.clear();
+    assert_eq!(m.run_frame_debug(RUN_UNCHECKED | RUN_CONTINUING), Ok(stop::FRAME));
+    assert_eq!(m.cpu.a, 0x37);
+    assert_eq!(m.hooks.reads_log, vec![Read { space: 3, address: 0, value: 0x37, pc: 0x155, kind: range::READ_WATCH }]);
+}
+
+#[test]
+fn v1_20_debug_features_preserve_state_picture_audio_and_state_size() {
+    let image = interrupts();
+    let mut plain = load(image.clone());
+    let mut armed = load(image);
+    assert_eq!(armed.state_size(), plain.state_size());
+
+    armed.hooks.configure(flag::CALLS | flag::WRITES | flag::READS | flag::INTERRUPTS | (1 << flag::COVERAGE) | flag::PROFILING, i32::MIN, -1);
+    armed.hooks.set_ranges(range::WATCH, &[3, 0, 0xFF]);
+    armed.hooks.set_ranges(range::READ_WATCH, &[3, 0, 0xFF]);
+    <Machine as Core>::debug_set_trace(&mut armed, 1, trace_cfg::MEMORY | trace_cfg::REGISTERS).unwrap();
+    <Machine as Core>::debug_set_events(&mut armed, hw_event::ALL, 50, 100).unwrap();
+    for space in [0u32, 1, 2, 3, 5] {
+        <Machine as Core>::debug_set_cdl(&mut armed, space, cdl_cfg::ARM).unwrap();
+    }
+    assert_eq!(armed.state_size(), plain.state_size(), "debug state must not change save-state size");
+
+    let (mut a, mut b) = (vec![0i16; 1 << 14], vec![0i16; 1 << 14]);
+    for f in 0..10 {
+        plain.run_frame().unwrap();
+        let mut flags = 0;
+        loop {
+            let mut detail = 0;
+            let why = <Machine as Core>::debug_run_frame(&mut armed, flags, &mut detail).unwrap();
+            armed.hooks.writes_log.clear();
+            armed.hooks.reads_log.clear();
+            armed.hooks.calls_log.clear();
+            armed.debug.trace_queue.clear();
+            if why == stop::FRAME {
+                break;
+            }
+            flags = RUN_UNCHECKED | RUN_CONTINUING;
+        }
+        assert_eq!(state(&armed), state(&plain), "frame {f}: states differ");
+        assert!(armed.bus.ppu.frame_rgba == plain.bus.ppu.frame_rgba, "frame {f}: pictures differ");
+        let (n, k) = (plain.bus.apu.drain(&mut a, usize::MAX), armed.bus.apu.drain(&mut b, usize::MAX));
+        assert!(a[..n] == b[..k], "frame {f}: sound differs");
+    }
+
+    // Disarming events/trace/cdl keeps state_size identical and preserves config across state load.
+    let saved = state(&armed);
+    armed.load_state(&saved).unwrap();
+    assert_eq!(armed.debug.trace_mask, 1);
+    assert_eq!(armed.debug.stop_scanline, 50);
+    assert_eq!(armed.debug.stop_dot, 100);
+    assert!(armed.debug.cdl_any);
+    <Machine as Core>::debug_set_events(&mut armed, 0, raster::NONE, raster::NONE).unwrap();
 }

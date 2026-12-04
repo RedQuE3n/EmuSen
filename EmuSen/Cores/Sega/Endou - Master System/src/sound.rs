@@ -62,13 +62,39 @@ pub struct Sound {
     /// The PSG's output in the output's units.
     psg_level: [i32; 2],
     steps: Steps,
+    /// Host channel mute mask (bits 0..=3 PSG, bit 4 FM); never serialized.
+    pub mutes: u32,
+    muted_psg_level: [i32; 2],
+    muted_steps: Option<Steps>,
+    mutes_dirty: bool,
+}
+
+/// Computes PSG stereo output with muted channels zeroed.
+fn psg_output_muted(psg: &Sn76489, mutes: u32) -> [i32; 2] {
+    if mutes & 0x0F == 0 {
+        return psg.output();
+    }
+    let l = psg.levels();
+    let mut out = [0; 2];
+    for (ch, &v) in l.iter().enumerate() {
+        if mutes & (1 << ch) != 0 {
+            continue;
+        }
+        if psg.stereo >> (4 + ch) & 1 != 0 {
+            out[0] += v;
+        }
+        if psg.stereo >> ch & 1 != 0 {
+            out[1] += v;
+        }
+    }
+    out
 }
 
 /// What sounds at `clock`: the PSG's level and the FM's, each as port $F2 lets it through.
-fn emit(steps: &mut Steps, fm: Option<&Fm>, psg_level: [i32; 2], clock: u64) {
+fn emit(steps: &mut Steps, fm: Option<&Fm>, psg_level: [i32; 2], mutes: u32, clock: u64) {
     let (fm, psg) = fm.map_or((0, true), |f| {
         let (fm, psg) = f.sounds();
-        (if fm { f.level } else { 0 }, psg)
+        (if fm && mutes & (1 << 4) == 0 { f.level } else { 0 }, psg)
     });
     let p = if psg { psg_level } else { [0; 2] };
     steps.set(clock, [p[0] + fm, p[1] + fm]);
@@ -94,18 +120,57 @@ impl Sound {
     /// The same with the console's FM unit, if it has one.
     pub fn with_fm(psg: Sn76489, fm: Option<FmUnit>, num: u64, den: u64) -> Sound {
         let out = psg.output();
-        let mut s = Sound { psg, ticks: 0, fm: fm.map(Fm::new), psg_level: [level(out[0]), level(out[1])], steps: Steps::new(num, den, RATE) };
+        let lvl = [level(out[0]), level(out[1])];
+        let mut s = Sound {
+            psg,
+            ticks: 0,
+            fm: fm.map(Fm::new),
+            psg_level: lvl,
+            steps: Steps::new(num, den, RATE),
+            mutes: 0,
+            muted_psg_level: lvl,
+            muted_steps: None,
+            mutes_dirty: false,
+        };
         s.emit(0);
         s
     }
 
     fn emit(&mut self, clock: u64) {
-        emit(&mut self.steps, self.fm.as_ref(), self.psg_level, clock);
+        emit(&mut self.steps, self.fm.as_ref(), self.psg_level, 0, clock);
+        if let Some(ms) = self.muted_steps.as_mut() {
+            emit(ms, self.fm.as_ref(), self.muted_psg_level, self.mutes, clock);
+        }
+    }
+
+    /// Updates host channel mute mask without altering serialized hardware state.
+    pub fn set_mutes(&mut self, mask: u32) {
+        if self.mutes == mask {
+            return;
+        }
+        self.mutes = mask;
+        if mask == 0 {
+            self.muted_steps = None;
+            self.mutes_dirty = false;
+        } else {
+            if self.muted_steps.is_none() {
+                self.muted_steps = Some(self.steps.clone());
+            }
+            let out = psg_output_muted(&self.psg, mask);
+            self.muted_psg_level = [level(out[0]), level(out[1])];
+            self.mutes_dirty = true;
+        }
     }
 
     /// The PSG up to the last of its clocks at or before the Z80's clock `clock`, and the FM to its last sample at or
     /// before it, each change a step at the clock it was made, in the order they were made.
     pub fn run(&mut self, clock: u64) {
+        if std::mem::take(&mut self.mutes_dirty) {
+            if let Some(ms) = self.muted_steps.as_mut() {
+                let at = (self.ticks * PSG_DIVIDER).min(clock);
+                emit(ms, self.fm.as_ref(), self.muted_psg_level, self.mutes, at);
+            }
+        }
         loop {
             let next = self.fm.as_ref().map(|f| (f.samples + 1) * CLOCKS_PER_SAMPLE).filter(|&t| t <= clock);
             self.run_psg(next.unwrap_or(clock));
@@ -122,11 +187,32 @@ impl Sound {
         let now = clock / PSG_DIVIDER;
         while self.ticks < now {
             let n = (now - self.ticks).min(u32::MAX as u64) as u32;
-            let (start, steps, fm, psg_level) = (self.ticks, &mut self.steps, self.fm.as_ref(), &mut self.psg_level);
-            self.psg.advance(n, |k, out| {
-                *psg_level = [level(out[0]), level(out[1])];
-                emit(steps, fm, *psg_level, (start + k as u64) * PSG_DIVIDER);
-            });
+            let (start, steps, fm, psg_level, mutes) = (self.ticks, &mut self.steps, self.fm.as_ref(), &mut self.psg_level, self.mutes);
+            if let Some(ms) = self.muted_steps.as_mut() {
+                let mut last_raw = self.psg.output();
+                let mut last_mut = psg_output_muted(&self.psg, mutes);
+                for k in 1..=n {
+                    self.psg.tick();
+                    let t = (start + k as u64) * PSG_DIVIDER;
+                    let raw = self.psg.output();
+                    if raw != last_raw {
+                        *psg_level = [level(raw[0]), level(raw[1])];
+                        emit(steps, fm, *psg_level, 0, t);
+                        last_raw = raw;
+                    }
+                    let cur = psg_output_muted(&self.psg, mutes);
+                    if cur != last_mut {
+                        self.muted_psg_level = [level(cur[0]), level(cur[1])];
+                        emit(ms, fm, self.muted_psg_level, mutes, t);
+                        last_mut = cur;
+                    }
+                }
+            } else {
+                self.psg.advance(n, |k, out| {
+                    *psg_level = [level(out[0]), level(out[1])];
+                    emit(steps, fm, *psg_level, 0, (start + k as u64) * PSG_DIVIDER);
+                });
+            }
             self.ticks += n as u64;
         }
     }
@@ -137,6 +223,10 @@ impl Sound {
         self.psg.write(v);
         let out = self.psg.output();
         self.psg_level = [level(out[0]), level(out[1])];
+        if self.muted_steps.is_some() {
+            let mout = psg_output_muted(&self.psg, self.mutes);
+            self.muted_psg_level = [level(mout[0]), level(mout[1])];
+        }
         self.emit(clock);
     }
 
@@ -146,6 +236,10 @@ impl Sound {
         self.psg.write_stereo(v);
         let out = self.psg.output();
         self.psg_level = [level(out[0]), level(out[1])];
+        if self.muted_steps.is_some() {
+            let mout = psg_output_muted(&self.psg, self.mutes);
+            self.muted_psg_level = [level(mout[0]), level(mout[1])];
+        }
         self.emit(clock);
     }
 
@@ -170,7 +264,12 @@ impl Sound {
     /// Every sample finished by `clock`, oldest first.
     pub fn take(&mut self, clock: u64, mut out: impl FnMut(i16, i16)) {
         self.run(clock);
-        self.steps.take(clock, |l, r| out(l.clamp(-32768, 32767) as i16, r.clamp(-32768, 32767) as i16));
+        if let Some(ms) = self.muted_steps.as_mut() {
+            self.steps.take(clock, |_, _| {});
+            ms.take(clock, |l, r| out(l.clamp(-32768, 32767) as i16, r.clamp(-32768, 32767) as i16));
+        } else {
+            self.steps.take(clock, |l, r| out(l.clamp(-32768, 32767) as i16, r.clamp(-32768, 32767) as i16));
+        }
     }
 
     /// The samples finished since power-on.
@@ -206,6 +305,15 @@ impl Sound {
             f.level = r.i32()?;
         }
         self.steps.read_state(r)?;
+        if self.mutes != 0 {
+            self.muted_steps = Some(self.steps.clone());
+            let mout = psg_output_muted(&self.psg, self.mutes);
+            self.muted_psg_level = [level(mout[0]), level(mout[1])];
+            self.mutes_dirty = true;
+        } else {
+            self.muted_steps = None;
+            self.mutes_dirty = false;
+        }
         Ok(true)
     }
 }

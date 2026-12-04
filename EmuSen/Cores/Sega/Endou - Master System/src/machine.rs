@@ -2,10 +2,12 @@
 //! the Pause button's edge on NMI at the frame's start, the VDP's picture in the console's colours or on the Game Gear's
 //! LCD (`gg`), the PSG's samples queued for the host, and the spaces a host reads.
 
+use std::time::Instant;
+
 use beryl_sms_vdp::Vdp;
 use beryl_sn76489::Sn76489;
 use beryl_z80::{Step, Z80};
-use emusen_native::debug::{Hooks, run, stop};
+use emusen_native::debug::{Hooks, cdl, kind, raster, run, stop, trace_cfg, trace_rec};
 use emusen_native::samples::SampleQueue;
 
 use crate::board::{Board, identify};
@@ -74,6 +76,10 @@ pub struct Machine {
     pub audio: SampleQueue,
     /// The debugger's tables and logs (`debug`).
     pub hooks: Hooks,
+    /// Non-serialized v1.20 trace, hardware events, and CDL state.
+    pub debug: crate::debug::DebugState,
+    /// Last frame phase durations in nanoseconds: Run, Picture, Audio.
+    pub phases_ns: [i64; 3],
     /// A frame a debugger's stop left open, which the next run goes on with.
     pub debug_open: bool,
 }
@@ -122,6 +128,8 @@ impl Machine {
             pads: [0; 2],
             audio: SampleQueue::default(),
             hooks: Hooks::new(&[16]),
+            debug: crate::debug::DebugState::default(),
+            phases_ns: [0; 3],
             debug_open: false,
         }
     }
@@ -210,33 +218,102 @@ impl Machine {
         })
     }
 
-    /// One frame: the pads latched and a Pause press made an NMI edge at its start, then the Z80 run until the bus's
-    /// clock passes the frame's end, the overshoot carried into the next frame, the VDP's picture taken and the sound's
-    /// samples up to the bus's clock queued. A frame a debugger's stop left open is finished.
+    /// One frame: plain unobserved execution with per-phase timing.
     pub fn advance(&mut self) {
         if !std::mem::take(&mut self.debug_open) {
             self.begin_frame();
         }
+        let t0 = Instant::now();
         while self.bus.clock < self.frame_end {
             self.cpu.step(&mut self.bus);
         }
-        self.end_frame();
+        self.bus.settle();
+        let run_ns = t0.elapsed().as_nanos() as i64;
+        self.finish_frame(run_ns, false);
     }
 
-    /// The frame through the debugger's observer: the stop's reasons, zero at the frame's end. A stop leaves the frame
-    /// open in front of the instruction it names, every device brought to its time, and the next call goes on from it;
-    /// `run::UNCHECKED` runs that instruction unasked (Endou_Native.md §15.3).
+    /// Runs the frame through the observed loop, returning stop reasons.
     pub fn run_frame_debug(&mut self, flags: u32) -> u32 {
+        self.run_frame_debug_with(flags, &mut 0)
+    }
+
+    /// Runs the frame through the observed loop with full v1.20 instrumentation and stop detail.
+    pub fn run_frame_debug_with(&mut self, flags: u32, detail: &mut u64) -> u32 {
+        use crate::debug::{DebugBus, Watch, beam_at, check_read_ahead, crossed_raster, make_trace_record, note_interrupt_event, z80_insn_len, z80_reg_snapshot};
         if !std::mem::take(&mut self.debug_open) {
             self.begin_frame();
         }
-        self.bus.watch = self.hooks.writes;
-        let mut watch = crate::debug::Watch { hooks: &mut self.hooks, unchecked: flags & run::UNCHECKED != 0 };
+        let t0 = Instant::now();
+        self.bus.watch = self.hooks.writes || self.debug.cdl_any;
+        let has_cram = self.has_cram();
+        let cram_len = self.cram_len();
+        let mut unchecked = flags & run::UNCHECKED != 0;
+        let trace_on = self.debug.trace_mask & 1 != 0;
+        let trace_flags = self.debug.trace_flags;
+        let events_on = self.debug.event_categories != 0;
+        let raster_armed = self.debug.stop_scanline != raster::NONE;
+        let cdl_on = self.debug.cdl_any;
+        let read_watch_on = self.hooks.reads && !self.hooks.read_watch_ranges.is_empty();
+        let read_break_on = self.hooks.reads && !self.hooks.read_break_ranges.is_empty();
+        let track_mem = read_watch_on || cdl_on || (trace_on && trace_flags & trace_cfg::MEMORY != 0);
+        let need_len = read_break_on || track_mem || trace_on || cdl_on;
         while self.bus.clock < self.frame_end {
+            if trace_on && self.debug.trace_ring.len() >= self.debug.trace_cap {
+                self.bus.watch = false;
+                self.bus.settle();
+                self.debug_open = true;
+                return stop::RING;
+            }
             let at = self.cpu.regs.pc as u32;
-            let step = self.cpu.step_observed(&mut self.bus, &mut watch);
+            let nmi_due = self.bus.nmi;
+            let int_due = !nmi_due && self.cpu.regs.iff1 && !self.cpu.regs.ei_pending && {
+                self.bus.catch_up_vdp();
+                self.bus.vdp.irq()
+            };
+            let will_exec = !nmi_due && !int_due && !self.cpu.halted;
+            let insn_len = if need_len && will_exec { z80_insn_len(|a| self.bus.peek(a), at as u16) } else { 0 };
+            if will_exec && !unchecked && read_break_on && check_read_ahead(&self.cpu, &self.bus, &mut self.hooks, insn_len) {
+                let why = self.hooks.stop_before(at) | stop::READ;
+                self.bus.watch = false;
+                self.bus.settle();
+                self.debug_open = true;
+                return why;
+            }
+            let prev_clock = self.bus.clock;
+            let pre_beam = if trace_on || raster_armed { beam_at(&self.bus.vdp, prev_clock) } else { (0, 0) };
+            let pre_regs = if trace_on && trace_flags & trace_cfg::REGISTERS != 0 { Some(z80_reg_snapshot(&self.cpu.regs)) } else { None };
+            let mut insn_bytes = [0u8; 8];
+            if trace_on && will_exec {
+                for i in 0..insn_len as usize {
+                    insn_bytes[i] = self.bus.peek((at as u16).wrapping_add(i as u16));
+                }
+            }
+            let (step, reads, read_count, writes, write_count, call_kind, did_return) = {
+                let mut watch = Watch { hooks: &mut self.hooks, unchecked, call_kind: None, did_return: false };
+                let mut dbus = DebugBus {
+                    bus: &mut self.bus,
+                    dbg: &mut self.debug,
+                    has_cram,
+                    cram_len,
+                    pc: at,
+                    fetch_left: insn_len,
+                    track_mem,
+                    reads: [(0, 0); 8],
+                    read_count: 0,
+                    writes: [(0, 0); 8],
+                    write_count: 0,
+                };
+                let s = self.cpu.step_observed(&mut dbus, &mut watch);
+                unchecked = watch.unchecked;
+                (s, dbus.reads, dbus.read_count, dbus.writes, dbus.write_count, watch.call_kind, watch.did_return)
+            };
             for (space, offset, value) in self.bus.landed.drain(..) {
-                watch.hooks.note_write(space, offset, value, at);
+                if self.hooks.writes {
+                    self.hooks.note_write(space, offset, value, at);
+                }
+                if cdl_on {
+                    self.debug.mark_cdl(space, offset, cdl::DATA_WRITE as u8);
+                }
             }
             if let Step::Observed(why) = step {
                 self.bus.watch = false;
@@ -244,9 +321,123 @@ impl Machine {
                 self.debug_open = true;
                 return why;
             }
+            if read_watch_on || cdl_on {
+                for &(ra, rv) in &reads[..read_count] {
+                    if read_watch_on {
+                        self.hooks.note_read(Z80BUS_ID, ra as u32, rv, at);
+                    }
+                    if cdl_on {
+                        self.debug.mark_cdl(Z80BUS_ID, ra as u32, cdl::DATA_READ as u8);
+                    }
+                    if let Some((sp, off)) = self.bus.resolve_read(ra) {
+                        if read_watch_on {
+                            self.hooks.note_read(sp, off, rv, at);
+                        }
+                        if cdl_on {
+                            self.debug.mark_cdl(sp, off, cdl::DATA_READ as u8);
+                        }
+                    }
+                }
+            }
+            if cdl_on {
+                if will_exec {
+                    self.debug.mark_cdl(Z80BUS_ID, at, cdl::EXEC_OPCODE as u8);
+                    if let Some((sp, off)) = self.bus.resolve_read(at as u16) {
+                        self.debug.mark_cdl(sp, off, cdl::EXEC_OPCODE as u8);
+                    }
+                    for i in 1..insn_len as u16 {
+                        let ea = (at as u16).wrapping_add(i);
+                        self.debug.mark_cdl(Z80BUS_ID, ea as u32, cdl::EXEC_OPERAND as u8);
+                        if let Some((sp, off)) = self.bus.resolve_read(ea) {
+                            self.debug.mark_cdl(sp, off, cdl::EXEC_OPERAND as u8);
+                        }
+                    }
+                    for &(wa, _) in &writes[..write_count] {
+                        self.debug.mark_cdl(Z80BUS_ID, wa as u32, cdl::DATA_WRITE as u8);
+                    }
+                    if let Some((_, target)) = call_kind {
+                        self.debug.mark_cdl(Z80BUS_ID, target & 0xFFFF, cdl::SUB_ENTRY as u8);
+                        if let Some((sp, off)) = self.bus.resolve_read(target as u16) {
+                            self.debug.mark_cdl(sp, off, cdl::SUB_ENTRY as u8);
+                        }
+                    } else if !did_return {
+                        let next_pc = self.cpu.regs.pc as u32;
+                        let seq_pc = (at.wrapping_add(insn_len as u32)) & 0xFFFF;
+                        if next_pc != seq_pc {
+                            self.debug.mark_cdl(Z80BUS_ID, next_pc, cdl::JUMP_TARGET as u8);
+                            if let Some((sp, off)) = self.bus.resolve_read(next_pc as u16) {
+                                self.debug.mark_cdl(sp, off, cdl::JUMP_TARGET as u8);
+                            }
+                        }
+                    }
+                } else if let Step::Interrupt(_) = step {
+                    let handler = self.cpu.regs.pc as u32;
+                    self.debug.mark_cdl(Z80BUS_ID, handler, cdl::SUB_ENTRY as u8);
+                    if let Some((sp, off)) = self.bus.resolve_read(handler as u16) {
+                        self.debug.mark_cdl(sp, off, cdl::SUB_ENTRY as u8);
+                    }
+                }
+            }
+            if let Step::Interrupt(irq_kind) = step {
+                if events_on {
+                    note_interrupt_event(&mut self.debug, &self.bus.vdp, self.bus.clock, self.cpu.regs.pc as u32, irq_kind);
+                }
+            }
+            if trace_on && (will_exec || matches!(step, Step::Interrupt(_))) {
+                let mut tflags = 0u32;
+                if matches!(step, Step::Interrupt(_)) {
+                    tflags |= trace_rec::INTERRUPT;
+                } else if let Some((ck, _)) = call_kind {
+                    tflags |= if ck >= kind::IRQ { trace_rec::INTERRUPT } else { trace_rec::CALL | trace_rec::BRANCH_TAKEN };
+                } else if did_return {
+                    tflags |= trace_rec::RETURN | trace_rec::BRANCH_TAKEN;
+                } else if self.cpu.regs.pc as u32 != ((at.wrapping_add(insn_len as u32)) & 0xFFFF) {
+                    tflags |= trace_rec::BRANCH_TAKEN;
+                }
+                let mem = if trace_flags & trace_cfg::MEMORY != 0 {
+                    if write_count > 0 {
+                        let (wa, wv) = writes[0];
+                        let (val, mflag) = if write_count >= 2 && writes[1].0 == wa.wrapping_add(1) {
+                            ((wv as u64) | ((writes[1].1 as u64) << 8), trace_rec::MEM_WRITE | trace_rec::MEM_16)
+                        } else {
+                            (wv as u64, trace_rec::MEM_WRITE)
+                        };
+                        let (sp, off) = self.bus.resolve_read(wa).unwrap_or((Z80BUS_ID, wa as u32));
+                        Some((sp as u8, off as u64, val, mflag))
+                    } else if read_count > 0 {
+                        let (ra, rv) = reads[0];
+                        let (val, mflag) = if read_count >= 2 && reads[1].0 == ra.wrapping_add(1) {
+                            ((rv as u64) | ((reads[1].1 as u64) << 8), trace_rec::MEM_READ | trace_rec::MEM_16)
+                        } else {
+                            (rv as u64, trace_rec::MEM_READ)
+                        };
+                        let (sp, off) = self.bus.resolve_read(ra).unwrap_or((Z80BUS_ID, ra as u32));
+                        Some((sp as u8, off as u64, val, mflag))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let (rec_pc, rec_len) = if matches!(step, Step::Interrupt(_)) { (self.cpu.regs.pc, 0) } else { (at as u16, insn_len) };
+                self.debug.trace_ring.push_back(make_trace_record(tflags, prev_clock, rec_pc, pre_beam.0, pre_beam.1, rec_len, insn_bytes, mem, pre_regs));
+            }
+            if raster_armed {
+                let post_beam = beam_at(&self.bus.vdp, self.bus.clock);
+                let rwhy = crossed_raster(self.bus.vdp.lines() as i32, pre_beam, post_beam, self.debug.stop_scanline, self.debug.stop_dot);
+                if rwhy != 0 {
+                    self.bus.watch = false;
+                    self.bus.settle();
+                    self.debug_open = true;
+                    *detail = ((post_beam.0 as u32 as u64) << 32) | (post_beam.1 as u32 as u64);
+                    return rwhy;
+                }
+            }
         }
         self.bus.watch = false;
-        self.end_frame();
+        self.bus.settle();
+        let run_ns = t0.elapsed().as_nanos() as i64;
+        self.finish_frame(run_ns, true);
         stop::FRAME
     }
 
@@ -263,14 +454,24 @@ impl Machine {
         self.frame_end += self.frame_clocks();
     }
 
-    /// The frame's end: every device at the bus's time, the picture taken and the sound queued.
-    fn end_frame(&mut self) {
-        self.bus.settle();
+    /// Finalizes picture, audio, phase timings, and optional debug frame rotation.
+    fn finish_frame(&mut self, run_ns: i64, observed: bool) {
+        if observed && self.debug.cdl_any {
+            crate::debug::mark_drawn_ppu(self);
+        }
+        let t_pic = Instant::now();
         if !self.skip {
             self.take_picture();
         }
+        let pic_ns = t_pic.elapsed().as_nanos() as i64;
+        let t_aud = Instant::now();
         let audio = &mut self.audio;
         self.bus.sound.take(self.bus.clock, |l, r| audio.push_pair(l, r));
+        let aud_ns = t_aud.elapsed().as_nanos() as i64;
+        self.phases_ns = [run_ns, pic_ns, aud_ns];
+        if observed {
+            self.debug.end_frame();
+        }
         self.frames += 1;
     }
 

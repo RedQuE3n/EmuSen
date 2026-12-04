@@ -283,28 +283,231 @@ impl<A: Attachment> Genesis<A> {
         !self.hw.vdp.bus_dma() && !self.hw.locked_up && !self.cpu.halted && !self.cpu.stopped
     }
 
-    /// The frame as `run_frame` runs it, each processor asked before its instruction (Nephrite_Native.md §42): the
-    /// stop's reasons and the processor stopped on, or zero at the frame's end. `skip` is the processor whose next
-    /// instruction runs unasked. A stop leaves the frame where it stood, the Z80 behind the 68000 if it stopped.
-    pub(crate) fn run_frame_observed(&mut self, hooks: &mut emusen_native::debug::Hooks, z80_breakpoints: &[(i32, i32)], skip: Option<u32>) -> (u32, u32) {
-        use crate::genesis::debugger::{MainWatch, Z80Watch};
+    /// Observed frame loop supporting v1.20 trace, HW events, raster halt, CDL, and read breaks.
+    pub(crate) fn run_frame_observed(
+        &mut self,
+        hooks: &mut emusen_native::debug::Hooks,
+        z80_breakpoints: &[(i32, i32)],
+        skip: Option<u32>,
+        dbg: &mut crate::genesis::debugger::DebugState,
+        detail: &mut u64,
+    ) -> (u32, u32) {
+        use crate::genesis::debugger::{
+            M68KBUS_ID, MainWatch, Z80BUS_ID, build_trace, check_m68k_read_ahead, check_raster_cross, m68k_reg_snapshot, note_irq_event, raster_dot,
+        };
+        use emusen_native::debug::{cdl, kind, raster, stop, trace_cfg, trace_rec};
         self.hw.vdp.draw = self.hw.draw;
         let (mut skip_main, mut skip_z80) = (skip == Some(0), skip == Some(1));
+        let m68k_trace = dbg.trace_mask & 1 != 0;
+        let z80_trace = dbg.trace_mask & 2 != 0;
+        let trace_flags = dbg.trace_flags;
+        let raster_armed = dbg.stop_scanline != raster::NONE;
+        let read_watch = hooks.reads && !hooks.read_watch_ranges.is_empty();
+        let read_break = hooks.reads && !hooks.read_break_ranges.is_empty();
+        let cdl_on = dbg.cdl_any;
+        let track_main_mem = read_watch || cdl_on || (m68k_trace && trace_flags & trace_cfg::MEMORY != 0);
+        let track_z80_mem = read_watch || cdl_on || (z80_trace && trace_flags & trace_cfg::MEMORY != 0);
         loop {
-            let why = self.hw.catch_up(&mut self.z80, &mut Z80Watch { hooks, breakpoints: z80_breakpoints, skip: &mut skip_z80 });
-            if why != 0 {
-                return (why, 1);
+            let prev_raster = if raster_armed {
+                let (l, d, _) = raster_dot(&self.hw);
+                (l, d)
+            } else {
+                (0, 0)
+            };
+            let why_z80 = self.hw.catch_up_observed(&mut self.z80, hooks, z80_breakpoints, &mut skip_z80, dbg, z80_trace, trace_flags, read_watch, read_break, track_z80_mem);
+            if why_z80 != 0 {
+                return (why_z80, 1);
             }
             if std::mem::take(&mut self.hw.frame_done) {
                 return (0, 0);
             }
-            if self.main_runs_instruction() && !std::mem::take(&mut skip_main) {
-                let why = hooks.stop_before(self.cpu.regs.pc & 0xFF_FFFF);
+            if raster_armed {
+                let (l, d, dots) = raster_dot(&self.hw);
+                let rwhy = check_raster_cross(prev_raster, (l, d), self.hw.vdp.lines() as i32, dots, dbg.stop_scanline, dbg.stop_dot);
+                if rwhy != 0 {
+                    *detail = ((l as u32 as u64) << 32) | (d as u32 as u64);
+                    return (rwhy, 0);
+                }
+            }
+            let runs_insn = self.main_runs_instruction();
+            if runs_insn && m68k_trace && dbg.trace_ring.len() >= dbg.trace_cap {
+                return (stop::RING, 0);
+            }
+            let pc = self.cpu.regs.pc & 0xFF_FFFF;
+            if runs_insn && !std::mem::take(&mut skip_main) {
+                let mut why = hooks.stop_before(pc);
+                let no_exc = self.cpu.trace_pending.is_none() && self.cpu.move_sample.is_none();
+                if no_exc && read_break && self.hw.vdp.level() <= ((self.cpu.regs.sr >> 8) & 7) as u8 && check_m68k_read_ahead(&self.cpu, &self.hw, hooks) {
+                    why |= stop::READ;
+                }
                 if why != 0 {
                     return (why, 0);
                 }
             }
-            self.step_main(&mut MainWatch(hooks));
+            let pre_clock = self.hw.clock;
+            let pre_beam = if m68k_trace {
+                let (l, d, _) = raster_dot(&self.hw);
+                (l, d)
+            } else {
+                (0, 0)
+            };
+            let pre_regs = if m68k_trace && trace_flags & trace_cfg::REGISTERS != 0 { Some(m68k_reg_snapshot(&self.cpu.regs)) } else { None };
+            let pre_raster = if raster_armed {
+                let (l, d, _) = raster_dot(&self.hw);
+                (l, d)
+            } else {
+                (0, 0)
+            };
+            let mut insn_bytes = [0u8; 8];
+            if m68k_trace && runs_insn {
+                for i in 0..8u32 {
+                    insn_bytes[i as usize] = self.hw.peek_m68k(pc.wrapping_add(i));
+                }
+            }
+            let (step, call_kind, did_return, reads, read_count, writes, write_count, prog_words) = if self.hw.vdp.bus_dma() {
+                self.hw.dma_hold();
+                (Step::Halted, None, false, [(0, 0); 16], 0, [(0, 0); 16], 0, 0u8)
+            } else if self.hw.locked_up || self.cpu.halted {
+                self.hw.clock += 4 * M68K;
+                (Step::Halted, None, false, [(0, 0); 16], 0, [(0, 0); 16], 0, 0u8)
+            } else {
+                let (pc_rel_skip, pc_rel_words) = crate::genesis::debugger::m68k_pc_rel_plan(self.cpu.regs.prefetch[0], self.cpu.regs.prefetch[1]);
+                let mut watch = MainWatch { hooks, call_kind: None, did_return: false };
+                let mut dbus = DebugMainBus {
+                    hw: &mut self.hw,
+                    dbg,
+                    pc,
+                    track_mem: track_main_mem,
+                    reads: [(0, 0); 16],
+                    read_count: 0,
+                    writes: [(0, 0); 16],
+                    write_count: 0,
+                    prog_words: 0,
+                    pc_rel_skip,
+                    pc_rel_words,
+                };
+                let s = self.cpu.step_observed(&mut dbus, &mut watch);
+                (s, watch.call_kind, watch.did_return, dbus.reads, dbus.read_count, dbus.writes, dbus.write_count, dbus.prog_words)
+            };
+            let next_pc = self.cpu.regs.pc & 0xFF_FFFF;
+            let full_len = if runs_insn && matches!(step, Step::Instruction | Step::Stopped) {
+                let seq = next_pc.wrapping_sub(pc);
+                if matches!(seq, 2 | 4 | 6 | 8 | 10) { seq as u8 } else { (prog_words.clamp(1, 5)) * 2 }
+            } else {
+                0
+            };
+            if read_watch || cdl_on {
+                for &(ra, rv) in &reads[..read_count] {
+                    if read_watch {
+                        hooks.note_read(M68KBUS_ID, ra, rv, pc);
+                    }
+                    if cdl_on {
+                        dbg.mark_cdl(M68KBUS_ID, ra, cdl::DATA_READ as u8);
+                    }
+                    if let Some((sp, off)) = self.hw.resolve_m68k(ra) {
+                        if read_watch {
+                            hooks.note_read(sp, off, rv, pc);
+                        }
+                        if cdl_on {
+                            dbg.mark_cdl(sp, off, cdl::DATA_READ as u8);
+                        }
+                    }
+                }
+            }
+            if cdl_on {
+                if full_len > 0 {
+                    dbg.mark_cdl(M68KBUS_ID, pc, cdl::EXEC_OPCODE as u8);
+                    if let Some((sp, off)) = self.hw.resolve_m68k(pc) {
+                        dbg.mark_cdl(sp, off, cdl::EXEC_OPCODE as u8);
+                    }
+                    for i in 1..full_len as u32 {
+                        let ea = (pc + i) & 0xFF_FFFF;
+                        dbg.mark_cdl(M68KBUS_ID, ea, cdl::EXEC_OPERAND as u8);
+                        if let Some((sp, off)) = self.hw.resolve_m68k(ea) {
+                            dbg.mark_cdl(sp, off, cdl::EXEC_OPERAND as u8);
+                        }
+                    }
+                    for &(wa, _) in &writes[..write_count] {
+                        dbg.mark_cdl(M68KBUS_ID, wa, cdl::DATA_WRITE as u8);
+                        if let Some((sp, off)) = self.hw.resolve_m68k(wa) {
+                            dbg.mark_cdl(sp, off, cdl::DATA_WRITE as u8);
+                        }
+                    }
+                    if let Some((_, target)) = call_kind {
+                        dbg.mark_cdl(M68KBUS_ID, target, cdl::SUB_ENTRY as u8);
+                        if let Some((sp, off)) = self.hw.resolve_m68k(target) {
+                            dbg.mark_cdl(sp, off, cdl::SUB_ENTRY as u8);
+                        }
+                    } else if !did_return && next_pc != ((pc + full_len as u32) & 0xFF_FFFF) {
+                        dbg.mark_cdl(M68KBUS_ID, next_pc, cdl::JUMP_TARGET as u8);
+                        if let Some((sp, off)) = self.hw.resolve_m68k(next_pc) {
+                            dbg.mark_cdl(sp, off, cdl::JUMP_TARGET as u8);
+                        }
+                    }
+                } else if let Step::Exception(_) = step {
+                    dbg.mark_cdl(M68KBUS_ID, next_pc, cdl::SUB_ENTRY as u8);
+                    if let Some((sp, off)) = self.hw.resolve_m68k(next_pc) {
+                        dbg.mark_cdl(sp, off, cdl::SUB_ENTRY as u8);
+                    }
+                }
+            }
+            if let Step::Exception(vec_num) = step {
+                if (25..=31).contains(&vec_num) {
+                    note_irq_event(dbg, &self.hw, 0, vec_num as u32, next_pc);
+                }
+            }
+            if m68k_trace && (full_len > 0 || matches!(step, Step::Exception(_))) {
+                let mut tflags = 0u32;
+                if matches!(step, Step::Exception(_)) {
+                    tflags |= trace_rec::INTERRUPT;
+                } else if let Some((ck, _)) = call_kind {
+                    tflags |= if ck >= kind::IRQ { trace_rec::INTERRUPT } else { trace_rec::CALL | trace_rec::BRANCH_TAKEN };
+                } else if did_return {
+                    tflags |= trace_rec::RETURN | trace_rec::BRANCH_TAKEN;
+                } else if next_pc != ((pc + full_len as u32) & 0xFF_FFFF) {
+                    tflags |= trace_rec::BRANCH_TAKEN;
+                }
+                let mem = if trace_flags & trace_cfg::MEMORY != 0 {
+                    if write_count > 0 {
+                        let (wa, wv) = writes[0];
+                        let (val, mflag) = if write_count >= 4 && writes[1].0 == wa + 1 && writes[2].0 == wa + 2 && writes[3].0 == wa + 3 {
+                            (((wv as u64) << 24) | ((writes[1].1 as u64) << 16) | ((writes[2].1 as u64) << 8) | writes[3].1 as u64, trace_rec::MEM_WRITE | trace_rec::MEM_32)
+                        } else if write_count >= 2 && writes[1].0 == wa + 1 {
+                            (((wv as u64) << 8) | writes[1].1 as u64, trace_rec::MEM_WRITE | trace_rec::MEM_16)
+                        } else {
+                            (wv as u64, trace_rec::MEM_WRITE)
+                        };
+                        let (sp, off) = self.hw.resolve_m68k(wa).unwrap_or((M68KBUS_ID, wa));
+                        Some((sp as u8, off as u64, val, mflag))
+                    } else if read_count > 0 {
+                        let (ra, rv) = reads[0];
+                        let (val, mflag) = if read_count >= 4 && reads[1].0 == ra + 1 && reads[2].0 == ra + 2 && reads[3].0 == ra + 3 {
+                            (((rv as u64) << 24) | ((reads[1].1 as u64) << 16) | ((reads[2].1 as u64) << 8) | reads[3].1 as u64, trace_rec::MEM_READ | trace_rec::MEM_32)
+                        } else if read_count >= 2 && reads[1].0 == ra + 1 {
+                            (((rv as u64) << 8) | reads[1].1 as u64, trace_rec::MEM_READ | trace_rec::MEM_16)
+                        } else {
+                            (rv as u64, trace_rec::MEM_READ)
+                        };
+                        let (sp, off) = self.hw.resolve_m68k(ra).unwrap_or((M68KBUS_ID, ra));
+                        Some((sp as u8, off as u64, val, mflag))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let (rec_pc, rec_len) = if matches!(step, Step::Exception(_)) { (next_pc as u64, 0) } else { (pc as u64, full_len.min(8)) };
+                dbg.trace_ring.push_back(build_trace(0, tflags, pre_clock, rec_pc, pre_beam.0, pre_beam.1, rec_len, insn_bytes, mem, pre_regs));
+            }
+            if raster_armed {
+                let (l, d, dots) = raster_dot(&self.hw);
+                let rwhy = check_raster_cross(pre_raster, (l, d), self.hw.vdp.lines() as i32, dots, dbg.stop_scanline, dbg.stop_dot);
+                if rwhy != 0 {
+                    *detail = ((l as u32 as u64) << 32) | (d as u32 as u64);
+                    return (rwhy, 0);
+                }
+            }
+            let _ = Z80BUS_ID;
         }
     }
 }
@@ -354,7 +557,7 @@ impl Hw {
         }
     }
 
-    fn dot(&self) -> u64 {
+    pub(in crate::genesis) fn dot(&self) -> u64 {
         self.clock.saturating_sub(self.line_begun).min(LINE - 1)
     }
 
@@ -538,6 +741,171 @@ impl<A: Attachment> Wired<A> {
             Answer::Open => self.dev.prefetch,
             Answer::Value(v) => v,
         }
+    }
+
+    /// Observed Z80 catch-up loop supporting trace, HW events, CDL, and read breakpoints.
+    #[allow(clippy::too_many_arguments)]
+    fn catch_up_observed(
+        &mut self,
+        z80: &mut Z80,
+        hooks: &mut emusen_native::debug::Hooks,
+        z80_breakpoints: &[(i32, i32)],
+        skip_z80: &mut bool,
+        dbg: &mut crate::genesis::debugger::DebugState,
+        z80_trace: bool,
+        trace_flags: u32,
+        read_watch: bool,
+        read_break: bool,
+        track_mem: bool,
+    ) -> u32 {
+        use crate::genesis::debugger::{Z80BUS_ID, Z80Watch, build_trace, check_z80_read_ahead, note_irq_event, raster_dot, z80_op_bytes, z80_reg_snapshot};
+        use emusen_native::debug::{cdl, stop, trace_cfg, trace_rec};
+        self.run_vdp(self.clock);
+        self.att.run_to(self.dev.clock);
+        if self.z80_reset {
+            reset_z80(z80);
+        }
+        if self.z80_reset || self.z80_busreq {
+            self.z80_clock = self.z80_clock.max(self.clock);
+            return 0;
+        }
+        let cdl_on = dbg.cdl_any;
+        let need_len = read_break || track_mem || z80_trace || cdl_on;
+        while self.z80_clock < self.clock && !self.z80_busreq {
+            if z80_trace && dbg.trace_ring.len() >= dbg.trace_cap {
+                return stop::RING;
+            }
+            let at = z80.regs.pc as u32;
+            let (from, to) = self.z80_int;
+            let int_due = z80.regs.iff1 && !z80.regs.ei_pending && (from..to).contains(&self.z80_clock);
+            let will_exec = !int_due && !z80.halted;
+            let insn_len = if need_len && will_exec { z80_op_bytes(self, at as u16) } else { 0 };
+            if will_exec && !*skip_z80 && read_break && check_z80_read_ahead(z80, self, hooks, insn_len) {
+                return stop::READ;
+            }
+            let pre_clock = self.z80_clock;
+            let pre_beam = if z80_trace {
+                let (l, d, _) = raster_dot(self);
+                (l, d)
+            } else {
+                (0, 0)
+            };
+            let pre_regs = if z80_trace && trace_flags & trace_cfg::REGISTERS != 0 { Some(z80_reg_snapshot(&z80.regs)) } else { None };
+            let mut insn_bytes = [0u8; 8];
+            if z80_trace && will_exec {
+                for i in 0..insn_len as usize {
+                    insn_bytes[i] = self.peek_z80((at as u16).wrapping_add(i as u16));
+                }
+            }
+            let (step, call_kind, did_return, reads, read_count, writes, write_count) = {
+                let mut watch = Z80Watch { hooks, breakpoints: z80_breakpoints, skip: skip_z80, call_kind: None, did_return: false };
+                let mut dbus = DebugZ80Bus {
+                    hw: self,
+                    dbg,
+                    pc: at,
+                    fetch_left: insn_len,
+                    track_mem,
+                    reads: [(0, 0); 8],
+                    read_count: 0,
+                    writes: [(0, 0); 8],
+                    write_count: 0,
+                };
+                let s = z80.step_observed(&mut dbus, &mut watch);
+                (s, watch.call_kind, watch.did_return, dbus.reads, dbus.read_count, dbus.writes, dbus.write_count)
+            };
+            if let beryl_z80::Step::Observed(why) = step {
+                return why;
+            }
+            if read_watch || cdl_on {
+                for &(ra, rv) in &reads[..read_count] {
+                    if read_watch {
+                        hooks.note_read(Z80BUS_ID, ra as u32, rv, at);
+                    }
+                    if cdl_on {
+                        dbg.mark_cdl(Z80BUS_ID, ra as u32, cdl::DATA_READ as u8);
+                    }
+                    if let Some((sp, off)) = self.resolve_z80(ra) {
+                        if read_watch {
+                            hooks.note_read(sp, off, rv, at);
+                        }
+                        if cdl_on {
+                            dbg.mark_cdl(sp, off, cdl::DATA_READ as u8);
+                        }
+                    }
+                }
+            }
+            let next_pc = z80.regs.pc as u32;
+            if cdl_on {
+                if will_exec {
+                    dbg.mark_cdl(Z80BUS_ID, at, cdl::EXEC_OPCODE as u8);
+                    if let Some((sp, off)) = self.resolve_z80(at as u16) {
+                        dbg.mark_cdl(sp, off, cdl::EXEC_OPCODE as u8);
+                    }
+                    for i in 1..insn_len as u16 {
+                        let ea = (at as u16).wrapping_add(i);
+                        dbg.mark_cdl(Z80BUS_ID, ea as u32, cdl::EXEC_OPERAND as u8);
+                        if let Some((sp, off)) = self.resolve_z80(ea) {
+                            dbg.mark_cdl(sp, off, cdl::EXEC_OPERAND as u8);
+                        }
+                    }
+                    for &(wa, _) in &writes[..write_count] {
+                        dbg.mark_cdl(Z80BUS_ID, wa as u32, cdl::DATA_WRITE as u8);
+                        if let Some((sp, off)) = self.resolve_z80(wa) {
+                            dbg.mark_cdl(sp, off, cdl::DATA_WRITE as u8);
+                        }
+                    }
+                    if let Some((_, target)) = call_kind {
+                        dbg.mark_cdl(Z80BUS_ID, target, cdl::SUB_ENTRY as u8);
+                        if let Some((sp, off)) = self.resolve_z80(target as u16) {
+                            dbg.mark_cdl(sp, off, cdl::SUB_ENTRY as u8);
+                        }
+                    } else if !did_return && next_pc != ((at + insn_len as u32) & 0xFFFF) {
+                        dbg.mark_cdl(Z80BUS_ID, next_pc, cdl::JUMP_TARGET as u8);
+                        if let Some((sp, off)) = self.resolve_z80(next_pc as u16) {
+                            dbg.mark_cdl(sp, off, cdl::JUMP_TARGET as u8);
+                        }
+                    }
+                } else if let beryl_z80::Step::Interrupt(_) = step {
+                    dbg.mark_cdl(Z80BUS_ID, next_pc, cdl::SUB_ENTRY as u8);
+                    if let Some((sp, off)) = self.resolve_z80(next_pc as u16) {
+                        dbg.mark_cdl(sp, off, cdl::SUB_ENTRY as u8);
+                    }
+                }
+            }
+            if let beryl_z80::Step::Interrupt(k) = step {
+                note_irq_event(dbg, self, 1, k, next_pc);
+            }
+            if z80_trace && (will_exec || matches!(step, beryl_z80::Step::Interrupt(_))) {
+                let mut tflags = 0u32;
+                if matches!(step, beryl_z80::Step::Interrupt(_)) {
+                    tflags |= trace_rec::INTERRUPT;
+                } else if call_kind.is_some() {
+                    tflags |= trace_rec::CALL | trace_rec::BRANCH_TAKEN;
+                } else if did_return {
+                    tflags |= trace_rec::RETURN | trace_rec::BRANCH_TAKEN;
+                } else if next_pc != ((at + insn_len as u32) & 0xFFFF) {
+                    tflags |= trace_rec::BRANCH_TAKEN;
+                }
+                let mem = if trace_flags & trace_cfg::MEMORY != 0 {
+                    if write_count > 0 {
+                        let (wa, wv) = writes[0];
+                        let (sp, off) = self.resolve_z80(wa).unwrap_or((Z80BUS_ID, wa as u32));
+                        Some((sp as u8, off as u64, wv as u64, trace_rec::MEM_WRITE))
+                    } else if read_count > 0 {
+                        let (ra, rv) = reads[0];
+                        let (sp, off) = self.resolve_z80(ra).unwrap_or((Z80BUS_ID, ra as u32));
+                        Some((sp as u8, off as u64, rv as u64, trace_rec::MEM_READ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let (rec_pc, rec_len) = if matches!(step, beryl_z80::Step::Interrupt(_)) { (next_pc as u64, 0) } else { (at as u64, insn_len) };
+                dbg.trace_ring.push_back(build_trace(1, tflags, pre_clock, rec_pc, pre_beam.0, pre_beam.1, rec_len, insn_bytes, mem, pre_regs));
+            }
+        }
+        0
     }
 
     /// The line events up to the present, then the Z80 to the same time.
@@ -830,6 +1198,324 @@ impl<A: Attachment> MainBusTrait for MainBus<'_, A> {
     fn acknowledge(&mut self, _level: u8) -> Option<u8> {
         self.0.vdp.acknowledge();
         None
+    }
+}
+
+/// Instrumented M68000 bus used exclusively inside `run_frame_observed`.
+struct DebugMainBus<'a, A> {
+    hw: &'a mut Wired<A>,
+    dbg: &'a mut crate::genesis::debugger::DebugState,
+    pc: u32,
+    track_mem: bool,
+    reads: [(u32, u8); 16],
+    read_count: usize,
+    writes: [(u32, u8); 16],
+    write_count: usize,
+    prog_words: u8,
+    pc_rel_skip: u8,
+    pc_rel_words: u8,
+}
+
+impl<A: Attachment> DebugMainBus<'_, A> {
+    fn emit_hw(&mut self, category: u32, address: u32, value: u32, width: u8, flags: u8) {
+        if self.dbg.event_categories & category == 0 {
+            return;
+        }
+        let (scanline, dot, _) = crate::genesis::debugger::raster_dot(self.hw);
+        self.dbg.push_hw(emusen_native::core::HwEvent {
+            size: std::mem::size_of::<emusen_native::core::HwEvent>() as u32,
+            category,
+            scanline,
+            dot,
+            address,
+            value,
+            pc: self.pc,
+            processor: 0,
+            channel: 0xFF,
+            width,
+            flags,
+        });
+    }
+}
+
+impl<A: Attachment> MainBusTrait for DebugMainBus<'_, A> {
+    fn read(&mut self, a: Access) -> u16 {
+        let v = MainBus(self.hw).read(a);
+        let addr = a.address & 0xFF_FFFF;
+        let is_data = match a.function & 3 {
+            1 => true,
+            2 if a.size == Size::Byte => true,
+            2 => {
+                if self.pc_rel_skip > 0 {
+                    self.pc_rel_skip -= 1;
+                    self.prog_words = self.prog_words.saturating_add(1);
+                    false
+                } else if self.pc_rel_words > 0 {
+                    self.pc_rel_words -= 1;
+                    true
+                } else {
+                    self.prog_words = self.prog_words.saturating_add(1);
+                    false
+                }
+            }
+            _ => false,
+        };
+        if is_data {
+            if self.track_mem {
+                match a.size {
+                    Size::Byte => {
+                        if self.read_count < self.reads.len() {
+                            self.reads[self.read_count] = (addr, v as u8);
+                            self.read_count += 1;
+                        }
+                    }
+                    Size::Word => {
+                        let ea = addr & 0xFF_FFFE;
+                        if self.read_count + 2 <= self.reads.len() {
+                            self.reads[self.read_count] = (ea, (v >> 8) as u8);
+                            self.reads[self.read_count + 1] = (ea | 1, v as u8);
+                            self.read_count += 2;
+                        }
+                    }
+                }
+            }
+            if self.dbg.cdl_any {
+                if let Some(src) = self.hw.resolve_m68k(addr) {
+                    self.dbg.last_m68k_read = Some(src);
+                }
+            }
+            if (0xC0_0000..=0xDF_FFFF).contains(&addr) && Hw::vdp_valid(addr) {
+                let w = if a.size == Size::Word { 2 } else { 1 };
+                self.emit_hw(emusen_native::debug::hw_event::PPU_READ, addr, v as u32, w, 0);
+            }
+        }
+        v
+    }
+
+    fn write(&mut self, a: Access, v: u16) {
+        use emusen_native::debug::{cdl, hw_event, hw_event_flag};
+        let addr = a.address & 0xFF_FFFF;
+        let is_vdp = (0xC0_0000..=0xDF_FFFF).contains(&addr) && Hw::vdp_valid(addr);
+        let port = addr & 0x1E;
+        let was_pending = self.hw.vdp.pending;
+        let vdp_code = self.hw.vdp.code & 0x0F;
+        let vdp_addr = self.hw.vdp.address as u32;
+        let dma_launch = if is_vdp
+            && !(0x10..=0x17).contains(&(addr & 0x1F))
+            && (port == 4 || port == 6)
+            && was_pending
+            && self.hw.vdp.regs[1] & 0x10 != 0
+            && v & 0x0080 != 0
+        {
+            let mode = self.hw.vdp.regs[23] >> 6;
+            let src = ((self.hw.vdp.regs[23] as u32 & 0x7F) << 17) | ((self.hw.vdp.regs[22] as u32) << 9) | ((self.hw.vdp.regs[21] as u32) << 1);
+            let len = ((self.hw.vdp.regs[20] as u32) << 8) | self.hw.vdp.regs[19] as u32;
+            Some((mode, src, if len == 0 { 0x1_0000 } else { len }))
+        } else {
+            None
+        };
+        let ym_dac_write = (0xA0_4000..=0xA0_5FFF).contains(&addr)
+            && self.hw.has_z80_bus()
+            && (addr & 1 != 0)
+            && self.hw.sound.ym.part == 0
+            && self.hw.sound.ym.address == 0x2A;
+        MainBus(self.hw).write(a, v);
+        let width = if a.size == Size::Word { 2u8 } else { 1u8 };
+        if self.track_mem {
+            match a.size {
+                Size::Byte => {
+                    if self.write_count < self.writes.len() {
+                        self.writes[self.write_count] = (addr, v as u8);
+                        self.write_count += 1;
+                    }
+                }
+                Size::Word => {
+                    let ea = addr & 0xFF_FFFE;
+                    if self.write_count + 2 <= self.writes.len() {
+                        self.writes[self.write_count] = (ea, (v >> 8) as u8);
+                        self.writes[self.write_count + 1] = (ea | 1, v as u8);
+                        self.write_count += 2;
+                    }
+                }
+            }
+        }
+        if ym_dac_write && self.dbg.cdl_any {
+            if let Some((sp, off)) = self.dbg.last_m68k_read {
+                self.dbg.mark_cdl(sp, off, cdl::PCM_AUDIO as u8);
+            }
+        }
+        if is_vdp {
+            if (0x10..=0x17).contains(&(addr & 0x1F)) {
+                self.emit_hw(hw_event::APU, addr, (v & 0xFF) as u32, 1, 0);
+            } else {
+                let flags = if (port == 4 || port == 6) && was_pending { hw_event_flag::LATCH_SECOND as u8 } else { 0 };
+                self.emit_hw(hw_event::PPU_WRITE, addr, v as u32, width, flags);
+                if port == 0 || port == 2 {
+                    match vdp_code {
+                        1 => {
+                            let off = vdp_addr & 0xFFFE;
+                            self.emit_hw(hw_event::VRAM_WRITE, off, v as u32, 2, 0);
+                            self.dbg.mark_cdl(VRAM_ID, off, cdl::DATA_WRITE as u8);
+                            self.dbg.mark_cdl(VRAM_ID, off | 1, cdl::DATA_WRITE as u8);
+                            let sat = ((self.hw.vdp.regs[5] & if self.hw.vdp.h40() { 0x7E } else { 0x7F }) as u32) << 9;
+                            if off.wrapping_sub(sat) < 640 {
+                                self.emit_hw(hw_event::OAM_WRITE, off.wrapping_sub(sat), v as u32, 2, 0);
+                            }
+                        }
+                        3 => {
+                            let off = vdp_addr & 0x7E;
+                            self.emit_hw(hw_event::PALETTE_WRITE, off, v as u32, 2, 0);
+                            self.dbg.mark_cdl(CRAM_ID, off, cdl::DATA_WRITE as u8);
+                            self.dbg.mark_cdl(CRAM_ID, off | 1, cdl::DATA_WRITE as u8);
+                        }
+                        5 => {
+                            let off = vdp_addr & 0x7E;
+                            if off < 80 {
+                                self.emit_hw(hw_event::VRAM_WRITE, off, v as u32, 2, 0);
+                                self.dbg.mark_cdl(VSRAM_ID, off, cdl::DATA_WRITE as u8);
+                                self.dbg.mark_cdl(VSRAM_ID, off | 1, cdl::DATA_WRITE as u8);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some((mode, src, words)) = dma_launch {
+                    self.emit_hw(hw_event::DMA, src, words, 2, 0);
+                    if self.dbg.cdl_any && mode <= 1 {
+                        let base = src & 0xFE_0000;
+                        for i in 0..words.min(0x1_0000) {
+                            let s = base | (src.wrapping_add(i * 2) & 0x1_FFFF);
+                            self.dbg.mark_cdl(crate::genesis::debugger::M68KBUS_ID, s, cdl::DATA_READ as u8);
+                            self.dbg.mark_cdl(crate::genesis::debugger::M68KBUS_ID, s | 1, cdl::DATA_READ as u8);
+                            if let Some((sp, off)) = self.hw.resolve_m68k(s) {
+                                self.dbg.mark_cdl(sp, off, cdl::DATA_READ as u8);
+                                self.dbg.mark_cdl(sp, off + 1, cdl::DATA_READ as u8);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (0xA0_4000..=0xA0_5FFF).contains(&addr) && self.hw.has_z80_bus() {
+            self.emit_hw(hw_event::APU, addr, v as u32, width, 0);
+        } else if matches!(addr, 0xA1_1100 | 0xA1_1200 | 0xA1_30F0..=0xA1_30FF | 0xA1_4000..=0xA1_4003) {
+            self.emit_hw(hw_event::MAPPER, addr, v as u32, width, 0);
+        }
+    }
+
+    fn idle(&mut self, clocks: u32) {
+        MainBus(self.hw).idle(clocks);
+    }
+
+    fn interrupt_level(&mut self) -> u8 {
+        MainBus(self.hw).interrupt_level()
+    }
+
+    fn acknowledge(&mut self, level: u8) -> Option<u8> {
+        MainBus(self.hw).acknowledge(level)
+    }
+}
+
+/// Instrumented Z80 bus used exclusively inside `catch_up_observed`.
+struct DebugZ80Bus<'a, A> {
+    hw: &'a mut Wired<A>,
+    dbg: &'a mut crate::genesis::debugger::DebugState,
+    pc: u32,
+    fetch_left: u8,
+    track_mem: bool,
+    reads: [(u16, u8); 8],
+    read_count: usize,
+    writes: [(u16, u8); 8],
+    write_count: usize,
+}
+
+impl<A: Attachment> DebugZ80Bus<'_, A> {
+    fn emit_hw(&mut self, category: u32, address: u32, value: u32) {
+        if self.dbg.event_categories & category == 0 {
+            return;
+        }
+        let (scanline, dot, _) = crate::genesis::debugger::raster_dot(self.hw);
+        self.dbg.push_hw(emusen_native::core::HwEvent {
+            size: std::mem::size_of::<emusen_native::core::HwEvent>() as u32,
+            category,
+            scanline,
+            dot,
+            address,
+            value,
+            pc: self.pc,
+            processor: 1,
+            channel: 0xFF,
+            width: 1,
+            flags: 0,
+        });
+    }
+}
+
+impl<A: Attachment> Z80BusTrait for DebugZ80Bus<'_, A> {
+    fn fetch(&mut self, address: u16, refresh: u16) -> u8 {
+        self.fetch_left = self.fetch_left.saturating_sub(1);
+        Z80Bus(self.hw).fetch(address, refresh)
+    }
+
+    fn read(&mut self, address: u16) -> u8 {
+        let v = Z80Bus(self.hw).read(address);
+        if self.fetch_left > 0 {
+            self.fetch_left -= 1;
+        } else {
+            if self.track_mem && self.read_count < self.reads.len() {
+                self.reads[self.read_count] = (address, v);
+                self.read_count += 1;
+            }
+            if self.dbg.cdl_any {
+                if let Some(src) = self.hw.resolve_z80(address) {
+                    self.dbg.last_z80_read = Some(src);
+                }
+            }
+        }
+        v
+    }
+
+    fn write(&mut self, address: u16, value: u8) {
+        use emusen_native::debug::{cdl, hw_event};
+        let dac_write = (0x4000..=0x5FFF).contains(&address)
+            && (address & 1 != 0)
+            && self.hw.sound.ym.part == 0
+            && self.hw.sound.ym.address == 0x2A;
+        Z80Bus(self.hw).write(address, value);
+        if self.track_mem && self.write_count < self.writes.len() {
+            self.writes[self.write_count] = (address, value);
+            self.write_count += 1;
+        }
+        if dac_write && self.dbg.cdl_any {
+            if let Some((sp, off)) = self.dbg.last_z80_read {
+                self.dbg.mark_cdl(sp, off, cdl::PCM_AUDIO as u8);
+            }
+        }
+        match address {
+            0x4000..=0x5FFF => self.emit_hw(hw_event::APU, address as u32, value as u32),
+            0x6000..=0x60FF => self.emit_hw(hw_event::MAPPER, address as u32, value as u32),
+            0x7F10..=0x7F17 => self.emit_hw(hw_event::APU, address as u32, value as u32),
+            0x7F00..=0x7F1F => self.emit_hw(hw_event::PPU_WRITE, address as u32, value as u32),
+            _ => {}
+        }
+    }
+
+    fn input(&mut self, port: u16) -> u8 {
+        Z80Bus(self.hw).input(port)
+    }
+    fn output(&mut self, port: u16, value: u8) {
+        Z80Bus(self.hw).output(port, value);
+    }
+    fn idle(&mut self, t: u32) {
+        Z80Bus(self.hw).idle(t);
+    }
+    fn int_line(&mut self) -> bool {
+        Z80Bus(self.hw).int_line()
+    }
+    fn nmi_edge(&mut self) -> bool {
+        Z80Bus(self.hw).nmi_edge()
+    }
+    fn acknowledge(&mut self) -> u8 {
+        Z80Bus(self.hw).acknowledge()
     }
 }
 

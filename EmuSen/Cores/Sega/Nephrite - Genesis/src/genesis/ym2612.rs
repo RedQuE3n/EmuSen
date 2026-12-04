@@ -140,7 +140,7 @@ impl Ym2612 {
         }
         let mut ahead = self.clone();
         ahead.trace = None;
-        ahead.make(deadline, true, |_, _| {});
+        ahead.make(deadline, true, 0, |_, _, _| {});
         std::borrow::Cow::Owned(ahead)
     }
 
@@ -436,19 +436,52 @@ impl Ym2612 {
         if self.discrete { 6 * 4 } else { 0 }
     }
 
+    /// Computes stereo output from current channel levels with masked channels silenced.
+    pub(in crate::genesis) fn muted_out(&self, fm_mutes: u32) -> [i32; 2] {
+        if self.held {
+            return [self.rest(); 2];
+        }
+        let ch_rest = if self.discrete { 4 } else { 0 };
+        let mut out = [0i32; 2];
+        for ch in 0..6 {
+            if fm_mutes & (1 << ch) != 0 {
+                out[0] += ch_rest;
+                out[1] += ch_rest;
+                continue;
+            }
+            let (part, i) = (ch / 3, ch % 3);
+            let value = self.channels[ch];
+            let pan = self.regs[part][0xB4 + i];
+            for (side, bit) in [0x80, 0x40].into_iter().enumerate() {
+                out[side] += Self::turn(self.discrete, value, pan & bit != 0);
+            }
+        }
+        out
+    }
+
+    /// Runs YM2612 up to `t`, yielding `(time, unmuted, muted)` per finished sample.
+    pub(in crate::genesis) fn run_both(&mut self, t: u64, fm_mutes: u32, level: impl FnMut(u64, [i32; 2], [i32; 2])) {
+        self.make(t, false, fm_mutes, level);
+    }
+
     /// Every sample no write can still reach by `t`, `TAKE_LAG` past its deadline, each output handed to `level` with
     /// the master clock it is made at, where its pulse ends; the timers tick at their own moment ahead of it.
-    pub fn run(&mut self, t: u64, level: impl FnMut(u64, [i32; 2])) {
-        self.make(t, false, level);
+    pub fn run(&mut self, t: u64, mut level: impl FnMut(u64, [i32; 2])) {
+        self.make(t, false, 0, |at, out, _| level(at, out));
     }
 
     /// Every sample whose deadline has come by `t`, writes still to come or not, each output handed to `level` at `t`:
     /// before the reset line clears the chip.
-    pub(in crate::genesis) fn flush(&mut self, t: u64, level: impl FnMut(u64, [i32; 2])) {
-        self.make(t, true, level);
+    pub(in crate::genesis) fn flush(&mut self, t: u64, mut level: impl FnMut(u64, [i32; 2])) {
+        self.make(t, true, 0, |at, out, _| level(at, out));
     }
 
-    fn make(&mut self, t: u64, now: bool, mut level: impl FnMut(u64, [i32; 2])) {
+    /// Flushes samples before reset, yielding `(time, unmuted, muted)` when host mutes are active.
+    pub(in crate::genesis) fn flush_both(&mut self, t: u64, fm_mutes: u32, level: impl FnMut(u64, [i32; 2], [i32; 2])) {
+        self.make(t, true, fm_mutes, level);
+    }
+
+    fn make(&mut self, t: u64, now: bool, fm_mutes: u32, mut level: impl FnMut(u64, [i32; 2], [i32; 2])) {
         loop {
             if self.timers_next < t + LOAD_LEAD {
                 // The timers of a sample tick once no load can still reach them, and key CSM in that sample.
@@ -473,7 +506,8 @@ impl Ym2612 {
                 self.fm.csm = self.csm_at.contains(&at);
                 self.csm_at.retain(|&c| c > at);
                 self.sample();
-                level(if now { t } else { at + TAKE_LAG }, self.out);
+                let muted = if fm_mutes == 0 { self.out } else { self.muted_out(fm_mutes) };
+                level(if now { t } else { at + TAKE_LAG }, self.out, muted);
                 self.next += SAMPLE;
             } else {
                 break;

@@ -80,6 +80,17 @@ impl Side {
     }
 }
 
+/// Non-serialized host-muted mix pipeline kept parallel to hardware audio when `mutes != 0`.
+#[derive(Clone)]
+struct MutedMix {
+    fm_steps: Steps,
+    psg_steps: Steps,
+    fm_out: Vec<[i32; 2]>,
+    fm_line: [[i32; 2]; 7],
+    psg_line: [[i32; 2]; 3],
+    sides: [Side; 2],
+}
+
 #[derive(Clone)]
 pub struct Sound {
     pub ym: Ym2612,
@@ -99,6 +110,59 @@ pub struct Sound {
     /// The model's output circuit, and each side's place in it.
     pub circuit: Circuit,
     sides: [Side; 2],
+    /// Host channel mute mask (bits 0..=5 YM2612, bits 6..=9 PSG); never serialized.
+    pub mutes: u32,
+    mutes_dirty: bool,
+    muted: Option<Box<MutedMix>>,
+}
+
+/// Computes Genesis PSG output with bits 0..=3 muted channels zeroed.
+fn genesis_psg_level(psg: &Sn76489, psg_mutes: u32) -> [i32; 2] {
+    if psg_mutes == 0 {
+        let out = psg.output();
+        return [psg_level(out[0]), psg_level(out[1])];
+    }
+    let lv = psg.levels();
+    let sum: i32 = lv.iter().enumerate().filter(|&(ch, _)| psg_mutes & (1 << ch) == 0).map(|(_, &v)| v).sum();
+    let scaled = psg_level(sum);
+    [scaled, scaled]
+}
+
+/// Resamples one pair of FM and PSG step streams through the model output circuit.
+#[allow(clippy::too_many_arguments)]
+fn mix_steps(
+    t: u64,
+    fm_steps: &mut Steps,
+    psg_steps: &mut Steps,
+    fm_out: &mut Vec<[i32; 2]>,
+    extra_out: &[[i32; 2]],
+    circuit: Circuit,
+    sides: &mut [Side; 2],
+    fm_line: &mut [[i32; 2]; 7],
+    psg_line: &mut [[i32; 2]; 3],
+    mut out: impl FnMut(i16, i16),
+) {
+    fm_out.clear();
+    fm_steps.take(t, |l, r| fm_out.push([l, r]));
+    let mut i = 0;
+    psg_steps.take(t, |l, r| {
+        fm_line.rotate_left(1);
+        fm_line[6] = fm_out.get(i).copied().unwrap_or([0, 0]);
+        i += 1;
+        let unheld = |side: usize| {
+            let f = |k: usize| fm_line[k][side] as i64;
+            ((UNHOLD[0] * f(3) + UNHOLD[1] * (f(2) + f(4)) + UNHOLD[2] * (f(1) + f(5)) + UNHOLD[3] * (f(0) + f(6))) >> 24) as i32
+        };
+        let psg = psg_line[0];
+        psg_line.rotate_left(1);
+        psg_line[2] = [l, r];
+        let (l, r) = (sides[0].step(&circuit, unheld(0).saturating_add(psg[0])), sides[1].step(&circuit, unheld(1).saturating_add(psg[1])));
+        match extra_out.get(i - 1) {
+            Some(&[a, b]) => out((l as i32).saturating_add(a).clamp(-32768, 32767) as i16, (r as i32).saturating_add(b).clamp(-32768, 32767) as i16),
+            None => out(l, r),
+        }
+    });
+    debug_assert_eq!(i, fm_out.len(), "both synthesisers finish the same samples");
 }
 
 impl Sound {
@@ -118,6 +182,37 @@ impl Sound {
             time: 0,
             fm_line: [[0; 2]; 7],
             psg_line: [[0; 2]; 3],
+            mutes: 0,
+            mutes_dirty: false,
+            muted: None,
+        }
+    }
+
+    fn snapshot_muted(&self) -> Box<MutedMix> {
+        Box::new(MutedMix {
+            fm_steps: self.fm_steps.clone(),
+            psg_steps: self.psg_steps.clone(),
+            fm_out: Vec::new(),
+            fm_line: self.fm_line,
+            psg_line: self.psg_line,
+            sides: self.sides,
+        })
+    }
+
+    /// Updates host channel mute mask without touching serialized chip state.
+    pub fn set_mutes(&mut self, mask: u32) {
+        if self.mutes == mask {
+            return;
+        }
+        self.mutes = mask;
+        if mask == 0 {
+            self.muted = None;
+            self.mutes_dirty = false;
+        } else {
+            if self.muted.is_none() {
+                self.muted = Some(self.snapshot_muted());
+            }
+            self.mutes_dirty = true;
         }
     }
 
@@ -128,18 +223,53 @@ impl Sound {
 
     /// The YM2612 up to `t`: each sample's sum over the rest level, held until the next.
     pub(in crate::genesis) fn run_ym(&mut self, t: u64) {
-        let (steps, rest) = (&mut self.fm_steps, self.ym.rest());
-        self.ym.run(t, |at, out| steps.set(at, [(out[0] - rest) * FM_GAIN, (out[1] - rest) * FM_GAIN]));
+        let rest = self.ym.rest();
+        if let Some(m) = self.muted.as_deref_mut() {
+            let (steps, m_steps, fm_mutes) = (&mut self.fm_steps, &mut m.fm_steps, self.mutes & 0x3F);
+            self.ym.run_both(t, fm_mutes, |at, raw, mut_out| {
+                steps.set(at, [(raw[0] - rest) * FM_GAIN, (raw[1] - rest) * FM_GAIN]);
+                m_steps.set(at, [(mut_out[0] - rest) * FM_GAIN, (mut_out[1] - rest) * FM_GAIN]);
+            });
+        } else {
+            let steps = &mut self.fm_steps;
+            self.ym.run(t, |at, out| steps.set(at, [(out[0] - rest) * FM_GAIN, (out[1] - rest) * FM_GAIN]));
+        }
     }
 
     /// The PSG up to the last of its clocks at or before `t`.
     pub(in crate::genesis) fn run_psg(&mut self, t: u64) {
+        let psg_mutes = (self.mutes >> 6) & 0x0F;
+        if std::mem::take(&mut self.mutes_dirty) {
+            if let Some(m) = self.muted.as_deref_mut() {
+                let at = self.psg_time.min(t);
+                m.psg_steps.set(at, genesis_psg_level(&self.psg, psg_mutes));
+            }
+        }
         if t <= self.psg_time {
             return;
         }
         let ticks = ((t - self.psg_time) / PSG_CLOCK) as u32;
         let (start, steps) = (self.psg_time, &mut self.psg_steps);
-        self.psg.advance(ticks, |k, out| steps.set(start + k as u64 * PSG_CLOCK, [psg_level(out[0]), psg_level(out[1])]));
+        if let Some(m) = self.muted.as_deref_mut() {
+            let mut last_raw = self.psg.output();
+            let mut last_mut = genesis_psg_level(&self.psg, psg_mutes);
+            for k in 1..=ticks {
+                self.psg.tick();
+                let at = start + k as u64 * PSG_CLOCK;
+                let raw = self.psg.output();
+                if raw != last_raw {
+                    steps.set(at, [psg_level(raw[0]), psg_level(raw[1])]);
+                    last_raw = raw;
+                }
+                let cur = genesis_psg_level(&self.psg, psg_mutes);
+                if cur != last_mut {
+                    m.psg_steps.set(at, cur);
+                    last_mut = cur;
+                }
+            }
+        } else {
+            self.psg.advance(ticks, |k, out| steps.set(start + k as u64 * PSG_CLOCK, [psg_level(out[0]), psg_level(out[1])]));
+        }
         self.psg_time += ticks as u64 * PSG_CLOCK;
     }
 
@@ -150,6 +280,10 @@ impl Sound {
         self.psg.write(v);
         let out = self.psg.output();
         self.psg_steps.set(t, [psg_level(out[0]), psg_level(out[1])]);
+        if let Some(m) = self.muted.as_deref_mut() {
+            let psg_mutes = (self.mutes >> 6) & 0x0F;
+            m.psg_steps.set(t, genesis_psg_level(&self.psg, psg_mutes));
+        }
     }
 
     pub(in crate::genesis) fn ym_write(&mut self, port: u16, v: u8, t: u64) {
@@ -162,8 +296,17 @@ impl Sound {
     pub(in crate::genesis) fn ym_reset(&mut self, held: bool, t: u64) {
         let t = self.now(t);
         self.run_ym(t);
-        let (steps, rest) = (&mut self.fm_steps, self.ym.rest());
-        self.ym.flush(t, |at, out| steps.set(at, [(out[0] - rest) * FM_GAIN, (out[1] - rest) * FM_GAIN]));
+        let rest = self.ym.rest();
+        if let Some(m) = self.muted.as_deref_mut() {
+            let (steps, m_steps, fm_mutes) = (&mut self.fm_steps, &mut m.fm_steps, self.mutes & 0x3F);
+            self.ym.flush_both(t, fm_mutes, |at, raw, mut_out| {
+                steps.set(at, [(raw[0] - rest) * FM_GAIN, (raw[1] - rest) * FM_GAIN]);
+                m_steps.set(at, [(mut_out[0] - rest) * FM_GAIN, (mut_out[1] - rest) * FM_GAIN]);
+            });
+        } else {
+            let steps = &mut self.fm_steps;
+            self.ym.flush(t, |at, out| steps.set(at, [(out[0] - rest) * FM_GAIN, (out[1] - rest) * FM_GAIN]));
+        }
         self.ym.reset_line(held, t);
     }
 
@@ -181,38 +324,20 @@ impl Sound {
 
     /// The same with a third source beside the console's output, the Sega CD's CD-DA, synthesised at the same clock and
     /// added after the circuit, which it does not pass through.
-    pub(crate) fn take_with(&mut self, t: u64, mut extra: Option<&mut Steps>, mut out: impl FnMut(i16, i16)) {
+    pub(crate) fn take_with(&mut self, t: u64, mut extra: Option<&mut Steps>, out: impl FnMut(i16, i16)) {
         let t = self.now(t);
         self.run_ym(t);
         self.run_psg(t);
-        let fm = &mut self.fm_out;
-        fm.clear();
-        self.fm_steps.take(t, |l, r| fm.push([l, r]));
-        let ex = &mut self.extra_out;
-        ex.clear();
+        self.extra_out.clear();
         if let Some(e) = extra.as_deref_mut() {
-            e.take(t, |l, r| ex.push([l, r]));
+            e.take(t, |l, r| self.extra_out.push([l, r]));
         }
-        let (mut i, circuit, sides, fm_line, psg_line) = (0, self.circuit, &mut self.sides, &mut self.fm_line, &mut self.psg_line);
-        self.psg_steps.take(t, |l, r| {
-            // The FM stream's held samples have their droop undone, three samples late; the PSG waits with it.
-            fm_line.rotate_left(1);
-            fm_line[6] = fm.get(i).copied().unwrap_or([0, 0]);
-            i += 1;
-            let unheld = |side: usize| {
-                let f = |k: usize| fm_line[k][side] as i64;
-                ((UNHOLD[0] * f(3) + UNHOLD[1] * (f(2) + f(4)) + UNHOLD[2] * (f(1) + f(5)) + UNHOLD[3] * (f(0) + f(6))) >> 24) as i32
-            };
-            let psg = psg_line[0];
-            psg_line.rotate_left(1);
-            psg_line[2] = [l, r];
-            let (l, r) = (sides[0].step(&circuit, unheld(0).saturating_add(psg[0])), sides[1].step(&circuit, unheld(1).saturating_add(psg[1])));
-            match ex.get(i - 1) {
-                Some(&[a, b]) => out((l as i32).saturating_add(a).clamp(-32768, 32767) as i16, (r as i32).saturating_add(b).clamp(-32768, 32767) as i16),
-                None => out(l, r),
-            }
-        });
-        debug_assert_eq!(i, fm.len(), "both synthesisers finish the same samples");
+        if let Some(m) = self.muted.as_deref_mut() {
+            mix_steps(t, &mut self.fm_steps, &mut self.psg_steps, &mut self.fm_out, &self.extra_out, self.circuit, &mut self.sides, &mut self.fm_line, &mut self.psg_line, |_, _| {});
+            mix_steps(t, &mut m.fm_steps, &mut m.psg_steps, &mut m.fm_out, &self.extra_out, self.circuit, &mut m.sides, &mut m.fm_line, &mut m.psg_line, out);
+        } else {
+            mix_steps(t, &mut self.fm_steps, &mut self.psg_steps, &mut self.fm_out, &self.extra_out, self.circuit, &mut self.sides, &mut self.fm_line, &mut self.psg_line, out);
+        }
     }
 
     pub(in crate::genesis) fn write_state(&self, w: &mut StateWriter) {
@@ -252,6 +377,13 @@ impl Sound {
         let v = v.map(|x| x as i64);
         let pair = |k: usize| [v[k], v[k + 1]];
         self.sides = [0, 10].map(|k| Side { x: [pair(k), pair(k + 2)], y: [pair(k + 4), pair(k + 6)], high: pair(k + 8) });
+        if self.mutes != 0 {
+            self.muted = Some(self.snapshot_muted());
+            self.mutes_dirty = true;
+        } else {
+            self.muted = None;
+            self.mutes_dirty = false;
+        }
         Ok(())
     }
 }

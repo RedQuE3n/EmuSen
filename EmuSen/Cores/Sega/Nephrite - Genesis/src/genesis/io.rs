@@ -136,8 +136,8 @@ pub(crate) struct IoRegs {
 
 pub(crate) struct Io {
     pub(crate) version: u8,
-    data: [u8; 3],
-    ctrl: [u8; 3],
+    pub(in crate::genesis) data: [u8; 3],
+    pub(in crate::genesis) ctrl: [u8; 3],
     tx: [u8; 3],
     sctrl: [u8; 3],
     /// The pads in the players' order: port A's, then port B's (`first_pad`).

@@ -183,6 +183,21 @@ impl Cart {
         self.rom.get(a).copied().unwrap_or(0xFF)
     }
 
+    /// Resolves a cartridge address to its backing (ROM_ID | SRAM_ID, offset) without side effects.
+    pub(in crate::genesis) fn resolve_read(&self, a: u32) -> Option<(u32, u32)> {
+        if !self.answers(a) || self.rom.is_empty() {
+            return None;
+        }
+        if let Some(i) = self.sram_index(a) {
+            return Some((crate::genesis::SRAM_ID, i as u32));
+        }
+        let off = match self.banks {
+            Some(b) => (b[(a as usize >> 19) & 7] as usize) << 19 | (a as usize & 0x7_FFFF),
+            None => a as usize,
+        } & self.mask;
+        (off < self.rom.len()).then_some((crate::genesis::ROM_ID, off as u32))
+    }
+
     /// A byte as the cartridge port gives it: the board's, or a patch's where one stands at the address and its compare,
     /// if any, is the board's byte.
     pub(crate) fn read8(&self, a: u32) -> u8 {

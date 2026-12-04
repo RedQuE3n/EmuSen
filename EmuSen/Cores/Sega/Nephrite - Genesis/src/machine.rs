@@ -3,6 +3,8 @@
 //! apart (Nephrite_Attachments.md §4). A Mega Drive image and a disc run; a 32X image is recognised and held, and
 //! counts its frames (Nephrite_Native.md §1, §9).
 
+use std::time::Instant;
+
 use crate::genesis::cart::Cart;
 use crate::genesis::{Genesis, Hw, Model};
 use crate::interface::{Attachment, AttachmentView, Bare};
@@ -11,10 +13,10 @@ use crate::mcd::MegaCd;
 #[cfg(feature = "s32x")]
 use crate::s32x::S32x;
 use crate::media::{Media, System};
-use crate::genesis::debugger::{M68K, M68K_REGISTERS, M68KBUS_ID, Z80, Z80_REGISTERS, Z80BUS_ID};
+use crate::genesis::debugger::{DebugState, M68K, M68K_REGISTERS, M68KBUS_ID, Z80, Z80_REGISTERS, Z80BUS_ID};
 use emusen_native::SampleQueue;
-use emusen_native::core::{Instruction, Processor};
-use emusen_native::debug::Hooks;
+use emusen_native::core::{Instruction, Processor, Unit, status};
+use emusen_native::debug::{Hooks, disasm};
 
 pub use crate::interface::SpaceRef;
 #[cfg(feature = "mcd")]
@@ -71,6 +73,10 @@ pub struct Machine {
     pub z80_breakpoints: Vec<(i32, i32)>,
     pub debug_stopped: u32,
     pub debug_open: bool,
+    /// Non-serialized v1.20 trace, hardware events, and CDL state.
+    pub(crate) debug: DebugState,
+    /// Last frame phase durations in nanoseconds: Run, Audio, Picture.
+    pub phases_ns: [i64; 3],
     /// Since core ABI 1.8, the host's create flags: the RAM cartridge (removable) and the backup RAM (the console's) kept
     /// apart from the game, so a state load leaves each as it stands (EmuSen_SaveMedia.md §7.3). Never part of a state.
     pub kept_apart: KeptApart,
@@ -153,7 +159,25 @@ impl Machine {
     }
 
     fn assembled(media: Media, fitted: Fitted) -> Machine {
-        Machine { media, fitted, frames: 0, picture: blank(), skip: false, pads: [0; crate::genesis::io::PADS], plugged: [(crate::genesis::io::Plug::Pad, false); 2], firmware: Vec::new(), audio: SampleQueue::default(), battery_file: Vec::new(), hooks: Hooks::new(&[24, 16]), z80_breakpoints: Vec::new(), debug_stopped: 0, debug_open: false, kept_apart: KeptApart::default() }
+        Machine {
+            media,
+            fitted,
+            frames: 0,
+            picture: blank(),
+            skip: false,
+            pads: [0; crate::genesis::io::PADS],
+            plugged: [(crate::genesis::io::Plug::Pad, false); 2],
+            firmware: Vec::new(),
+            audio: SampleQueue::default(),
+            battery_file: Vec::new(),
+            hooks: Hooks::new(&[24, 16]),
+            z80_breakpoints: Vec::new(),
+            debug_stopped: 0,
+            debug_open: false,
+            debug: DebugState::default(),
+            phases_ns: [0; 3],
+            kept_apart: KeptApart::default(),
+        }
     }
 
     /// The Genesis's devices, whatever is fitted.
@@ -247,25 +271,31 @@ impl Machine {
         }
     }
 
-    /// One frame: a Mega Drive image runs one frame of the Genesis with the pads as set; the attachments only count.
+    /// One frame: plain unobserved execution with per-phase timing.
     pub fn advance(&mut self) {
+        let t0 = Instant::now();
         if self.runs() {
             self.begin_frame();
             match &mut self.fitted {
                 Fitted::Md(g) => g.run_frame(),
                 #[cfg(feature = "mcd")]
                 Fitted::Mcd(g) => g.run_frame(),
-                // The 32X's stub runs no frame (`runs`), so none is compiled for it until its stage.
                 #[cfg(feature = "s32x")]
                 Fitted::S32x(_) => {}
             }
         }
-        self.end_frame();
+        let run_ns = t0.elapsed().as_nanos() as i64;
+        self.finish_frame(run_ns, false);
     }
 
-    /// The frame through the observed loop: the stop's reasons, zero at the frame's end. A stop leaves the frame open,
-    /// and the next call goes on from it; `run::UNCHECKED` runs the stopped processor's next instruction unasked.
+    /// Runs the frame through the observed loop, returning stop reasons.
     pub fn run_frame_debug(&mut self, flags: u32) -> u32 {
+        self.run_frame_debug_with(flags, &mut 0)
+    }
+
+    /// Runs the frame through the observed loop with full v1.20 instrumentation and stop detail.
+    pub fn run_frame_debug_with(&mut self, flags: u32, detail: &mut u64) -> u32 {
+        let t0 = Instant::now();
         let skip = (flags & emusen_native::debug::run::UNCHECKED != 0).then_some(self.debug_stopped);
         if self.runs() {
             if !self.debug_open {
@@ -273,9 +303,9 @@ impl Machine {
                 self.debug_open = true;
             }
             let (why, processor) = match &mut self.fitted {
-                Fitted::Md(g) => g.run_frame_observed(&mut self.hooks, &self.z80_breakpoints, skip),
+                Fitted::Md(g) => g.run_frame_observed(&mut self.hooks, &self.z80_breakpoints, skip, &mut self.debug, detail),
                 #[cfg(feature = "mcd")]
-                Fitted::Mcd(g) => g.run_frame_observed(&mut self.hooks, &self.z80_breakpoints, skip),
+                Fitted::Mcd(g) => g.run_frame_observed(&mut self.hooks, &self.z80_breakpoints, skip, &mut self.debug, detail),
                 #[cfg(feature = "s32x")]
                 Fitted::S32x(_) => (0, 0),
             };
@@ -285,7 +315,8 @@ impl Machine {
             }
         }
         self.debug_stopped = 0;
-        self.end_frame();
+        let run_ns = t0.elapsed().as_nanos() as i64;
+        self.finish_frame(run_ns, true);
         0
     }
 
@@ -308,15 +339,24 @@ impl Machine {
         self.hw_mut().draw = draw;
     }
 
-    /// The frame's sound and picture taken, and the count and the battery file brought up to it.
-    fn end_frame(&mut self) {
+    /// Finalizes audio, picture, phase timings, battery file, and optional debug frame rotation.
+    fn finish_frame(&mut self, run_ns: i64, observed: bool) {
         self.debug_open = false;
+        let mut aud_ns = 0i64;
+        let mut pic_ns = 0i64;
         if self.runs() {
+            if observed && self.debug.cdl_any {
+                let dbg = &mut self.debug;
+                fitted!(&self.fitted, |g| crate::genesis::debugger::mark_drawn_ppu(&g.hw.dev, dbg));
+            }
+            let t_aud = Instant::now();
             let audio = &mut self.audio;
             fitted!(&mut self.fitted, |g| {
                 let (hw, att) = (&mut g.hw.dev, &mut g.hw.att);
                 hw.sound.take_with(hw.clock, att.sound(hw.clock), |l, r| audio.push_pair(l, r));
             });
+            aud_ns = t_aud.elapsed().as_nanos() as i64;
+            let t_pic = Instant::now();
             if !self.skip {
                 let f = &fitted!(&self.fitted, |g| &g.hw.dev).vdp.frame;
                 self.picture.clear();
@@ -324,6 +364,11 @@ impl Machine {
                     self.picture.extend_from_slice(&f.rgba[y * crate::genesis::render::MAX_W * 4..][..f.width * 4]);
                 }
             }
+            pic_ns = t_pic.elapsed().as_nanos() as i64;
+        }
+        self.phases_ns = [run_ns, aud_ns, pic_ns];
+        if observed {
+            self.debug.rotate_events();
         }
         self.frames += 1;
         self.refresh_battery_file();
@@ -405,7 +450,12 @@ impl Machine {
         }
     }
 
-    /// A processor's registers in the order its list gives them.
+    /// Lists Genesis hardware units (VDP, YM2612, PSG, DMA, Z80-Ctl) from ID 256.
+    pub fn debug_units(&self) -> Vec<Unit> {
+        crate::genesis::debugger::units(self.hw())
+    }
+
+    /// A processor's or hardware unit's registers in declared order.
     pub fn debug_registers(&self, processor: u32) -> Option<Vec<i64>> {
         match processor {
             M68K => {
@@ -415,8 +465,21 @@ impl Machine {
                 Some(v)
             }
             Z80 => Some(self.z80().regs.values().to_vec()),
-            _ => None,
+            id => crate::genesis::debugger::unit_values(self.hw(), id),
         }
+    }
+
+    /// Writes a register on M68K, Z80, or a hardware unit, masked to its declared width.
+    pub fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        fitted!(&mut self.fitted, |g| crate::genesis::debugger::set_register(&mut g.cpu, &mut g.z80, &mut g.hw.dev, processor, index, value))
+    }
+
+    /// Disassembles with v1.20 mode flags; only `disasm::AUTO` applies to M68K and Z80.
+    pub fn debug_disassemble_ex(&self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        if processor > Z80 || flags != disasm::AUTO {
+            return Err(status::NOT_SUPPORTED);
+        }
+        self.debug_disassemble(processor, space, address, count).ok_or(status::NO_SUCH_SPACE)
     }
 
     /// `count` instructions from `address`, each in its processor's set: the 68000's on its bus, the Z80's on its own

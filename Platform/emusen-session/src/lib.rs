@@ -1,6 +1,9 @@
-//! `emusen.session`: session inspection, `summary`, `coretop` (refusal or `--once`), and `sysinfo`.
+//! `emusen.session`: session inspection, `summary`, `coretop` (refusal or `--once`), `sysinfo`, and `stack`.
+
+pub mod stack;
 
 use dianash_module::{Answer, Call, Manifest, Module};
+use emusen_galaxia::diag;
 use emusen_galaxia::sysinfo::{self, SysTelemetrySnapshot, TelemetryPaths};
 use emusen_galaxia::tree;
 use emusen_session_service::{abi, Record, Session};
@@ -12,6 +15,11 @@ pub const COMMANDS: &[(&str, bool, &str)] = &[
         "coretop",
         false,
         "  coretop [-w] [--once [--json]]\n                                live htop-style dashboard of the loaded core's hardware (Ctrl+C to exit - interactive terminal only;\n                                -w opens it in a separate window; --once prints one snapshot and exits)",
+    ),
+    (
+        "stack",
+        false,
+        "  stack [status|threads|locks|events [<n>] [--sub <name>]|dump [<path>]|watch [<ms>]|selftest] [--json]\n                                live stack health, thread phases, lock ownership, flight recorder, and watchdog dumps",
     ),
     ("summary", false, "  summary                       free-text state dump (whatever isn't structured above yet)"),
     ("sysinfo", true, "  sysinfo [--json]              host CPU/RAM/GPU/storage and EmuSen process resource telemetry"),
@@ -291,7 +299,7 @@ impl Module for SessionCommands {
             Manifest {
                 id: "emusen.session",
                 version: env!("CARGO_PKG_VERSION"),
-                services: &[(abi::SERVICE, abi::MAJOR, 0, false)],
+                services: &[(abi::SERVICE, abi::MAJOR, 0, false), (diag::DIAG_SERVICE, diag::DIAG_SERVICE_MAJOR, 0, false)],
                 commands: COMMANDS,
                 aliases: &[],
                 jobs: &[],
@@ -304,10 +312,12 @@ impl Module for SessionCommands {
 
     fn run(&self, call: &Call) -> i32 {
         let args = call.args();
+        let tail = args.get(1..).unwrap_or(&[]);
         call.answer(match call.command().as_str() {
             "summary" => summary(call),
-            "coretop" => coretop(call, &args),
-            "sysinfo" => sysinfo_cmd(&args),
+            "coretop" => coretop(call, tail),
+            "sysinfo" => sysinfo_cmd(tail),
+            "stack" => stack::run(call, tail),
             other => Answer::fault(format!("emusen.session has no command '{other}'")),
         })
     }
@@ -359,6 +369,8 @@ mod tests {
         assert!(manifest.contains("\"name\":\"summary\""));
         assert!(manifest.contains("\"name\":\"coretop\""));
         assert!(manifest.contains("\"name\":\"sysinfo\""));
+        assert!(manifest.contains("\"name\":\"stack\""));
+        assert!(manifest.contains("\"name\":\"emusen.diag\""));
         assert!(manifest.starts_with("{\"manifest\":1,\"id\":\"emusen.session\""));
     }
 

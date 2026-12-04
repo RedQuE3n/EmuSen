@@ -34,19 +34,25 @@ struct Ran {
 const KEEP: usize = 64 * 1024;
 
 fn drain(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let (mut kept, mut buffer) = (Vec::new(), [0u8; 8192]);
-        while let Ok(n) = from.read(&mut buffer) {
-            if n == 0 {
-                break;
+    emusen_galaxia::diag::spawn_comm(
+        "emu-chd-pipe",
+        "chdman-pipe-drain",
+        emusen_galaxia::diag::ThreadRole::ToolWorker,
+        move || {
+            let _phase = emusen_galaxia::diag::phase_guard(emusen_galaxia::diag::ThreadPhase::DiskIo, 0);
+            let (mut kept, mut buffer) = (Vec::new(), [0u8; 8192]);
+            while let Ok(n) = from.read(&mut buffer) {
+                if n == 0 {
+                    break;
+                }
+                kept.extend_from_slice(&buffer[..n]);
+                if kept.len() > 2 * KEEP {
+                    kept.drain(..kept.len() - KEEP);
+                }
             }
-            kept.extend_from_slice(&buffer[..n]);
-            if kept.len() > 2 * KEEP {
-                kept.drain(..kept.len() - KEEP);
-            }
-        }
-        kept
-    })
+            kept
+        },
+    )
 }
 
 fn wait(mut child: Child, stop: &dyn Fn() -> bool) -> Result<Ran, String> {

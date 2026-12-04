@@ -12,7 +12,7 @@
  * 49 the emusen.scrape service 2.1 makes one of a game's own pictures its cover (EmuSen_Backend.md, section 30.6); since
  * 50 Galaxia reads the machine's battery (EmuSen_RustPlatform.md, section 58); since 51 Galaxia snapshots host hardware
  * and process resource telemetry; since 52 Endymion's gamepad bindings cover all 24 PadControls (buttons, triggers, and
- * stick directions). The rules are argued in EmuSen_RustPlatform.md, section 3, and are the core ABI's (emusen_core.h) one layer up:
+ * stick directions); since 53 Galaxia exposes lock-free stack diagnostics, flight-recorder events, and watchdog dumps. The rules are argued in EmuSen_RustPlatform.md, section 3, and are the core ABI's (emusen_core.h) one layer up:
  *
  *  - The host calls and the library returns. The library never calls the host: what the C# reports through a
  *    delegate is returned to it, as a status, as words or as queued diagnostics.
@@ -47,7 +47,7 @@
 extern "C" {
 #endif
 
-#define EMUSEN_PLATFORM_ABI_VERSION 52u
+#define EMUSEN_PLATFORM_ABI_VERSION 53u
 
 /* Statuses. Zero and above is success: a count or a length. */
 #define EMUSEN_PLATFORM_NULL (-1)            /* a null pointer where one was required */
@@ -1630,6 +1630,35 @@ int64_t emusen_serenity_filter_translate(const uint8_t *filter, size_t filter_le
 
 /* Writes a filter's preset on a console into a folder of `root` named by its content, once, and gives the preset's path: PARSE as above, IO with the file system's words. */
 int64_t emusen_serenity_filter_write(const uint8_t *filter, size_t filter_len, const uint8_t *console, size_t console_len, const uint8_t *chosen, size_t chosen_len, int32_t reduce_by, float nudge_x, float nudge_y, const uint8_t *root, size_t root_len, uint8_t *out, size_t cap);
+
+/* ---- Galaxia: lock-free stack diagnostics, flight recorder and watchdog (since 53) ---- */
+
+/* Initializes the 64 KiB MAP_SHARED diagnostics page, watchdog thread, and SIGUSR1/crash breadcrumb hooks; flags=0 enables defaults. */
+int32_t emusen_diag_init(uint32_t flags);
+
+/* Registers the calling thread in a diagnostics slot and returns a positive slot token, or a negative status. */
+int64_t emusen_diag_thread_register(const uint8_t *name, size_t name_len, uint32_t role);
+
+/* Updates a registered thread slot's ThreadPhase (0..19) and argument atomically; ABSENT if the token is not active. */
+int32_t emusen_diag_thread_phase(uint64_t slot_token, uint32_t phase, uint64_t arg);
+
+/* Releases a registered thread slot and records a thread_exit event; ABSENT if the token is not active. */
+int32_t emusen_diag_thread_unregister(uint64_t slot_token);
+
+/* Appends one entry to the wait-free 512-entry seqlock flight recorder ring. */
+int32_t emusen_diag_record(uint32_t subsystem, uint32_t level, uint32_t kind, uint64_t a, uint64_t b, const uint8_t *msg, size_t msg_len);
+
+/* Updates active UI screen and window state flags in the shared diagnostics header. */
+int32_t emusen_diag_set_ui_state(uint32_t shown_screen, uint32_t prev_screen, uint32_t window_flags);
+
+/* Updates picture feed counters and shader builder phase in the shared diagnostics page. */
+int32_t emusen_diag_set_feed_state(uint64_t swaps, uint64_t handed, uint64_t shown, uint64_t dropped, uint64_t repeated, int64_t last_swap_ns, uint64_t drawing_tid, uint32_t builder_phase);
+
+/* Captures the live stack diagnostics snapshot as JSON via the length-query idiom. */
+int64_t emusen_diag_snapshot(uint32_t flags, uint8_t *out, size_t len);
+
+/* Atomically writes a JSON diagnostics dump to `path` (or ~/.cache/emusen/diag/latest.json when empty/null) and returns the written path. */
+int64_t emusen_diag_dump_file(const uint8_t *path, size_t path_len, uint8_t *out, size_t len);
 
 #ifdef __cplusplus
 }

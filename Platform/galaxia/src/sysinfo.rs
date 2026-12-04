@@ -910,15 +910,21 @@ fn read_process_sample(self_dir: &Path) -> ProcessSample {
 
 fn classify_thread_group(comm: &str, is_main: bool) -> &'static str {
     let lower = comm.to_ascii_lowercase();
-    if ["render", "vulkan", "serenity", "qsg", "rhi", "mesa", "amdgpu", "radeon", "vk", "presenter"].iter().any(|k| lower.contains(k)) {
+    if ["render", "vulkan", "serenity", "qsg", "rhi", "mesa", "amdgpu", "radeon", "vk", "presenter", "emu-shd-"].iter().any(|k| lower.contains(k)) {
         "render"
-    } else if ["audio", "endymion", "pipewire", "pw-", "pulse", "alsa", "snd"].iter().any(|k| lower.contains(k)) {
+    } else if ["audio", "endymion", "pipewire", "pw-", "pulse", "alsa", "snd", "emu-ui-bell"].iter().any(|k| lower.contains(k)) {
         "audio"
-    } else if ["scrape", "hash", "save", "library", "download", "rewind", "tool", "chd", "galaxia", "telemetry", "identify"].iter().any(|k| lower.contains(k)) {
+    } else if [
+        "scrape", "hash", "save", "library", "download", "rewind", "tool", "chd", "galaxia", "telemetry", "identify",
+        "emu-lib-", "emu-page-", "emu-theme-", "emu-cfg-", "emu-tool-", "emu-scrape", "emu-chd-", "emu-sysinfo", "emu-sess-job", "emusen-diag", "dianash-pipe",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
         "jobs"
-    } else if ["core", "emulate", "marsrt", "sapphire", "diamond", "venus", "moon", "mercury", "nephrite", "endou", "compiler", "crystal"].iter().any(|k| lower.contains(k)) {
+    } else if ["core", "emulate", "marsrt", "sapphire", "diamond", "venus", "moon", "mercury", "nephrite", "endou", "compiler", "crystal", "emu-frame"].iter().any(|k| lower.contains(k)) {
         "core"
-    } else if is_main || ["ui", "qml", "qt", "wayland", "pads"].iter().any(|k| lower.contains(k)) {
+    } else if is_main || ["ui", "qml", "qt", "wayland", "pads", "emu-app-"].iter().any(|k| lower.contains(k)) {
         "ui"
     } else {
         "other"
@@ -1255,10 +1261,16 @@ fn finish_storage_walk(cache_lock: &Mutex<StorageCacheState>, walk_gen: u64, pat
 }
 
 fn spawn_global_storage_refresh(cache_lock: &Mutex<StorageCacheState>, walk_gen: u64, paths: ResolvedStoragePaths) {
-    let spawn = std::thread::Builder::new().name("galaxia-storage-walk".into()).spawn(move || {
-        let footprint = compute_storage_footprint(&paths);
-        finish_storage_walk(storage_lock(), walk_gen, &paths, footprint);
-    });
+    let spawn = crate::diag::try_spawn_comm(
+        "emu-sysinfo",
+        "galaxia-storage-walk",
+        crate::diag::ThreadRole::TelemetrySampler,
+        move || {
+            let _phase = crate::diag::phase_guard(crate::diag::ThreadPhase::DiskIo, walk_gen);
+            let footprint = compute_storage_footprint(&paths);
+            finish_storage_walk(storage_lock(), walk_gen, &paths, footprint);
+        },
+    );
     if spawn.is_err() {
         let mut cache = cache_lock.lock().unwrap_or_else(|p| p.into_inner());
         if cache.active_gen == Some(walk_gen) {

@@ -2,6 +2,7 @@
 //! editor and the shell's builtins in one file. `dianash -c LINE` runs one line and exits with its status.
 //! See EmuSen_DianaSh.md §8.2 and §10.4.
 
+mod diag_cli;
 mod editor;
 #[allow(dead_code, unused_imports)]
 mod terminal;
@@ -13,6 +14,11 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, rest @ ..] = args.as_slice() {
+        if flag == "--diag" {
+            return diag_cli::run(rest);
+        }
+    }
     // The shell's `/` is Galaxia's home; the program starts there, as the C# shell does.
     let home = tree::tree().home();
     let _ = std::fs::create_dir_all(&home);
@@ -31,7 +37,7 @@ fn main() -> ExitCode {
         if flag == "-c" {
             return run_lines(&mut shell, lines);
         }
-        eprintln!("usage: dianash [-c LINE...]");
+        eprintln!("usage: dianash [-c LINE... | --diag [pid|latest|--watch]]");
         return ExitCode::from(2);
     }
 

@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use emusen_core_host::InputLatch;
 
+use emusen_galaxia::diag;
 use emusen_galaxia::tree::Tree;
 use emusen_native::core::sys::caps;
 use serde_json::Value;
@@ -75,6 +76,7 @@ impl Run {
 
 /// The gate held: the engine, and the thread that holds it marked so that it cannot take it again.
 pub struct Held<'a> {
+    session_id: u32,
     owner: &'a AtomicU64,
     pub engine: MutexGuard<'a, Engine>,
 }
@@ -82,6 +84,7 @@ pub struct Held<'a> {
 impl Drop for Held<'_> {
     fn drop(&mut self) {
         self.owner.store(0, Ordering::Release);
+        diag::crystal_gate_released(self.session_id);
     }
 }
 
@@ -162,6 +165,23 @@ impl Session {
         (svc::NO_SESSION, format!("session {} was closed", self.id))
     }
 
+    fn diag_run_flags(&self, run: &Run) -> u32 {
+        let mut flags = 0u32;
+        if run.paused {
+            flags |= diag::run_flags::PAUSED;
+        }
+        if run.halted {
+            flags |= diag::run_flags::HALTED;
+        }
+        if run.run_requested {
+            flags |= diag::run_flags::RUN_REQ;
+        }
+        if self.closed.load(Ordering::Acquire) {
+            flags |= diag::run_flags::CLOSED;
+        }
+        flags
+    }
+
     /// The gate, taken after the frame in progress and before the next: counted while waiting, so that the frame thread
     /// lets every waiter in, a read naming the machine as well as a change (EmuSen_Backend.md §29.28).
     pub fn lock(&self) -> Result<Held<'_>, Refused> {
@@ -169,11 +189,17 @@ impl Session {
         if self.owner.load(Ordering::Acquire) == me {
             return Err((abi::status::BUSY, format!("this thread already holds session {}'s gate", self.id)));
         }
-        self.pending.fetch_add(1, Ordering::AcqRel);
-        let engine = self.engine.lock().unwrap_or_else(|p| p.into_inner());
-        self.pending.fetch_sub(1, Ordering::AcqRel);
+        let wait_start = diag::mono_now_ns();
+        let prev_pending = self.pending.fetch_add(1, Ordering::AcqRel);
+        diag::crystal_gate_pending(self.id, prev_pending + 1);
+        let engine = {
+            let _wait = diag::phase_guard(diag::ThreadPhase::WaitingCrystalGate, u64::from(self.id));
+            self.engine.lock().unwrap_or_else(|p| p.into_inner())
+        };
+        let after_pending = self.pending.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
         self.owner.store(me, Ordering::Release);
-        let held = Held { owner: &self.owner, engine };
+        diag::crystal_gate_acquired(self.id, me, diag::current_os_tid(), after_pending, diag::mono_now_ns().saturating_sub(wait_start));
+        let held = Held { session_id: self.id, owner: &self.owner, engine };
         if self.closed.load(Ordering::Acquire) {
             return Err(self.closed_refusal());
         }
@@ -221,9 +247,10 @@ impl Session {
 
     /// The session closed under its gate: whatever comes after is refused.
     pub fn close(&self, done: impl FnOnce(&mut Engine)) -> Result<(), Refused> {
-        self.change(|e, _| {
+        self.change(|e, run| {
             done(e);
             self.closed.store(true, Ordering::Release);
+            diag::crystal_gate_run_state(self.id, 0, self.diag_run_flags(run));
             Ok(())
         })?;
         self.wake_up();
@@ -261,14 +288,23 @@ impl Session {
         if other != 0 && other != me {
             return Err((abi::status::BUSY, format!("another thread is inside a frame of session {}; a session has one frame thread", self.id)));
         }
+        if other == 0 {
+            diag::crystal_gate_in_frame(self.id, diag::current_os_tid());
+        }
         let result = (|| {
-            while self.pending.load(Ordering::Acquire) > 0 {
-                std::thread::yield_now();
+            if self.pending.load(Ordering::Acquire) > 0 {
+                let _spin = diag::phase_guard(diag::ThreadPhase::WaitingCrystalGate, u64::from(self.id));
+                while self.pending.load(Ordering::Acquire) > 0 {
+                    std::thread::yield_now();
+                }
             }
             let mut held = self.lock()?;
             self.frame_thread.store(me, Ordering::Release);
             let mut run = self.run.lock().unwrap_or_else(|p| p.into_inner());
+            let frame_tid = diag::current_os_tid();
+            diag::crystal_gate_run_state(self.id, frame_tid, self.diag_run_flags(&run));
             let ran = if (!run.paused && !run.halted) || run.run_requested { self.advance(&mut held.engine, &mut run)? } else { false };
+            diag::crystal_gate_run_state(self.id, frame_tid, self.diag_run_flags(&run));
             if let Some(info) = info {
                 self.fill(&held.engine, &run, info, ran);
             }
@@ -276,6 +312,7 @@ impl Session {
         })();
         if other == 0 {
             self.in_frame.store(0, Ordering::Release);
+            diag::crystal_gate_in_frame(self.id, 0);
         }
         result
     }
@@ -287,7 +324,11 @@ impl Session {
         let skip = !recording && (run.draw_none || !run.speed.should_render(e.total_frames()));
         e.set_skip_rendering(skip);
         run.halted = false;
-        e.run_frame().map_err(|r| (r.status, r.words))?;
+        {
+            let _core = diag::phase_guard(diag::ThreadPhase::InCoreRunFrame, e.total_frames().max(0) as u64);
+            e.run_frame().map_err(|r| (r.status, r.words))?;
+        }
+        diag::crystal_gate_frame_done(self.id, e.total_frames().max(0) as u64, diag::mono_now_ns());
         if let Some((processor, address)) = e.halted {
             run.halted = true;
             e.refresh_debugger();

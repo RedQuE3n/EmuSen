@@ -354,17 +354,25 @@ fn build_passes(device: &Device, preset: &Preset, compile: &Compile<'_>, builder
     let next = AtomicUsize::new(0);
     let results: Vec<Mutex<Option<Built>>> = (0..count).map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
-        for _ in 0..builders.min(count) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= count {
-                        break;
+        for worker in 0..builders.min(count) {
+            let (next, results, one) = (&next, &results, &one);
+            let _ = emusen_galaxia::diag::spawn_scoped_named(
+                scope,
+                "emu-shd-pass",
+                format!("serenity-pass:{worker}"),
+                emusen_galaxia::diag::ThreadRole::SerenityBuilder,
+                move || {
+                    let _phase = emusen_galaxia::diag::phase_guard(emusen_galaxia::diag::ThreadPhase::ShaderCompile, worker as u64);
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= count {
+                            break;
+                        }
+                        let result = one(index);
+                        *locked(&results[index]) = Some(result);
                     }
-                    let result = one(index);
-                    *locked(&results[index]) = Some(result);
-                }
-            });
+                },
+            );
         }
     });
     for result in results {

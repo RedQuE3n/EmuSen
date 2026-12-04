@@ -278,6 +278,10 @@ pub trait Source {
     }
     /// Sets the requested game, running session game, and master switch for `#21` Cheats.
     fn eclipse_set_cheats_target(&mut self, _game: &str, _session_game: &str, _master_on: bool) {}
+    /// Sets `#21` Cheats target state without kicking off a refresh (used right before an explicit refresh).
+    fn eclipse_set_cheats_target_no_refresh(&mut self, game: &str, session_game: &str, master_on: bool) {
+        self.eclipse_set_cheats_target(game, session_game, master_on);
+    }
     /// Updates an interactive form text field inside an Eclipse overlay.
     fn eclipse_set_field(&mut self, _field: i32, _text: &str) {}
     /// Returns the modified game's path once when Eclipse Cheats saves changes.
@@ -704,6 +708,10 @@ impl<S: Source> Tool<S> {
         self.source.eclipse_set_cheats_target(game, session_game, master_on);
     }
 
+    pub fn eclipse_set_cheats_target_no_refresh(&mut self, game: &str, session_game: &str, master_on: bool) {
+        self.source.eclipse_set_cheats_target_no_refresh(game, session_game, master_on);
+    }
+
     pub fn eclipse_set_field(&mut self, field: i32, text: &str) {
         self.source.eclipse_set_field(field, text);
     }
@@ -1087,6 +1095,9 @@ impl Source for Box<dyn Source> {
     }
     fn eclipse_set_cheats_target(&mut self, game: &str, session_game: &str, master_on: bool) {
         (**self).eclipse_set_cheats_target(game, session_game, master_on)
+    }
+    fn eclipse_set_cheats_target_no_refresh(&mut self, game: &str, session_game: &str, master_on: bool) {
+        (**self).eclipse_set_cheats_target_no_refresh(game, session_game, master_on)
     }
     fn eclipse_set_field(&mut self, field: i32, text: &str) {
         (**self).eclipse_set_field(field, text)

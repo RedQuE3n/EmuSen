@@ -13,11 +13,9 @@ use super::{Action, Bar, Column, FileDialogSpec, Item, Mark, Pane, Source, Tone,
 use crate::card::{Pane as CardPane, Row as CardRow};
 use crate::cheats::{count_words, on_words, List, Switch};
 use crate::clients::ClientSource;
-use crate::library::LibrarySource;
 use crate::question::Question;
-use emusen_crystal_client::consts::{CHEAT_DB_PRUNE, CHEAT_DB_STATUS};
+use emusen_crystal_client::consts::CHEAT_DB_PRUNE;
 use emusen_crystal_client::service_flags::NO_GAME;
-use emusen_platform_client::cheats::CheatsDatabase;
 use emusen_platform_client::net::{Download, State};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,52 +55,7 @@ pub struct Found {
 
 /// The database and the library read and matched, as one read does it; what failed in words.
 pub fn read(source: &ClientSource) -> Result<Found, String> {
-    read_for(source, None)
-}
-
-/// Reads the cheat database and matches either `requested_game` alone or the full library.
-fn read_for(source: &ClientSource, requested_game: Option<&str>) -> Result<Found, String> {
-    let target = requested_game.map(str::trim).filter(|s| !s.is_empty());
-    let words = |e: emusen_crystal_client::Error| e.to_string();
-    let status = source.runtime.session_service(0, NO_GAME).and_then(|s| s.cheat_op(0, CHEAT_DB_STATUS, &json!({}))).map_err(words)?;
-    let text = |k: &str| status[k].as_str().unwrap_or_default().to_owned();
-    let mut found = Found { directory: text("directory"), exists: status["exists"].as_bool() == Some(true), attribution: text("attribution"), ..Found::default() };
-    if !found.exists {
-        return Ok(found);
-    }
-    let db = CheatsDatabase::open(&source.platform, &found.directory).map_err(|e| e.to_string())?;
-    let entries = db.entries().map_err(|e| e.to_string())?;
-    found.files = entries.len();
-    let seconds = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
-    found.newest = entries.iter().filter_map(|e| seconds(&e.2)).max();
-    if entries.is_empty() {
-        return Ok(found);
-    }
-    let systems = source.systems()?;
-    for game in source.games()? {
-        if target.is_some_and(|req| game.path != req) {
-            continue;
-        }
-        let Some(system) = systems.iter().find(|s| Some(&s.id) == game.system.as_ref()).filter(|s| !s.cheat_systems.is_empty()) else { continue };
-        let name = std::path::Path::new(&game.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let places = db.query(&json!({ "op": "find", "text": name, "limit": entries.len() })).map_err(|e| e.to_string())?;
-        let ours = |e: &&(String, String, String)| system.cheat_systems.iter().any(|c| c.eq_ignore_ascii_case(&e.0));
-        let Some(entry) = places.as_array().into_iter().flatten().filter_map(Value::as_u64).filter_map(|at| entries.get(at as usize)).find(ours) else { continue };
-        let list = List::of(&source.platform, &system.console, &game.path)?.map(|l| l.switches()).unwrap_or_default();
-        if !found.consoles.iter().any(|c| c.0 == system.id) {
-            found.consoles.push((system.id.clone(), crate::library::console_name(system)));
-        }
-        found.games.push(Game {
-            path: game.path.clone(),
-            name,
-            console: system.id.clone(),
-            file: (entry.0.clone(), entry.1.clone()),
-            cht: entry.2.clone(),
-            list_console: system.console.clone(),
-            list,
-        });
-    }
-    Ok(found)
+    super::cheats_eclipse::read_combined(source, &Mutex::new(None), None, false).map(|(found, _)| found)
 }
 
 /// A download waited on and, once done, installed into `directory`, on the thread this is called from: the words of
@@ -179,6 +132,7 @@ pub struct Cheats {
     read_gen: u64,
     read_seq: Arc<AtomicU64>,
     read_lock: Arc<Mutex<()>>,
+    db_cache: Arc<Mutex<Option<Arc<super::cheats_eclipse::CachedCheatDb>>>>,
     pub(super) download: Option<(Arc<Download>, Receiver<Words>)>,
     prune_planning: Option<Receiver<Result<Value, String>>>,
     pruning: Option<Receiver<Result<(PruneSummary, Found, Option<super::cheats_eclipse::EclipseRead>), String>>>,
@@ -203,6 +157,7 @@ impl Cheats {
             read_gen: 0,
             read_seq: Arc::new(AtomicU64::new(0)),
             read_lock: Arc::new(Mutex::new(())),
+            db_cache: Arc::new(Mutex::new(None)),
             download: None,
             prune_planning: None,
             pruning: None,
@@ -245,6 +200,7 @@ impl Cheats {
         let req = (want_eclipse && !self.eclipse_state.requested_game.is_empty()).then(|| self.eclipse_state.requested_game.clone());
         let planned_bytes = self.pending_prune_bytes;
         let read_lock = self.read_lock.clone();
+        let db_cache = self.db_cache.clone();
         self.eclipse_state.pruning = true;
         emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:prune-apply", emusen_platform_client::diag::ThreadRole::ToolWorker, move || {
             let _guard = read_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -254,6 +210,7 @@ impl Cheats {
                     .session_service(0, NO_GAME)
                     .and_then(|s| s.cheat_op(0, CHEAT_DB_PRUNE, &json!({ "apply": true })))
                     .map_err(|e| e.to_string())?;
+                *db_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 let pruned = res["pruned"].as_u64().unwrap_or(0) as usize;
                 let failed: Vec<String> = res["failed"]
                     .as_array()
@@ -262,16 +219,7 @@ impl Cheats {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect();
-                let found = read_for(&source, req.as_deref())?;
-                let ec = if want_eclipse {
-                    let mut read = super::cheats_eclipse::read_eclipse_for(&source, &found, req.as_deref())?;
-                    if req.is_none() {
-                        super::cheats_eclipse::ensure_initial_cht(&source, &mut read);
-                    }
-                    Some(read)
-                } else {
-                    None
-                };
+                let (found, ec) = super::cheats_eclipse::read_combined(&source, &db_cache, req.as_deref(), want_eclipse)?;
                 Ok((PruneSummary { pruned, bytes: planned_bytes, failed }, found, ec))
             })();
             drop(tx.send(run));
@@ -494,24 +442,14 @@ impl Source for Cheats {
         self.read_seq.store(gen, Ordering::Release);
         let read_seq = self.read_seq.clone();
         let read_lock = self.read_lock.clone();
+        let db_cache = self.db_cache.clone();
         let req_for_thread = req.clone();
         emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:refresh", emusen_platform_client::diag::ThreadRole::ToolWorker, move || {
             let _guard = read_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if read_seq.load(Ordering::Acquire) != gen {
                 return;
             }
-            let res = read_for(&source, req_for_thread.as_deref()).and_then(|found| {
-                let ec = if want_eclipse {
-                    let mut read = super::cheats_eclipse::read_eclipse_for(&source, &found, req_for_thread.as_deref())?;
-                    if req_for_thread.is_none() {
-                        super::cheats_eclipse::ensure_initial_cht(&source, &mut read);
-                    }
-                    Some(read)
-                } else {
-                    None
-                };
-                Ok((found, ec))
-            });
+            let res = super::cheats_eclipse::read_combined(&source, &db_cache, req_for_thread.as_deref(), want_eclipse);
             drop(tx.send(res));
         });
         self.reading = Some((gen, target_key, rx));
@@ -582,6 +520,7 @@ impl Source for Cheats {
                 self.eclipse_state.status_note = words.words.clone();
             }
             self.outcome = Some(words);
+            *self.db_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             self.refresh();
             return true;
         }
@@ -601,7 +540,7 @@ impl Source for Cheats {
                     self.eclipse_state.ensure_current_cht(&self.source);
                 } else if self.eclipse {
                     let req = (!self.eclipse_state.requested_game.is_empty()).then(|| self.eclipse_state.requested_game.clone());
-                    if let Ok(mut eclipse_read) = super::cheats_eclipse::read_eclipse_for(&self.source, &found, req.as_deref()) {
+                    if let Ok(mut eclipse_read) = super::cheats_eclipse::read_eclipse_with_cache(&self.source, &found, req.as_deref(), Some(&self.db_cache)) {
                         if req.is_none() {
                             super::cheats_eclipse::ensure_initial_cht(&self.source, &mut eclipse_read);
                         }
@@ -631,6 +570,7 @@ impl Source for Cheats {
     }
 
     fn set_eclipse(&mut self, eclipse: bool) {
+        let was_eclipse = self.eclipse;
         self.eclipse = eclipse;
         if !eclipse {
             return;
@@ -644,7 +584,7 @@ impl Source for Cheats {
                     }
                     return;
                 }
-                if let Ok(mut eclipse_read) = super::cheats_eclipse::read_eclipse_for(&self.source, found, req.as_deref()) {
+                if let Ok(mut eclipse_read) = super::cheats_eclipse::read_eclipse_with_cache(&self.source, found, req.as_deref(), Some(&self.db_cache)) {
                     if req.is_none() {
                         super::cheats_eclipse::ensure_initial_cht(&self.source, &mut eclipse_read);
                     }
@@ -652,7 +592,7 @@ impl Source for Cheats {
                     self.eclipse_state.ensure_current_cht(&self.source);
                 }
             }
-        } else if self.eclipse_state.needs_refresh() && self.reading.is_none() {
+        } else if !was_eclipse && self.eclipse_state.needs_refresh() && self.reading.is_none() {
             self.refresh();
         }
     }
@@ -787,6 +727,10 @@ impl Source for Cheats {
         } else {
             self.eclipse_state.ensure_current_cht(&self.source);
         }
+    }
+
+    fn eclipse_set_cheats_target_no_refresh(&mut self, game: &str, session_game: &str, master_on: bool) {
+        self.eclipse_state.set_target(game, session_game, master_on);
     }
 
     fn eclipse_set_field(&mut self, field: i32, text: &str) {

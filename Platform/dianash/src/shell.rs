@@ -11,6 +11,7 @@ use dianash_module::Module;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -102,6 +103,9 @@ impl Services {
     pub fn from(services: &[abi::dianash_service]) -> Result<Services, i32> {
         let mut kept = Services::default();
         for service in services {
+            if (service.size as usize) < std::mem::size_of::<abi::dianash_service>() {
+                return Err(status::BAD_STRUCT);
+            }
             let name: Box<[u8]> = unsafe { service.name.slice() }.ok_or(status::NULL)?.into();
             kept.entries.push(abi::dianash_service { size: std::mem::size_of::<abi::dianash_service>() as u32, name: abi::dianash_bytes::of(&name), major: service.major, minor: service.minor, table: service.table });
             kept.names.push(name);
@@ -124,6 +128,8 @@ pub(crate) struct Session {
     /// None until a host lists it under a name.
     pub name: Option<String>,
     pub user: String,
+    /// Per-session virtual working directory inside the sandbox.
+    pub cwd: PathBuf,
     pub history: History,
     pub table: Arc<Table>,
     pub slots: HashMap<usize, Slot>,
@@ -152,12 +158,12 @@ pub(crate) struct World {
     pub hosts: Vec<Host>,
     pub requests: Vec<Request>,
     pub cancel: Arc<AtomicBool>,
-    /// The working directory as a call shows it, kept for the line that read it; `cd` and the next line forget it.
-    pub shown_cwd: Option<String>,
+    /// True while a line runs under read-only context enforcement.
+    pub read_only_context: bool,
     /// The modules linked into the program, by index.
     pub modules: Vec<&'static dyn Module>,
-    /// Each linked module's guard over the settings service, by the same index; none for one that asks for no setting (§9.9).
-    pub(crate) guards: Vec<Option<Box<crate::settings::Guard>>>,
+    /// Each linked module's settings policy, by the same index; none for one that asks for no setting (§9.9).
+    pub(crate) policies: Vec<Option<crate::settings::Policy>>,
     /// The programs shipped beside the shell, by index (§7).
     pub programs: Vec<crate::program::Program>,
     /// The table a new session starts from: the builtins and the linked modules' commands.
@@ -173,6 +179,11 @@ impl World {
 
     pub fn session_mut(&mut self, id: u32) -> Option<&mut Session> {
         self.sessions.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Virtual working directory of `id`, falling back to the sandbox root.
+    pub fn cwd(&self, id: u32) -> PathBuf {
+        self.session(id).map(|s| s.cwd.clone()).unwrap_or_else(|| PathBuf::from(self.sandbox.root()))
     }
 
     /// The services a call in a session is handed: the session's own, then the shell's it does not name itself.
@@ -204,7 +215,8 @@ impl World {
     pub fn new_session(&mut self, table: Arc<Table>, user: String) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
-        self.sessions.push(Session { id, name: None, user, history: History::default(), table, slots: HashMap::new(), services: Services::default() });
+        let cwd = PathBuf::from(self.sandbox.root());
+        self.sessions.push(Session { id, name: None, user, cwd, history: History::default(), table, slots: HashMap::new(), services: Services::default() });
         id
     }
 
@@ -291,10 +303,10 @@ impl Shell {
             cancel: Arc::new(AtomicBool::new(false)),
             services: Services::default(),
             modules: Vec::new(),
-            guards: Vec::new(),
+            policies: Vec::new(),
             programs: crate::program::shipped().to_vec(),
             base: Table::builtins(),
-            shown_cwd: None,
+            read_only_context: false,
         };
         let programs: Vec<Entry> = world.programs.iter().enumerate().map(|(i, p)| Entry { name: p.name.clone(), usage: p.usage.clone(), read_only: p.read_only, kind: Kind::Program(i) }).collect();
         let base = Arc::make_mut(&mut world.base);
@@ -327,13 +339,24 @@ impl Shell {
 
     /// Runs a line in a session, gathering what it printed for `take_output` and what it asked for `drain_requests`.
     pub fn submit(&mut self, session: u32, line: &str) -> Result<Submitted, i32> {
+        self.submit_inner(session, line, false)
+    }
+
+    /// Runs a line in read-only context, rejecting output redirections and mutating commands.
+    pub fn submit_read_only(&mut self, session: u32, line: &str) -> Result<Submitted, i32> {
+        self.submit_inner(session, line, true)
+    }
+
+    fn submit_inner(&mut self, session: u32, line: &str, read_only: bool) -> Result<Submitted, i32> {
         let id = self.resolve(session).ok_or(status::NO_SUCH_SESSION)?;
         let mut interp = self.interps.remove(&id).unwrap_or_else(|| Interp::new(id));
         self.world.cancel.store(false, Ordering::Relaxed);
-        self.world.shown_cwd = None;
+        let prev_ro = self.world.read_only_context;
+        self.world.read_only_context = read_only;
         self.busy = true;
-        let (needs_more, output, request) = interp.submit_core(&mut self.world, line, true);
+        let (needs_more, output, request) = interp.submit_core(&mut self.world, line, !read_only);
         self.busy = false;
+        self.world.read_only_context = prev_ro;
         if self.world.sessions.iter().any(|s| s.id == id) {
             self.interps.insert(id, interp);
         }
@@ -469,7 +492,7 @@ impl Shell {
         let manifest = Manifest::read(module.manifest())?;
         let index = self.world.modules.len();
         self.world.modules.push(module);
-        self.world.guards.push(crate::settings::Guard::new(manifest.settings.clone(), manifest.approvals));
+        self.world.policies.push(crate::settings::Policy::new(manifest.settings.clone(), manifest.approvals));
         let add = |table: &mut Table| {
             for command in &manifest.commands {
                 table.add(Entry { name: command.name.clone(), usage: command.usage.clone(), read_only: command.read_only, kind: Kind::Module(index) });

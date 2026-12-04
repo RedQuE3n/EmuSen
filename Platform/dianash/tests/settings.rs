@@ -149,3 +149,17 @@ fn an_approval_passes_only_from_a_command_typed_at_the_prompt() {
     assert!(line(&mut sh, "source /approve.sh").contains("approved at the prompt"), "a sourced script approved");
     assert_eq!(*ASKED.lock().unwrap(), [format!("approve {sha}"), format!("revoke {sha}")]);
 }
+
+#[test]
+fn undersized_service_and_settings_tables_are_rejected() {
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+    let mut sh = shell(true);
+    let name = SETTINGS_SERVICE.as_bytes();
+    let bad_svc = dianash_service { size: 4, name: dianash_bytes::of(name), major: SETTINGS_MAJOR, minor: 0, table: &HOST.0 as *const dianash_settings_v1 as *const c_void };
+    assert_eq!(sh.set_services(&[bad_svc]), Err(status::BAD_STRUCT));
+
+    let small_settings = dianash_settings_v1 { size: 4, ..HOST.0 };
+    let ok_svc = dianash_service { size: std::mem::size_of::<dianash_service>() as u32, name: dianash_bytes::of(name), major: SETTINGS_MAJOR, minor: 0, table: &small_settings as *const dianash_settings_v1 as *const c_void };
+    sh.set_services(&[ok_svc]).unwrap();
+    assert!(line(&mut sh, "ask get Engine").contains("no settings service"));
+}

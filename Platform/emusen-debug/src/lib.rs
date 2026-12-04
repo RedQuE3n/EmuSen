@@ -75,7 +75,7 @@ pub const COMMANDS: &[(&str, bool, &str)] = &[
         "  diff <name> [<count>]         compare snapshot <name> against that space's CURRENT contents,\n",
         "                                print addresses that changed (default 20 shown)"
     )),
-    ("dump", true, "  dump <space> <addr> <len> <file> write raw bytes to home/Logs/<CoreName>/<file>"),
+    ("dump", false, "  dump <space> <addr> <len> <file> write raw bytes to home/Logs/<CoreName>/<file>"),
     ("load", false, "  load <space> <addr> <file>    write home/Logs/<CoreName>/<file>'s raw bytes into <space> starting at <addr>"),
     ("tile", true, "  tile <space> <addr> <bpp>     ASCII-decode one 8x8 tile (bpp meaning is core-specific - 2/4/8 on SNES)"),
     ("tilemap", true, concat!(
@@ -195,5 +195,15 @@ mod tests {
         }
         assert!(manifest.contains("\"services\":[{\"name\":\"emusen.session\",\"major\":1,\"minor\":0,\"required\":false}]"));
         assert_eq!(COMMANDS.len(), 30);
+        let dump_entry = COMMANDS.iter().find(|(n, _, _)| *n == "dump").unwrap();
+        assert!(!dump_entry.1, "dump must not be marked read_only");
+        assert!(manifest.contains("\"name\":\"dump\"") && manifest.contains("\"read_only\":false"));
+
+        let mut sh = emusen_dianash::Shell::new(emusen_dianash::Config { sessions: false, ..Default::default() });
+        sh.add_module(&MODULE).unwrap();
+        assert_eq!(sh.is_read_only(0, "dump WRAM 0 100 /appsettings.json"), Ok(false));
+        assert_eq!(sh.is_read_only(0, "mem WRAM 0 16"), Ok(true));
+        sh.submit_read_only(0, "dump WRAM 0 16 out.bin").unwrap();
+        assert!(sh.take_output().contains("read-only context"));
     }
 }

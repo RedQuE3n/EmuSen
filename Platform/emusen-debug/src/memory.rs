@@ -1,10 +1,20 @@
 //! The memory spaces: `spaces`, `mem`, `write`, `memfind`, `dump` and `load`, as their C# classes worded them.
 
 use crate::{core_name, session, Run};
+use dianash_module::abi::{RESOLVE_READ, RESOLVE_WRITE};
 use dianash_module::{Answer, Call};
 use emusen_session_service::words::{encode_bytes, hex_digits, parse_hex, parse_value_bits, split_common_flags};
 pub(crate) use emusen_session_service::space::{all, find, read, Space};
 use serde_json::{json, Value};
+
+const MAX_MEM_LEN: i32 = 64 * 1024;
+
+fn check_mem_len(len: i32) -> Result<(), Answer> {
+    if len < 0 || len > MAX_MEM_LEN {
+        return Err(Answer::fail(format!("mem: length {len} exceeds maximum of {MAX_MEM_LEN} bytes (64 KiB) per call")));
+    }
+    Ok(())
+}
 
 /// The words every bulk read refuses a space with live hardware behind it in.
 pub(crate) fn side_effects(space: &Space, what: &str) -> String {
@@ -35,6 +45,9 @@ pub fn mem(call: &Call, parts: &[String]) -> Run {
     let space = find(&session, &pos[0])?;
     let addr = parse_hex(&pos[1])?;
     let len = if pos.len() >= 3 { parse_hex(&pos[2])? } else { 16 };
+    if let Err(refused) = check_mem_len(len) {
+        return Ok(refused);
+    }
     let bytes = read(&session, &space, addr, len)?;
     if flags.json {
         let digits = hex_digits(space.size);
@@ -269,8 +282,8 @@ pub fn memfind(call: &Call, parts: &[String]) -> Run {
     Ok(Answer::ok(format!("{header}\n{}", shown.join("\n"))))
 }
 
-fn in_logs(call: &Call, core: &str, file: &str, command: &str) -> Result<String, Answer> {
-    emusen_session_service::words::in_logs(|p| call.resolve(p), core, file, command).map_err(Answer::fail)
+fn in_logs(call: &Call, core: &str, file: &str, command: &str, flags: u32) -> Result<String, Answer> {
+    emusen_session_service::words::in_logs(|p| call.resolve_flags(p, flags), core, file, command).map_err(Answer::fail)
 }
 
 pub fn dump(call: &Call, parts: &[String]) -> Run {
@@ -289,7 +302,7 @@ pub fn dump(call: &Call, parts: &[String]) -> Run {
         return Err("Arithmetic operation resulted in an overflow.".to_string());
     }
     let data = read(&session, &space, addr, len)?;
-    let path = match in_logs(call, &core_name(&session)?, file, "dump") {
+    let path = match in_logs(call, &core_name(&session)?, file, "dump", RESOLVE_WRITE) {
         Ok(path) => path,
         Err(refused) => return Ok(refused),
     };
@@ -311,7 +324,7 @@ pub fn load(call: &Call, parts: &[String]) -> Run {
     if !space.writable {
         return Ok(Answer::ok(format!("{} is read-only - refusing to load into it.", space.name)));
     }
-    let path = match in_logs(call, &core_name(&session)?, file, "load") {
+    let path = match in_logs(call, &core_name(&session)?, file, "load", RESOLVE_READ) {
         Ok(path) => path,
         Err(refused) => return Ok(refused),
     };
@@ -321,4 +334,17 @@ pub fn load(call: &Call, parts: &[String]) -> Run {
     let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path))?;
     session.space_write(&space.name, addr as u32, &data)?;
     Ok(Answer::ok(format!("Loaded {} bytes from {path} into {} starting at 0x{addr:X}.", data.len(), space.name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mem_length_is_capped_at_64_kib() {
+        assert!(check_mem_len(0).is_ok());
+        assert!(check_mem_len(MAX_MEM_LEN).is_ok());
+        assert!(check_mem_len(MAX_MEM_LEN + 1).is_err());
+        assert!(check_mem_len(-1).is_err());
+    }
 }

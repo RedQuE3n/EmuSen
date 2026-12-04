@@ -6,6 +6,7 @@
 #[allow(dead_code, unused_imports)]
 mod terminal;
 
+use emusen_dianash::abi::RESOLVE_WRITE;
 use emusen_dianash::sandbox::Sandbox;
 use std::io::Write;
 use std::process::ExitCode;
@@ -23,7 +24,8 @@ fn main() -> ExitCode {
     }
     let root = std::env::var("DIANASH_ROOT").ok();
     let sandbox = Sandbox { root };
-    let (inside, path) = sandbox.resolve(&args[1]);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(sandbox.root()));
+    let (inside, path) = sandbox.resolve_from(&args[1], &cwd, RESOLVE_WRITE);
     if !inside {
         return refuse(&format!("nano: '{}' is outside the project sandbox ({})", args[1], sandbox.root()));
     }
@@ -41,10 +43,11 @@ fn main() -> ExitCode {
     drop(raw);
     print!("\x1b[2J\x1b[H");
     let _ = std::io::stdout().flush();
+    let safe_arg = sanitize_display(&args[1]);
     if saved {
-        println!("nano: saved {} line(s) to {}", editor.lines.len(), args[1]);
+        println!("nano: saved {} line(s) to {}", editor.lines.len(), safe_arg);
     } else {
-        println!("nano: exited {} without saving", args[1]);
+        println!("nano: exited {} without saving", safe_arg);
     }
     ExitCode::SUCCESS
 }
@@ -145,8 +148,28 @@ fn size() -> (usize, usize) {
     terminal::size().map_or((80, 24), |(w, h)| (w.max(20), h.max(5)))
 }
 
+/// Formats control characters safely so raw terminal escape sequences cannot be emitted.
+fn sanitize_display(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let code = c as u32;
+        if code < 0x20 {
+            out.push('^');
+            out.push((code as u8 + 0x40) as char);
+        } else if code == 0x7F {
+            out.push_str("^?");
+        } else if (0x80..=0x9F).contains(&code) {
+            out.push_str(&format!("\\x{code:02x}"));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn pad_or_truncate(text: &str, width: usize) -> String {
-    let mut chars: Vec<char> = text.chars().take(width).collect();
+    let safe = sanitize_display(text);
+    let mut chars: Vec<char> = safe.chars().take(width).collect();
     chars.resize(width, ' ');
     chars.into_iter().collect()
 }
@@ -330,7 +353,9 @@ impl Editor {
         }
         let footer = self.status.as_deref().unwrap_or("^O Save    ^X Exit    Arrows/PgUp/PgDn move    Enter/Backspace/Delete edit");
         screen += &format!("\x1b[{height};1H{}", pad_or_truncate(footer, width));
-        screen += &format!("\x1b[{};{}H", self.row - self.top + 2, self.col.min(width - 1) + 1);
+        let prefix: String = self.lines[self.row][..self.col].iter().collect();
+        let display_col = sanitize_display(&prefix).chars().count();
+        screen += &format!("\x1b[{};{}H", self.row - self.top + 2, display_col.min(width - 1) + 1);
         print!("{screen}");
         let _ = std::io::stdout().flush();
     }
@@ -402,5 +427,13 @@ mod tests {
         assert_eq!(fail_editor.status.as_deref(), Some(err.as_str()));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_display_neutralizes_escape_and_control_bytes() {
+        assert_eq!(sanitize_display("hi\x1b]52;c;abc\x07\x7f\u{9b}2J"), "hi^[]52;c;abc^G^?\\x9b2J");
+        let padded = pad_or_truncate("\x1b[31mred", 12);
+        assert!(!padded.contains('\x1b'));
+        assert_eq!(padded, "^[[31mred   ");
     }
 }

@@ -69,7 +69,13 @@ mod system {
     }
 
     pub fn install_interrupt() {
-        unsafe { libc::signal(libc::SIGINT, on_interrupt as *const () as libc::sighandler_t) };
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_interrupt as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut action.sa_mask);
+            action.sa_flags = 0;
+            libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
+        }
     }
 
     pub fn utf8_console() {}

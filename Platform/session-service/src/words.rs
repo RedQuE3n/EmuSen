@@ -49,13 +49,88 @@ pub fn describe(session: &Session, address: i32) -> String {
     }
 }
 
-/// `TryResolveFrom(Logs/<CoreName>, file)`: a bare name from the core's log folder, a rooted one as the shell takes
-/// it, through the call's `resolve`; the refusal in `<command>: '<file>' is outside the project sandbox (<root>)`.
+/// Expands symlinks left-to-right (up to 40 hops) so containment checks cannot be fooled by links.
+fn canonicalize_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::collections::VecDeque;
+    use std::path::{Component, PathBuf};
+    let mut pending: VecDeque<std::ffi::OsString> = VecDeque::new();
+    let mut out = PathBuf::new();
+    let mut hops = 0u32;
+    let push_path = |p: &std::path::Path, q: &mut VecDeque<std::ffi::OsString>, front: bool| {
+        let mut items = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::Prefix(pr) => items.push(pr.as_os_str().to_os_string()),
+                Component::RootDir => items.push(std::ffi::OsString::from(std::path::MAIN_SEPARATOR_STR)),
+                Component::CurDir => {}
+                Component::ParentDir => items.push(std::ffi::OsString::from("..")),
+                Component::Normal(s) => items.push(s.to_os_string()),
+            }
+        }
+        if front {
+            for item in items.into_iter().rev() {
+                q.push_front(item);
+            }
+        } else {
+            q.extend(items);
+        }
+    };
+    push_path(path, &mut pending, false);
+    while let Some(tok) = pending.pop_front() {
+        if tok == std::path::MAIN_SEPARATOR_STR {
+            out = PathBuf::from(std::path::MAIN_SEPARATOR_STR);
+        } else if tok == ".." {
+            out.pop();
+        } else if cfg!(windows) && tok.to_string_lossy().ends_with(':') {
+            out = PathBuf::from(tok);
+        } else {
+            out.push(&tok);
+            if let Ok(m) = std::fs::symlink_metadata(&out) {
+                if m.file_type().is_symlink() {
+                    hops += 1;
+                    if hops > 40 {
+                        return None;
+                    }
+                    let link = std::fs::read_link(&out).ok()?;
+                    out.pop();
+                    push_path(&link, &mut pending, true);
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `TryResolveFrom(Logs/<CoreName>, file)`: resolves under `/Logs/<CoreName>`, confining `dump` strictly to `/Logs/`.
 pub fn in_logs(resolve: impl Fn(&str) -> Result<String, String>, core: &str, file: &str, command: &str) -> Result<String, String> {
-    // A drive's path on Windows is taken as it is, as Path.GetFullPath(file, base) takes it, and so refused above the root.
     let drive = cfg!(windows) && file.len() >= 2 && file.as_bytes()[1] == b':' && file.as_bytes()[0].is_ascii_alphabetic();
-    let shell_path = if drive || file.starts_with('/') || file.starts_with('\\') { file.to_string() } else { format!("/Logs/{core}/{file}") };
-    resolve(&shell_path).map_err(|_| format!("{command}: '{file}' is outside the project sandbox ({})", resolve("/").unwrap_or_default()))
+    let rooted = drive || file.starts_with('/') || file.starts_with('\\');
+    if command == "dump" {
+        if drive || file.split(['/', '\\']).any(|seg| seg == "..") {
+            return Err(format!("{command}: '{file}' must stay inside /Logs/"));
+        }
+        if rooted {
+            let trimmed = file.trim_start_matches(['/', '\\']);
+            let under_logs = trimmed == "Logs"
+                || trimmed.starts_with("Logs/")
+                || trimmed.starts_with("Logs\\")
+                || (cfg!(any(windows, target_os = "macos")) && trimmed.to_ascii_lowercase().starts_with("logs/"));
+            if !under_logs {
+                return Err(format!("{command}: '{file}' must stay inside /Logs/"));
+            }
+        }
+    }
+    let shell_path = if rooted { file.to_string() } else { format!("/Logs/{core}/{file}") };
+    let resolved = resolve(&shell_path).map_err(|_| format!("{command}: '{file}' is outside the project sandbox ({})", resolve("/").unwrap_or_default()))?;
+    if command == "dump" {
+        let logs_dir = resolve("/Logs").map_err(|_| format!("{command}: '{file}' must stay inside /Logs/"))?;
+        let canon_logs = canonicalize_path(std::path::Path::new(&logs_dir)).ok_or_else(|| format!("{command}: '{file}' must stay inside /Logs/"))?;
+        let canon_target = canonicalize_path(std::path::Path::new(&resolved)).ok_or_else(|| format!("{command}: '{file}' must stay inside /Logs/"))?;
+        if canon_target == canon_logs || !canon_target.starts_with(&canon_logs) {
+            return Err(format!("{command}: '{file}' must stay inside /Logs/"));
+        }
+    }
+    Ok(resolved)
 }
 
 /// Shared formatting and numeric flags across debug, trace, and cheat commands.
@@ -271,5 +346,41 @@ mod tests {
         assert_eq!(encode_bytes(bits, 2, true), vec![0xFF, 0xCE]);
         let fbits = parse_value_bits("1.5", 4, true, true).unwrap();
         assert_eq!(encode_bytes(fbits, 4, false), 1.5f32.to_le_bytes());
+    }
+
+    #[test]
+    fn in_logs_confines_dump_to_logs_directory() {
+        let fake_resolve = |p: &str| -> Result<String, String> {
+            let trimmed = p.trim_start_matches('/');
+            Ok(format!("/sandbox/{trimmed}"))
+        };
+        assert_eq!(in_logs(fake_resolve, "SNES", "wram.bin", "dump").unwrap(), "/sandbox/Logs/SNES/wram.bin");
+        assert_eq!(in_logs(fake_resolve, "SNES", "sub/wram.bin", "dump").unwrap(), "/sandbox/Logs/SNES/sub/wram.bin");
+        assert_eq!(in_logs(fake_resolve, "SNES", "/Logs/SNES/wram.bin", "dump").unwrap(), "/sandbox/Logs/SNES/wram.bin");
+        assert!(in_logs(fake_resolve, "SNES", "/appsettings.json", "dump").is_err());
+        assert!(in_logs(fake_resolve, "SNES", "../../appsettings.json", "dump").is_err());
+        assert!(in_logs(fake_resolve, "SNES", "/Logs/../appsettings.json", "dump").is_err());
+        assert!(in_logs(fake_resolve, "SNES", "/Logs", "dump").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn in_logs_rejects_in_sandbox_symlinks_escaping_logs_on_dump() {
+        let dir = std::env::temp_dir().join(format!("emusen-inlogs-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Logs/SNES")).unwrap();
+        std::fs::create_dir_all(dir.join("Saves")).unwrap();
+        std::os::unix::fs::symlink("../../appsettings.json", dir.join("Logs/SNES/link.bin")).unwrap();
+        std::os::unix::fs::symlink("../Saves", dir.join("Logs/sub")).unwrap();
+        std::os::unix::fs::symlink("inner.bin", dir.join("Logs/SNES/ok_link.bin")).unwrap();
+
+        let real_resolve = |p: &str| -> Result<String, String> {
+            let trimmed = p.trim_start_matches('/');
+            Ok(dir.join(trimmed).to_string_lossy().into_owned())
+        };
+        assert!(in_logs(real_resolve, "SNES", "link.bin", "dump").is_err());
+        assert!(in_logs(real_resolve, "SNES", "/Logs/sub/hack.bin", "dump").is_err());
+        assert!(in_logs(real_resolve, "SNES", "ok_link.bin", "dump").is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

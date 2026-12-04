@@ -514,31 +514,31 @@ then
 $ source fails.sh
 out 0
 
-status 0
+status 1
 action none
 $ echo $?
 out 1
-0
+1
 status 0
 action none
 $ source loop.sh
 out 80
 source: too many nested source calls (>20) - probably a self-referential script.
-status 0
+status 1
 action none
 $ echo $?
 out 1
-0
+1
 status 0
 action none
 $ source open.sh
 out 62
 source: unexpected end of file - unterminated block in open.sh
-status 0
+status 1
 action none
 $ echo $?
 out 1
-0
+1
 status 0
 action none
 end

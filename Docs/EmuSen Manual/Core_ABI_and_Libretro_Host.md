@@ -1,6 +1,6 @@
 # Core ABI and Libretro Host
 
-Every emulator core in EmuSen — whether a first-party Rust core or an opt-in hosted Libretro core — speaks a single stable, pull-only C binary interface: **Core ABI v1**, defined in `EmuSen/Cores/Shared/emusen-native/include/emusen_core.h` (currently **v1.19**). Native cores compile directly against this ABI via `emusen-native`, while hosted Libretro cores run inside Landlock-confined child processes (`emusen-core-runner`) bridged by `emusen-libretro-host` and `emusen-libretro-proxy`.
+Every emulator core in EmuSen — whether a first-party Rust core or an opt-in hosted Libretro core — speaks a single stable, pull-only C binary interface: **Core ABI v1**, defined in `EmuSen/Cores/Shared/emusen-native/include/emusen_core.h` (currently **v1.20**). Native cores compile directly against this ABI via `emusen-native`, while hosted Libretro cores run inside Landlock-confined child processes (`emusen-core-runner`) bridged by `emusen-libretro-host` and `emusen-libretro-proxy`.
 
 For the Two Faces accuracy contract and core naming conventions see [Overview and Architecture](Overview_and_Architecture.md). For binary save states and save media see [Save Media and Game Packages](Save_Media_and_Game_Packages.md). For Vulkan shader chains and device-picture rendering see [Audio, Video, CRT, and Shaders](Audio_Video_CRT_and_Shaders.md).
 
@@ -8,7 +8,7 @@ For the Two Faces accuracy contract and core naming conventions see [Overview an
 
 ## 1. Stable Core ABI v1 (`emusen_core.h`)
 
-A core is a shared library exporting C-calling-convention functions prefixed with `emusen_core_*`, using types `emusen_*` and constants `EMUSEN_*`. The packed ABI version returned by `emusen_core_abi_version()` is `(EMUSEN_CORE_ABI_MAJOR << 16) | EMUSEN_CORE_ABI_MINOR`, currently `(1 << 16) | 19` (**v1.19**).
+A core is a shared library exporting C-calling-convention functions prefixed with `emusen_core_*`, using types `emusen_*` and constants `EMUSEN_*`. The packed ABI version returned by `emusen_core_abi_version()` is `(EMUSEN_CORE_ABI_MAJOR << 16) | EMUSEN_CORE_ABI_MINOR`, currently `(1 << 16) | 20` (**v1.20**).
 
 ### 1.1 Universal ABI Contracts
 
@@ -65,6 +65,11 @@ A core advertises optional export groups and behaviors via the 64-bit mask retur
 | `26` | `EMUSEN_CAP_IMAGE_PATH` | 1.16 | Core opens large disc/ROM images via `image_path` on `emusen_create_params` and `emusen_media`. |
 | `27` | `EMUSEN_CAP_DEVICE_RING` | 1.16 | Cross-process Vulkan image ring handoff (`emusen_core_ring_lend`, `emusen_core_frame_ring`) for sandboxed cores. |
 | `28` | `EMUSEN_CAP_EXPECT` | 1.17 | Pre-startup SHA-256 verification (`emusen_core_expect`) ensuring a proxy serves exact approved library bytes. |
+| `29` | `EMUSEN_CAP_DEBUG_SET_REGISTER` | 1.20 | CPU and hardware-unit register writes (`emusen_core_debug_set_register`; requires `DEBUG` and `DEBUG_REGISTERS`). |
+| `30` | `EMUSEN_CAP_DEBUG_DISASSEMBLE_EX` | 1.20 | Mode-override disassembly (`emusen_core_debug_disassemble_ex` with `EMUSEN_DISASM_*`; requires `DEBUG` and `DEBUG_DISASSEMBLE`). |
+| `31` | `EMUSEN_CAP_DEBUG_TRACE` | 1.20 | Per-processor instruction tracing (`emusen_core_debug_set_trace`, `emusen_core_debug_trace`; requires `DEBUG`). |
+| `32` | `EMUSEN_CAP_DEBUG_EVENTS` | 1.20 | Per-frame hardware event logging, raster position query, and scanline/dot stops (`emusen_core_debug_set_events`, `emusen_core_debug_events`, `emusen_core_debug_raster`, `EMUSEN_STOP_SCANLINE`, `EMUSEN_STOP_DOT`; requires `DEBUG`). |
+| `33` | `EMUSEN_CAP_DEBUG_CDL` | 1.20 | Per-space 8-bit Code/Data Logger bitmaps (`emusen_core_debug_set_cdl`, `emusen_core_debug_cdl_read`, `emusen_core_debug_cdl_write`; requires `DEBUG`). |
 
 ### 1.4 Core Structs, Pixel Formats, and Events
 
@@ -79,6 +84,9 @@ All structs crossing the boundary carry a leading `uint32_t size`:
 | `emusen_ring_image` / `emusen_ring_lend` / `emusen_ring_frame` | v1.16–v1.18 | Cross-process exported 2D Vulkan images (`OPAQUE_FD` / `OPAQUE_WIN32`), ring synchronization handles, and completed slot index for sandboxed runners. |
 | `emusen_frame_info` | `56` / `64` bytes (v1.13) | Output dimensions, pixel format, stride, `row_repeat`, frame `serial`, and timing/geometry metadata. |
 | `emusen_media` | `48` / `56` bytes (v1.16) | Disc image and companion files passed to `emusen_core_media_insert`, with optional `image_path` (v1.16). |
+| `emusen_trace_record` | `136` bytes (v1.20) | Executed instruction trace entry: flags, cycle, PC, optional memory access, scanline/dot, `disasm_flags`, raw bytes, and register snapshot. |
+| `emusen_hw_event` | `32` bytes (v1.20) | Per-frame hardware/raster event: `EMUSEN_HW_EVENT_*` category, scanline/dot, address, value, PC, processor, channel, width, and flags. |
+| `emusen_raster_pos` | `32` bytes (v1.20) | Current video beam state (`EMUSEN_RASTER_*`), frame counter, scanline/dot, and frame raster dimensions. |
 
 - **Pixel formats (`emusen_pixel_format`):** `EMUSEN_PIXEL_RGBA8888` (`0`, mandatory host support), `EMUSEN_PIXEL_BGRA8888` (`1`), and `EMUSEN_PIXEL_RGB565` (`2`).
 - **State kinds (`emusen_state_kind`):** `EMUSEN_STATE_FULL` (`0`, persistent save state settled across core threads) and `EMUSEN_STATE_SNAPSHOT` (`1`, fast snapshot for rewind/run-ahead).
@@ -91,7 +99,7 @@ All structs crossing the boundary carry a leading `uint32_t size`:
 - **Execution & A/V:** `run_frame`, `present`, `frame_info`, `frame_copy`, `frame_device`, `ring_lend`, `frame_ring`, `raw_select`/`raw_info`/`raw_copy`, `audio_drain`, `audio_peek`, `set_mutes`, `phases`, `telemetry`.
 - **Input & Media:** `set_button`, `set_axis`, `set_present`, `media_lid`, `media_insert`.
 - **Persistence & Cheats:** `state_size`, `state_save`, `state_load`, `battery`, `set_cheat_pokes`, `set_rom_patches`.
-- **Debugging:** `debug_set`, `debug_set_ranges`, `debug_set_stack`, `debug_run_frame`, `debug_writes`, `debug_reads`, `debug_calls`, `debug_profile`, `debug_coverage`, `debug_counters`, `debug_pc`, `debug_registers`, `debug_disassemble`, `debug_translate`, plus memory-space read/write exports.
+- **Debugging:** `debug_set`, `debug_set_ranges`, `debug_set_stack`, `debug_run_frame`, `debug_writes`, `debug_reads`, `debug_calls`, `debug_profile`, `debug_coverage`, `debug_counters`, `debug_pc`, `debug_registers`, `debug_disassemble`, `debug_translate`, plus v1.20 `debug_set_register`, `debug_disassemble_ex`, `debug_set_trace`, `debug_trace`, `debug_set_events`, `debug_events`, `debug_raster`, `debug_set_cdl`, `debug_cdl_read`, `debug_cdl_write`, and memory-space read/write exports.
 
 ---
 

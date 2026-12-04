@@ -25,7 +25,7 @@ pub use desc::*;
 pub use lend::{Kept, keep};
 pub use outbox::{Level, SEEK_SPAN, detail, emit, log, seek};
 pub use request::{file_name, file_names, image_path};
-pub use sys::{DeviceFrame, DeviceLend, FrameInfo, RawFrame, RingFrame, RingImage, caps, event, flags, kind, pixel, status};
+pub use sys::{DeviceFrame, DeviceLend, FrameInfo, HwEvent, RasterPos, RawFrame, RingFrame, RingImage, TraceRecord, caps, event, flags, kind, pixel, status};
 
 /// Since 1.18: a ring as `ring_lend` gives it to a core, its images copied out of the host's array.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -389,6 +389,61 @@ pub trait Core: Sized + StateMachine {
         Err(status::NOT_SUPPORTED)
     }
 
+    /// `DEBUG_SET_REGISTER`, since 1.20: writes register `index` of processor or unit `processor`, masked to its width.
+    fn debug_set_register(&mut self, _processor: u32, _index: u32, _value: u64) -> Result<(), i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_DISASSEMBLE_EX`, since 1.20: disassembles with `EMUSEN_DISASM_*` mode overrides.
+    fn debug_disassemble_ex(&mut self, _processor: u32, _space: u32, _address: u32, _count: u32, _flags: u32) -> Result<Vec<Instruction>, i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_TRACE`, since 1.20: arms instruction tracing for `processor_mask` (0 disarms) with `EMUSEN_TRACE_CFG_*`.
+    fn debug_set_trace(&mut self, _processor_mask: u32, _flags: u32) -> Result<(), i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_TRACE`, since 1.20: returns queued trace record count without draining.
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_TRACE`, since 1.20: drains up to `out.len()` queued trace records, returning the count drained.
+    fn debug_trace_drain(&mut self, _out: &mut [TraceRecord]) -> Result<usize, i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_EVENTS`, since 1.20: arms hardware event logging and raster halt targets.
+    fn debug_set_events(&mut self, _categories: u32, _stop_scanline: i32, _stop_dot: i32) -> Result<(), i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_EVENTS`, since 1.20: non-destructive slice of hardware events for `which` (`LAST_FRAME` or `CURRENT_FRAME`).
+    fn debug_events(&self, _which: u32) -> Result<&[HwEvent], i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_EVENTS`, since 1.20: current raster beam position and frame raster dimensions.
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_CDL`, since 1.20: configures 8-bit Code/Data Logger tracking on `space` (`EMUSEN_CDL_CFG_*`).
+    fn debug_set_cdl(&mut self, _space: u32, _flags: u32) -> Result<(), i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_CDL`, since 1.20: returns `space`'s CDL bitmap slice (empty if never armed).
+    fn debug_cdl_read(&self, _space: u32) -> Result<&[u8], i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
+    /// `DEBUG_CDL`, since 1.20: overwrites (`SET`) or bitwise-ORs (`OR`) `data` at `address` in `space`'s CDL bitmap.
+    fn debug_cdl_write(&mut self, _space: u32, _address: u32, _data: &[u8], _mode: u32) -> Result<usize, i32> {
+        Err(status::NOT_SUPPORTED)
+    }
+
     /// Clears whatever the core records between calls, after every call that changes the machine.
     fn end_call() {}
 }
@@ -416,7 +471,12 @@ pub const EXPORTING: u64 = caps::RESET
     | caps::PRESENCE
     | caps::DEBUG_TRANSLATE
     | caps::EXPECT
-    | caps::DEVICE_RING;
+    | caps::DEVICE_RING
+    | caps::DEBUG_SET_REGISTER
+    | caps::DEBUG_DISASSEMBLE_EX
+    | caps::DEBUG_TRACE
+    | caps::DEBUG_EVENTS
+    | caps::DEBUG_CDL;
 
 /// `core_exports!`'s compile-time check: the groups named are exactly the claimed bits that have exports.
 #[doc(hidden)]
@@ -426,6 +486,11 @@ pub const fn check_groups<T: Core>(named: u64) {
     assert!(T::CAPABILITIES & caps::EXPECT == 0, "EXPECT is a proxy's (emusen-core-broker), not a core's");
     assert!(T::CAPABILITIES & caps::DEBUG_READS == 0 || T::CAPABILITIES & caps::DEBUG != 0, "DEBUG_READS is claimed without DEBUG");
     assert!(T::CAPABILITIES & caps::DEBUG_TRANSLATE == 0 || T::CAPABILITIES & caps::DEBUG != 0, "DEBUG_TRANSLATE is claimed without DEBUG");
+    assert!(T::CAPABILITIES & caps::DEBUG_SET_REGISTER == 0 || (T::CAPABILITIES & (caps::DEBUG | caps::DEBUG_REGISTERS) == (caps::DEBUG | caps::DEBUG_REGISTERS)), "DEBUG_SET_REGISTER is claimed without DEBUG and DEBUG_REGISTERS");
+    assert!(T::CAPABILITIES & caps::DEBUG_DISASSEMBLE_EX == 0 || (T::CAPABILITIES & (caps::DEBUG | caps::DEBUG_DISASSEMBLE) == (caps::DEBUG | caps::DEBUG_DISASSEMBLE)), "DEBUG_DISASSEMBLE_EX is claimed without DEBUG and DEBUG_DISASSEMBLE");
+    assert!(T::CAPABILITIES & caps::DEBUG_TRACE == 0 || T::CAPABILITIES & caps::DEBUG != 0, "DEBUG_TRACE is claimed without DEBUG");
+    assert!(T::CAPABILITIES & caps::DEBUG_EVENTS == 0 || T::CAPABILITIES & caps::DEBUG != 0, "DEBUG_EVENTS is claimed without DEBUG");
+    assert!(T::CAPABILITIES & caps::DEBUG_CDL == 0 || T::CAPABILITIES & caps::DEBUG != 0, "DEBUG_CDL is claimed without DEBUG");
 }
 
 /// The capability bit of an optional group.
@@ -454,6 +519,11 @@ macro_rules! __core_capability {
     (presence) => { $crate::core::caps::PRESENCE };
     (debug_translate) => { $crate::core::caps::DEBUG_TRANSLATE };
     (device_ring) => { $crate::core::caps::DEVICE_RING };
+    (debug_set_register) => { $crate::core::caps::DEBUG_SET_REGISTER };
+    (debug_disassemble_ex) => { $crate::core::caps::DEBUG_DISASSEMBLE_EX };
+    (debug_trace) => { $crate::core::caps::DEBUG_TRACE };
+    (debug_events) => { $crate::core::caps::DEBUG_EVENTS };
+    (debug_cdl) => { $crate::core::caps::DEBUG_CDL };
 }
 
 /// In `impl Core`: `debug_pc` and `debug_registers` forwarding to the machine's inherent methods of the same names. With
@@ -568,6 +638,26 @@ macro_rules! __core_optional {
     };
     ($t:ty, debug_translate) => {
         $crate::__core_export!($t, emusen_core_debug_translate => debug_translate(machine: *const $crate::core::sys::Machine, processor: u32, address: u32, bus: *mut u32) -> i32);
+    };
+    ($t:ty, debug_set_register) => {
+        $crate::__core_export!($t, emusen_core_debug_set_register => debug_set_register(machine: *mut $crate::core::sys::Machine, processor: u32, index: u32, value: u64) -> i32);
+    };
+    ($t:ty, debug_disassemble_ex) => {
+        $crate::__core_export!($t, emusen_core_debug_disassemble_ex => debug_disassemble_ex(machine: *mut $crate::core::sys::Machine, processor: u32, space: u32, address: u32, count: u32, flags: u32, out: *mut u8, len: usize) -> i64);
+    };
+    ($t:ty, debug_trace) => {
+        $crate::__core_export!($t, emusen_core_debug_set_trace => debug_set_trace(machine: *mut $crate::core::sys::Machine, processor_mask: u32, flags: u32) -> i32);
+        $crate::__core_export!($t, emusen_core_debug_trace => debug_trace(machine: *mut $crate::core::sys::Machine, out: *mut $crate::core::sys::TraceRecord, count: usize, record_size: usize) -> i64);
+    };
+    ($t:ty, debug_events) => {
+        $crate::__core_export!($t, emusen_core_debug_set_events => debug_set_events(machine: *mut $crate::core::sys::Machine, categories: u32, stop_scanline: i32, stop_dot: i32) -> i32);
+        $crate::__core_export!($t, emusen_core_debug_events => debug_events(machine: *const $crate::core::sys::Machine, which: u32, out: *mut $crate::core::sys::HwEvent, count: usize, event_size: usize) -> i64);
+        $crate::__core_export!($t, emusen_core_debug_raster => debug_raster(machine: *const $crate::core::sys::Machine, out: *mut $crate::core::sys::RasterPos) -> i32);
+    };
+    ($t:ty, debug_cdl) => {
+        $crate::__core_export!($t, emusen_core_debug_set_cdl => debug_set_cdl(machine: *mut $crate::core::sys::Machine, space: u32, flags: u32) -> i32);
+        $crate::__core_export!($t, emusen_core_debug_cdl_read => debug_cdl_read(machine: *const $crate::core::sys::Machine, space: u32, address: u32, out: *mut u8, len: usize) -> i64);
+        $crate::__core_export!($t, emusen_core_debug_cdl_write => debug_cdl_write(machine: *mut $crate::core::sys::Machine, space: u32, address: u32, data: *const u8, len: usize, mode: u32) -> i32);
     };
     ($t:ty, debug) => {
         $crate::__core_export!($t, emusen_core_debug_set => debug_set(machine: *mut $crate::core::sys::Machine, flags: u32, depth_target: i32, depth_guard: i32) -> i32);

@@ -55,8 +55,8 @@ fn manifest(dir: &Path, libraries: &[&Path]) {
 fn the_test_core_loads_and_passes_rule_4_and_its_report_names_it() {
     let lib = Library::load(&example("host_test_core")).unwrap();
     let c = lib.check().unwrap();
-    assert_eq!(c.version, (1 << 16) | 19);
-    assert_eq!(lib.report(), format!("{}, V1TestCore (test) 1.0.0, core ABI 1.19", example("host_test_core").display()));
+    assert_eq!(c.version, (1 << 16) | 20);
+    assert_eq!(lib.report(), format!("{}, V1TestCore (test) 1.0.0, core ABI 1.20", example("host_test_core").display()));
     assert!(std::ptr::eq(lib, Library::load(&example("host_test_core")).unwrap()), "one library per path");
     let plain = Library::load(&example("host_plain_core")).unwrap();
     assert!(plain.check().is_ok() && plain.capabilities() == 0);
@@ -290,7 +290,7 @@ fn discovery_lists_from_sidecars_alone_and_opens_under_the_trust_rules() {
         c.open(&trust).unwrap();
     }
     let v = listed(&d);
-    assert_eq!(reports(&v)[1], format!("{}, V1TestCore (test) 1.0.0, core ABI 1.19", dir.join("libtest.so").display()));
+    assert_eq!(reports(&v)[1], format!("{}, V1TestCore (test) 1.0.0, core ABI 1.20", dir.join("libtest.so").display()));
     let engine = &v.get("engines").and_then(Value::as_array).unwrap()[1];
     assert_eq!(engine.get("systems"), Some(&Value::Array(vec![Value::String("test".into())])));
     assert_eq!(engine.get("available"), Some(&Value::Bool(true)));
@@ -626,4 +626,52 @@ fn the_approvals_file_is_read_by_hash_its_stray_lines_skipped_and_refused_when_o
     assert_eq!(trust::read_approvals(&file), Ok(vec!["ab".repeat(32), b.clone()]));
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o646)).unwrap();
     assert_eq!(trust::read_approvals(&file), Err(format!("{} is writable by others; its approvals were not read", file.display())));
+}
+
+#[test]
+fn v1_20_debug_wrappers_round_trip_and_plain_core_reports_not_supported() {
+    use emusen_native::core::sys::{HwEvent, TraceRecord, status};
+    use emusen_native::debug::{cdl, cdl_cfg, cdl_write, disasm, hw_event, hw_events, raster, trace_cfg};
+    let lib = Library::load(&example("host_test_core")).unwrap();
+    lib.check().unwrap();
+    let img = image(&[1, 2, 3]);
+    let mut m = Machine::create(lib, &Create::new(&img)).unwrap();
+    m.debug_set_register(0, 0, 77).unwrap();
+    let mut regs = [0i64; 1];
+    assert_eq!(m.registers(0, &mut regs), Ok(1));
+    assert_eq!(regs[0], 77);
+    let dis = m.disassemble_ex(0, 0, 0, 2, disasm::M8).unwrap();
+    assert!(dis.contains(";f=0x1"), "{dis}");
+    m.debug_set_trace(1, trace_cfg::CLEAR | trace_cfg::REGISTERS).unwrap();
+    m.debug_set_events(hw_event::PPU_WRITE, raster::NONE, raster::NONE).unwrap();
+    m.debug_set_cdl(0, cdl_cfg::ARM).unwrap();
+    assert_eq!(m.debug_run_frame(0).unwrap().0, 0);
+    assert_eq!(m.debug_trace_waiting(), Ok(1));
+    let mut trace = [TraceRecord::default(); 2];
+    assert_eq!(m.debug_trace(&mut trace), Ok(1));
+    assert_eq!(trace[0].reg_count, 1);
+    assert_eq!(m.debug_events_count(hw_events::LAST_FRAME), Ok(1));
+    let mut events = [HwEvent::default(); 2];
+    assert_eq!(m.debug_events(hw_events::LAST_FRAME, &mut events), Ok(1));
+    assert_eq!(events[0].category, hw_event::PPU_WRITE);
+    let rp = m.debug_raster().unwrap();
+    assert_eq!((rp.total_scanlines, rp.dots_per_scanline), (262, 341));
+    assert_eq!(m.debug_cdl_size(0), Ok(256));
+    assert_eq!(m.debug_cdl_write(0, 0, &[cdl::DATA_READ as u8], cdl_write::OR), Ok(1));
+    let mut cdl_buf = [0u8; 1];
+    assert_eq!(m.debug_cdl_read(0, 0, &mut cdl_buf), Ok(1));
+    assert_eq!(cdl_buf[0] & cdl::DATA_READ as u8, cdl::DATA_READ as u8);
+
+    let plain = Library::load(&example("host_plain_core")).unwrap();
+    let mut pm = Machine::create(plain, &Create::new(&img)).unwrap();
+    assert_eq!(pm.debug_set_register(0, 0, 0), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.disassemble_ex(0, 0, 0, 1, 0), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_set_trace(0, 0), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_trace_waiting(), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_set_events(0, raster::NONE, raster::NONE), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_events_count(0), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_raster(), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_set_cdl(0, 0), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_cdl_size(0), Err(status::NOT_SUPPORTED));
+    assert_eq!(pm.debug_cdl_write(0, 0, &[], 0), Err(status::NOT_SUPPORTED));
 }

@@ -668,6 +668,17 @@ fn c2(lib: &Lib, info: &str) -> Case {
         let present = lib.has(name);
         c.that(present == lib.claims(bit), || format!("{name} is {} but its bit is {}", if present { "exported" } else { "missing" }, if lib.claims(bit) { "claimed" } else { "not claimed" }));
     }
+    for &(cap, name, req, req_name) in &[
+        (caps::DEBUG_READS, "DEBUG_READS", caps::DEBUG, "DEBUG"),
+        (caps::DEBUG_TRANSLATE, "DEBUG_TRANSLATE", caps::DEBUG, "DEBUG"),
+        (caps::DEBUG_SET_REGISTER, "DEBUG_SET_REGISTER", caps::DEBUG | caps::DEBUG_REGISTERS, "DEBUG and DEBUG_REGISTERS"),
+        (caps::DEBUG_DISASSEMBLE_EX, "DEBUG_DISASSEMBLE_EX", caps::DEBUG | caps::DEBUG_DISASSEMBLE, "DEBUG and DEBUG_DISASSEMBLE"),
+        (caps::DEBUG_TRACE, "DEBUG_TRACE", caps::DEBUG, "DEBUG"),
+        (caps::DEBUG_EVENTS, "DEBUG_EVENTS", caps::DEBUG, "DEBUG"),
+        (caps::DEBUG_CDL, "DEBUG_CDL", caps::DEBUG, "DEBUG"),
+    ] {
+        c.that(!lib.claims(cap) || lib.claims(req), || format!("{name} is claimed without {req_name}"));
+    }
     let (problems, developing) = systems_in_development(info);
     for p in problems {
         c.that(false, || p.clone());
@@ -1290,6 +1301,16 @@ fn c11(s: &mut Session<'_>) -> Case {
             ("debug_translate", s.lib.claims(caps::DEBUG_TRANSLATE), f.debug_translate.map(|g| g(n, 0, 0, std::ptr::null_mut()) as i64)),
             ("ring_lend", s.lib.claims(caps::DEVICE_RING), f.ring_lend.map(|g| g(n, std::ptr::null()) as i64)),
             ("frame_ring", s.lib.claims(caps::DEVICE_RING), f.frame_ring.map(|g| g(n, std::ptr::null_mut()) as i64)),
+            ("debug_set_register", s.lib.claims(caps::DEBUG_SET_REGISTER), f.debug_set_register.map(|g| g(n, 0, 0, 0) as i64)),
+            ("debug_disassemble_ex", s.lib.claims(caps::DEBUG_DISASSEMBLE_EX), f.debug_disassemble_ex.map(|g| g(n, 0, 0, 0, 0, 0, std::ptr::null_mut(), 0))),
+            ("debug_set_trace", s.lib.claims(caps::DEBUG_TRACE), f.debug_set_trace.map(|g| g(n, 0, 0) as i64)),
+            ("debug_trace", s.lib.claims(caps::DEBUG_TRACE), f.debug_trace.map(|g| g(n, std::ptr::null_mut(), 0, 0))),
+            ("debug_set_events", s.lib.claims(caps::DEBUG_EVENTS), f.debug_set_events.map(|g| g(n, 0, -1, -1) as i64)),
+            ("debug_events", s.lib.claims(caps::DEBUG_EVENTS), f.debug_events.map(|g| g(n, 0, std::ptr::null_mut(), 0, 0))),
+            ("debug_raster", s.lib.claims(caps::DEBUG_EVENTS), f.debug_raster.map(|g| g(n, std::ptr::null_mut()) as i64)),
+            ("debug_set_cdl", s.lib.claims(caps::DEBUG_CDL), f.debug_set_cdl.map(|g| g(n, 0, 0) as i64)),
+            ("debug_cdl_read", s.lib.claims(caps::DEBUG_CDL), f.debug_cdl_read.map(|g| g(n, 0, 0, std::ptr::null_mut(), 0))),
+            ("debug_cdl_write", s.lib.claims(caps::DEBUG_CDL), f.debug_cdl_write.map(|g| g(n, 0, 0, std::ptr::null(), 0, 0) as i64)),
         ];
         for &(name, claimed, res) in opt_calls {
             if let Some(r) = res {
@@ -1361,6 +1382,16 @@ fn c11(s: &mut Session<'_>) -> Case {
                 let short_media = emusen_native::core::sys::Media { files: &file, file_size: 16, ..null_media };
                 let r = unsafe { insert(m.h, 0, &short_media) };
                 c.that(r == status::BAD_STRUCT, || format!("media_insert with file_size=16 answered {r}, not BAD_STRUCT"));
+            }
+            if s.lib.claims(caps::DEBUG_TRACE) {
+                let r = m.debug_trace_sized(1, 64);
+                c.that(r == status::BAD_STRUCT as i64, || format!("debug_trace with record_size=64 answered {r}, not BAD_STRUCT"));
+            }
+            if s.lib.claims(caps::DEBUG_EVENTS) {
+                let r = m.debug_events_sized(0, 1, 16);
+                c.that(r == status::BAD_STRUCT as i64, || format!("debug_events with event_size=16 answered {r}, not BAD_STRUCT"));
+                let (r, _) = m.debug_raster_sized(16);
+                c.that(r == status::BAD_STRUCT, || format!("debug_raster of 16 bytes answered {r}, not BAD_STRUCT"));
             }
         }
         Err(e) => c.that(false, || e),
@@ -2880,6 +2911,7 @@ fn c15(s: &mut Session<'_>) -> Case {
             }
         }
         let translated = if s.lib.claims(caps::DEBUG_TRANSLATE) { translation(s, &m, &ids, c)? } else { String::new() };
+        debug_p2(s, &m, &ids, c);
         c.note(format!("armed against plain over {frames} frames{}; a breakpoint at the next instruction; eight steps under EACH; range kinds 2-4{translated}", if s.lib.claims(caps::DEBUG_READS) { ", loads among them" } else { "" }));
         Ok(())
     };
@@ -2906,6 +2938,38 @@ fn translation(s: &mut Session<'_>, m: &Machine<'_>, ids: &[i64], c: &mut Check)
     c.that(r == status::NOT_SUPPORTED, || format!("debug_translate on processor {past}, which machine info does not name, answered {r}"));
     c.that(s.state_digest(m)? == before, || "debug_translate changed the state".to_owned());
     Ok(format!("; each processor's translation answered alike twice, changing nothing"))
+}
+
+/// Since 1.20: checks error boundaries of the optional v1.20 debug groups without mutating machine state.
+fn debug_p2(s: &Session<'_>, m: &Machine<'_>, ids: &[i64], c: &mut Check) {
+    let past = ids.iter().max().map_or(0, |v| v + 1) as u32;
+    if s.lib.claims(caps::DEBUG_SET_REGISTER) {
+        let r = m.debug_set_register(past, 0, 0);
+        c.that(r == status::NOT_SUPPORTED, || format!("debug_set_register on unknown processor {past} answered {r}, not NOT_SUPPORTED"));
+    }
+    if s.lib.claims(caps::DEBUG_DISASSEMBLE_EX) {
+        let r = m.disassemble_ex(0, 0, 0, 1, 1 << 31);
+        c.that(r == Err(status::NOT_SUPPORTED as i64), || format!("debug_disassemble_ex with unknown flag answered {r:?}, not NOT_SUPPORTED"));
+    }
+    if s.lib.claims(caps::DEBUG_TRACE) {
+        let r = m.debug_set_trace(0, 1 << 31);
+        c.that(r == status::NOT_SUPPORTED, || format!("debug_set_trace with unknown flag answered {r}, not NOT_SUPPORTED"));
+        c.that(m.debug_set_trace(0, 0) == 0, || "debug_set_trace(0, 0) disarm failed".to_owned());
+        c.that(m.debug_trace_sized(0, 0) >= 0, || "debug_trace length query failed".to_owned());
+    }
+    if s.lib.claims(caps::DEBUG_EVENTS) {
+        let r = m.debug_set_events(0, emusen_native::debug::raster::NONE, 1);
+        c.that(r == status::NOT_SUPPORTED, || format!("debug_set_events with invalid raster combo answered {r}, not NOT_SUPPORTED"));
+        c.that(m.debug_set_events(0, emusen_native::debug::raster::NONE, emusen_native::debug::raster::NONE) == 0, || "debug_set_events disarm failed".to_owned());
+        let (r, rp) = m.debug_raster_sized(std::mem::size_of::<emusen_native::core::sys::RasterPos>() as u32);
+        c.that(r == 0 && rp.size == std::mem::size_of::<emusen_native::core::sys::RasterPos>() as u32, || format!("debug_raster answered {r} with size {}", rp.size));
+    }
+    if s.lib.claims(caps::DEBUG_CDL) {
+        let r = m.debug_set_cdl(u32::MAX, 0);
+        c.that(r == status::NO_SUCH_SPACE, || format!("debug_set_cdl on unknown space answered {r}, not NO_SUCH_SPACE"));
+        let r = m.debug_set_cdl(0, 1 << 31);
+        c.that(r == status::NOT_SUPPORTED, || format!("debug_set_cdl with unknown flag answered {r}, not NOT_SUPPORTED"));
+    }
 }
 
 

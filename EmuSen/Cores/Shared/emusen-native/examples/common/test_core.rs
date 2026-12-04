@@ -323,6 +323,17 @@ pub struct TestCore {
     system: &'static str,
     /// `FAULT_OLD_HOST_UNANSWERED` on C12's host of minor 99.
     old_host: bool,
+    /// Since 1.20: instruction trace, hardware event, raster stop, and CDL state kept across reset and state_load.
+    trace_mask: u32,
+    trace_flags: u32,
+    trace_queue: std::collections::VecDeque<TraceRecord>,
+    event_categories: u32,
+    stop_scanline: i32,
+    stop_dot: i32,
+    last_events: Vec<HwEvent>,
+    current_events: Vec<HwEvent>,
+    cdl_armed: bool,
+    cdl_ram: Vec<u8>,
 }
 
 /// The test core's one encoding of its picture before the palette: each pixel's red byte (EmuSen_CoreAPI.md §6.30).
@@ -417,6 +428,16 @@ impl TestCore {
             reads: std::cell::Cell::new(0),
             system: if body.first() == Some(&MOTOR_CONSOLE) { MOTOR_SYSTEM } else { system_id() },
             old_host: faults() & FAULT_OLD_HOST_UNANSWERED != 0 && r.host_abi_version == (1 << 16) | 99,
+            trace_mask: 0,
+            trace_flags: 0,
+            trace_queue: std::collections::VecDeque::new(),
+            event_categories: 0,
+            stop_scanline: emusen_native::debug::raster::NONE,
+            stop_dot: emusen_native::debug::raster::NONE,
+            last_events: Vec::new(),
+            current_events: Vec::new(),
+            cdl_armed: false,
+            cdl_ram: Vec::new(),
         };
         m.draw();
         Ok(m)
@@ -582,7 +603,7 @@ impl Core for TestCore {
             license: "GPL-3.0-or-later".into(),
             authors: vec!["EmuSen".into()],
             description: Some(if faults() & FAULT_INFO_DRIFTS != 0 {
-                format!("A counter, asked {} times.", INFO_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                format!("A counter, asked {:08} times.", INFO_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
             } else {
                 "A counter that exercises every export of the core ABI.".into()
             }),
@@ -946,20 +967,84 @@ impl Core for TestCore {
 
     /// One step is one frame here: checked before it unless the host says it has already decided to run it.
     fn debug_run_frame(&mut self, flags: u32, detail: &mut u64) -> Result<u32, i32> {
+        use emusen_native::debug::{cdl, hw_event, raster, run, stop, trace_cfg, trace_rec};
         let pc = self.frames as u32 & 0xFF;
-        if flags & emusen_native::debug::run::UNCHECKED == 0 {
+        if flags & run::UNCHECKED == 0 {
             let why = self.hooks.stop_before(pc);
             if why != 0 {
                 return Ok(why);
             }
+            if self.stop_scanline != raster::NONE {
+                let (line, dot, bits) = if self.stop_scanline == raster::ANY {
+                    (0u32, self.stop_dot as u32, stop::DOT)
+                } else if self.stop_dot == raster::NONE {
+                    (self.stop_scanline as u32, 0u32, stop::SCANLINE)
+                } else {
+                    (self.stop_scanline as u32, self.stop_dot as u32, stop::SCANLINE | stop::DOT)
+                };
+                *detail = ((line as u64) << 32) | (dot as u64);
+                return Ok(bits);
+            }
         }
         if self.unlogged_interrupts && self.hooks.interrupts && self.frames % 4 == 3 && self.interrupted != self.frames {
             self.interrupted = self.frames;
-            return Ok(emusen_native::debug::stop::INTERRUPT);
+            return Ok(stop::INTERRUPT);
+        }
+        if self.trace_mask & 1 != 0 {
+            let byte = self.ram[pc as usize];
+            let mut rec = TraceRecord {
+                size: std::mem::size_of::<TraceRecord>() as u32,
+                cycle: self.frames.max(0) as u64,
+                pc: pc as u64,
+                scanline: 0,
+                dot: 0,
+                processor: 0,
+                insn_len: 1,
+                mem_space: 0xFF,
+                ..TraceRecord::default()
+            };
+            rec.insn_bytes[0] = byte;
+            if self.trace_flags & trace_cfg::MEMORY != 0 {
+                rec.flags |= trace_rec::MEM_READ;
+                rec.mem_addr = pc as u64;
+                rec.mem_value = byte as u64;
+                rec.mem_space = 0;
+            }
+            if self.trace_flags & trace_cfg::REGISTERS != 0 {
+                rec.reg_count = 1;
+                rec.reg_indices[0] = 0;
+                rec.regs[0] = self.frames as u64;
+            }
+            self.trace_queue.push_back(rec);
+        }
+        if self.cdl_armed {
+            if self.cdl_ram.is_empty() {
+                self.cdl_ram.resize(256, 0);
+            }
+            self.cdl_ram[pc as usize] |= cdl::EXEC_OPCODE as u8;
         }
         self.hooks.record(pc);
         let before = self.samples.len();
         self.advance(detail)?;
+        if self.event_categories != 0 {
+            self.current_events.clear();
+            if self.event_categories & hw_event::PPU_WRITE != 0 {
+                self.current_events.push(HwEvent {
+                    size: std::mem::size_of::<HwEvent>() as u32,
+                    category: hw_event::PPU_WRITE,
+                    scanline: 1,
+                    dot: 2,
+                    address: 0x2000,
+                    value: self.frames as u32,
+                    pc,
+                    processor: 0,
+                    channel: 0xFF,
+                    width: 1,
+                    flags: 0,
+                });
+            }
+            self.last_events = self.current_events.clone();
+        }
         if faults() & FAULT_OBSERVED_FRAME_DIFFERS != 0 {
             self.samples.truncate(before);
         }
@@ -1066,6 +1151,25 @@ impl Core for TestCore {
     }
 
     fn debug_disassemble(&mut self, processor: u32, space: u32, address: u32, count: u32) -> Result<Vec<Instruction>, i32> {
+        self.debug_disassemble_ex(processor, space, address, count, 0)
+    }
+
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        match (processor, index) {
+            (0, 0) => {
+                self.frames = value as i64;
+                Ok(())
+            }
+            (TIMER_UNIT, 0) => {
+                self.ram[2] = (value & 0xFF) as u8;
+                Ok(())
+            }
+            (TIMER_UNIT, 1) => Err(status::READ_ONLY),
+            _ => Err(status::NOT_SUPPORTED),
+        }
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
         if processor != 0 || space != 0 {
             return Err(status::NOT_SUPPORTED);
         }
@@ -1073,9 +1177,101 @@ impl Core for TestCore {
             .map(|i| {
                 let a = address.wrapping_add(i);
                 let b = *self.ram.get(a as usize).unwrap_or(&0);
-                Instruction { address: a, bytes: vec![b], mnemonic: "DB".into(), operands: format!("${b:02X}"), reference: (b == 0x20).then_some((Reference::Call, b as u32)) }
+                let operands = if flags == 0 { format!("${b:02X}") } else { format!("${b:02X} ;f={flags:#x}") };
+                Instruction { address: a, bytes: vec![b], mnemonic: "DB".into(), operands, reference: (b == 0x20).then_some((Reference::Call, b as u32)) }
             })
             .collect())
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, flags: u32) -> Result<(), i32> {
+        if flags & emusen_native::debug::trace_cfg::CLEAR != 0 {
+            self.trace_queue.clear();
+        }
+        self.trace_mask = processor_mask;
+        self.trace_flags = flags & !emusen_native::debug::trace_cfg::CLEAR;
+        Ok(())
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.trace_queue.len())
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        let n = out.len().min(self.trace_queue.len());
+        for slot in &mut out[..n] {
+            *slot = self.trace_queue.pop_front().unwrap();
+        }
+        Ok(n)
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        self.event_categories = categories;
+        self.stop_scanline = stop_scanline;
+        self.stop_dot = stop_dot;
+        Ok(())
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        match which {
+            emusen_native::debug::hw_events::LAST_FRAME => Ok(&self.last_events),
+            emusen_native::debug::hw_events::CURRENT_FRAME => Ok(&self.current_events),
+            _ => Err(status::NOT_SUPPORTED),
+        }
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        Ok(RasterPos {
+            size: std::mem::size_of::<RasterPos>() as u32,
+            flags: emusen_native::debug::raster::DISPLAY_ENABLED,
+            frame: self.frames.max(0) as u64,
+            scanline: 0,
+            dot: 0,
+            total_scanlines: 262,
+            dots_per_scanline: 341,
+        })
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, flags: u32) -> Result<(), i32> {
+        if space != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        if flags & emusen_native::debug::cdl_cfg::CLEAR != 0 {
+            self.cdl_ram.fill(0);
+        }
+        self.cdl_armed = flags & emusen_native::debug::cdl_cfg::ARM != 0;
+        if self.cdl_armed && self.cdl_ram.is_empty() {
+            self.cdl_ram.resize(256, 0);
+        }
+        Ok(())
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        if space != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        Ok(&self.cdl_ram)
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        if space != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        if self.cdl_ram.is_empty() {
+            self.cdl_ram.resize(256, 0);
+        }
+        let start = address as usize;
+        if start >= self.cdl_ram.len() {
+            return Ok(0);
+        }
+        let n = data.len().min(self.cdl_ram.len() - start);
+        if mode == emusen_native::debug::cdl_write::OR {
+            for (d, &s) in self.cdl_ram[start..start + n].iter_mut().zip(&data[..n]) {
+                *d |= s;
+            }
+        } else {
+            self.cdl_ram[start..start + n].copy_from_slice(&data[..n]);
+        }
+        Ok(n)
     }
 }
 

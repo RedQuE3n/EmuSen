@@ -83,9 +83,9 @@ fn digest(m: *mut Machine) -> Vec<u8> {
 fn every_descriptor_says_what_the_core_claims() {
     let m = make("Wide=true");
     let info = text(|o, l| unsafe { emusen_core_info(o, l) });
-    assert!(info.contains(r#""abi":"1.19""#), "{info}");
+    assert!(info.contains(r#""abi":"1.20""#), "{info}");
     let names = super::desc::capability_names(unsafe { emusen_core_capabilities() });
-    assert_eq!(names.len(), 27);
+    assert_eq!(names.len(), 32);
     let listed: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
     assert!(info.contains(&format!(r#""capabilities":[{}]"#, listed.join(","))), "{info}");
     assert!(
@@ -442,7 +442,12 @@ fn read_ranges_reach_a_core_that_claims_them_and_an_unknown_kind_is_refused() {
 
 #[test]
 fn the_crates_constants_are_the_headers_own_numbers() {
-    assert_eq!(ABI_VERSION, 0x0001_0013);
+    assert_eq!(ABI_VERSION, 0x0001_0014);
+    assert_eq!((caps::DEBUG_SET_REGISTER, caps::DEBUG_DISASSEMBLE_EX, caps::DEBUG_TRACE, caps::DEBUG_EVENTS, caps::DEBUG_CDL), (1 << 29, 1 << 30, 1 << 31, 1 << 32, 1 << 33), "since 1.20");
+    assert_eq!(caps::UNASSIGNED, ((1 << 48) - 1) & !((1 << 34) - 1));
+    assert_eq!((std::mem::size_of::<TraceRecord>(), std::mem::align_of::<TraceRecord>()), (136, 8));
+    assert_eq!((std::mem::size_of::<HwEvent>(), std::mem::align_of::<HwEvent>()), (32, 4));
+    assert_eq!((std::mem::size_of::<RasterPos>(), std::mem::align_of::<RasterPos>()), (32, 8));
     assert_eq!((caps::DEVICE_RING, caps::UNASSIGNED & caps::DEVICE_RING, std::mem::size_of::<RingImage>(), std::mem::size_of::<RingLend>(), std::mem::size_of::<RingFrame>()), (1 << 27, 0, 40, 72, 40), "since 1.18");
     assert_eq!((caps::EXPECT, caps::UNASSIGNED & caps::EXPECT, caps::UNASSIGNED & (1 << 27), status::NOT_EXPECTED, event::OUTPUT), (1 << 28, 0, 0, -268, 7), "since 1.17");
     assert_eq!((std::mem::size_of::<CreateParams>(), std::mem::offset_of!(CreateParams, system)), (120, 104), "since 1.11");
@@ -457,9 +462,9 @@ fn the_crates_constants_are_the_headers_own_numbers() {
     assert_eq!((CreateParams::SIZE_1_0, std::mem::offset_of!(CreateParams, device), std::mem::offset_of!(CreateParams, image_path)), (88, 96, 112), "the device lent at 1.9 follows 1.3's flags and their padding, 1.11's system follows it, and 1.16's image path that");
     assert_eq!((status::BAD_STRUCT, status::BAD_IMAGE, status::STATE_VERSION), (-263, -264, -4));
     assert_eq!((status::LID_CLOSED, status::WRONG_MEDIA, status::NO_SUCH_DRIVE, flags::FILE_MEDIA, flags::MEDIA_RESTORE), (-265, -266, -267, 65_536, 1));
-    assert_eq!(EXPORTS.len(), 68);
+    assert_eq!(EXPORTS.len(), 78);
     assert_eq!(EXPORTS.iter().filter(|e| e.1 == 0).count(), 32);
-    assert_eq!(CAPABILITY_NAMES.len(), 29);
+    assert_eq!(CAPABILITY_NAMES.len(), 34);
     assert_eq!((caps::MEDIA, caps::DEBUG_READS, caps::UNASSIGNED & (caps::MEDIA | caps::DEBUG_READS)), (1 << 18, 1 << 19, 0));
     assert_eq!(super::EXPORTING & !(caps::SNAPSHOT | caps::FRAME_SERIAL | caps::ROW_REPEAT | caps::BATTERY_DIRTY), super::EXPORTING);
 }
@@ -934,4 +939,107 @@ fn accuracy_setting_allows_accepted_byte_default_in_domain() {
     assert!(valid.check().is_ok());
     let invalid = Setting { effect: Effect::Accuracy { cost: "timing".into(), accurate: "unknown".into() }, ..valid };
     assert!(invalid.check().is_err());
+}
+
+#[test]
+fn the_items_of_1_20_enforce_ffi_safety_and_round_trip() {
+    use crate::debug::{cdl, cdl_cfg, cdl_write, disasm, hw_event, hw_events, raster, stop, trace_cfg, trace_rec};
+    let n = null_mut::<Machine>();
+    unsafe {
+        assert_eq!(emusen_core_debug_set_register(n, 0, 0, 0), status::NULL);
+        assert_eq!(emusen_core_debug_disassemble_ex(n, 0, 0, 0, 1, 0, null_mut(), 0), status::NULL as i64);
+        assert_eq!(emusen_core_debug_set_trace(n, 0, 0), status::NULL);
+        assert_eq!(emusen_core_debug_trace(n, null_mut(), 0, 0), status::NULL as i64);
+        assert_eq!(emusen_core_debug_set_events(n, 0, raster::NONE, raster::NONE), status::NULL);
+        assert_eq!(emusen_core_debug_events(n, 0, null_mut(), 0, 0), status::NULL as i64);
+        assert_eq!(emusen_core_debug_raster(n, null_mut()), status::NULL);
+        assert_eq!(emusen_core_debug_set_cdl(n, 0, 0), status::NULL);
+        assert_eq!(emusen_core_debug_cdl_read(n, 0, 0, null_mut(), 0), status::NULL as i64);
+        assert_eq!(emusen_core_debug_cdl_write(n, 0, 0, null(), 0, 0), status::NULL);
+    }
+
+    let m = make("");
+    unsafe {
+        // DEBUG_SET_REGISTER: writes processor and unit registers, rejects read-only and unknown.
+        assert_eq!(emusen_core_debug_set_register(m, 0, 0, 42), 0);
+        let mut reg = [0i64; 2];
+        assert_eq!(emusen_core_debug_registers(m, 0, reg.as_mut_ptr(), 1), 1);
+        assert_eq!(reg[0], 42);
+        assert_eq!(emusen_core_debug_set_register(m, TIMER_UNIT, 0, 0x1AB), 0);
+        assert_eq!(emusen_core_debug_registers(m, TIMER_UNIT, reg.as_mut_ptr(), 2), 2);
+        assert_eq!(reg[0], 0xAB);
+        assert_eq!(emusen_core_debug_set_register(m, TIMER_UNIT, 1, 9), status::READ_ONLY);
+        assert_eq!(emusen_core_debug_set_register(m, 9, 0, 0), status::NOT_SUPPORTED);
+
+        // DEBUG_DISASSEMBLE_EX: forwards known flags, refuses unknown bits.
+        let dis = text(|o, l| emusen_core_debug_disassemble_ex(m, 0, 0, 0, 1, disasm::M8 | disasm::X16, o, l));
+        assert!(dis.contains(";f=0x9"), "{dis}");
+        assert_eq!(emusen_core_debug_disassemble_ex(m, 0, 0, 0, 1, 1 << 20, null_mut(), 0), status::NOT_SUPPORTED as i64);
+
+        // DEBUG_TRACE: rejects unknown flags/processors, enforces stride, preserves host size and canary.
+        assert_eq!(emusen_core_debug_set_trace(m, 1 << 3, 0), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_trace(m, 1, 1 << 10), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_trace(m, 1, trace_cfg::CLEAR | trace_cfg::MEMORY | trace_cfg::REGISTERS), 0);
+        let (mut p, mut pc, mut det) = (0u32, 0u64, 0u64);
+        assert_eq!(emusen_core_debug_run_frame(m, 0, &mut p, &mut pc, &mut det), 0);
+        assert_eq!(emusen_core_debug_trace(m, null_mut(), 0, 0), 1);
+        #[repr(C)]
+        struct BigTrace {
+            rec: TraceRecord,
+            canary: u64,
+        }
+        let mut bt = BigTrace { rec: TraceRecord { size: 144, ..TraceRecord::default() }, canary: 0xDEAD_BEEF };
+        assert_eq!(emusen_core_debug_trace(m, &mut bt.rec, 1, 128), status::BAD_STRUCT as i64);
+        assert_eq!(emusen_core_debug_trace(m, &mut bt.rec, usize::MAX, 136), status::BAD_STRUCT as i64);
+        assert_eq!(emusen_core_debug_trace(m, &mut bt.rec, 1, 144), 1);
+        assert_eq!((bt.rec.size, bt.canary, bt.rec.flags, bt.rec.reg_count), (144, 0xDEAD_BEEF, trace_rec::MEM_READ, 1));
+        assert_eq!(emusen_core_debug_trace(m, null_mut(), 0, 0), 0);
+        assert_eq!(emusen_core_debug_set_trace(m, 0, 0), 0);
+
+        // DEBUG_EVENTS and raster stops: validates combinations, enforces stride and RasterPos size.
+        assert_eq!(emusen_core_debug_set_events(m, 1 << 20, raster::NONE, raster::NONE), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_events(m, 0, raster::NONE, 5), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_events(m, 0, raster::ANY, raster::NONE), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_events(m, 0, -3, 0), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_events(m, hw_event::PPU_WRITE, 10, 20), 0);
+        assert_eq!(emusen_core_debug_run_frame(m, 0, &mut p, &mut pc, &mut det), (stop::SCANLINE | stop::DOT) as i32);
+        assert_eq!(det, (10u64 << 32) | 20);
+        assert_eq!(emusen_core_debug_set_events(m, hw_event::PPU_WRITE, raster::NONE, raster::NONE), 0);
+        assert_eq!(emusen_core_debug_run_frame(m, 0, &mut p, &mut pc, &mut det), 0);
+        assert_eq!(emusen_core_debug_events(m, 2, null_mut(), 0, 0), status::NOT_SUPPORTED as i64);
+        assert_eq!(emusen_core_debug_events(m, hw_events::LAST_FRAME, null_mut(), 0, 0), 1);
+        #[repr(C)]
+        struct BigEvent {
+            ev: HwEvent,
+            canary: u64,
+        }
+        let mut be = BigEvent { ev: HwEvent { size: 40, ..HwEvent::default() }, canary: 0x1234_5678 };
+        assert_eq!(emusen_core_debug_events(m, hw_events::LAST_FRAME, &mut be.ev, 1, 24), status::BAD_STRUCT as i64);
+        assert_eq!(emusen_core_debug_events(m, hw_events::LAST_FRAME, &mut be.ev, 1, 40), 1);
+        assert_eq!((be.ev.size, be.canary, be.ev.category, be.ev.address), (40, 0x1234_5678, hw_event::PPU_WRITE, 0x2000));
+        assert_eq!(emusen_core_debug_raster(m, null_mut()), status::NULL);
+        let mut rp = RasterPos { size: 16, ..RasterPos::default() };
+        assert_eq!(emusen_core_debug_raster(m, &mut rp), status::BAD_STRUCT);
+        rp.size = 32;
+        assert_eq!(emusen_core_debug_raster(m, &mut rp), 0);
+        assert_eq!((rp.size, rp.total_scanlines, rp.dots_per_scanline), (32, 262, 341));
+
+        // DEBUG_CDL: tracks, reads, writes (SET/OR), refuses bad space/flags/mode/null.
+        assert_eq!(emusen_core_debug_set_cdl(m, 9, cdl_cfg::ARM), status::NO_SUCH_SPACE);
+        assert_eq!(emusen_core_debug_set_cdl(m, 1, cdl_cfg::ARM), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_set_cdl(m, 0, 1 << 8), status::NOT_SUPPORTED);
+        assert_eq!(emusen_core_debug_cdl_read(m, 0, 0, null_mut(), 0), 0);
+        assert_eq!(emusen_core_debug_set_cdl(m, 0, cdl_cfg::ARM), 0);
+        assert_eq!(emusen_core_debug_cdl_read(m, 0, 0, null_mut(), 0), 256);
+        assert_eq!(emusen_core_debug_cdl_write(m, 0, 4, null(), 1, cdl_write::SET), status::NULL);
+        assert_eq!(emusen_core_debug_cdl_write(m, 0, 4, [1u8].as_ptr(), 1, 2), status::NOT_SUPPORTED);
+        let seed = [cdl::DATA_READ as u8, cdl::DATA_WRITE as u8];
+        assert_eq!(emusen_core_debug_cdl_write(m, 0, 4, seed.as_ptr(), seed.len(), cdl_write::SET), 2);
+        let merge = [cdl::EXEC_OPCODE as u8, cdl::JUMP_TARGET as u8];
+        assert_eq!(emusen_core_debug_cdl_write(m, 0, 4, merge.as_ptr(), merge.len(), cdl_write::OR), 2);
+        let mut got = [0u8; 2];
+        assert_eq!(emusen_core_debug_cdl_read(m, 0, 4, got.as_mut_ptr(), got.len()), 2);
+        assert_eq!(got, [(cdl::DATA_READ | cdl::EXEC_OPCODE) as u8, (cdl::DATA_WRITE | cdl::JUMP_TARGET) as u8]);
+    }
+    unsafe { emusen_core_free(m) };
 }

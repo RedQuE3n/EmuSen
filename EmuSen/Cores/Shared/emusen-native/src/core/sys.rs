@@ -4,7 +4,7 @@
 /// `EMUSEN_CORE_ABI_MAJOR`.
 pub const ABI_MAJOR: u32 = 1;
 /// `EMUSEN_CORE_ABI_MINOR`.
-pub const ABI_MINOR: u32 = 19;
+pub const ABI_MINOR: u32 = 20;
 /// `EMUSEN_CORE_ABI_VERSION`.
 pub const ABI_VERSION: u32 = (ABI_MAJOR << 16) | ABI_MINOR;
 
@@ -229,6 +229,58 @@ pub struct Event {
     pub b: i64,
 }
 
+/// `emusen_trace_record`, since 1.20 (`DEBUG_TRACE`): one executed instruction record (136 bytes, align 8).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TraceRecord {
+    pub size: u32,
+    pub flags: u32,
+    pub cycle: u64,
+    pub pc: u64,
+    pub mem_addr: u64,
+    pub mem_value: u64,
+    pub scanline: i32,
+    pub dot: i32,
+    pub disasm_flags: u32,
+    pub processor: u8,
+    pub insn_len: u8,
+    pub reg_count: u8,
+    pub mem_space: u8,
+    pub insn_bytes: [u8; 8],
+    pub reg_indices: [u8; 8],
+    pub regs: [u64; 8],
+}
+
+/// `emusen_hw_event`, since 1.20 (`DEBUG_EVENTS`): one hardware or raster event on a frame (32 bytes, align 4).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HwEvent {
+    pub size: u32,
+    pub category: u32,
+    pub scanline: i32,
+    pub dot: i32,
+    pub address: u32,
+    pub value: u32,
+    pub pc: u32,
+    pub processor: u8,
+    pub channel: u8,
+    pub width: u8,
+    pub flags: u8,
+}
+
+/// `emusen_raster_pos`, since 1.20 (`DEBUG_EVENTS`): current beam position and frame raster dimensions (32 bytes, align 8).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RasterPos {
+    pub size: u32,
+    pub flags: u32,
+    pub frame: u64,
+    pub scanline: i32,
+    pub dot: i32,
+    pub total_scanlines: u32,
+    pub dots_per_scanline: u32,
+}
+
 /// The status codes (§6.15): the state crate's band, the interface's, and the fault band's base.
 pub mod status {
     pub use crate::ffi::status::{BAD_STRING, BUFFER_TOO_SMALL, FIRST_CORE as CORE_BAND_FIRST, FOREIGN, LAST_CORE as CORE_BAND_LAST, NULL, TRUNCATED, VERSION as STATE_VERSION};
@@ -273,8 +325,18 @@ pub mod caps {
     /// Since 1.17: `expect`, the approved hash of what a library serves, given before any other export; a proxy's
     /// (`emusen-core-broker`), never a core's built with `core_exports!`.
     pub const EXPECT: u64 = 1 << 28;
-    /// Bits 29-47, for later minors; a core may not claim them.
-    pub const UNASSIGNED: u64 = ((1 << 48) - 1) & !((1 << 29) - 1);
+    /// Since 1.20, with `DEBUG` and `DEBUG_REGISTERS`: `emusen_core_debug_set_register`.
+    pub const DEBUG_SET_REGISTER: u64 = 1 << 29;
+    /// Since 1.20, with `DEBUG` and `DEBUG_DISASSEMBLE`: `emusen_core_debug_disassemble_ex`.
+    pub const DEBUG_DISASSEMBLE_EX: u64 = 1 << 30;
+    /// Since 1.20, with `DEBUG`: `emusen_core_debug_set_trace` and `emusen_core_debug_trace`.
+    pub const DEBUG_TRACE: u64 = 1 << 31;
+    /// Since 1.20, with `DEBUG`: `emusen_core_debug_set_events`, `emusen_core_debug_events`, `emusen_core_debug_raster`.
+    pub const DEBUG_EVENTS: u64 = 1 << 32;
+    /// Since 1.20, with `DEBUG`: `emusen_core_debug_set_cdl`, `emusen_core_debug_cdl_read`, `emusen_core_debug_cdl_write`.
+    pub const DEBUG_CDL: u64 = 1 << 33;
+    /// Bits 34-47, for later minors; a core may not claim them.
+    pub const UNASSIGNED: u64 = ((1 << 48) - 1) & !((1 << 34) - 1);
 }
 
 /// `EMUSEN_OPTION_*`, `EMUSEN_FRAME_*`, `EMUSEN_BATTERY_*`, `EMUSEN_FILE_BATTERY`, `EMUSEN_NO_COMPARE`.
@@ -406,6 +468,16 @@ pub const EXPORTS: &[(&str, u64)] = &[
     ("emusen_core_expect", caps::EXPECT),
     ("emusen_core_ring_lend", caps::DEVICE_RING),
     ("emusen_core_frame_ring", caps::DEVICE_RING),
+    ("emusen_core_debug_set_register", caps::DEBUG_SET_REGISTER),
+    ("emusen_core_debug_disassemble_ex", caps::DEBUG_DISASSEMBLE_EX),
+    ("emusen_core_debug_set_trace", caps::DEBUG_TRACE),
+    ("emusen_core_debug_trace", caps::DEBUG_TRACE),
+    ("emusen_core_debug_set_events", caps::DEBUG_EVENTS),
+    ("emusen_core_debug_events", caps::DEBUG_EVENTS),
+    ("emusen_core_debug_raster", caps::DEBUG_EVENTS),
+    ("emusen_core_debug_set_cdl", caps::DEBUG_CDL),
+    ("emusen_core_debug_cdl_read", caps::DEBUG_CDL),
+    ("emusen_core_debug_cdl_write", caps::DEBUG_CDL),
 ];
 
 /// Each assigned bit's name, as core info's `capabilities` lists it.
@@ -439,4 +511,9 @@ pub const CAPABILITY_NAMES: &[(u64, &str)] = &[
     (caps::IMAGE_PATH, "IMAGE_PATH"),
     (caps::DEVICE_RING, "DEVICE_RING"),
     (caps::EXPECT, "EXPECT"),
+    (caps::DEBUG_SET_REGISTER, "DEBUG_SET_REGISTER"),
+    (caps::DEBUG_DISASSEMBLE_EX, "DEBUG_DISASSEMBLE_EX"),
+    (caps::DEBUG_TRACE, "DEBUG_TRACE"),
+    (caps::DEBUG_EVENTS, "DEBUG_EVENTS"),
+    (caps::DEBUG_CDL, "DEBUG_CDL"),
 ];

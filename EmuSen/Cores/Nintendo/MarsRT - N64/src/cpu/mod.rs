@@ -3,6 +3,7 @@
 pub mod blocks;
 pub mod cop0;
 pub mod cop1;
+pub mod disasm;
 pub mod hooks;
 pub mod idle;
 pub mod interp;

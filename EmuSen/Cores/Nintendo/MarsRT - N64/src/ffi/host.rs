@@ -4,7 +4,7 @@
 //! cheats. See Mars_Native.md §9 and §10.
 
 use emusen_native::core::outbox::{Level, log};
-use emusen_native::core::{Counter, Unit, UNIT_FIRST_ID, event};
+use emusen_native::core::{Counter, Unit, UNIT_FIRST_ID, event, status};
 
 use super::Core;
 use crate::machine::CYCLE_CAP;
@@ -32,14 +32,53 @@ pub fn rsp_registers() -> Vec<(String, u32)> {
     [("PC".to_string(), 16), ("Halted".to_string(), 1)].into_iter().chain(GPR.iter().map(|n| (n.to_string(), 32))).collect()
 }
 
-/// The VI, the one part that runs no code whose registers the debugger shows: a `video` unit, by libultra's names.
+/// Hardware unit IDs for RCP interfaces and COP0.
 pub const VI_UNIT: u32 = UNIT_FIRST_ID;
-pub const VI_REGISTERS: [&str; 14] =
-    ["CONTROL", "ORIGIN", "WIDTH", "V_INTR", "V_CURRENT", "BURST", "V_SYNC", "H_SYNC", "LEAP", "H_START", "V_START", "V_BURST", "X_SCALE", "Y_SCALE"];
+pub const AI_UNIT: u32 = UNIT_FIRST_ID + 1;
+pub const PI_UNIT: u32 = UNIT_FIRST_ID + 2;
+pub const SI_UNIT: u32 = UNIT_FIRST_ID + 3;
+pub const MI_UNIT: u32 = UNIT_FIRST_ID + 4;
+pub const RI_UNIT: u32 = UNIT_FIRST_ID + 5;
+pub const RDP_UNIT: u32 = UNIT_FIRST_ID + 6;
+pub const RSP_UNIT: u32 = UNIT_FIRST_ID + 7;
+pub const COP0_UNIT: u32 = UNIT_FIRST_ID + 8;
 
-/// Machine info's units: the VI, its fourteen registers of 32 bits as stored.
+pub const VI_REGISTERS: [&str; 18] = [
+    "CONTROL", "ORIGIN", "WIDTH", "V_INTR", "V_CURRENT", "BURST", "V_SYNC", "H_SYNC", "LEAP", "H_START", "V_START", "V_BURST", "X_SCALE", "Y_SCALE",
+    "VI_STATUS", "VI_ORIGIN", "VI_WIDTH", "VI_V_CURRENT",
+];
+pub const AI_REGISTERS: [&str; 6] = ["AI_DRAM_ADDR", "AI_LEN", "AI_CONTROL", "AI_STATUS", "AI_DACRATE", "AI_QUEUED"];
+pub const PI_REGISTERS: [&str; 3] = ["PI_DRAM_ADDR", "PI_CART_ADDR", "PI_STATUS"];
+pub const SI_REGISTERS: [&str; 2] = ["SI_DRAM_ADDR", "SI_STATUS"];
+pub const MI_REGISTERS: [&str; 4] = ["MI_MODE", "MI_VERSION", "MI_INTR", "MI_INTR_MASK"];
+pub const RI_REGISTERS: [&str; 4] = ["RI_MODE", "RI_CONFIG", "RI_SELECT", "RI_REFRESH"];
+pub const RDP_REGISTERS: [&str; 4] = ["DPC_START", "DPC_END", "DPC_CURRENT", "DPC_STATUS"];
+pub const RSP_REGISTERS: [&str; 5] = ["SP_MEM_ADDR", "SP_DRAM_ADDR", "SP_STATUS", "SP_SEMAPHORE", "SP_PC"];
+pub const COP0_UNIT_INDICES: [(&str, usize, u32); 19] = [
+    ("INDEX", 0, 32), ("RANDOM", 1, 32), ("ENTRY_LO0", 2, 32), ("ENTRY_LO1", 3, 32), ("CONTEXT", 4, 64), ("PAGE_MASK", 5, 32), ("WIRED", 6, 32), ("BADVADDR", 8, 64),
+    ("COUNT", 9, 32), ("ENTRY_HI", 10, 64), ("COMPARE", 11, 32), ("STATUS", 12, 32), ("CAUSE", 13, 32), ("EPC", 14, 64), ("PRID", 15, 32), ("CONFIG", 16, 32), ("LLADDR", 17, 32),
+    ("XCONTEXT", 20, 64), ("ERROREPC", 30, 64),
+];
+
+const RI_ADDRS: [u32; 4] = [0x0470_0000, 0x0470_0004, 0x0470_000C, 0x0470_0010];
+
+fn unit_desc(id: u32, name: &str, kind: &str, regs: &[&str], bits: u32) -> Unit {
+    Unit { id, name: name.into(), kind: kind.into(), registers: regs.iter().map(|n| ((*n).to_string(), bits)).collect() }
+}
+
+/// Machine info's hardware units: VI, AI, PI, SI, MI, RI, RDP, RSP, and COP0.
 pub fn units() -> Vec<Unit> {
-    vec![Unit { id: VI_UNIT, name: "VI".into(), kind: "video".into(), registers: VI_REGISTERS.iter().map(|n| (n.to_string(), 32)).collect() }]
+    vec![
+        unit_desc(VI_UNIT, "VI", "video", &VI_REGISTERS, 32),
+        unit_desc(AI_UNIT, "AI", "audio", &AI_REGISTERS, 32),
+        unit_desc(PI_UNIT, "PI", "dma", &PI_REGISTERS, 32),
+        unit_desc(SI_UNIT, "SI", "dma", &SI_REGISTERS, 32),
+        unit_desc(MI_UNIT, "MI", "interrupt", &MI_REGISTERS, 32),
+        unit_desc(RI_UNIT, "RI", "memory", &RI_REGISTERS, 32),
+        unit_desc(RDP_UNIT, "RDP", "video", &RDP_REGISTERS, 32),
+        unit_desc(RSP_UNIT, "RSP", "coprocessor", &RSP_REGISTERS, 32),
+        Unit { id: COP0_UNIT, name: "COP0".into(), kind: "coprocessor".into(), registers: COP0_UNIT_INDICES.iter().map(|&(n, _, b)| (n.to_string(), b)).collect() },
+    ]
 }
 
 /// The counters `telemetry` gives, in order: the machine's seven, the display processor's thread's, the recompiler's.
@@ -138,21 +177,57 @@ impl Core {
         self.machine.cpu.cop0[crate::cpu::cop0::STATUS] & 1 == 0
     }
 
-    /// `debug_registers`' values for processor 0 or 1, as the shim's `CpuRegisters` and `RspRegisters` read them, and the
-    /// VI's unit.
+    /// Returns register values for processor 0/1 or any declared RCP/COP0 hardware unit.
     pub fn registers(&self, processor: u32) -> Option<Vec<i64>> {
+        let bus = &self.machine.bus;
         match processor {
-            VI_UNIT => Some((0..crate::vi::REGISTERS).map(|i| self.machine.bus.vi.read32(i * 4) as i64).collect()),
+            VI_UNIT => {
+                let mut v: Vec<i64> = (0..crate::vi::REGISTERS).map(|i| bus.vi.read32(i * 4) as i64).collect();
+                v.extend([bus.vi.read32(0) as i64, bus.vi.read32(4) as i64, bus.vi.read32(8) as i64, bus.vi.read32(16) as i64]);
+                Some(v)
+            }
+            AI_UNIT => Some(vec![
+                bus.ai.address as i64,
+                bus.ai.length as i64,
+                bus.ai.dma_enabled as i64,
+                bus.ai.read32(0x0C) as i64,
+                bus.ai.dac_rate as i64,
+                bus.ai.queued as i64,
+            ]),
+            PI_UNIT => Some(vec![bus.pi_read32(0x00) as i64, bus.pi_read32(0x04) as i64, bus.pi_read32(0x10) as i64]),
+            SI_UNIT => Some(vec![bus.si_read32(0x00) as i64, bus.si_read32(0x18) as i64]),
+            MI_UNIT => Some((0..4).map(|i| bus.mi.read32(i * 4) as i64).collect()),
+            RI_UNIT => Some(RI_ADDRS.iter().map(|a| bus.registers.get(a).copied().unwrap_or(0) as i64).collect()),
+            RDP_UNIT => Some((0..4).map(|i| bus.dp.read32(i * 4) as i64).collect()),
+            RSP_UNIT => Some(vec![
+                bus.sp.mem_address as i64,
+                bus.sp.dram_address as i64,
+                bus.sp.status_word() as i64,
+                bus.sp.semaphore as i64,
+                bus.sp.processor.pc as i64,
+            ]),
+            COP0_UNIT => {
+                let cpu = &self.machine.cpu;
+                Some(
+                    COP0_UNIT_INDICES
+                        .iter()
+                        .map(|&(_, idx, bits)| {
+                            let val = if idx == crate::cpu::cop0::COUNT { bus.count() as u64 } else { cpu.cop0[idx] };
+                            if bits == 32 { (val as u32) as i64 } else { val as i64 }
+                        })
+                        .collect(),
+                )
+            }
             0 => {
                 let cpu = &self.machine.cpu;
                 let mut values = Vec::with_capacity(36);
                 values.push(cpu.pc as i64);
                 values.extend(cpu.gpr.iter().map(|&r| r as i64));
-                values.extend([cpu.hi as i64, cpu.lo as i64, self.machine.bus.cycles]);
+                values.extend([cpu.hi as i64, cpu.lo as i64, bus.cycles]);
                 Some(values)
             }
             1 => {
-                let rsp = &self.machine.bus.sp.processor;
+                let rsp = &bus.sp.processor;
                 let mut values = Vec::with_capacity(34);
                 values.extend([rsp.pc as i64, rsp.halted as i64]);
                 values.extend(rsp.gpr.iter().map(|&r| r as i64));
@@ -160,6 +235,121 @@ impl Core {
             }
             _ => None,
         }
+    }
+
+    /// Writes a processor or hardware unit register, enforcing READ_ONLY and bit-width masking.
+    pub fn set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        let v32 = value as u32;
+        match processor {
+            0 => match index {
+                0 => {
+                    self.machine.cpu.pc = value;
+                    self.machine.cpu.next_pc = value.wrapping_add(4);
+                    self.machine.cpu.branch_pending = false;
+                    self.machine.cpu.in_delay_slot = false;
+                }
+                1 | 35 => return Err(status::READ_ONLY),
+                2..=32 => self.machine.cpu.gpr[(index - 1) as usize] = value,
+                33 => self.machine.cpu.hi = value,
+                34 => self.machine.cpu.lo = value,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            1 => match index {
+                0 => {
+                    let pc = (value as u32) & 0xFFC;
+                    self.machine.bus.sp.processor.pc = pc;
+                    self.machine.bus.sp.processor.next_pc = (pc + 4) & 0xFFC;
+                }
+                1 => self.machine.bus.sp.processor.halted = (value & 1) != 0,
+                2 => return Err(status::READ_ONLY),
+                3..=33 => self.machine.bus.sp.processor.gpr[(index - 2) as usize] = v32,
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            VI_UNIT => {
+                let offset = match index {
+                    0..=13 => index * 4,
+                    14 => 0,
+                    15 => 4,
+                    16 => 8,
+                    17 => 16,
+                    _ => return Err(status::NOT_SUPPORTED),
+                };
+                self.machine.bus.vi_write32(offset, v32);
+            }
+            AI_UNIT => match index {
+                0 => self.machine.bus.ai.address = v32 & 0x00FF_FFF8,
+                1 => self.machine.bus.ai.length = v32 & 0x0003_FFF8,
+                2 => {
+                    self.machine.bus.settle();
+                    self.machine.bus.ai.dma_enabled = (v32 & 1) != 0;
+                    self.machine.bus.reschedule();
+                }
+                3 | 5 => return Err(status::READ_ONLY),
+                4 => {
+                    self.machine.bus.settle();
+                    self.machine.bus.ai.dac_rate = v32 & 0x3FFF;
+                    self.machine.bus.reschedule();
+                }
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            PI_UNIT => match index {
+                0 => self.machine.bus.pi.dram_address = v32 & 0x00FF_FFFE,
+                1 => self.machine.bus.pi.cart_address = v32 & 0xFFFF_FFFE,
+                2 => self.machine.bus.pi_write32(0x10, v32),
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            SI_UNIT => match index {
+                0 => self.machine.bus.si.dram_address = v32 & 0x00FF_FFF8,
+                1 => self.machine.bus.si_write32(0x18, v32),
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            MI_UNIT => match index {
+                0 => self.machine.bus.mi.write32(0x00, v32),
+                1 | 2 => return Err(status::READ_ONLY),
+                3 => {
+                    self.machine.bus.mi.mask = (v32 & 0x3F) as i32;
+                    self.machine.cpu.run.recheck = true;
+                }
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            RI_UNIT => {
+                let &addr = RI_ADDRS.get(index as usize).ok_or(status::NOT_SUPPORTED)?;
+                self.machine.bus.registers.insert(addr, v32);
+            }
+            RDP_UNIT => match index {
+                0 => self.machine.bus.dp.start = v32 & 0x00FF_FFF8,
+                1 => self.machine.bus.dp.end = v32 & 0x00FF_FFF8,
+                2 => return Err(status::READ_ONLY),
+                3 => {
+                    self.machine.bus.dp.xbus = (v32 & 1) != 0;
+                    self.machine.bus.dp.freeze = (v32 & 2) != 0;
+                }
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            RSP_UNIT => match index {
+                0 => self.machine.bus.sp.mem_address = v32 & 0x1FF8,
+                1 => self.machine.bus.sp.dram_address = v32 & 0x00FF_FFF8,
+                2 => {
+                    self.machine.bus.sp.processor.halted = (v32 & crate::memory::sp::STATUS_HALT) != 0;
+                    self.machine.bus.sp.processor.broke = (v32 & crate::memory::sp::STATUS_BROKE) != 0;
+                    self.machine.bus.sp.single_step = (v32 & crate::memory::sp::STATUS_SINGLE_STEP) != 0;
+                    self.machine.bus.sp.interrupt_on_break = (v32 & crate::memory::sp::STATUS_INTERRUPT_ON_BREAK) != 0;
+                    self.machine.bus.sp.signals = (v32 >> 7) & 0xFF;
+                }
+                3 => self.machine.bus.sp.semaphore = (v32 & 1) != 0,
+                4 => self.machine.bus.sp_set_pc(v32),
+                _ => return Err(status::NOT_SUPPORTED),
+            },
+            COP0_UNIT => {
+                let &(_, idx, _) = COP0_UNIT_INDICES.get(index as usize).ok_or(status::NOT_SUPPORTED)?;
+                if matches!(idx, crate::cpu::cop0::RANDOM | crate::cpu::cop0::BAD_VIRTUAL_ADDRESS | crate::cpu::cop0::PROCESSOR_ID_REGISTER) {
+                    return Err(status::READ_ONLY);
+                }
+                self.machine.cpu.debug_write_cop0(idx, value, &mut self.machine.bus);
+            }
+            _ => return Err(status::NOT_SUPPORTED),
+        }
+        Ok(())
     }
 
     /// The notes for the values in force: the antialiasing the resolution holds back, and the device setting when it got no
@@ -323,7 +513,7 @@ mod tests {
         let n = unsafe { emusen_core_debug_registers(m, VI_UNIT, null_mut(), 0) };
         let mut v = vec![0i64; n as usize];
         unsafe { emusen_core_debug_registers(m, VI_UNIT, v.as_mut_ptr(), v.len()) };
-        assert_eq!((v.len(), v[1]), (14, 0x0011_2233));
+        assert_eq!((v.len(), v[1], v[15]), (18, 0x0011_2233, 0x0011_2233));
         assert!(!info(m).contains(r#""name":"VI","read_only""#), "the VI is no space");
         unsafe { emusen_core_free(m) };
     }

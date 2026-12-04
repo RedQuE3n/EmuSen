@@ -113,6 +113,64 @@ impl Vi {
         let line = (self.register(HORIZONTAL_SYNC) & 0xFFF) as i64 * PROCESSOR_CLOCK;
         if sync > 0 && line > 0 { Some((sync, line)) } else { None }
     }
+
+    /// Computes live raster coordinates and frame geometry without mutating VI state.
+    pub fn raster_pos(&self, cycles: i64, frame: u64, cart_pal: bool) -> emusen_native::core::RasterPos {
+        use emusen_native::debug::raster;
+        let display_on = (self.registers[0] & 3) >= 2;
+        let (total_scanlines, dots_per_scanline, scanline, dot) = if let Some((sync, line)) = self.programmed() {
+            let h_sync = (self.register(HORIZONTAL_SYNC) & 0xFFF).max(1);
+            let total = ((sync + 1) / 2).max(1) as u32;
+            let extra = cycles.saturating_sub(*self.debt_at).max(0).saturating_mul(self.video_clock() * 2);
+            let mut debt = self.debt.saturating_add(extra);
+            let mut half_line = self.half_line;
+            if debt >= line && line > 0 {
+                let adv = (debt / line) as i32;
+                debt %= line;
+                half_line = (half_line + adv) % sync;
+            }
+            let sl = (half_line / 2).clamp(0, total as i32 - 1);
+            let half_offset = if (half_line & 1) != 0 { line } else { 0 };
+            let denom = (line as i128) * 2;
+            let num = ((half_offset + debt) as i128).saturating_mul(h_sync as i128);
+            let d = if denom > 0 { (num / denom) as i32 } else { 0 }.clamp(0, h_sync as i32 - 1);
+            (total, h_sync, sl, d)
+        } else {
+            let (total, dots) = if cart_pal { (312u32, 3177u32) } else { (262u32, 3093u32) };
+            (total, dots, 0, 0)
+        };
+        let v_start = self.registers[10];
+        let active_start = (((v_start >> 16) & 0x3FF) / 2) as i32;
+        let active_end = ((v_start & 0x3FF) / 2) as i32;
+        let vblank = if active_end > active_start {
+            scanline < active_start || scanline >= active_end
+        } else {
+            scanline >= (total_scanlines as i32).saturating_mul(9) / 10
+        };
+        let hblank = dot >= (dots_per_scanline as i32).saturating_mul(4) / 5;
+        let mut flags = 0u32;
+        if vblank {
+            flags |= raster::VBLANK;
+        }
+        if hblank {
+            flags |= raster::HBLANK;
+        }
+        if self.field {
+            flags |= raster::ODD_FIELD;
+        }
+        if display_on {
+            flags |= raster::DISPLAY_ENABLED;
+        }
+        emusen_native::core::RasterPos {
+            size: std::mem::size_of::<emusen_native::core::RasterPos>() as u32,
+            flags,
+            frame,
+            scanline,
+            dot,
+            total_scanlines,
+            dots_per_scanline,
+        }
+    }
 }
 
 impl MemoryBus {

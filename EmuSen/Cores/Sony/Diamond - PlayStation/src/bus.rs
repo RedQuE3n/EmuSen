@@ -479,7 +479,7 @@ impl Board {
     }
 
     /// An SPU transfer waiting for the SPU's request looks again once the SPU's registers changed.
-    fn wake_spu_dma(&mut self) {
+    pub(crate) fn wake_spu_dma(&mut self) {
         if self.dma.active == Some(dma::SPU) && self.dma.due == u64::MAX {
             self.dma.due = self.now;
         }
@@ -500,7 +500,7 @@ impl Board {
     }
 
     /// Every timer brought to the present.
-    fn sync_timers(&mut self) {
+    pub(crate) fn sync_timers(&mut self) {
         for n in 0..3 {
             if self.timers.sync(n, &self.video, self.now) {
                 self.irq.raise(irq::TIMER0 << n);
@@ -508,7 +508,7 @@ impl Board {
         }
     }
 
-    fn wants_hblank(&self) -> bool {
+    pub(crate) fn wants_hblank(&self) -> bool {
         self.timers.t[0].mode & timers::mode::SYNC != 0
     }
 
@@ -625,7 +625,7 @@ impl Board {
 
     /// Starts the first-ranked ready channel if none is moving. A channel between two of its pieces steps aside for
     /// another that is ready, and is arbitrated again when that one ends (D-43).
-    fn dma_kick(&mut self) {
+    pub(crate) fn dma_kick(&mut self) {
         let aside = self.dma_between_pieces();
         if self.dma.active.is_some() && aside.is_none() {
             return;
@@ -664,7 +664,7 @@ impl Board {
     }
 
     /// A GPU transfer waiting for the GPU's request looks again once the GPU's state changed.
-    fn wake_gpu_dma(&mut self) {
+    pub(crate) fn wake_gpu_dma(&mut self) {
         if self.dma.active == Some(dma::GPU) && self.dma.due == u64::MAX {
             self.dma.due = self.now;
             self.schedule();

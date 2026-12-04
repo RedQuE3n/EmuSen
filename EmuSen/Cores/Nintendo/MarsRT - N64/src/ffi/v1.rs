@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use emusen_native::core::{
-    self as v1, Accuracy, Audio, Axis, AxisControl, Battery, Button, Choice, Control, Controller, Create, Effect, FrameInfo, Info, MachineInfo, Port, Processor,
-    Region, Scope, Setting, SettingKind, Settings, Space, StateFormat, System, Video, caps, event, flags, status,
+    self as v1, Accuracy, Audio, Axis, AxisControl, Battery, Button, Choice, Control, Controller, Create, Effect, FrameInfo, HwEvent, Info, Instruction,
+    MachineInfo, Port, Processor, RasterPos, Region, Scope, Setting, SettingKind, Settings, Space, StateFormat, System, TraceRecord, Video, caps, event,
+    flags, status,
 };
-use emusen_native::debug::Hooks;
+use emusen_native::debug::{Hooks, cdl_cfg, cdl_write, disasm, hw_event, hw_events, raster, trace_cfg};
 use emusen_native::ffi::{StateMachine, Status};
 
 use super::{Core, PHASES, STATUS_NOT_A_ROM, space};
@@ -409,6 +410,7 @@ impl v1::Core for Core {
     const CAPABILITIES: u64 = caps::PRESENT
         | caps::PHASES
         | caps::AUDIO_PEEK
+        | caps::MUTES
         | caps::AXES
         | caps::SETTINGS
         | caps::SNAPSHOT
@@ -419,9 +421,16 @@ impl v1::Core for Core {
         | caps::SETTING_NOTES
         | caps::DEBUG
         | caps::DEBUG_REGISTERS
+        | caps::DEBUG_DISASSEMBLE
+        | caps::DEBUG_READS
         | caps::TELEMETRY
         | caps::PRESENCE
-        | caps::DEBUG_TRANSLATE;
+        | caps::DEBUG_TRANSLATE
+        | caps::DEBUG_SET_REGISTER
+        | caps::DEBUG_DISASSEMBLE_EX
+        | caps::DEBUG_TRACE
+        | caps::DEBUG_EVENTS
+        | caps::DEBUG_CDL;
 
     fn info() -> Info {
         Info {
@@ -507,7 +516,7 @@ impl v1::Core for Core {
             region: Some(if pal { Region::Pal } else { Region::Ntsc }),
             frame_rate: self.frame_rate(),
             video: Video { base_width: 320, base_height: 240, max_width: (RASTER_WIDTH * 4) as u32, max_height: 576 * 4, aspect: (4, 3), formats: Vec::new() },
-            audio: Audio { rate: crate::memory::ai::DEFAULT_SAMPLE_RATE, channels: Vec::new() },
+            audio: Audio { rate: crate::memory::ai::DEFAULT_SAMPLE_RATE, channels: vec!["AI Left".into(), "AI Right".into()] },
             ports: (0..4).map(|port| Port { port, controller: Some("n64.pad".into()) }).collect(),
             spaces: SPACES
                 .iter()
@@ -518,6 +527,7 @@ impl v1::Core for Core {
                         read_only: id == space::ROM,
                         cheats: matches!(id, space::RDRAM | space::DMEM | space::IMEM | space::PIF_RAM),
                         reports_stores: matches!(id, space::RDRAM | space::DMEM | space::IMEM | space::PIF_RAM),
+                        reports_loads: matches!(id, space::RDRAM | space::DMEM | space::IMEM | space::PIF_RAM | space::ROM),
                         view: id == space::CPU,
                         ..Space::new(id, name)
                     }
@@ -588,7 +598,9 @@ impl v1::Core for Core {
     }
 
     fn drain_audio(&mut self, out: &mut [i16], max_frames: usize) -> usize {
-        self.machine.bus.ai.drain_into(out, max_frames)
+        let n = self.machine.bus.ai.drain_into(out, max_frames);
+        apply_stereo_mutes(&mut out[..n], self.audio_mutes);
+        n
     }
 
     fn set_audio_limit(&mut self, samples: usize) {
@@ -597,10 +609,17 @@ impl v1::Core for Core {
 
     fn peek_audio(&self, out: &mut [i16]) -> usize {
         let samples = &self.machine.bus.ai.samples;
-        for (to, &from) in out.iter_mut().zip(samples.iter()) {
+        let copied = out.len().min(samples.len());
+        for (to, &from) in out[..copied].iter_mut().zip(samples.iter()) {
             *to = from;
         }
+        apply_stereo_mutes(&mut out[..copied], self.audio_mutes);
         samples.len()
+    }
+
+    fn set_mutes(&mut self, mask: u32) -> Result<(), i32> {
+        self.audio_mutes = mask;
+        Ok(())
     }
 
     fn set_buttons(&mut self, port: u32, mask: u32, changed: u32) -> Result<(), i32> {
@@ -712,7 +731,7 @@ impl v1::Core for Core {
 
     /// `RunFrame`'s observed loop, its phases kept as the plain frame keeps them; bit 0 runs the first instruction unchecked, bit 1
     /// continues the frame the last call stopped inside.
-    fn debug_run_frame(&mut self, bits: u32, _detail: &mut u64) -> Result<u32, i32> {
+    fn debug_run_frame(&mut self, bits: u32, detail: &mut u64) -> Result<u32, i32> {
         self.sync_rsp_coverage();
         self.machine.cpu.hooks.settle_flags();
         if bits & emusen_native::debug::run::CONTINUE == 0 {
@@ -721,6 +740,7 @@ impl v1::Core for Core {
         let (started, waited) = (std::time::Instant::now(), self.drain_waited());
         let shape = self.machine.bus.state_shape();
         let why = self.machine.run_frame_debug(bits & emusen_native::debug::run::UNCHECKED != 0, bits & emusen_native::debug::run::CONTINUE != 0);
+        *detail = self.machine.cpu.hooks.stop_detail;
         self.tell_state_size(shape);
         self.tell_host();
         self.profile[0] += started.elapsed().as_nanos() as i64;
@@ -730,6 +750,172 @@ impl v1::Core for Core {
 
     fn debug_registers(&self, processor: u32) -> Result<Vec<i64>, i32> {
         self.registers(processor).ok_or(status::NOT_SUPPORTED)
+    }
+
+    fn debug_set_register(&mut self, processor: u32, index: u32, value: u64) -> Result<(), i32> {
+        self.set_register(processor, index, value)
+    }
+
+    fn debug_disassemble(&mut self, processor: u32, space: u32, address: u32, count: u32) -> Result<Vec<Instruction>, i32> {
+        <Self as v1::Core>::debug_disassemble_ex(self, processor, space, address, count, disasm::AUTO)
+    }
+
+    fn debug_disassemble_ex(&mut self, processor: u32, space: u32, address: u32, count: u32, flags: u32) -> Result<Vec<Instruction>, i32> {
+        match processor {
+            0 => {
+                if flags & !disasm::MIPS64 != 0 {
+                    return Err(status::NOT_SUPPORTED);
+                }
+            }
+            1 => {
+                if flags != 0 {
+                    return Err(status::NOT_SUPPORTED);
+                }
+            }
+            _ => return Err(status::NOT_SUPPORTED),
+        }
+        <Self as v1::Core>::space_size(self, space)?;
+        let rsp = processor == 1 || space == space::IMEM || space == space::DMEM;
+        let start = address & !3;
+        let mut out = Vec::with_capacity(count as usize);
+        let mut buf = [0u8; 4];
+        for i in 0..count {
+            let at = start.wrapping_add(i.wrapping_mul(4));
+            self.read_memory(space, at, &mut buf)?;
+            let word = u32::from_be_bytes(buf);
+            let pc = match space {
+                space::IMEM | space::DMEM => at & 0xFFC,
+                space::RDRAM => 0x8000_0000 | at,
+                space::ROM => 0xB000_0000u32.wrapping_add(at),
+                space::PIF_RAM => 0xBFC0_07C0u32.wrapping_add(at),
+                _ => at,
+            };
+            out.push(crate::cpu::disasm::decode_instruction(word, at, pc, rsp));
+        }
+        Ok(out)
+    }
+
+    fn debug_set_trace(&mut self, processor_mask: u32, trace_flags: u32) -> Result<(), i32> {
+        if trace_flags & !trace_cfg::ALL != 0 || processor_mask & !0b11 != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let h = &mut self.machine.cpu.hooks;
+        if trace_flags & trace_cfg::CLEAR != 0 {
+            h.trace_log.clear();
+        }
+        h.trace_mask = processor_mask;
+        h.trace_flags = trace_flags & !trace_cfg::CLEAR;
+        Ok(())
+    }
+
+    fn debug_trace_waiting(&self) -> Result<usize, i32> {
+        Ok(self.machine.cpu.hooks.trace_log.len())
+    }
+
+    fn debug_trace_drain(&mut self, out: &mut [TraceRecord]) -> Result<usize, i32> {
+        let log = &mut self.machine.cpu.hooks.trace_log;
+        let n = out.len().min(log.len());
+        for slot in &mut out[..n] {
+            if let Some(rec) = log.pop_front() {
+                *slot = rec;
+            }
+        }
+        Ok(n)
+    }
+
+    fn debug_set_events(&mut self, categories: u32, stop_scanline: i32, stop_dot: i32) -> Result<(), i32> {
+        if categories & !hw_event::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let valid_combo = match stop_scanline {
+            raster::NONE => stop_dot == raster::NONE,
+            raster::ANY => stop_dot >= 0,
+            s if s >= 0 => stop_dot == raster::NONE || stop_dot >= 0,
+            _ => false,
+        };
+        if !valid_combo {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let h = &mut self.machine.cpu.hooks;
+        h.event_categories = categories;
+        h.stop_scanline = stop_scanline;
+        h.stop_dot = stop_dot;
+        h.last_raster_hit = None;
+        Ok(())
+    }
+
+    fn debug_events(&self, which: u32) -> Result<&[HwEvent], i32> {
+        match which {
+            hw_events::LAST_FRAME => Ok(&self.machine.cpu.hooks.events_last),
+            hw_events::CURRENT_FRAME => Ok(&self.machine.cpu.hooks.events_current),
+            _ => Err(status::NOT_SUPPORTED),
+        }
+    }
+
+    fn debug_raster(&self) -> Result<RasterPos, i32> {
+        let bus = &self.machine.bus;
+        let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+        Ok(bus.vi.raster_pos(bus.cycles, self.machine.total_frames as u64, cart_pal))
+    }
+
+    fn debug_set_cdl(&mut self, space: u32, cdl_flags: u32) -> Result<(), i32> {
+        if cdl_flags & !cdl_cfg::ALL != 0 {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let size = <Self as v1::Core>::space_size(self, space)? as usize;
+        if space as usize >= crate::cpu::hooks::CDL_SPACES {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let idx = space as usize;
+        let h = &mut self.machine.cpu.hooks;
+        if cdl_flags & cdl_cfg::CLEAR != 0 {
+            h.cdl_maps[idx].fill(0);
+        }
+        if cdl_flags & cdl_cfg::ARM != 0 {
+            if h.cdl_maps[idx].len() != size {
+                h.cdl_maps[idx].resize(size, 0);
+            }
+            h.cdl_armed[idx] = true;
+        } else {
+            h.cdl_armed[idx] = false;
+        }
+        h.cdl_any = h.cdl_armed.iter().any(|&a| a);
+        Ok(())
+    }
+
+    fn debug_cdl_read(&self, space: u32) -> Result<&[u8], i32> {
+        <Self as v1::Core>::space_size(self, space)?;
+        if space as usize >= crate::cpu::hooks::CDL_SPACES {
+            return Err(status::NOT_SUPPORTED);
+        }
+        Ok(&self.machine.cpu.hooks.cdl_maps[space as usize])
+    }
+
+    fn debug_cdl_write(&mut self, space: u32, address: u32, data: &[u8], mode: u32) -> Result<usize, i32> {
+        if mode > cdl_write::OR {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let size = <Self as v1::Core>::space_size(self, space)? as usize;
+        if space as usize >= crate::cpu::hooks::CDL_SPACES {
+            return Err(status::NOT_SUPPORTED);
+        }
+        let map = &mut self.machine.cpu.hooks.cdl_maps[space as usize];
+        if map.len() != size {
+            map.resize(size, 0);
+        }
+        let start = address as usize;
+        if start >= map.len() || data.is_empty() {
+            return Ok(0);
+        }
+        let n = data.len().min(map.len() - start);
+        if mode == cdl_write::OR {
+            for (dst, &src) in map[start..start + n].iter_mut().zip(&data[..n]) {
+                *dst |= src;
+            }
+        } else {
+            map[start..start + n].copy_from_slice(&data[..n]);
+        }
+        Ok(n)
     }
 
     fn units(&self) -> Vec<emusen_native::core::Unit> {
@@ -774,7 +960,25 @@ impl v1::Core for Core {
     }
 }
 
-emusen_native::core_exports!(Core; present, phases, audio_peek, axes, settings, setting_notes, rom_patches, debug, debug_registers, telemetry, presence, debug_translate);
+/// Applies the non-serialized stereo mute mask (bit 0 = Left, bit 1 = Right) to interleaved stereo PCM.
+fn apply_stereo_mutes(samples: &mut [i16], mask: u32) {
+    if mask == 0 {
+        return;
+    }
+    let mute_l = mask & 1 != 0;
+    let mute_r = mask & 2 != 0;
+    if mute_l && mute_r {
+        samples.fill(0);
+        return;
+    }
+    for (i, s) in samples.iter_mut().enumerate() {
+        if (i & 1 == 0 && mute_l) || (i & 1 == 1 && mute_r) {
+            *s = 0;
+        }
+    }
+}
+
+emusen_native::core_exports!(Core; present, phases, audio_peek, mutes, axes, settings, setting_notes, rom_patches, debug, debug_registers, debug_disassemble, debug_reads, telemetry, presence, debug_translate, debug_set_register, debug_disassemble_ex, debug_trace, debug_events, debug_cdl);
 
 #[cfg(test)]
 mod tests {

@@ -70,6 +70,8 @@ pub struct Core {
     pub is_viewer_logged: usize,
     pub gpu_logged: String,
     pub rate_told: (u64, u64),
+    /// Non-serialized host audio channel mute bitmask (bit 0 = Left, bit 1 = Right).
+    pub audio_mutes: u32,
 }
 
 /// `machine`, `machine/rdp-wait`, `present`, `present/rdp-wait`, `present/walk-join`: the phases `emusen_core_phases` reports.
@@ -84,7 +86,7 @@ impl Drop for Core {
 
 impl Core {
     pub fn new(machine: Machine) -> Core {
-        Core { machine, scanout: Scanout::default(), frame_serial: 0, skip_rendering: false, shown: false, render_scale: 1, antialiasing: 1, gpu: false, multiple_applied: false, profile: [0; PHASES], applied: None, unsaved: [false; v1::FILES], told: None, paks_apart: false, is_viewer_logged: 0, gpu_logged: "off".into(), rate_told: (0, 0) }
+        Core { machine, scanout: Scanout::default(), frame_serial: 0, skip_rendering: false, shown: false, render_scale: 1, antialiasing: 1, gpu: false, multiple_applied: false, profile: [0; PHASES], applied: None, unsaved: [false; v1::FILES], told: None, paks_apart: false, is_viewer_logged: 0, gpu_logged: "off".into(), rate_told: (0, 0), audio_mutes: 0 }
     }
 
     /// Every wait of this thread for the display processor's drain, in nanoseconds; zero while it runs on this thread.

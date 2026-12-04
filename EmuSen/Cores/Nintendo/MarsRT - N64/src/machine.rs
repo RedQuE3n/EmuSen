@@ -180,6 +180,11 @@ impl Machine {
         machine.options = self.options;
         machine.blocks = std::mem::take(&mut self.blocks);
         machine.cpu.hooks = std::mem::take(&mut self.cpu.hooks);
+        machine.cpu.hooks.last_raster_hit = None;
+        let new_rdram = machine.rdram_bytes();
+        if new_rdram != self.rdram_bytes() && !machine.cpu.hooks.cdl_maps[0].is_empty() {
+            machine.cpu.hooks.cdl_maps[0].resize(new_rdram, 0);
+        }
         machine.bus.sp.trace = std::mem::take(&mut self.bus.sp.trace);
         machine.bus.sp.decoded = std::mem::take(&mut self.bus.sp.decoded);
         machine.bus.sp.processor.simd = self.bus.sp.processor.simd;
@@ -305,6 +310,7 @@ impl Machine {
     pub fn run_frame_debug(&mut self, unchecked: bool, continuing: bool) -> u32 {
         self.apply_threads();
         let (cpu, bus) = (&mut self.cpu, &mut self.bus);
+        cpu.hooks.stop_detail = 0;
         if !(continuing && cpu.hooks.frame_open) {
             cpu.hooks.frame_open = true;
             cpu.hooks.frame_start = bus.cycles;
@@ -313,20 +319,65 @@ impl Machine {
         let (start, fields) = (cpu.hooks.frame_start, cpu.hooks.frame_fields);
         let cap_at = start + CYCLE_CAP;
         let mut unchecked = unchecked;
+        let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
         while bus.vi.fields == fields && bus.cycles < cap_at {
             let pc = cpu.pc;
             if !unchecked {
-                let why = cpu.hooks.stop_before(pc);
+                let mut why = cpu.hooks.stop_before(pc);
+                if cpu.peek_read_ahead(bus) {
+                    why |= stop::READ;
+                }
                 if why != stop::FRAME {
                     cpu.hooks.flush();
                     return why;
                 }
             }
             unchecked = false;
+            let raster_armed = cpu.hooks.stop_scanline != crate::cpu::hooks::raster::NONE;
+            let prev_raster = if raster_armed {
+                Some(bus.vi.raster_pos(bus.cycles, self.total_frames as u64, cart_pal))
+            } else {
+                None
+            };
             cpu.hooks.record(pc);
             cpu.step_hooked(bus);
+            if let Some(prev) = prev_raster {
+                let cur_frame = self.total_frames as u64 + u64::from(bus.vi.fields != fields);
+                let cur = bus.vi.raster_pos(bus.cycles, cur_frame, cart_pal);
+                let rwhy = cpu.hooks.check_raster_stop(&prev, &cur);
+                if rwhy != stop::FRAME {
+                    let mut why = rwhy;
+                    if cpu.hooks.data_pending {
+                        cpu.hooks.data_pending = false;
+                        why |= stop::DATA;
+                    }
+                    if cpu.hooks.interrupt_taken {
+                        cpu.hooks.interrupt_taken = false;
+                        why |= stop::INTERRUPT;
+                    }
+                    if why & (stop::DATA | stop::INTERRUPT | stop::READ) == 0 {
+                        cpu.hooks.stop_detail = ((cur.scanline as u32 as u64) << 32) | (cur.dot as u32 as u64);
+                    }
+                    cpu.hooks.flush();
+                    return why;
+                }
+            }
+        }
+        if cpu.hooks.cdl_armed[crate::ffi::space::RDRAM as usize] && (self.bus.vi.registers[0] & 3) >= 2 {
+            let bpp = if (self.bus.vi.registers[0] & 3) == 3 { 4usize } else { 2usize };
+            let origin = (self.bus.vi.registers[1] & 0x00FF_FFFF) as usize;
+            let width = (self.bus.vi.registers[2] & 0x0FFF) as usize;
+            let v_start = (self.bus.vi.registers[10] >> 16) & 0x3FF;
+            let v_end = self.bus.vi.registers[10] & 0x3FF;
+            let v_scale = self.bus.vi.registers[13] & 0xFFF;
+            let lines = if v_end > v_start { (((v_end - v_start) as usize * v_scale.max(0x400) as usize) >> 11).clamp(1, 576) } else { 240 };
+            let bytes = width.saturating_mul(lines).saturating_mul(bpp);
+            if bytes > 0 {
+                cpu.hooks.mark_cdl(crate::ffi::space::RDRAM as usize, origin, bytes, crate::cpu::hooks::cdl::DRAWN_PPU as u8);
+            }
         }
         cpu.hooks.flush();
+        cpu.hooks.swap_events_frame();
         cpu.hooks.frame_open = false;
         self.last_frame_cycles = self.bus.cycles - start;
         self.total_frames += 1;
@@ -450,6 +501,8 @@ impl Machine {
         bus.dp_replay_pending();
         self.cpu.run.idle_at = u64::MAX;
         self.cpu.cop0_written(&self.bus);
+        let rdram = self.rdram_bytes();
+        self.cpu.hooks.clear_transient_on_load(rdram);
     }
 
     /// `SetButton`'s `Press`: one mask of the joybus's sixteen button bits.

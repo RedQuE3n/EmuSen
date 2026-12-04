@@ -300,9 +300,8 @@ impl Gpu {
         self.read.is_some_and(|r| now >= r.start + self.cycles(timing::READ_SETUP))
     }
 
-    /// GPUSTAT at `now` (psx-spx "GPU Status Register"; the ready bits as Diamond_GPU.md §2.3 gives them).
-    pub fn status(&mut self, video: &Video, now: u64) -> u32 {
-        self.run(now, video);
+    /// Side-effect-free snapshot of GPUSTAT at `now` for debugger register inspection.
+    pub fn status_peek(&self, video: &Video, now: u64) -> u32 {
         let e1 = self.env[0];
         let mut s = e1 & 0x7FF | (self.env[5] & 3) << 11 | (video.mode & 0x3F) << 17 | (video.mode >> 6 & 1) << 16;
         if self.v2() {
@@ -316,6 +315,12 @@ impl Gpu {
             bits &= !(1 << 13);
         }
         s | bits
+    }
+
+    /// GPUSTAT at `now` (psx-spx "GPU Status Register"; the ready bits as Diamond_GPU.md §2.3 gives them).
+    pub fn status(&mut self, video: &Video, now: u64) -> u32 {
+        self.run(now, video);
+        self.status_peek(video, now)
     }
 
     /// GPUREAD at `now`: the next word of a VRAM-to-CPU transfer, ready at the read rate, or with none open the idle

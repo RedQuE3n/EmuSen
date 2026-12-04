@@ -164,6 +164,38 @@ impl Video {
         self.in_hblank(self.line_at(self.h_at(t)).1)
     }
 
+    /// Computes live raster coordinates and geometry at CPU cycle `t` without mutating video state.
+    pub fn raster_pos(&self, t: u64, frame: u64, display_enabled: bool) -> emusen_native::core::RasterPos {
+        use emusen_native::debug::raster;
+        let (line, pos) = self.line_at(self.h_at(t));
+        let total = self.field_lines.max(1);
+        let sl = (line.saturating_sub(self.field_line) as u32 % total) as i32;
+        let dots = self.dots_per_line().max(1) as u32;
+        let dot = ((pos / (2 * self.dot_divider())) as u32).min(dots - 1) as i32;
+        let mut flags = 0u32;
+        if self.blank_line(sl as u32) {
+            flags |= raster::VBLANK;
+        }
+        if self.in_hblank(pos) {
+            flags |= raster::HBLANK;
+        }
+        if self.odd {
+            flags |= raster::ODD_FIELD;
+        }
+        if display_enabled {
+            flags |= raster::DISPLAY_ENABLED;
+        }
+        emusen_native::core::RasterPos {
+            size: std::mem::size_of::<emusen_native::core::RasterPos>() as u32,
+            flags,
+            frame,
+            scanline: sl,
+            dot,
+            total_scanlines: total,
+            dots_per_scanline: dots,
+        }
+    }
+
     /// The dot clock's edges since power-on at `t`; a line holds a whole number of them (psx-spx: the fraction is
     /// dropped).
     pub fn dots(&self, t: u64) -> u64 {

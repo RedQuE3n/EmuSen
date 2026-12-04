@@ -17,7 +17,7 @@ pub const EMUSEN_SCRAPE_BUSY: i32 = -1164;
 pub const EMUSEN_SCRAPE_IO: i32 = -1165;
 pub const EMUSEN_SCRAPE_NO_LIBRARY: i32 = -1166;
 pub const EMUSEN_SCRAPE_STORE_IN_USE: i32 = -1167;
-pub const EMUSEN_PLATFORM_ABI_VERSION: u32 = 52;
+pub const EMUSEN_PLATFORM_ABI_VERSION: u32 = 53;
 pub const EMUSEN_PLATFORM_NULL: i32 = -1;
 pub const EMUSEN_PLATFORM_BAD_STRING: i32 = -5;
 pub const EMUSEN_PLATFORM_NOT_SUPPORTED: i32 = -256;
@@ -1795,6 +1795,25 @@ pub struct PlatformLibrary {
         out: *mut u8,
         cap: usize,
     ) -> i64,
+    pub emusen_diag_init: unsafe extern "C" fn(flags: u32) -> i32,
+    pub emusen_diag_thread_register: unsafe extern "C" fn(name: *const u8, name_len: usize, role: u32) -> i64,
+    pub emusen_diag_thread_phase: unsafe extern "C" fn(slot_token: u64, phase: u32, arg: u64) -> i32,
+    pub emusen_diag_thread_unregister: unsafe extern "C" fn(slot_token: u64) -> i32,
+    pub emusen_diag_record:
+        unsafe extern "C" fn(subsystem: u32, level: u32, kind: u32, a: u64, b: u64, msg: *const u8, msg_len: usize) -> i32,
+    pub emusen_diag_set_ui_state: unsafe extern "C" fn(shown_screen: u32, prev_screen: u32, window_flags: u32) -> i32,
+    pub emusen_diag_set_feed_state: unsafe extern "C" fn(
+        swaps: u64,
+        handed: u64,
+        shown: u64,
+        dropped: u64,
+        repeated: u64,
+        last_swap_ns: i64,
+        drawing_tid: u64,
+        builder_phase: u32,
+    ) -> i32,
+    pub emusen_diag_snapshot: unsafe extern "C" fn(flags: u32, out: *mut u8, len: usize) -> i64,
+    pub emusen_diag_dump_file: unsafe extern "C" fn(path: *const u8, path_len: usize, out: *mut u8, len: usize) -> i64,
     pub emusen_library_abi_version: unsafe extern "C" fn() -> u32,
     pub emusen_library_last_error: unsafe extern "C" fn(out: *mut u8, out_len: usize) -> i64,
     pub emusen_library_open: unsafe extern "C" fn(config: *const emusen_library_config, out: *mut *mut emusen_library) -> i32,
@@ -2121,6 +2140,15 @@ impl PlatformLibrary {
         let emusen_serenity_filter_reduce_by = unsafe { __library.get(b"emusen_serenity_filter_reduce_by\0") }.map(|sym| *sym)?;
         let emusen_serenity_filter_translate = unsafe { __library.get(b"emusen_serenity_filter_translate\0") }.map(|sym| *sym)?;
         let emusen_serenity_filter_write = unsafe { __library.get(b"emusen_serenity_filter_write\0") }.map(|sym| *sym)?;
+        let emusen_diag_init = unsafe { __library.get(b"emusen_diag_init\0") }.map(|sym| *sym)?;
+        let emusen_diag_thread_register = unsafe { __library.get(b"emusen_diag_thread_register\0") }.map(|sym| *sym)?;
+        let emusen_diag_thread_phase = unsafe { __library.get(b"emusen_diag_thread_phase\0") }.map(|sym| *sym)?;
+        let emusen_diag_thread_unregister = unsafe { __library.get(b"emusen_diag_thread_unregister\0") }.map(|sym| *sym)?;
+        let emusen_diag_record = unsafe { __library.get(b"emusen_diag_record\0") }.map(|sym| *sym)?;
+        let emusen_diag_set_ui_state = unsafe { __library.get(b"emusen_diag_set_ui_state\0") }.map(|sym| *sym)?;
+        let emusen_diag_set_feed_state = unsafe { __library.get(b"emusen_diag_set_feed_state\0") }.map(|sym| *sym)?;
+        let emusen_diag_snapshot = unsafe { __library.get(b"emusen_diag_snapshot\0") }.map(|sym| *sym)?;
+        let emusen_diag_dump_file = unsafe { __library.get(b"emusen_diag_dump_file\0") }.map(|sym| *sym)?;
         let emusen_library_abi_version = unsafe { __library.get(b"emusen_library_abi_version\0") }.map(|sym| *sym)?;
         let emusen_library_last_error = unsafe { __library.get(b"emusen_library_last_error\0") }.map(|sym| *sym)?;
         let emusen_library_open = unsafe { __library.get(b"emusen_library_open\0") }.map(|sym| *sym)?;
@@ -2430,6 +2458,15 @@ impl PlatformLibrary {
             emusen_serenity_filter_reduce_by,
             emusen_serenity_filter_translate,
             emusen_serenity_filter_write,
+            emusen_diag_init,
+            emusen_diag_thread_register,
+            emusen_diag_thread_phase,
+            emusen_diag_thread_unregister,
+            emusen_diag_record,
+            emusen_diag_set_ui_state,
+            emusen_diag_set_feed_state,
+            emusen_diag_snapshot,
+            emusen_diag_dump_file,
             emusen_library_abi_version,
             emusen_library_last_error,
             emusen_library_open,
@@ -4045,6 +4082,43 @@ impl PlatformLibrary {
                 cap,
             )
         }
+    }
+    pub unsafe fn emusen_diag_init(&self, flags: u32) -> i32 {
+        unsafe { (self.emusen_diag_init)(flags) }
+    }
+    pub unsafe fn emusen_diag_thread_register(&self, name: *const u8, name_len: usize, role: u32) -> i64 {
+        unsafe { (self.emusen_diag_thread_register)(name, name_len, role) }
+    }
+    pub unsafe fn emusen_diag_thread_phase(&self, slot_token: u64, phase: u32, arg: u64) -> i32 {
+        unsafe { (self.emusen_diag_thread_phase)(slot_token, phase, arg) }
+    }
+    pub unsafe fn emusen_diag_thread_unregister(&self, slot_token: u64) -> i32 {
+        unsafe { (self.emusen_diag_thread_unregister)(slot_token) }
+    }
+    pub unsafe fn emusen_diag_record(&self, subsystem: u32, level: u32, kind: u32, a: u64, b: u64, msg: *const u8, msg_len: usize) -> i32 {
+        unsafe { (self.emusen_diag_record)(subsystem, level, kind, a, b, msg, msg_len) }
+    }
+    pub unsafe fn emusen_diag_set_ui_state(&self, shown_screen: u32, prev_screen: u32, window_flags: u32) -> i32 {
+        unsafe { (self.emusen_diag_set_ui_state)(shown_screen, prev_screen, window_flags) }
+    }
+    pub unsafe fn emusen_diag_set_feed_state(
+        &self,
+        swaps: u64,
+        handed: u64,
+        shown: u64,
+        dropped: u64,
+        repeated: u64,
+        last_swap_ns: i64,
+        drawing_tid: u64,
+        builder_phase: u32,
+    ) -> i32 {
+        unsafe { (self.emusen_diag_set_feed_state)(swaps, handed, shown, dropped, repeated, last_swap_ns, drawing_tid, builder_phase) }
+    }
+    pub unsafe fn emusen_diag_snapshot(&self, flags: u32, out: *mut u8, len: usize) -> i64 {
+        unsafe { (self.emusen_diag_snapshot)(flags, out, len) }
+    }
+    pub unsafe fn emusen_diag_dump_file(&self, path: *const u8, path_len: usize, out: *mut u8, len: usize) -> i64 {
+        unsafe { (self.emusen_diag_dump_file)(path, path_len, out, len) }
     }
     pub unsafe fn emusen_library_abi_version(&self) -> u32 {
         unsafe { (self.emusen_library_abi_version)() }

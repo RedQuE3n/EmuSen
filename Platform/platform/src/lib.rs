@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 
+pub mod diag;
 pub mod dianash;
 pub mod disc;
 pub mod endymion;
@@ -43,7 +44,7 @@ pub mod systems;
 pub mod systems_debug;
 
 /// The interface's one number, matched exactly by the host that was built against it.
-pub const ABI_VERSION: u32 = 52;
+pub const ABI_VERSION: u32 = 53;
 
 /// Every status the interface returns. Zero and up is success: a count or a length.
 pub mod status {
@@ -174,7 +175,13 @@ pub unsafe extern "C" fn emusen_platform_set_crash_log(path: *const u8, len: usi
         Err(status) => return status,
     };
     match std::ffi::CString::new(path) {
-        Ok(path) => unsafe { emusen_native::abi::install_crash_log("emusen_platform", path.as_ptr()) },
+        Ok(path) => {
+            let rc = unsafe { emusen_native::abi::install_crash_log("emusen_platform", path.as_ptr()) };
+            if rc == 0 {
+                emusen_galaxia::diag::reinstall_panic_breadcrumb_hook();
+            }
+            rc
+        }
         Err(_) => fail(status::BAD_STRING, "the path holds a NUL"),
     }
 }
@@ -279,6 +286,7 @@ mod tests {
     #[test]
     fn the_header_declares_exactly_what_the_library_exports() {
         let mut exported = exports_in(include_str!("lib.rs"));
+        exported.extend(exports_in(include_str!("diag.rs")));
         exported.extend(exports_in(include_str!("disc.rs")));
         exported.extend(exports_in(include_str!("galaxia.rs")));
         exported.extend(exports_in(include_str!("galaxia_config.rs")));

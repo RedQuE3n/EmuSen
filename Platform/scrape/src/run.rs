@@ -382,7 +382,12 @@ impl ScraperInner {
             let index = handles.len();
             *live += 1;
             let (me, w2) = (Arc::clone(self), w.clone());
-            handles.push(std::thread::spawn(move || me.work(index, &w2)));
+            handles.push(emusen_galaxia::diag::spawn_comm(
+                "emu-scrape",
+                format!("scrape-worker:{index}"),
+                emusen_galaxia::diag::ThreadRole::ScrapeWorker,
+                move || me.work(index, &w2),
+            ));
         }
     }
 
@@ -1061,7 +1066,14 @@ impl ScraperInner {
                 let cancel = Arc::new(emusen_net::Progress::default());
                 *self.runs.failover_cancel.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
                 let me = Arc::clone(self);
-                let old = self.runs.failover_download.lock().unwrap_or_else(|p| p.into_inner()).replace(std::thread::spawn(move || me.download_for_failover(cancel)));
+                let old = self.runs.failover_download.lock().unwrap_or_else(|p| p.into_inner()).replace(
+                    emusen_galaxia::diag::spawn_comm(
+                        "emu-scrape",
+                        "scrape-worker:failover-dl",
+                        emusen_galaxia::diag::ThreadRole::ScrapeWorker,
+                        move || me.download_for_failover(cancel),
+                    ),
+                );
                 drop(f);
                 if let Some(h) = old {
                     let _ = h.join();
@@ -1081,7 +1093,14 @@ impl ScraperInner {
             }
         }
         let me = Arc::clone(self);
-        *self.runs.failover_thread.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::thread::spawn(move || me.failover_worker()));
+        *self.runs.failover_thread.lock().unwrap_or_else(|p| p.into_inner()) = Some(
+            emusen_galaxia::diag::spawn_comm(
+                "emu-scrape",
+                "scrape-worker:failover",
+                emusen_galaxia::diag::ThreadRole::ScrapeWorker,
+                move || me.failover_worker(),
+            ),
+        );
     }
 
     fn download_for_failover(self: &Arc<Self>, cancel: Arc<emusen_net::Progress>) {

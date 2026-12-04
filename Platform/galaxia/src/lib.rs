@@ -12,6 +12,7 @@ pub mod clock;
 pub mod config;
 pub mod config_json;
 pub mod consoles;
+pub mod diag;
 pub mod disc_set;
 pub mod files;
 pub mod path_key;

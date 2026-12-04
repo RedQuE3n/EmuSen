@@ -16,6 +16,9 @@
         <file alias="theme.json">../themes/emusen/theme.json</file>
     </qresource>
     <qresource prefix="/emusen/themes/eclipse">
+        <file alias="assets/previews/consoles.png">../themes/eclipse/assets/previews/consoles.png</file>
+        <file alias="assets/previews/games.png">../themes/eclipse/assets/previews/games.png</file>
+        <file alias="assets/previews/home.png">../themes/eclipse/assets/previews/home.png</file>
         <file alias="assets/check.svg">../themes/eclipse/assets/check.svg</file>
         <file alias="assets/checkerboard-48.svg">../themes/eclipse/assets/checkerboard-48.svg</file>
         <file alias="assets/checkerboard-92.svg">../themes/eclipse/assets/checkerboard-92.svg</file>

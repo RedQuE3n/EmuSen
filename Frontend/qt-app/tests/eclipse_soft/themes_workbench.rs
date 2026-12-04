@@ -46,6 +46,27 @@ fn make_esde_zip() -> Vec<u8> {
     themes::pack_stored_zip(&[("aurora-es-de-abc1234/capabilities.xml", caps), ("aurora-es-de-abc1234/theme.xml", xml)])
 }
 
+fn write_esde_fixture(themes_dir: &Path, folder_id: &str, display_name: &str, tiny_png: &[u8]) -> std::path::PathBuf {
+    let dir = themes_dir.join(folder_id);
+    std::fs::create_dir_all(dir.join("_inc/images")).unwrap();
+    let caps = format!(
+        "<themeCapabilities><themeName>{display_name}</themeName>\
+         <variant name=\"carousel\"><label>Carousel</label><selectable>true</selectable></variant>\
+         <colorScheme name=\"dark\"><label>Dark</label></colorScheme>\
+         <aspectRatio>16:10</aspectRatio><language>en_US</language></themeCapabilities>"
+    );
+    let xml = format!("<theme><view name=\"system, gamelist\"><text name=\"t\"><text>{display_name}</text></text></view></theme>");
+    std::fs::write(dir.join("capabilities.xml"), caps).unwrap();
+    std::fs::write(dir.join("theme.xml"), xml).unwrap();
+    std::fs::write(dir.join("_inc/images/space.png"), tiny_png).unwrap();
+    std::fs::write(dir.join("_inc/images/shadow.png"), tiny_png).unwrap();
+    dir
+}
+
+fn grid_content_y(scene: &mut Scene<'_>) -> f64 {
+    scene.property("themesCardGrid", "contentY").parse::<f64>().unwrap_or(0.0)
+}
+
 fn start_catalog_server(listener: TcpListener, routes: HashMap<String, (String, Vec<u8>)>) -> Arc<AtomicBool> {
     listener.set_nonblocking(true).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -106,21 +127,46 @@ fn themes_workbench_settings_controller_catalog_and_preview_modal() {
     platform.model_save(MODEL_APP_SETTINGS, None, "appsettings.json", &app).unwrap();
 
     let mut harness = Harness::new();
-    // Generate crisp real PNG screenshots for the loopback catalog server.
+    // Generate crisp real PNG screenshots for the loopback catalog server and local fixtures.
     let shot_dir = world.dir("Shots");
-    let shot_defs = vec![
-        (shot_dir.join("aurora_01.png"), (1280, 720), 0usize, "Aurora System View".to_owned()),
-        (shot_dir.join("aurora_02.png"), (1280, 720), 1usize, "Aurora Gamelist View".to_owned()),
-        (shot_dir.join("iconic_01.png"), (1280, 720), 2usize, "Iconic System View".to_owned()),
-        (shot_dir.join("canvas_01.png"), (1280, 720), 3usize, "Canvas Editorial View".to_owned()),
+    let shot_specs = [
+        ("aurora_01.png", 0usize, "Aurora System View"),
+        ("aurora_02.png", 1usize, "Aurora Gamelist View"),
+        ("iconic_01.png", 2usize, "Iconic System View"),
+        ("canvas_01.png", 3usize, "Canvas Editorial View"),
+        ("linear_01.png", 4usize, "Linear Belt View"),
+        ("slate_01.png", 5usize, "Slate Tiles View"),
+        ("artflix_01.png", 0usize, "Artflix Rows View"),
+        ("nordic_01.png", 1usize, "Nordic Clean Grid"),
+        ("catppuccin_01.png", 2usize, "Catppuccin Mocha"),
+        ("alekfull_01.png", 3usize, "Alekfull NX View"),
+        ("modern_01.png", 4usize, "Modern Carousel View"),
     ];
+    let shot_defs: Vec<_> = shot_specs
+        .iter()
+        .map(|(file, pal, label)| (shot_dir.join(file), (1280, 720), *pal, (*label).to_owned()))
+        .collect();
     draw_covers(&mut harness, &world.root, &shot_defs, |_| {});
 
+    // Populate 8 installed ES-DE themes (+ 2 built-ins = 10 installed themes, 5 grid rows).
+    let themes_dir = platform.directory(DIR_THEMES).unwrap().unwrap();
+    let tiny_png = std::fs::read(shot_dir.join("aurora_01.png")).unwrap();
+    write_esde_fixture(&themes_dir, "iconic", "Iconic", &tiny_png);
+    write_esde_fixture(&themes_dir, "canvas-es-de", "Canvas (ES-DE)", &tiny_png);
+    write_esde_fixture(&themes_dir, "linear-es-de", "Linear (ES-DE)", &tiny_png);
+    write_esde_fixture(&themes_dir, "slate-es-de", "Slate (ES-DE)", &tiny_png);
+    write_esde_fixture(&themes_dir, "artflix-es-de", "Artflix Reimagined", &tiny_png);
+    write_esde_fixture(&themes_dir, "nordic-clean", "Nordic Clean", &tiny_png);
+    let cat_dir = write_esde_fixture(&themes_dir, "catppuccin-es-de", "Catppuccin Mocha", &tiny_png);
+    std::fs::create_dir_all(cat_dir.join("screenshots")).unwrap();
+    std::fs::copy(shot_dir.join("catppuccin_01.png"), cat_dir.join("screenshots/system.png")).unwrap();
+    let alek_dir = write_esde_fixture(&themes_dir, "alekfull-es-de", "Alekfull NX", &tiny_png);
+    std::fs::copy(shot_dir.join("alekfull_01.png"), alek_dir.join("theme-preview.png")).unwrap();
+
     let mut routes = HashMap::new();
-    routes.insert("/aurora_01.png".into(), ("image/png".into(), std::fs::read(shot_dir.join("aurora_01.png")).unwrap()));
-    routes.insert("/aurora_02.png".into(), ("image/png".into(), std::fs::read(shot_dir.join("aurora_02.png")).unwrap()));
-    routes.insert("/iconic_01.png".into(), ("image/png".into(), std::fs::read(shot_dir.join("iconic_01.png")).unwrap()));
-    routes.insert("/canvas_01.png".into(), ("image/png".into(), std::fs::read(shot_dir.join("canvas_01.png")).unwrap()));
+    for (file, _, _) in &shot_specs {
+        routes.insert(format!("/{file}"), ("image/png".into(), std::fs::read(shot_dir.join(file)).unwrap()));
+    }
     routes.insert("/aurora-es-de.zip".into(), ("application/zip".into(), make_esde_zip()));
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -187,6 +233,139 @@ fn themes_workbench_settings_controller_catalog_and_preview_modal() {
                 "screenshots": [
                     { "image": format!("{base_url}/canvas_01.png"), "caption": "System view, Editorial variant, Charcoal scheme" }
                 ]
+            },
+            {
+                "name": "Linear (ES-DE)",
+                "author": "anthonycaccese",
+                "folder": "upstream/linear-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "c8411c2def",
+                "licence": "MIT",
+                "emusen": { "rating": "minor", "notes": "All views drawn cleanly.", "missing": [] },
+                "variants": ["Horizontal Belt"],
+                "colorSchemes": ["Amber"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Slide"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/linear_01.png"), "caption": "Linear system view" }
+                ]
+            },
+            {
+                "name": "Slate (ES-DE)",
+                "author": "anthonycaccese",
+                "folder": "upstream/slate-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "d9411c2def",
+                "licence": "MIT",
+                "emusen": { "rating": "minor", "notes": "All views drawn cleanly.", "missing": [] },
+                "variants": ["Tiles"],
+                "colorSchemes": ["Violet"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Fade"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/slate_01.png"), "caption": "Slate system view" }
+                ]
+            },
+            {
+                "name": "Artflix Reimagined",
+                "author": "Luka",
+                "folder": "upstream/artflix-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "e1411c2def",
+                "licence": "CC-BY-NC-SA",
+                "emusen": { "rating": "major", "notes": "Compatible layout.", "missing": [] },
+                "variants": ["Rows"],
+                "colorSchemes": ["Crimson"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Slide"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/artflix_01.png"), "caption": "Artflix system view" }
+                ]
+            },
+            {
+                "name": "Nordic Clean",
+                "author": "nord-esde",
+                "folder": "upstream/nordic-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "f2411c2def",
+                "licence": "CC0",
+                "emusen": { "rating": "minor", "notes": "All views drawn cleanly.", "missing": [] },
+                "variants": ["Grid"],
+                "colorSchemes": ["Frost"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Fade"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/nordic_01.png"), "caption": "Nordic system view" }
+                ]
+            },
+            {
+                "name": "Catppuccin Mocha",
+                "author": "cat-esde",
+                "folder": "upstream/catppuccin-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "13411c2def",
+                "licence": "MIT",
+                "emusen": { "rating": "minor", "notes": "All views drawn cleanly.", "missing": [] },
+                "variants": ["Tiles"],
+                "colorSchemes": ["Mocha"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Fade"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/catppuccin_01.png"), "caption": "Catppuccin system view" }
+                ]
+            },
+            {
+                "name": "Alekfull NX",
+                "author": "fagnerpc",
+                "folder": "upstream/alekfull-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "24411c2def",
+                "licence": "CC-BY-NC-SA",
+                "emusen": { "rating": "fails", "notes": "Experimental.", "missing": [] },
+                "variants": ["NX Carousel"],
+                "colorSchemes": ["Switch"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Slide"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/alekfull_01.png"), "caption": "Alekfull system view" }
+                ]
+            },
+            {
+                "name": "Modern Carousel",
+                "author": "mod-esde",
+                "folder": "upstream/modern-es-de",
+                "url": format!("{base_url}/aurora-es-de.zip"),
+                "branch": "main",
+                "commit": "35411c2def",
+                "licence": "MIT",
+                "emusen": { "rating": "minor", "notes": "All views drawn cleanly.", "missing": [] },
+                "variants": ["Carousel"],
+                "colorSchemes": ["Midnight"],
+                "aspectRatios": ["16:10", "16:9"],
+                "fontSizes": ["Medium"],
+                "transitions": ["Slide"],
+                "languages": ["en_US"],
+                "screenshots": [
+                    { "image": format!("{base_url}/modern_01.png"), "caption": "Modern system view" }
+                ]
             }
         ]
     });
@@ -250,22 +429,98 @@ fn themes_workbench_settings_controller_catalog_and_preview_modal() {
     settle(&mut scene);
     assert_eq!(at(&mut scene), (2, "library".to_owned()));
 
-    // Re-open Themes workbench and switch to Theme Catalog via RB (PageDown).
+    // Re-open Themes workbench: verify ALL 10 installed themes get real previews (none point to space.png/shadow.png).
     press(&mut scene, &sdl, &pad, PadControl::South);
     wait_for(&mut scene, "screens", "shown", "Themes", 3000);
-    until(&mut scene, "live catalog fetched (3 entries)", 5000, |s| wb_json(s)["catalogCount"] == 3);
+    until(&mut scene, "live catalog fetched (10 entries) and all 10 installed previews populated", 10000, |s| {
+        let wb = wb_json(s);
+        wb["catalogCount"] == 10
+            && wb["installedCount"] == 10
+            && wb["isInstalledMode"] == true
+            && wb["cards"]
+                .as_array()
+                .is_some_and(|c| c.len() == 10 && c.iter().all(|card| !card["preview"].as_str().unwrap_or("").is_empty()))
+    });
+    let installed_wb = wb_json(&mut scene);
+    let installed_cards = installed_wb["cards"].as_array().unwrap();
+    for card in installed_cards {
+        let id = card["id"].as_str().unwrap_or("");
+        let prev = card["preview"].as_str().unwrap_or("");
+        assert!(!prev.is_empty(), "installed theme {id} has non-empty preview");
+        assert!(!prev.contains("space.png") && !prev.contains("shadow.png"), "installed theme {id} must not use _inc/images texture: {prev}");
+    }
+    let eclipse_card = installed_cards.iter().find(|c| c["id"] == "eclipse").expect("eclipse card");
+    assert_eq!(eclipse_card["preview"], "qrc:/emusen/themes/eclipse/assets/previews/home.png");
+    let cat_card = installed_cards.iter().find(|c| c["id"] == "catppuccin-es-de").expect("catppuccin card");
+    assert!(cat_card["preview"].as_str().unwrap().ends_with("screenshots/system.png"), "local screenshots/ preferred");
+    let alek_card = installed_cards.iter().find(|c| c["id"] == "alekfull-es-de").expect("alekfull card");
+    assert!(alek_card["preview"].as_str().unwrap().ends_with("theme-preview.png"), "local root *preview*.png preferred");
+
+    // Capture Installed mode at top (built-in EmuSen + Eclipse + ES-DE previews).
+    maybe_capture(&mut scene, "themes-installed-top-1920x1200.png", 1920, 1200);
+    maybe_capture(&mut scene, "themes-installed-top-1920x1080.png", 1920, 1080);
+    scene.resize(1280, 800);
+    scene.wait(150);
+
+    // Installed mode GridView auto-scroll: press Down through rows, assert contentY > 0, capture, then Up back to top.
+    for _ in 0..4 {
+        scene.pad(UiButton::Down);
+        scene.wait(40);
+    }
+    until(&mut scene, "Installed grid scrolled down to bottom row", 3000, |s| {
+        wb_json(s)["selectedIndex"] == 8 && grid_content_y(s) > 0.0
+    });
+    assert!(grid_content_y(&mut scene) > 0.0, "Installed mode GridView scrolled below top");
+    maybe_capture(&mut scene, "themes-installed-scrolled-1920x1200.png", 1920, 1200);
+    maybe_capture(&mut scene, "themes-installed-scrolled-1920x1080.png", 1920, 1080);
+    scene.resize(1280, 800);
+    scene.wait(150);
+    for _ in 0..4 {
+        scene.pad(UiButton::Up);
+        scene.wait(40);
+    }
+    until(&mut scene, "Installed grid returned to index 0 and top", 3000, |s| {
+        wb_json(s)["selectedIndex"] == 0 && grid_content_y(s) < 1.0
+    });
+    assert!(grid_content_y(&mut scene) < 1.0, "Installed mode GridView scrolled back to top");
+
+    // Switch to Theme Catalog via RB (PageDown) and verify cached previews + GridView auto-scroll.
     scene.pad(UiButton::PageDown);
-    until(&mut scene, "Catalog mode active with cached screenshots", 5000, |s| {
+    until(&mut scene, "Catalog mode active with cached screenshots", 10000, |s| {
         let wb = wb_json(s);
         wb["isCatalogMode"] == true
-            && wb["cards"].as_array().is_some_and(|c| c.len() == 3 && !c[0]["preview"].as_str().unwrap_or("").is_empty())
+            && wb["cards"]
+                .as_array()
+                .is_some_and(|c| c.len() == 10 && c.iter().all(|card| !card["preview"].as_str().unwrap_or("").is_empty()))
     });
 
-    // Capture 1920x1200 and 1920x1080 screenshots of the Themes workbench in Catalog mode.
+    // Capture 1920x1200 and 1920x1080 screenshots of the Themes workbench in Catalog mode (top).
     maybe_capture(&mut scene, "themes-workbench-1920x1200.png", 1920, 1200);
     maybe_capture(&mut scene, "themes-workbench-1920x1080.png", 1920, 1080);
     scene.resize(1280, 800);
     scene.wait(150);
+
+    // Catalog mode GridView auto-scroll: press Down through rows, assert contentY > 0, capture, then Up back to top.
+    for _ in 0..4 {
+        scene.pad(UiButton::Down);
+        scene.wait(40);
+    }
+    until(&mut scene, "Catalog grid scrolled down to bottom row", 3000, |s| {
+        wb_json(s)["selectedIndex"] == 8 && grid_content_y(s) > 0.0
+    });
+    assert!(grid_content_y(&mut scene) > 0.0, "Catalog mode GridView scrolled below top");
+    maybe_capture(&mut scene, "themes-catalog-scrolled-1920x1200.png", 1920, 1200);
+    maybe_capture(&mut scene, "themes-catalog-scrolled-1920x1080.png", 1920, 1080);
+    scene.resize(1280, 800);
+    scene.wait(150);
+    for _ in 0..4 {
+        scene.pad(UiButton::Up);
+        scene.wait(40);
+    }
+    until(&mut scene, "Catalog grid returned to index 0 and top", 3000, |s| {
+        wb_json(s)["selectedIndex"] == 0 && grid_content_y(s) < 1.0
+    });
+    assert!(grid_content_y(&mut scene) < 1.0, "Catalog mode GridView scrolled back to top");
 
     // Test 3-zone controller navigation: Zone 1 Cards -> Left -> Zone 0 Filters -> Right -> Zone 1 -> Right x2 -> Zone 2 Inspector.
     assert_eq!(wb_json(&mut scene)["focusZone"], 1);
@@ -304,9 +559,8 @@ fn themes_workbench_settings_controller_catalog_and_preview_modal() {
     scene.pad(UiButton::Accept);
     until(&mut scene, "Aurora ES-DE downloaded, extracted, verified, and listed as installed", 10000, |s| {
         let wb = wb_json(s);
-        wb["modal"]["installed"] == true && wb["installedCount"] == 3
+        wb["modal"]["installed"] == true && wb["installedCount"] == 11
     });
-    let themes_dir = platform.directory(DIR_THEMES).unwrap().unwrap();
     assert!(themes_dir.join("aurora-es-de/capabilities.xml").is_file(), "extracted ES-DE theme present in DIR_THEMES");
 
     // Close modal with B and verify clean state.

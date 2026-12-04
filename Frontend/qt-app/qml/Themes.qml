@@ -26,6 +26,11 @@ Kit.NormalizedCanvas {
     readonly property var sel: tab.wb.selected ?? null
     readonly property real stageWidth: tab.width - 192 * tab.px
 
+    EclipseListModel {
+        id: themeCardsModel
+        rows: tab.themes.cardsJson
+    }
+
     onEclipseModeChanged: if (tab.inputs && tab.eclipseMode) eclipseWorkbench.forceActiveFocus()
     Component.onCompleted: if (tab.inputs && tab.eclipseMode) eclipseWorkbench.forceActiveFocus()
 
@@ -430,11 +435,29 @@ Kit.NormalizedCanvas {
                 border.color: tab.wb.focusZone === 0 ? ThemeInk.coronaSoft : ThemeInk.hairline
 
                 Flickable {
+                    id: filterFlick
+                    objectName: "themesFilterFlick"
                     anchors.fill: parent
                     anchors.margins: 16 * tab.px
                     contentWidth: width
                     contentHeight: filterCol.implicitHeight
                     clip: true
+                    readonly property int filterFocusIdx: tab.wb.focusZone === 0 ? (tab.wb.filterFocus ?? 0) : -1
+                    onFilterFocusIdxChanged: {
+                        if (filterFocusIdx < 0 || contentHeight <= height) return
+                        const target = filterFocusIdx < 3 ? fmtRep.itemAt(filterFocusIdx)
+                            : filterFocusIdx < 7 ? cmpRep.itemAt(filterFocusIdx - 3)
+                            : filterFocusIdx < 10 ? licRep.itemAt(filterFocusIdx - 7)
+                            : splashRow
+                        if (!target) return
+                        const pad = 8 * tab.px
+                        const maxY = Math.max(0, contentHeight - height)
+                        if (target.y - pad < contentY) {
+                            contentY = Math.max(0, target.y - pad)
+                        } else if (target.y + target.height + pad > contentY + height) {
+                            contentY = Math.min(maxY, target.y + target.height + pad - height)
+                        }
+                    }
 
                     ColumnLayout {
                         id: filterCol
@@ -452,6 +475,7 @@ Kit.NormalizedCanvas {
                         }
 
                         Repeater {
+                            id: fmtRep
                             model: tab.wb.formatChips ?? []
                             Rectangle {
                                 id: fmtChip
@@ -494,6 +518,7 @@ Kit.NormalizedCanvas {
                         }
 
                         Repeater {
+                            id: cmpRep
                             model: tab.wb.compatChips ?? []
                             Rectangle {
                                 id: cmpChip
@@ -536,6 +561,7 @@ Kit.NormalizedCanvas {
                         }
 
                         Repeater {
+                            id: licRep
                             model: tab.wb.licenceChips ?? []
                             Rectangle {
                                 id: licChip
@@ -578,6 +604,7 @@ Kit.NormalizedCanvas {
                         }
 
                         RowLayout {
+                            id: splashRow
                             Layout.fillWidth: true
                             spacing: 8 * tab.px
                             Repeater {
@@ -623,7 +650,7 @@ Kit.NormalizedCanvas {
 
                 CardLine {
                     anchors.centerIn: parent
-                    visible: (tab.wb.cards ?? []).length === 0
+                    visible: themeCardsModel.count === 0
                     unit: tab.px
                     boardLine: true
                     text: tab.words.emptyCatalog ?? ""
@@ -639,17 +666,20 @@ Kit.NormalizedCanvas {
                     cellWidth: Math.floor(width / 2)
                     cellHeight: 232 * tab.px
                     clip: true
+                    model: themeCardsModel
                     currentIndex: tab.wb.selectedIndex ?? 0
-                    onCurrentIndexChanged: positionViewAtIndex(currentIndex, GridView.Contain)
-                    model: tab.wb.cards ?? []
+                    highlightFollowsCurrentItem: true
+                    onCurrentIndexChanged: if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, GridView.Contain)
+                    onCountChanged: if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, GridView.Contain)
+                    onHeightChanged: if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, GridView.Contain)
                     delegate: Item {
                         id: tCard
                         required property int index
-                        required property var modelData
-                        readonly property bool isSel: tCard.modelData.selected === true
-                        readonly property bool isFoc: tCard.modelData.focused === true
-                        readonly property bool inUse: tCard.modelData.current === true
-                        objectName: tCard.modelData.objectName ?? ""
+                        required property var item
+                        readonly property bool isSel: tCard.item?.selected === true
+                        readonly property bool isFoc: tCard.item?.focused === true
+                        readonly property bool inUse: tCard.item?.current === true
+                        objectName: tCard.item?.objectName ?? ""
                         width: themeCardsGrid.cellWidth - 12 * tab.px
                         height: themeCardsGrid.cellHeight - 12 * tab.px
 
@@ -677,8 +707,8 @@ Kit.NormalizedCanvas {
 
                                     Image {
                                         anchors.fill: parent
-                                        visible: (tCard.modelData.preview ?? "").length > 0
-                                        source: tCard.modelData.preview ?? ""
+                                        visible: (tCard.item?.preview ?? "").length > 0
+                                        source: tCard.item?.preview ?? ""
                                         fillMode: Image.PreserveAspectCrop
                                         asynchronous: true
                                         smooth: true
@@ -686,7 +716,7 @@ Kit.NormalizedCanvas {
 
                                     Item {
                                         anchors.fill: parent
-                                        visible: (tCard.modelData.preview ?? "").length === 0
+                                        visible: (tCard.item?.preview ?? "").length === 0
                                         Rectangle {
                                             x: 14 * tab.px
                                             y: 18 * tab.px
@@ -701,7 +731,7 @@ Kit.NormalizedCanvas {
                                             width: 132 * tab.px
                                             height: 7 * tab.px
                                             radius: 3.5 * tab.px
-                                            color: tCard.modelData.accent ?? Kit.Tokens.coronaColor
+                                            color: tCard.item?.accent ?? Kit.Tokens.coronaColor
                                             opacity: 0.85
                                         }
                                         Row {
@@ -718,7 +748,7 @@ Kit.NormalizedCanvas {
                                                     radius: 6 * tab.px
                                                     color: ThemeInk.surfaceRaised
                                                     border.width: 1 * tab.px
-                                                    border.color: index === 0 ? (tCard.modelData.accent ?? Kit.Tokens.coronaColor) : ThemeInk.hairline
+                                                    border.color: index === 0 ? (tCard.item?.accent ?? Kit.Tokens.coronaColor) : ThemeInk.hairline
                                                 }
                                             }
                                         }
@@ -739,7 +769,7 @@ Kit.NormalizedCanvas {
                                             anchors.centerIn: parent
                                             unit: tab.px
                                             boardLine: true
-                                            text: tCard.modelData.badgeLabel ?? ""
+                                            text: tCard.item?.badgeLabel ?? ""
                                             size: 11
                                             weight: Font.Bold
                                             color: tCard.inUse ? ThemeInk.success : Kit.Tokens.muted
@@ -754,7 +784,7 @@ Kit.NormalizedCanvas {
                                         Layout.fillWidth: true
                                         unit: tab.px
                                         boardLine: true
-                                        text: tCard.modelData.name ?? ""
+                                        text: tCard.item?.name ?? ""
                                         size: 17
                                         weight: Font.Bold
                                         color: Kit.Tokens.text
@@ -764,18 +794,18 @@ Kit.NormalizedCanvas {
                                         Layout.preferredWidth: licBadgeTxt.width + 14 * tab.px
                                         Layout.preferredHeight: 21 * tab.px
                                         radius: 10.5 * tab.px
-                                        color: tCard.modelData.isVerified === true ? ThemeInk.successFill : tCard.modelData.isExperimental === true ? ThemeInk.errorFill : ThemeInk.attentionFill
+                                        color: tCard.item?.isVerified === true ? ThemeInk.successFill : tCard.item?.isExperimental === true ? ThemeInk.errorFill : ThemeInk.attentionFill
                                         border.width: 1 * tab.px
-                                        border.color: tCard.modelData.isVerified === true ? ThemeInk.success : tCard.modelData.isExperimental === true ? ThemeInk.error : ThemeInk.attention
+                                        border.color: tCard.item?.isVerified === true ? ThemeInk.success : tCard.item?.isExperimental === true ? ThemeInk.error : ThemeInk.attention
                                         CardLine {
                                             id: licBadgeTxt
                                             anchors.centerIn: parent
                                             unit: tab.px
                                             boardLine: true
-                                            text: tCard.modelData.licence ?? ""
+                                            text: tCard.item?.licence ?? ""
                                             size: 10
                                             weight: Font.Bold
-                                            color: tCard.modelData.isVerified === true ? ThemeInk.success : tCard.modelData.isExperimental === true ? ThemeInk.error : ThemeInk.attention
+                                            color: tCard.item?.isVerified === true ? ThemeInk.success : tCard.item?.isExperimental === true ? ThemeInk.error : ThemeInk.attention
                                         }
                                     }
                                 }
@@ -786,7 +816,7 @@ Kit.NormalizedCanvas {
                                         Layout.fillWidth: true
                                         unit: tab.px
                                         boardLine: true
-                                        text: tCard.modelData.authorLine ?? ""
+                                        text: tCard.item?.authorLine ?? ""
                                         size: 12.5
                                         color: Kit.Tokens.muted
                                         elide: Text.ElideRight
@@ -794,7 +824,7 @@ Kit.NormalizedCanvas {
                                     CardLine {
                                         unit: tab.px
                                         boardLine: true
-                                        text: tCard.modelData.variants ?? ""
+                                        text: tCard.item?.variants ?? ""
                                         size: 12.5
                                         color: ThemeInk.dim
                                         elide: Text.ElideRight
@@ -804,7 +834,7 @@ Kit.NormalizedCanvas {
                             }
 
                             TapHandler {
-                                onTapped: tab.themes.selectCard(tCard.modelData.id ?? "")
+                                onTapped: tab.themes.selectCard(tCard.item?.id ?? "")
                             }
                         }
                     }

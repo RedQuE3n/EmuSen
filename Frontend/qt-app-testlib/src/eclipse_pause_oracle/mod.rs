@@ -351,11 +351,31 @@ pub fn pause(backend: &str) {
     );
     picture(&mut scene, &format!("pause-options-1920x1200-{backend}.png"));
 
-    // Cheats subpage includes Master Cheats Switch toggle at top.
+    // Cheats subpage includes Master Cheats Switch, Apply Cheats primary row, and staged toggle + Y apply.
     scene.pad(UiButton::Accept);
     until(&mut scene, 5, "Cheats opened", |s| s.property("pause", "title") == "Cheats" && !card_words(s).is_empty());
     assert_pause_drawer_geometry(&mut scene, "Cheats");
-    assert_eq!(card_words(&mut scene)[0].0, "Master Cheats Switch");
+    let cheat_rows = card_words(&mut scene);
+    assert_eq!(cheat_rows[0].0, "Master Cheats Switch");
+    assert_eq!(cheat_rows[1].0, "Apply Cheats");
+    assert_eq!(cheat_rows[2].0, "Infinite lives");
+    // Stage toggling Infinite lives -> Apply Cheats (1), capture screenshots at 1920x1200 and 1280x800, then apply via Y.
+    scene.pad(UiButton::Down);
+    scene.pad(UiButton::Down);
+    scene.pad(UiButton::Accept);
+    until(&mut scene, 5, "Apply Cheats shows pending count", |s| card_words(s).get(1).is_some_and(|r| r.0 == "Apply Cheats (1)"));
+    picture(&mut scene, &format!("pause-cheats-1920x1200-{backend}.png"));
+    if let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        scene.resize(1280, 800);
+        scene.wait(250);
+        let p = std::path::Path::new(&folder).join(format!("pause-cheats-1280x800-{backend}.png"));
+        assert!(scene.grab(&p.display().to_string()), "{} is grabbed", p.display());
+        scene.resize(1920, 1200);
+        scene.wait(200);
+    }
+    scene.pad(UiButton::Search);
+    until(&mut scene, 5, "Y applies staged cheats", |s| card_words(s).get(1).is_some_and(|r| r.0 == "Apply Cheats"));
     scene.pad(UiButton::Back);
     scene.wait(100);
 

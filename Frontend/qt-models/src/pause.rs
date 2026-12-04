@@ -341,6 +341,7 @@ pub const SAVE: &str = "save";
 pub const LOAD: &str = "load";
 pub const SLOT_PICK: &str = "slotPick";
 pub const MASTER_CHEATS: &str = "masterCheats";
+pub const APPLY_CHEATS: &str = "applyCheats";
 pub const SPEED: &str = "speed";
 pub const LEAVE: &str = "leave";
 pub const LIBRARY: &str = "library";
@@ -486,6 +487,10 @@ pub enum Outcome {
     Cheat { index: usize, on: bool },
     /// The session's master cheat switch flipped; the card stays.
     MasterCheats(bool),
+    /// Eclipse Pause Cheats staged a toggle locally without mutating the running session yet.
+    Staged,
+    /// Eclipse Pause Cheats committed all staged cheat switches and master state atomically.
+    ApplyCheats { enabled: Vec<bool>, master: bool },
     /// Eclipse Pause Cheats' link to open the full Cheats tool.
     ManageCheats,
     /// Eclipse dedicated Rewind Preview Window opened.
@@ -629,6 +634,8 @@ pub struct Card {
     pub cheat_search_frozen: usize,
     pub cheat_search_active: bool,
     pub quick_strip_base: u32,
+    pub staged_cheats: Option<Vec<Switch>>,
+    pub staged_master_cheats: Option<bool>,
 }
 
 impl Default for Card {
@@ -646,6 +653,8 @@ impl Default for Card {
             cheat_search_frozen: 0,
             cheat_search_active: false,
             quick_strip_base: 1,
+            staged_cheats: None,
+            staged_master_cheats: None,
         }
     }
 }
@@ -653,10 +662,59 @@ impl Default for Card {
 impl Card {
     /// The card opened: its first page, on Resume.
     pub fn open(&mut self) {
+        self.clear_staged_cheats();
         self.turn(Page::First, 0);
     }
 
+    fn clear_staged_cheats(&mut self) {
+        self.staged_cheats = None;
+        self.staged_master_cheats = None;
+    }
+
+    /// Replaces the card's session facts, clearing staged cheat edits unless dirty on `Page::Cheats`.
+    pub fn take_facts(&mut self, facts: Facts) {
+        self.facts = facts;
+        if self.page != Page::Cheats || !self.cheats_dirty() {
+            self.clear_staged_cheats();
+        }
+    }
+
+    pub fn effective_cheats(&self) -> &[Switch] {
+        self.staged_cheats.as_deref().unwrap_or(&self.facts.cheats)
+    }
+
+    pub fn effective_master_cheats(&self) -> bool {
+        self.staged_master_cheats.unwrap_or(self.facts.master_cheats)
+    }
+
+    pub fn cheats_pending_count(&self) -> usize {
+        let mut count = usize::from(self.effective_master_cheats() != self.facts.master_cheats);
+        if let Some(staged) = self.staged_cheats.as_ref() {
+            for (s, f) in staged.iter().zip(self.facts.cheats.iter()) {
+                if s.on != f.on {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    pub fn cheats_dirty(&self) -> bool {
+        self.cheats_pending_count() > 0
+    }
+
+    fn cheat_slot_at(&self, row_index: usize) -> Option<usize> {
+        let rows = self.rows();
+        if rows.get(row_index)?.key != CHEAT {
+            return None;
+        }
+        Some(rows[..row_index].iter().filter(|r| r.key == CHEAT).count())
+    }
+
     fn turn(&mut self, page: Page, at: usize) {
+        if self.page != page {
+            self.clear_staged_cheats();
+        }
         self.page = page;
         self.current = at;
         if page != Page::Reel {
@@ -763,12 +821,21 @@ impl Card {
             Page::Cheats => {
                 let mut rows = Vec::new();
                 if self.eclipse {
-                    rows.push(Row { steps: true, section_end: true, ..row(MASTER_CHEATS, "Master Cheats Switch", on_words(facts.master_cheats).to_owned()) });
-                }
-                rows.extend(facts.cheats.iter().map(|c| Row { steps: true, ..row(CHEAT, &c.description, on_words(c.on).to_owned()) }));
-                if self.eclipse {
+                    let pending = self.cheats_pending_count();
+                    let apply_label = if pending > 0 { format!("Apply Cheats ({pending})") } else { "Apply Cheats".to_owned() };
+                    rows.push(Row { steps: true, ..row(MASTER_CHEATS, "Master Cheats Switch", on_words(self.effective_master_cheats()).to_owned()) });
+                    rows.push(Row { section_end: true, ..row(APPLY_CHEATS, &apply_label, String::new()) });
+                    let cheats = self.effective_cheats();
+                    let last_cheat = cheats.len().saturating_sub(1);
+                    rows.extend(cheats.iter().enumerate().map(|(i, c)| Row {
+                        steps: true,
+                        section_end: !cheats.is_empty() && i == last_cheat,
+                        ..row(CHEAT, &c.description, on_words(c.on).to_owned())
+                    }));
                     rows.push(Row { opens: true, ..row(CHEAT_SEARCH, "Search for cheats…", String::new()) });
                     rows.push(Row { opens: true, ..row(MANAGE_CHEATS, "All cheats…", String::new()) });
+                } else {
+                    rows.extend(facts.cheats.iter().map(|c| Row { steps: true, ..row(CHEAT, &c.description, on_words(c.on).to_owned()) }));
                 }
                 rows
             }
@@ -951,7 +1018,10 @@ impl Card {
     /// A row's or a declared action's key acted on (help.rs's `resume`).
     pub fn act(&mut self, key: &str) -> Outcome {
         match key {
-            RESUME => Outcome::Resume,
+            RESUME => {
+                self.clear_staged_cheats();
+                Outcome::Resume
+            }
             SCREENSHOT => Outcome::Screenshot,
             REWIND if self.eclipse => {
                 if self.facts.rewind_why.is_some() || reel::marks_of(&self.facts.held, self.facts.now, self.facts.hz).len() < 2 {
@@ -996,10 +1066,14 @@ impl Card {
                 Outcome::Shown
             }
             MASTER_CHEATS if self.eclipse && self.page == Page::Cheats => {
-                self.facts.master_cheats = !self.facts.master_cheats;
-                Outcome::MasterCheats(self.facts.master_cheats)
+                self.staged_master_cheats = Some(!self.effective_master_cheats());
+                Outcome::Staged
             }
-            CHEAT if self.page == Page::Cheats => self.switch(if self.eclipse { self.current.saturating_sub(1) } else { self.current }),
+            APPLY_CHEATS if self.eclipse && self.page == Page::Cheats => self.commit_staged_cheats(),
+            CHEAT if self.page == Page::Cheats => {
+                let Some(slot) = self.cheat_slot_at(self.current) else { return Outcome::Nothing };
+                self.toggle_cheat_slot(slot)
+            }
             MANAGE_CHEATS if self.eclipse && self.page == Page::Cheats => Outcome::ManageCheats,
             CONTROLLERS if self.page == Page::Options => {
                 self.turn(Page::Controllers, 0);
@@ -1079,10 +1153,13 @@ impl Card {
             Some(SPEED) => self.step_speed(by),
             Some(MEMORY_CARD) => self.step_card(index, by),
             Some(MASTER_CHEATS) if self.eclipse => {
-                self.facts.master_cheats = !self.facts.master_cheats;
-                Outcome::MasterCheats(self.facts.master_cheats)
+                self.staged_master_cheats = Some(!self.effective_master_cheats());
+                Outcome::Staged
             }
-            Some(CHEAT) => self.switch(if self.eclipse { index.saturating_sub(1) } else { index }),
+            Some(CHEAT) => {
+                let Some(slot) = self.cheat_slot_at(index) else { return Outcome::Nothing };
+                self.toggle_cheat_slot(slot)
+            }
             Some(CONTROLLER) if self.controllers.get(index).is_some_and(|r| r.steps) => Outcome::Controllers { index, by },
             Some(SETTING) if self.settings_rows().get(index).is_some_and(|r| r.steps) => Outcome::Settings { index, by },
             Some(MOMENT | GO_BACK | HOLD) => self.reel_moved(|r| r.step(by, held)),
@@ -1255,6 +1332,33 @@ impl Card {
             .map(|(i, c)| Tile { name: c.label.clone(), ringed: i == self.current, ..Tile::default() })
             .collect();
         Pane { kind: PaneKind::Drawer, tiles, sentence: cards::DRAWER_CARD.to_owned(), ..Pane::none() }
+    }
+
+    /// A, Left or Right on a cheat: staged in Eclipse until Apply Cheats, immediate in Reference.
+    fn toggle_cheat_slot(&mut self, index: usize) -> Outcome {
+        if !self.eclipse {
+            return self.switch(index);
+        }
+        let staged = self.staged_cheats.get_or_insert_with(|| self.facts.cheats.clone());
+        let Some(cheat) = staged.get_mut(index) else { return Outcome::Nothing };
+        cheat.on = !cheat.on;
+        Outcome::Staged
+    }
+
+    /// Commits staged Eclipse cheat switches and master state into facts and returns `Outcome::ApplyCheats`.
+    fn commit_staged_cheats(&mut self) -> Outcome {
+        let enabled: Vec<bool> = self.effective_cheats().iter().map(|c| c.on).collect();
+        let master = match self.staged_master_cheats {
+            Some(m) => m,
+            None if !self.facts.master_cheats && enabled.iter().any(|&on| on) => true,
+            None => self.facts.master_cheats,
+        };
+        for (c, &on) in self.facts.cheats.iter_mut().zip(enabled.iter()) {
+            c.on = on;
+        }
+        self.facts.master_cheats = master;
+        self.clear_staged_cheats();
+        Outcome::ApplyCheats { enabled, master }
     }
 
     /// A, Left or Right on a cheat: turned the other way, in the card's facts at once and in the game by the outcome.
@@ -1589,6 +1693,8 @@ impl Card {
             .or_else(|| (!self.facts.active_shader.is_empty()).then(|| self.facts.active_shader.clone()))
             .unwrap_or_else(|| "Serenity CRT".to_string());
         let is_pause_root = self.eclipse && self.page == Page::First;
+        let is_cheats_page = self.eclipse && self.page == Page::Cheats;
+        let cheats_pending = if is_cheats_page { self.cheats_pending_count() } else { 0 };
         let is_display_page = self.eclipse && self.page == Page::Settings(CardPage::Display) && self.settings.title.is_empty();
         let open_shaders_label = if sys_tag.is_empty() {
             "Open Shaders \u{203a}".to_string()
@@ -1626,6 +1732,15 @@ impl Card {
                         LEAVE => std::borrow::Cow::Borrowed("Back to Library, Restart, or Quit EmuSen"),
                         _ => std::borrow::Cow::Borrowed(""),
                     }
+                } else if is_cheats_page && r.key == APPLY_CHEATS {
+                    if cheats_pending > 0 {
+                        std::borrow::Cow::Owned(format!(
+                            "{cheats_pending} unapplied change{} \u{00B7} Press A or Y to apply",
+                            if cheats_pending == 1 { "" } else { "s" }
+                        ))
+                    } else {
+                        std::borrow::Cow::Borrowed("All cheat switches synced with running game")
+                    }
                 } else {
                     std::borrow::Cow::Borrowed("")
                 };
@@ -1635,16 +1750,23 @@ impl Card {
                     "percent": percent,
                     "description": description,
                     "isDanger": is_pause_root && r.key == LEAVE,
-                    "isPrimaryAction": is_pause_root && r.key == RESUME,
+                    "isPrimaryAction": (is_pause_root && r.key == RESUME) || (is_cheats_page && r.key == APPLY_CHEATS),
                     "isCompactPair": is_pause_root && matches!(r.key, SAVE | LOAD),
                 })
             })
             .collect();
+        let close_hint = if is_cheats_page { "[Y] Apply Cheats  \u{00B7}  [B] Back" } else { "[B] Close Pause Menu" };
+        let auto_save_label = if is_cheats_page {
+            if cheats_pending > 0 { "Pending Apply" } else { "Cheats Synced" }
+        } else {
+            "Auto-Save Enabled"
+        };
         json!({
             "quickMenuTag": shader_tag,
             "quickMenuEyebrow": "QUICK MENU",
-            "closeHint": "[B] Close Pause Menu",
-            "autoSaveLabel": "Auto-Save Enabled",
+            "closeHint": close_hint,
+            "autoSaveLabel": auto_save_label,
+            "pendingApply": is_cheats_page && cheats_pending > 0,
             "pageKind": page_kind,
             "isPauseRoot": is_pause_root,
             "isDisplayPage": is_display_page,
@@ -1668,7 +1790,7 @@ impl Card {
                 { "x": 144, "y": 76, "lbl": "ST" }
             ],
             "speedLabel": speed_value(self.facts.speed),
-            "masterCheats": self.facts.master_cheats,
+            "masterCheats": self.effective_master_cheats(),
         })
     }
 

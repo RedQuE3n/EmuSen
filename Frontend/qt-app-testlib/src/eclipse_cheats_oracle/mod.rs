@@ -132,6 +132,37 @@ fn setup_world(tag: &str) -> (World, String, String, String, Arc<Platform>) {
     (world, ct_str, nes_str, snes_console, platform)
 }
 
+fn picture_at(scene: &mut Scene<'_>, w: i32, h: i32, name: &str) {
+    let Some(folder) = std::env::var_os("EMUSEN_ECLIPSE_PICTURES") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    scene.resize(w, h);
+    scene.wait(300);
+    let path = std::path::Path::new(&folder).join(name);
+    assert!(scene.grab(&path.display().to_string()), "{} is grabbed", path.display());
+}
+
+fn assert_node_in_flick_viewport(scene: &mut Scene<'_>, flick_name: &str, child_name: &str, ctx: &str) {
+    let tree = scene.tree();
+    let flick = tree
+        .nodes
+        .iter()
+        .find(|n| n.name == flick_name && n.visible)
+        .unwrap_or_else(|| panic!("{ctx}: visible {flick_name} missing"));
+    let child = tree
+        .nodes
+        .iter()
+        .find(|n| n.name == child_name && n.visible)
+        .unwrap_or_else(|| panic!("{ctx}: visible {child_name} missing"));
+    assert!(
+        child.y >= flick.y - 4.0 && child.y + child.h <= flick.y + flick.h + 4.0,
+        "{ctx}: {child_name} ({:.1}..{:.1}) must sit inside {flick_name} viewport ({:.1}..{:.1})",
+        child.y,
+        child.y + child.h,
+        flick.y,
+        flick.y + flick.h,
+    );
+}
+
 fn hold_cheats_board(scene: &mut Scene<'_>, backend: &str, differences: &mut Vec<String>) {
     for (width, height) in SIZES {
         scene.resize(width, height);
@@ -141,23 +172,38 @@ fn hold_cheats_board(scene: &mut Scene<'_>, backend: &str, differences: &mut Vec
         for must_show in [
             "cheatsTopActions",
             "cheatsLiveSearchBtn",
-            "cheatsAutoTrimBtn",
-            "cheatsTrimNowBtn",
             "cheatsSystemRail",
+            "cheatsSysList",
             "cheatsGamesList",
             "cheatsMiddleActions",
-            "cheatsAddCustomBtn",
-            "cheatsBrowseLibretroBtn",
+            "cheatsApplyBtn",
+            "cheatsAddBtn",
+            "cheatsLoadChtBtn",
+            "cheatsSaveChtBtn",
+            "cheatsRemoveBtn",
             "cheatsDisableAllBtn",
-            "inlineCheatEditor",
-            "inlineSaveBtn",
+            "inspectorActionsRow",
+            "inspectorEditBtn",
+            "inspectorDuplicateBtn",
+            "inspectorRemoveBtn",
             "dbBadgeLine",
+            "dbBrowseButton",
+            "dbUpdateButton",
+            "dbPruneButton",
         ] {
             assert_eq!(
                 tree.nodes.iter().any(|n| n.name == must_show && n.visible),
                 true,
                 "{at}: Eclipse 2.0 Cheats element {must_show} must be visible"
             );
+        }
+        // Assert zero visible Text nodes contain "[Planned]".
+        for node in &tree.nodes {
+            if node.visible && node.ty.contains("Text") {
+                if let Some(txt) = node.text.as_deref() {
+                    assert!(!txt.contains("[Planned]"), "{at}: unexpected [Planned] text in {}: {txt}", node.name);
+                }
+            }
         }
         for (name, want, upper) in [
             ("trailWords.0", "Consoles", false),
@@ -173,11 +219,46 @@ fn hold_cheats_board(scene: &mut Scene<'_>, backend: &str, differences: &mut Vec
             assert_eq!(drawn, want, "{at}: {name}");
         }
         let line = words_under(&tree, "cheatsHelp");
-        let want_help = vec!["Turn off", "Edit or remove\u{2026}", "Browse file", "Add code", "Filter", "Back"];
+        let want_help = vec!["Turn off", "Apply", "Edit", "Tab", "Back"];
         assert_eq!(line, want_help, "{at}: cheatsHelp words");
         let seen_glyphs = glyphs_in(&tree, "cheatsHelp");
-        let want_glyphs = vec!["A", "X", "Y", "VIEW", "LB", "B"];
+        let want_glyphs = vec!["A", "Y", "X", "LB", "B"];
         assert_eq!(seen_glyphs, want_glyphs, "{at}: cheatsHelp glyphs");
+
+        // Walk controller focus from Rows -> Inspector -> DB -> AddCard and verify rightColumnFlick auto-scroll.
+        scene.pad(UiButton::Right);
+        until(scene, &format!("{at}: focus InspectorActions"), 1500, |s| view_json(s)["zoneCode"] == 7);
+        scene.wait(100);
+        assert_node_in_flick_viewport(scene, "rightColumnFlick", "inspectorEditBtn", &at);
+        scene.pad(UiButton::Down);
+        until(scene, &format!("{at}: focus DbActions"), 1500, |s| view_json(s)["zoneCode"] == 8);
+        scene.wait(100);
+        assert_node_in_flick_viewport(scene, "rightColumnFlick", "dbBrowseButton", &at);
+        scene.pad(UiButton::Right);
+        until(scene, &format!("{at}: focus DbUpdate"), 1500, |s| view_json(s)["dbActionCursor"] == 1);
+        scene.pad(UiButton::Right);
+        until(scene, &format!("{at}: focus DbPrune"), 1500, |s| view_json(s)["dbActionCursor"] == 2);
+        assert_node_in_flick_viewport(scene, "rightColumnFlick", "dbPruneButton", &at);
+        scene.pad(UiButton::Down);
+        until(scene, &format!("{at}: focus AddCard"), 1500, |s| view_json(s)["zoneCode"] == 9);
+        scene.wait(100);
+        assert_node_in_flick_viewport(scene, "rightColumnFlick", "addCheatCard", &at);
+
+        // Walk back to MiddleActions and across Apply..DisableAll, then back to Rows.
+        scene.pad(UiButton::Left);
+        until(scene, &format!("{at}: focus MiddleActions"), 1500, |s| view_json(s)["zoneCode"] == 4);
+        scene.pad(UiButton::Up);
+        until(scene, &format!("{at}: back to Rows"), 1500, |s| view_json(s)["zoneCode"] == 3);
+        scene.pad(UiButton::Left);
+        until(scene, &format!("{at}: focus GameRail"), 1500, |s| view_json(s)["zoneCode"] == 1);
+        scene.pad(UiButton::Up);
+        until(scene, &format!("{at}: focus SystemRail"), 1500, |s| view_json(s)["zoneCode"] == 0);
+        scene.pad(UiButton::Right);
+        until(scene, &format!("{at}: focus Filters"), 1500, |s| view_json(s)["zoneCode"] == 2);
+        scene.pad(UiButton::Down);
+        until(scene, &format!("{at}: return to Rows row 0"), 1500, |s| view_json(s)["zoneCode"] == 3 && view_json(s)["inspector"]["name"] == "999 coins");
+
+        picture_at(scene, width, height, &format!("cheats-{width}x{height}-{backend}.png"));
     }
     let _ = differences;
     scene.resize(1920, 1200);
@@ -208,7 +289,8 @@ pub fn cheats_oracle(backend: &str) {
     let v0 = view_json(&mut scene);
     assert_eq!(v0["positionCounter"], "1 of 6");
     assert_eq!(v0["activeSummary"], "2 of 6 active");
-    assert_eq!(v0["appliedSub"], "Applied on next launch");
+    assert_eq!(v0["appliedSub"], "Saved \u{00B7} Armed for next launch");
+    assert_eq!(v0["pendingApply"], false);
     assert!(!v0["inspector"]["facts"].as_array().unwrap().iter().any(|f| f["label"] == "Not with"), "unconflicted cheat omits Not with");
     assert!(v0["dbCard"]["copy"].as_str().unwrap().contains("4 of 6 codes"));
 
@@ -230,24 +312,32 @@ pub fn cheats_oracle(backend: &str) {
     scene.pad(UiButton::PageDown);
     until(&mut scene, "All filter active again", 2000, |s| view_json(s)["positionCounter"] == "1 of 6");
 
-    // 3. Toggle row (A) -> saved to CheatFile + updated count.
+    // 3. Staged toggle (A) -> pendingApply == true without disk mutation -> Apply (Y) commits to disk.
     scene.pad(UiButton::Down);
     scene.wait(100);
     scene.pad(UiButton::Down);
     until(&mut scene, "focus moved to Start with all keys", 1500, |s| view_json(s)["inspector"]["name"] == "Start with all keys");
     scene.pad(UiButton::Accept);
-    until(&mut scene, "cheat toggled on", 2000, |s| view_json(s)["activeSummary"] == "3 of 6 active");
+    until(&mut scene, "cheat staged on", 2000, |s| view_json(s)["activeSummary"] == "3 of 6 active" && view_json(s)["pendingApply"] == true);
     let list_key = platform.cheat_game_list(Some(&snes_console), &ct_path).unwrap().unwrap();
-    let disk = platform.model_load(MODEL_CHEAT_FILE, Some(&list_key.1), &format!("{}.json", list_key.0)).unwrap().unwrap();
-    assert_eq!(disk["Cheats"][2]["Enabled"], true, "toggle saved cleanly to CheatFile");
+    let disk_before = platform.model_load(MODEL_CHEAT_FILE, Some(&list_key.1), &format!("{}.json", list_key.0)).unwrap().unwrap();
+    assert_eq!(disk_before["Cheats"][2]["Enabled"], false, "staged toggle does not write CheatFile before Apply");
+    scene.pad(UiButton::Search);
+    until(&mut scene, "Apply committed toggle", 2000, |s| view_json(s)["pendingApply"] == false);
+    let disk_after = platform.model_load(MODEL_CHEAT_FILE, Some(&list_key.1), &format!("{}.json", list_key.0)).unwrap().unwrap();
+    assert_eq!(disk_after["Cheats"][2]["Enabled"], true, "Apply saves toggle cleanly to CheatFile");
 
-    // 4. Master toggle (MENU).
+    // 4. Master toggle (MENU) staged -> Apply (Y) commits muted state -> restore master ON.
     scene.pad(UiButton::Menu);
-    until(&mut scene, "master switch off", 2000, |s| view_json(s)["masterOn"] == false && view_json(s)["appliedSub"] == "Master switch is off");
+    until(&mut scene, "master switch staged off", 2000, |s| view_json(s)["masterOn"] == false && view_json(s)["pendingApply"] == true);
+    scene.pad(UiButton::Search);
+    until(&mut scene, "master switch applied off", 2000, |s| view_json(s)["masterOn"] == false && view_json(s)["appliedSub"] == "Master switch OFF \u{00B7} Cheats muted");
     scene.pad(UiButton::Menu);
-    until(&mut scene, "master switch back on", 2000, |s| view_json(s)["masterOn"] == true);
+    scene.wait(100);
+    scene.pad(UiButton::Search);
+    until(&mut scene, "master switch restored on", 2000, |s| view_json(s)["masterOn"] == true && view_json(s)["pendingApply"] == false);
 
-    // 5. Add cheat modal (VIEW) with invalid rejection then valid save (`Moon jump`, `7E00F6:02`).
+    // 5. Add cheat modal (VIEW) with invalid rejection then valid staged add -> Apply.
     scene.pad(UiButton::Options);
     until(&mut scene, "editor opened", 2000, |s| view_json(s)["editorOpen"] == true);
     let set_field = |s: &mut Scene<'_>, idx: i32, text: &str| {
@@ -262,18 +352,51 @@ pub fn cheats_oracle(backend: &str) {
     until(&mut scene, "invalid code error shown", 2000, |s| {
         !view_json(s)["editorError"].as_str().unwrap_or("").is_empty() && view_json(s)["editorOpen"] == true
     });
+    picture_at(&mut scene, 1920, 1200, &format!("cheats-editor-1920x1200-{backend}.png"));
+    scene.resize(1280, 800);
+    scene.wait(120);
     set_field(&mut scene, 1, "7E00F6:02");
     click_named(&mut scene, "cheatEditorSave");
-    until(&mut scene, "added cheat appears in list", 2000, |s| view_json(s)["activeSummary"] == "4 of 7 active" && view_json(s)["editorOpen"] == false);
-
-    // 6. Libretro Cheats Browser (Y) -> systems/mode/search/selective import -> close cleanly.
+    until(&mut scene, "added cheat staged in list", 2000, |s| view_json(s)["activeSummary"] == "4 of 7 active" && view_json(s)["editorOpen"] == false && view_json(s)["pendingApply"] == true);
     scene.pad(UiButton::Search);
+    until(&mut scene, "added cheat applied", 2000, |s| view_json(s)["pendingApply"] == false);
+
+    // 6. Headless Save .cht (fileDialogMode == 1) and Load .cht (fileDialogMode == 0) via fileCatching + fileAnswer.
+    assert!(scene.set_property("jobsModel", "fileCatching", "true"));
+    let exported_cht = world.root.join("headless-export.cht");
+    click_named(&mut scene, "cheatsSaveChtBtn");
+    wait_for(&mut scene, "jobsModel", "fileWaiting", "true", 2000);
+    assert_eq!(scene.property("jobsModel", "fileDialogMode"), "1");
+    assert_eq!(scene.property("jobsModel", "fileDialogDefaultSuffix"), "cht");
+    assert!(scene.set_property("jobsModel", "fileAnswer", &exported_cht.display().to_string()));
+    wait_for(&mut scene, "jobsModel", "fileWaiting", "false", 2000);
+    until(&mut scene, "exported .cht exists", 2000, |_| exported_cht.exists());
+    let exported_body = std::fs::read_to_string(&exported_cht).unwrap();
+    assert!(exported_body.contains("Moon jump"), "exported .cht includes added cheat");
+
+    let extra_cht = world.root.join("headless-import.cht");
+    std::fs::write(&extra_cht, "cheats = 1\ncheat0_desc = \"Hyper dash\"\ncheat0_code = \"7E00FB09\"\ncheat0_enable = true\n").unwrap();
+    click_named(&mut scene, "cheatsLoadChtBtn");
+    wait_for(&mut scene, "jobsModel", "fileWaiting", "true", 2000);
+    assert_eq!(scene.property("jobsModel", "fileDialogMode"), "0");
+    assert!(scene.set_property("jobsModel", "fileAnswer", &extra_cht.display().to_string()));
+    wait_for(&mut scene, "jobsModel", "fileWaiting", "false", 2000);
+    until(&mut scene, "loaded .cht staged", 2000, |s| view_json(s)["activeSummary"] == "5 of 8 active" && view_json(s)["pendingApply"] == true);
+    scene.pad(UiButton::Search);
+    until(&mut scene, "loaded .cht applied", 2000, |s| view_json(s)["pendingApply"] == false);
+    assert!(scene.set_property("jobsModel", "fileCatching", "false"));
+
+    // 7. Libretro Cheats Browser -> systems/mode/search/selective import -> close cleanly.
+    click_named(&mut scene, "dbBrowseButton");
     until(&mut scene, "browse overlay opened", 2000, |s| view_json(s)["browseOpen"] == true);
     assert_eq!(view_json(&mut scene)["browseRows"].as_array().unwrap().len(), 6);
     assert!(scene.tree().nodes.iter().any(|n| n.name == "browseSystemsList" && n.visible));
     assert!(scene.tree().nodes.iter().any(|n| n.name == "browseFilesList" && n.visible));
     assert!(crate::eclipse_board::painted(&scene.tree(), "browseModeAll").is_some());
     assert!(crate::eclipse_board::painted(&scene.tree(), "browseTargetTitle").is_some());
+    picture_at(&mut scene, 1920, 1200, &format!("cheats-browse-1920x1200-{backend}.png"));
+    scene.resize(1280, 800);
+    scene.wait(120);
     click_named(&mut scene, "browseModeAll");
     until(&mut scene, "Full Database mode selected", 2000, |s| view_json(s)["browseMatchedOnly"] == false);
     click_named(&mut scene, "browseModeMatched");
@@ -281,23 +404,17 @@ pub fn cheats_oracle(backend: &str) {
     click_named(&mut scene, "browseCloseButton");
     until(&mut scene, "browse overlay closed cleanly", 2000, |s| view_json(s)["browseOpen"] == false && s.property("screens", "shown") == "Tool");
 
-    // 7. Edit & Remove via X -> MenuCard -> #14 Question confirm.
+    // 8. Edit via X (direct editor modal) & Remove via inspectorRemoveBtn -> #14 Question confirm -> Apply.
     scene.pad(UiButton::Screensaver);
-    wait_for(&mut scene, "jobsModel", "cardOpen", "true", 2000);
-    scene.wait(150);
-    scene.pad(UiButton::Accept);
     until(&mut scene, "edit modal opened", 2000, |s| view_json(s)["editorOpen"] == true && view_json(s)["editorTitle"] == "Edit cheat code");
     set_field(&mut scene, 0, "High jump");
     click_named(&mut scene, "cheatEditorSave");
-    until(&mut scene, "edited cheat saved", 2000, |s| view_json(s)["editorOpen"] == false && view_json(s)["inspector"]["name"] == "High jump");
-    scene.pad(UiButton::Screensaver);
-    wait_for(&mut scene, "jobsModel", "cardOpen", "true", 2000);
-    scene.wait(150);
-    scene.pad(UiButton::Down);
-    scene.wait(100);
-    scene.pad(UiButton::Accept);
+    until(&mut scene, "edited cheat staged", 2000, |s| view_json(s)["editorOpen"] == false && view_json(s)["inspector"]["name"] == "High jump");
+    click_named(&mut scene, "inspectorRemoveBtn");
     confirm_question(&mut scene);
-    until(&mut scene, "cheat removed", 2000, |s| view_json(s)["activeSummary"] == "3 of 6 active");
+    until(&mut scene, "cheat removed in working copy", 2000, |s| view_json(s)["activeSummary"] == "4 of 7 active" && view_json(s)["pendingApply"] == true);
+    scene.pad(UiButton::Search);
+    until(&mut scene, "removal applied", 2000, |s| view_json(s)["pendingApply"] == false);
 
     // Leave Tools -> Cheats cleanly.
     scene.pad(UiButton::Back);

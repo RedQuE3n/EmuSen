@@ -9,12 +9,13 @@
 //! read with its console's codecs by `emusen_cheats_parse` (EmuSen_Qt.md §7.7.V). No Qt here.
 
 use super::cores::words::size;
-use super::{Action, Bar, Column, Item, Mark, Pane, Source, Tone, Words};
+use super::{Action, Bar, Column, FileDialogSpec, Item, Mark, Pane, Source, Tone, Words};
 use crate::card::{Pane as CardPane, Row as CardRow};
 use crate::cheats::{count_words, on_words, List, Switch};
 use crate::clients::ClientSource;
 use crate::library::LibrarySource;
-use emusen_crystal_client::consts::CHEAT_DB_STATUS;
+use crate::question::Question;
+use emusen_crystal_client::consts::{CHEAT_DB_PRUNE, CHEAT_DB_STATUS};
 use emusen_crystal_client::service_flags::NO_GAME;
 use emusen_platform_client::cheats::CheatsDatabase;
 use emusen_platform_client::net::{Download, State};
@@ -161,6 +162,13 @@ pub fn made_words(left_out: u64) -> Option<Words> {
     (left_out > 0).then(|| Words::new(format!("Its list was made; {left_out} cheat(s) of the file could not be held in it"), Tone::Attention))
 }
 
+/// Summary reported by the off-thread `CHEAT_DB_PRUNE` worker.
+struct PruneSummary {
+    pruned: usize,
+    bytes: u64,
+    failed: Vec<String>,
+}
+
 /// The tool: the clients it reads through, the address it downloads from, what the last read found, the read going,
 /// the download going with what its thread tells, how the last download ended, and what failed.
 pub struct Cheats {
@@ -172,6 +180,10 @@ pub struct Cheats {
     read_seq: Arc<AtomicU64>,
     read_lock: Arc<Mutex<()>>,
     pub(super) download: Option<(Arc<Download>, Receiver<Words>)>,
+    prune_planning: Option<Receiver<Result<Value, String>>>,
+    pruning: Option<Receiver<Result<(PruneSummary, Found, Option<super::cheats_eclipse::EclipseRead>), String>>>,
+    pending_prune_bytes: u64,
+    pending_question: Option<(Question, String)>,
     outcome: Option<Words>,
     problem: Option<String>,
     acted: Option<String>,
@@ -192,12 +204,79 @@ impl Cheats {
             read_seq: Arc::new(AtomicU64::new(0)),
             read_lock: Arc::new(Mutex::new(())),
             download: None,
+            prune_planning: None,
+            pruning: None,
+            pending_prune_bytes: 0,
+            pending_question: None,
             outcome: None,
             problem: None,
             acted: None,
             eclipse: false,
             eclipse_state: super::cheats_eclipse::State::default(),
         }
+    }
+
+    /// Runs `CHEAT_DB_PRUNE` dry-run off the GUI thread to build the `#14` confirmation prompt.
+    fn start_prune_preview(&mut self) {
+        if self.running() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let source = self.source.clone();
+        emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:prune-plan", emusen_platform_client::diag::ThreadRole::ToolWorker, move || {
+            let res = source
+                .runtime
+                .session_service(0, NO_GAME)
+                .and_then(|s| s.cheat_op(0, CHEAT_DB_PRUNE, &json!({ "apply": false })))
+                .map_err(|e| e.to_string());
+            drop(tx.send(res));
+        });
+        self.prune_planning = Some(rx);
+    }
+
+    /// Applies `CHEAT_DB_PRUNE` and re-reads the database off the GUI thread.
+    fn start_prune_apply(&mut self) {
+        if self.running() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let source = self.source.clone();
+        let want_eclipse = self.eclipse;
+        let req = (want_eclipse && !self.eclipse_state.requested_game.is_empty()).then(|| self.eclipse_state.requested_game.clone());
+        let planned_bytes = self.pending_prune_bytes;
+        let read_lock = self.read_lock.clone();
+        self.eclipse_state.pruning = true;
+        emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:prune-apply", emusen_platform_client::diag::ThreadRole::ToolWorker, move || {
+            let _guard = read_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let run = (|| -> Result<(PruneSummary, Found, Option<super::cheats_eclipse::EclipseRead>), String> {
+                let res = source
+                    .runtime
+                    .session_service(0, NO_GAME)
+                    .and_then(|s| s.cheat_op(0, CHEAT_DB_PRUNE, &json!({ "apply": true })))
+                    .map_err(|e| e.to_string())?;
+                let pruned = res["pruned"].as_u64().unwrap_or(0) as usize;
+                let failed: Vec<String> = res["failed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                let found = read_for(&source, req.as_deref())?;
+                let ec = if want_eclipse {
+                    let mut read = super::cheats_eclipse::read_eclipse_for(&source, &found, req.as_deref())?;
+                    if req.is_none() {
+                        super::cheats_eclipse::ensure_initial_cht(&source, &mut read);
+                    }
+                    Some(read)
+                } else {
+                    None
+                };
+                Ok((PruneSummary { pruned, bytes: planned_bytes, failed }, found, ec))
+            })();
+            drop(tx.send(run));
+        });
+        self.pruning = Some(rx);
     }
 
     /// The download started off the GUI thread, into the folder the last read found; installed when it ends.
@@ -214,6 +293,7 @@ impl Cheats {
         let (source, held) = (self.source.clone(), download.clone());
         emusen_platform_client::diag::spawn_comm("emu-tool-io", "tool-cheats:install", emusen_platform_client::diag::ThreadRole::ToolWorker, move || drop(tx.send(fetch_and_install(&source, &held, &directory))));
         self.download = Some((download, rx));
+        self.eclipse_state.set_downloading(true);
         self.outcome = None;
     }
 
@@ -333,6 +413,12 @@ impl Source for Cheats {
 
     /// The download's progress while it goes, then how it ended, else the database's state.
     fn bar(&self) -> Bar {
+        if self.pruning.is_some() {
+            return Bar { line: Words::text("Pruning unsupported cheat systems\u{2026}"), progress: None, ..Bar::default() };
+        }
+        if self.prune_planning.is_some() {
+            return Bar { line: Words::text("Scanning cheat database\u{2026}"), progress: None, ..Bar::default() };
+        }
         if let Some((download, _)) = &self.download {
             let (_, received, total) = download.progress();
             let line = match total {
@@ -390,7 +476,9 @@ impl Source for Cheats {
     fn answer(&mut self, asked: &str, yes: bool) {
         if self.eclipse {
             let platform = self.source.platform.clone();
-            self.eclipse_state.answer(asked, yes, &platform);
+            if self.eclipse_state.answer(asked, yes, &platform) {
+                self.start_prune_apply();
+            }
         }
     }
 
@@ -430,9 +518,65 @@ impl Source for Cheats {
     }
 
     fn poll(&mut self) -> bool {
+        let plan_told = self.prune_planning.as_ref().map(|rx| rx.try_recv());
+        if let Some(res @ (Ok(_) | Err(TryRecvError::Disconnected))) = plan_told {
+            self.prune_planning = None;
+            match res.unwrap_or_else(|_| Err("Prune scan worker ended unexpectedly.".to_owned())) {
+                Ok(plan) => {
+                    if plan["can_apply"].as_bool() == Some(true) {
+                        let removing = plan["removing"].as_array().map_or(&[][..], Vec::as_slice);
+                        let sys_count = removing.len();
+                        let file_count: u64 = removing.iter().filter_map(|r| r["files"].as_u64()).sum();
+                        let byte_count: u64 = removing.iter().filter_map(|r| r["bytes"].as_u64()).sum();
+                        let keep_count = plan["keeping"].as_array().map_or(0, Vec::len);
+                        self.pending_prune_bytes = byte_count;
+                        let msg = format!(
+                            "Remove {sys_count} system folder(s) ({file_count} .cht files, {}) that no installed core supports? {keep_count} supported system(s) will be kept.",
+                            size(byte_count)
+                        );
+                        let q = super::cheats_eclipse::two_choice_question("Prune Unsupported Cheat Systems?", &[&msg], "Cancel", "Prune Database");
+                        self.pending_question = Some((q, super::cheats_eclipse::ASK_PRUNE_DB.to_owned()));
+                    } else {
+                        let reason = plan["reason"].as_str().unwrap_or("all systems supported.");
+                        self.eclipse_state.status_note = format!("Nothing to prune: {reason}");
+                    }
+                }
+                Err(why) => self.eclipse_state.status_note = format!("Could not check database prune: {why}"),
+            }
+            return true;
+        }
+        let prune_told = self.pruning.as_ref().map(|rx| rx.try_recv());
+        if let Some(res @ (Ok(_) | Err(TryRecvError::Disconnected))) = prune_told {
+            self.pruning = None;
+            self.eclipse_state.pruning = false;
+            match res.unwrap_or_else(|_| Err("Prune worker ended unexpectedly.".to_owned())) {
+                Ok((summary, found, ec)) => {
+                    let target_key = self.eclipse.then(|| self.eclipse_state.requested_game.clone());
+                    if let Some(eclipse_read) = ec {
+                        self.eclipse_state.take_read(eclipse_read, target_key);
+                        self.eclipse_state.ensure_current_cht(&self.source);
+                    }
+                    self.found = Some(found);
+                    self.problem = None;
+                    let mut note = format!("Pruned {} unsupported system(s) ({} freed).", summary.pruned, size(summary.bytes));
+                    if !summary.failed.is_empty() {
+                        note.push_str(&format!(" {} failed.", summary.failed.len()));
+                    }
+                    self.eclipse_state.status_note = note.clone();
+                    self.outcome = Some(Words::new(note, Tone::Success));
+                }
+                Err(why) => {
+                    let note = format!("Prune failed: {why}");
+                    self.eclipse_state.status_note = note.clone();
+                    self.outcome = Some(Words::new(note, Tone::Error));
+                }
+            }
+            return true;
+        }
         let told = self.download.as_ref().map(|(_, told)| told.try_recv());
         if let Some(ended @ (Ok(_) | Err(TryRecvError::Disconnected))) = told {
             self.download = None;
+            self.eclipse_state.set_downloading(false);
             let words = ended.unwrap_or_else(|_| Words::new("The download's thread ended without a word", Tone::Error));
             if self.eclipse {
                 self.eclipse_state.status_note = words.words.clone();
@@ -441,7 +585,7 @@ impl Source for Cheats {
             self.refresh();
             return true;
         }
-        if self.download.is_some() {
+        if self.download.is_some() || self.prune_planning.is_some() || self.pruning.is_some() {
             return true;
         }
         let Some((gen, target_key, read)) = self.reading.as_ref().and_then(|(gen, target, r)| r.try_recv().ok().map(|res| (*gen, target.clone(), res))) else { return false };
@@ -473,9 +617,13 @@ impl Source for Cheats {
         true
     }
 
-    /// While the read or the download goes, so the screen's timer polls for it.
+    /// While the read, download, or prune goes, so the screen's timer polls for it.
     fn running(&self) -> bool {
-        self.reading.is_some() || self.download.is_some()
+        self.reading.is_some() || self.download.is_some() || self.prune_planning.is_some() || self.pruning.is_some()
+    }
+
+    fn take_pending_question(&mut self) -> Option<(Question, String)> {
+        self.pending_question.take()
     }
 
     fn acted_on(&mut self) -> Option<String> {
@@ -531,15 +679,19 @@ impl Source for Cheats {
 
     fn eclipse_act(&mut self, action: &str, key: Option<&str>) -> super::Effect {
         let platform = self.source.platform.clone();
-        let (eff, db_toggle) = self.eclipse_state.eclipse_act(&platform, action, key, self.download.is_some());
+        let (eff, followup) = self.eclipse_state.eclipse_act(&platform, action, key, self.download.is_some());
         self.eclipse_state.ensure_current_cht(&self.source);
         self.eclipse_state.ensure_browse_preview(&self.source);
-        if db_toggle {
-            if self.download.is_some() {
-                self.stop();
-            } else {
-                self.get();
+        match followup {
+            super::cheats_eclipse::ActFollowup::None => {}
+            super::cheats_eclipse::ActFollowup::ToggleDownload => {
+                if self.download.is_some() {
+                    self.stop();
+                } else {
+                    self.get();
+                }
             }
+            super::cheats_eclipse::ActFollowup::PrunePreview => self.start_prune_preview(),
         }
         eff
     }
@@ -578,25 +730,38 @@ impl Source for Cheats {
             25 => "browseNextTarget",
             26 => "browseStartTyping",
             27 => super::cheats_eclipse::ACT_LIVE_SEARCH,
-            28 => super::cheats_eclipse::ACT_AUTO_TRIM,
-            29 => super::cheats_eclipse::ACT_TRIM_DB,
+            28 => super::cheats_eclipse::ACT_APPLY,
+            29 => super::cheats_eclipse::ACT_PRUNE_PREVIEW,
             30 => super::cheats_eclipse::ACT_DISABLE_ALL,
             31 => super::cheats_eclipse::ACT_SELECT_SYSTEM,
             32 => super::cheats_eclipse::ACT_SELECT_GAME,
-            33 => super::cheats_eclipse::ACT_INLINE_SAVE,
-            34 => super::cheats_eclipse::ACT_INLINE_DUP,
+            33 => super::cheats_eclipse::ACT_LOAD_CHT,
+            34 => super::cheats_eclipse::ACT_DUPLICATE,
             35 => super::cheats_eclipse::ACT_REMOVE_ROW,
             36 => super::cheats_eclipse::ACT_EDIT_ROW,
+            37 => super::cheats_eclipse::ACT_SAVE_CHT,
+            38 => super::cheats_eclipse::ACT_ACK_LEAVE,
             _ => return super::Effect::Done,
         };
         self.eclipse_act(action, key)
     }
 
+    fn eclipse_file_dialog(&self, host_action: &str) -> Option<FileDialogSpec> {
+        self.eclipse_state.file_dialog_spec(host_action)
+    }
+
+    fn eclipse_file_chosen(&mut self, host_action: &str, path: Option<&str>) {
+        let platform = self.source.platform.clone();
+        self.eclipse_state.file_chosen(&platform, host_action, path);
+    }
+
     fn eclipse_navigate(&mut self, dir: &str) -> super::Effect {
+        self.eclipse_state.set_downloading(self.download.is_some());
         self.eclipse_state.navigate(dir)
     }
 
     fn eclipse_nav(&mut self, code: i32) -> super::Effect {
+        self.eclipse_state.set_downloading(self.download.is_some());
         let eff = match code {
             0 => self.eclipse_state.navigate("up"),
             1 => self.eclipse_state.navigate("down"),

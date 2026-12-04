@@ -116,6 +116,21 @@ impl Action {
     }
 }
 
+/// Host action keys for native Open/Save file dialogs driven by Eclipse tools.
+pub const CHOOSE_PATCH_FILE: &str = crate::tools::packages_eclipse::CHOOSE_PATCH_FILE;
+pub const CHEATS_LOAD_CHT_FILE: &str = "cheats:loadChtFile";
+pub const CHEATS_SAVE_CHT_FILE: &str = "cheats:saveChtFile";
+
+/// Descriptor for a native Open or Save file dialog requested by an Eclipse tool.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileDialogSpec {
+    pub title: String,
+    pub folder: String,
+    pub filters: Vec<String>,
+    pub save_mode: bool,
+    pub default_suffix: String,
+}
+
 /// What a source's action asks of the screen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -285,6 +300,24 @@ pub trait Source {
     fn eclipse_patch_chosen(&mut self, _path: Option<&str>) {}
     /// Optional start folder and name filters for the Eclipse patch file dialog.
     fn eclipse_patch_dialog(&self) -> Option<(String, Vec<String>)> {
+        None
+    }
+    /// Generalized file dialog descriptor for Eclipse tools (defaults to the patch dialog).
+    fn eclipse_file_dialog(&self, _host_action: &str) -> Option<FileDialogSpec> {
+        self.eclipse_patch_dialog().map(|(folder, filters)| FileDialogSpec {
+            title: "Choose a patch file".to_owned(),
+            folder,
+            filters,
+            save_mode: false,
+            default_suffix: String::new(),
+        })
+    }
+    /// Generalized chosen-file callback for Eclipse tools (defaults to the patch callback).
+    fn eclipse_file_chosen(&mut self, _host_action: &str, path: Option<&str>) {
+        self.eclipse_patch_chosen(path);
+    }
+    /// Takes a queued confirmation question raised by an asynchronous worker on poll.
+    fn take_pending_question(&mut self) -> Option<(Question, String)> {
         None
     }
 }
@@ -649,6 +682,14 @@ impl<S: Source> Tool<S> {
         self.source.eclipse_patch_dialog()
     }
 
+    pub fn eclipse_file_dialog(&self, host_action: &str) -> Option<FileDialogSpec> {
+        self.source.eclipse_file_dialog(host_action)
+    }
+
+    pub fn eclipse_file_chosen(&mut self, host_action: &str, path: Option<&str>) {
+        self.source.eclipse_file_chosen(host_action, path);
+    }
+
     pub fn eclipse_navigate(&mut self, dir: &str) -> Option<String> {
         let effect = self.source.eclipse_navigate(dir);
         self.take_eclipse(effect, None)
@@ -827,6 +868,9 @@ impl<S: Source> Tool<S> {
     /// The source's jobs taken; a run's end clears the marks, and the row it acted on is focused again.
     pub fn poll(&mut self) -> bool {
         let changed = self.source.poll();
+        if let Some((question, asked)) = self.source.take_pending_question() {
+            self.asked = Some((question, Asked::Source(asked)));
+        }
         self.end_run();
         changed
     }
@@ -1064,6 +1108,15 @@ impl Source for Box<dyn Source> {
     }
     fn eclipse_patch_dialog(&self) -> Option<(String, Vec<String>)> {
         (**self).eclipse_patch_dialog()
+    }
+    fn eclipse_file_dialog(&self, host_action: &str) -> Option<FileDialogSpec> {
+        (**self).eclipse_file_dialog(host_action)
+    }
+    fn eclipse_file_chosen(&mut self, host_action: &str, path: Option<&str>) {
+        (**self).eclipse_file_chosen(host_action, path)
+    }
+    fn take_pending_question(&mut self) -> Option<(Question, String)> {
+        (**self).take_pending_question()
     }
 }
 

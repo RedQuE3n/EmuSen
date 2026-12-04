@@ -121,6 +121,8 @@ pub mod qobject {
         #[qproperty(QString, file_dialog_title, cxx_name = "fileDialogTitle", READ, NOTIFY)]
         #[qproperty(QUrl, file_dialog_folder, cxx_name = "fileDialogFolder", READ, NOTIFY)]
         #[qproperty(QStringList, file_dialog_filters, cxx_name = "fileDialogFilters", READ, NOTIFY)]
+        #[qproperty(i32, file_dialog_mode, cxx_name = "fileDialogMode", READ, NOTIFY)]
+        #[qproperty(QString, file_dialog_default_suffix, cxx_name = "fileDialogDefaultSuffix", READ, NOTIFY)]
         /// The question over the screen: the plan, or one the tool asks.
         #[qproperty(bool, asking, READ, NOTIFY)]
         #[qproperty(QString, question_title, cxx_name = "questionTitle", READ, NOTIFY)]
@@ -348,6 +350,9 @@ pub struct ToolModelRust {
     file_dialog_title: QString,
     file_dialog_folder: QUrl,
     file_dialog_filters: QStringList,
+    file_dialog_mode: i32,
+    file_dialog_default_suffix: QString,
+    active_file_host: String,
     asking: bool,
     question_title: QString,
     question_sentences: QStringList,
@@ -440,6 +445,9 @@ impl Default for ToolModelRust {
             file_dialog_title: QString::from("Choose a patch file"),
             file_dialog_folder: QUrl::default(),
             file_dialog_filters: list(&["Patches (*.ips *.bps *.ups)".to_owned(), "All files (*)".to_owned()]),
+            file_dialog_mode: 0,
+            file_dialog_default_suffix: QString::default(),
+            active_file_host: String::new(),
             asking: false,
             question_title: QString::default(),
             question_sentences: QStringList::default(),
@@ -598,16 +606,18 @@ impl qobject::ToolModel {
     }
 
     fn change(mut self: Pin<&mut Self>, change: impl FnOnce(&mut Tool<Box<dyn Source>>) -> Option<String>) {
-        let (host, lib_dirty, patch_dialog, cheats_dirty, master_dirty) = {
+        let is_file_host = |h: &str| {
+            matches!(
+                h,
+                crate::tools::CHOOSE_PATCH_FILE | crate::tools::CHEATS_LOAD_CHT_FILE | crate::tools::CHEATS_SAVE_CHT_FILE
+            )
+        };
+        let (host, lib_dirty, file_dialog, cheats_dirty, master_dirty) = {
             let mut rust = self.as_mut().rust_mut();
             let Some(tool) = rust.shown.as_mut() else { return };
             let host = change(tool);
             let lib_dirty = tool.source.take_library_changed();
-            let dlg = if host.as_deref() == Some(crate::tools::packages_eclipse::CHOOSE_PATCH_FILE) {
-                tool.eclipse_patch_dialog()
-            } else {
-                None
-            };
+            let dlg = host.as_deref().filter(|h| is_file_host(h)).and_then(|h| tool.eclipse_file_dialog(h));
             let cheats_dirty = tool.source.take_cheats_changed();
             let master_dirty = tool.source.take_master_changed();
             (host, lib_dirty, dlg, cheats_dirty, master_dirty)
@@ -624,17 +634,24 @@ impl qobject::ToolModel {
             self.as_mut().master_cheats_changed();
             self.as_mut().cheats_master_toggled(on);
         }
-        if host.as_deref() == Some(crate::tools::packages_eclipse::CHOOSE_PATCH_FILE) {
-            let (folder_str, filters) = patch_dialog.unwrap_or_default();
-            let qfolder = QString::from(folder_str.as_str());
-            let url = if folder_str.is_empty() {
+        if let Some(h) = host.as_deref().filter(|h| is_file_host(h)) {
+            self.as_mut().rust_mut().active_file_host = h.to_owned();
+            let spec = file_dialog.unwrap_or_default();
+            let qtitle = QString::from(spec.title.as_str());
+            let qfolder = QString::from(spec.folder.as_str());
+            let url = if spec.folder.is_empty() {
                 QUrl::default()
             } else {
                 QUrl::from(&crate::folders::ffi::url_of(&qfolder))
             };
-            let qfilters = list(&filters);
+            let qfilters = list(&spec.filters);
+            let mode = i32::from(spec.save_mode);
+            let qsuffix = QString::from(spec.default_suffix.as_str());
+            put!(self, file_dialog_title, qtitle, file_dialog_title_changed);
             put!(self, file_dialog_folder, url, file_dialog_folder_changed);
             put!(self, file_dialog_filters, qfilters, file_dialog_filters_changed);
+            put!(self, file_dialog_mode, mode, file_dialog_mode_changed);
+            put!(self, file_dialog_default_suffix, qsuffix, file_dialog_default_suffix_changed);
             if self.file_catching {
                 put!(self, file_asked, qfolder, file_asked_changed);
                 put!(self, file_waiting, true, file_waiting_changed);
@@ -860,8 +877,9 @@ impl qobject::ToolModel {
             self.cancel_patch_file();
             return;
         }
+        let host = self.active_file_host.clone();
         self.with(move |t| {
-            t.eclipse_patch_chosen(Some(&path));
+            t.eclipse_file_chosen(&host, Some(&path));
             None
         });
     }
@@ -873,16 +891,18 @@ impl qobject::ToolModel {
             self.cancel_patch_file();
             return;
         }
+        let host = self.active_file_host.clone();
         self.with(move |t| {
-            t.eclipse_patch_chosen(Some(&path));
+            t.eclipse_file_chosen(&host, Some(&path));
             None
         });
     }
 
     pub fn cancel_patch_file(mut self: Pin<&mut Self>) {
         put!(self, file_waiting, false, file_waiting_changed);
+        let host = self.active_file_host.clone();
         self.with(move |t| {
-            t.eclipse_patch_chosen(None);
+            t.eclipse_file_chosen(&host, None);
             None
         });
     }
@@ -1238,7 +1258,7 @@ fn split_eclipse_view(screen: i32, view: Option<&Value>) -> SplitEclipseView {
             let orig_idx = take_i32(&mut map, "focusedOrigIndex", -1);
             map.remove("focusedVisualIndex");
             map.remove("focusedRowY");
-            out.focused_zone = take_i32(&mut map, "zoneCode", 2);
+            out.focused_zone = take_i32(&mut map, "zoneCode", 3);
             out.aux_index = take_i32(&mut map, "browseCursor", 0);
             out.counter = take_str(&mut map, "positionCounter");
             out.focused_key = if orig_idx >= 0 { orig_idx.to_string() } else { String::new() };
@@ -1246,6 +1266,7 @@ fn split_eclipse_view(screen: i32, view: Option<&Value>) -> SplitEclipseView {
             if let Some(Value::Object(ref mut db)) = map.get_mut("dbCard") {
                 db.remove("browseFocused");
                 db.remove("updateFocused");
+                db.remove("pruneFocused");
             }
             if let Some(Value::Object(ref mut add)) = map.get_mut("addCard") {
                 add.remove("focused");

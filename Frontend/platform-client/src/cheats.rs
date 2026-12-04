@@ -99,4 +99,11 @@ impl Platform {
         let bytes = self.read(|o, l| unsafe { self.lib.emusen_cheats_prune_apply(r.as_ptr(), r.len(), o, l) })?.unwrap_or_default();
         json("cheats_prune_apply", &bytes)
     }
+
+    /// The libretro `.cht` text `emusen_cheats_write` builds for `{"cheats": [...]}`.
+    pub fn cheats_write(&self, request: &Value) -> Result<String> {
+        let r = to_json(request);
+        let bytes = self.read(|o, l| unsafe { self.lib.emusen_cheats_write(r.as_ptr(), r.len(), o, l) })?.unwrap_or_default();
+        crate::out::string("cheats_write", bytes)
+    }
 }

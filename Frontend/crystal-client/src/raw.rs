@@ -4,8 +4,8 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case, dead_code, clippy::all)]
 
 pub const EMUSEN_SESSION_MAJOR: u32 = 1;
-pub const EMUSEN_SESSION_MINOR: u32 = 6;
-pub const EMUSEN_SESSION_VERSION: u32 = 65542;
+pub const EMUSEN_SESSION_MINOR: u32 = 7;
+pub const EMUSEN_SESSION_VERSION: u32 = 65543;
 pub const EMUSEN_SESSION_SERVICE: &[u8; 15] = b"emusen.session\0";
 pub const EMUSEN_SVC_NULL: i32 = -1;
 pub const EMUSEN_SVC_BAD_STRING: i32 = -5;
@@ -28,6 +28,7 @@ pub const EMUSEN_SESSION_RUN_TO_ADDRESS: u32 = 5;
 pub const EMUSEN_SESSION_RUN_TO_INTERRUPT: u32 = 6;
 pub const EMUSEN_SESSION_RUN_TO_SCANLINE: u32 = 7;
 pub const EMUSEN_SESSION_RUN_TO_FRAME: u32 = 8;
+pub const EMUSEN_SESSION_RUN_TO_DOT: u32 = 9;
 pub const EMUSEN_SESSION_FRAME_CALL: u32 = 0;
 pub const EMUSEN_SESSION_INTERRUPT_NMI: u32 = 1;
 pub const EMUSEN_SESSION_INTERRUPT_IRQ: u32 = 2;
@@ -64,6 +65,26 @@ pub const EMUSEN_SESSION_COUNTERS_AT: u32 = 4;
 pub const EMUSEN_SESSION_COUNTERS_TOTALS: u32 = 5;
 pub const EMUSEN_SESSION_COUNTERS_HOTTEST: u32 = 6;
 pub const EMUSEN_SESSION_COUNTERS_UNTOUCHED: u32 = 7;
+pub const EMUSEN_SESSION_COUNTERS_SLICE: u32 = 8;
+pub const EMUSEN_SESSION_TRACE_ARM: u32 = 0;
+pub const EMUSEN_SESSION_TRACE_DISARM: u32 = 1;
+pub const EMUSEN_SESSION_TRACE_CLEAR: u32 = 2;
+pub const EMUSEN_SESSION_TRACE_STATUS: u32 = 3;
+pub const EMUSEN_SESSION_TRACE_TAIL: u32 = 4;
+pub const EMUSEN_SESSION_TRACE_EXPORT: u32 = 5;
+pub const EMUSEN_SESSION_TRACE_STREAM: u32 = 6;
+pub const EMUSEN_SESSION_HW_EVENTS_ARM: u32 = 0;
+pub const EMUSEN_SESSION_HW_EVENTS_DISARM: u32 = 1;
+pub const EMUSEN_SESSION_HW_EVENTS_STATUS: u32 = 2;
+pub const EMUSEN_SESSION_HW_EVENTS_SNAPSHOT: u32 = 3;
+pub const EMUSEN_SESSION_HW_EVENTS_CANVAS: u32 = 4;
+pub const EMUSEN_SESSION_CDL_ARM: u32 = 0;
+pub const EMUSEN_SESSION_CDL_DISARM: u32 = 1;
+pub const EMUSEN_SESSION_CDL_CLEAR: u32 = 2;
+pub const EMUSEN_SESSION_CDL_STATUS: u32 = 3;
+pub const EMUSEN_SESSION_CDL_SLICE: u32 = 4;
+pub const EMUSEN_SESSION_CDL_EXPORT: u32 = 5;
+pub const EMUSEN_SESSION_CDL_IMPORT: u32 = 6;
 pub const EMUSEN_SESSION_DMA_LOG_ARM: u32 = 0;
 pub const EMUSEN_SESSION_DMA_LOG_DISARM: u32 = 1;
 pub const EMUSEN_SESSION_DMA_LOG_CLEAR: u32 = 2;
@@ -561,10 +582,63 @@ pub struct emusen_session_v1 {
             len: usize,
         ) -> i64,
     >,
+    pub trace_op: ::std::option::Option<
+        unsafe extern "C" fn(
+            ctx: *mut ::std::os::raw::c_void,
+            session: u32,
+            op: u32,
+            args: *const u8,
+            args_len: usize,
+            out: *mut u8,
+            len: usize,
+        ) -> i64,
+    >,
+    pub hw_events_op: ::std::option::Option<
+        unsafe extern "C" fn(
+            ctx: *mut ::std::os::raw::c_void,
+            session: u32,
+            op: u32,
+            args: *const u8,
+            args_len: usize,
+            out: *mut u8,
+            len: usize,
+        ) -> i64,
+    >,
+    pub cdl_op: ::std::option::Option<
+        unsafe extern "C" fn(
+            ctx: *mut ::std::os::raw::c_void,
+            session: u32,
+            op: u32,
+            args: *const u8,
+            args_len: usize,
+            out: *mut u8,
+            len: usize,
+        ) -> i64,
+    >,
+    pub mmio_registers: ::std::option::Option<
+        unsafe extern "C" fn(
+            ctx: *mut ::std::os::raw::c_void,
+            session: u32,
+            group: *const u8,
+            group_len: usize,
+            out: *mut u8,
+            len: usize,
+        ) -> i64,
+    >,
+    pub space_search: ::std::option::Option<
+        unsafe extern "C" fn(
+            ctx: *mut ::std::os::raw::c_void,
+            session: u32,
+            args: *const u8,
+            args_len: usize,
+            out: *mut u8,
+            len: usize,
+        ) -> i64,
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of emusen_session_v1"][::std::mem::size_of::<emusen_session_v1>() - 704usize];
+    ["Size of emusen_session_v1"][::std::mem::size_of::<emusen_session_v1>() - 744usize];
     ["Alignment of emusen_session_v1"][::std::mem::align_of::<emusen_session_v1>() - 8usize];
     ["Offset of field: emusen_session_v1::size"][::std::mem::offset_of!(emusen_session_v1, size) - 0usize];
     ["Offset of field: emusen_session_v1::version"][::std::mem::offset_of!(emusen_session_v1, version) - 4usize];
@@ -655,6 +729,11 @@ const _: () = {
     ["Offset of field: emusen_session_v1::debug_caps"][::std::mem::offset_of!(emusen_session_v1, debug_caps) - 680usize];
     ["Offset of field: emusen_session_v1::tilemap_layers"][::std::mem::offset_of!(emusen_session_v1, tilemap_layers) - 688usize];
     ["Offset of field: emusen_session_v1::gfx_view"][::std::mem::offset_of!(emusen_session_v1, gfx_view) - 696usize];
+    ["Offset of field: emusen_session_v1::trace_op"][::std::mem::offset_of!(emusen_session_v1, trace_op) - 704usize];
+    ["Offset of field: emusen_session_v1::hw_events_op"][::std::mem::offset_of!(emusen_session_v1, hw_events_op) - 712usize];
+    ["Offset of field: emusen_session_v1::cdl_op"][::std::mem::offset_of!(emusen_session_v1, cdl_op) - 720usize];
+    ["Offset of field: emusen_session_v1::mmio_registers"][::std::mem::offset_of!(emusen_session_v1, mmio_registers) - 728usize];
+    ["Offset of field: emusen_session_v1::space_search"][::std::mem::offset_of!(emusen_session_v1, space_search) - 736usize];
 };
 impl Default for emusen_session_v1 {
     fn default() -> Self {

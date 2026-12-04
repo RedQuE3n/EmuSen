@@ -580,6 +580,27 @@ pub fn runto(call: &Call, parts: &[String]) -> Run {
             session.run_control(abi::run::TO_SCANLINE, processor, i64::from(scanline))?;
             Ok(Answer::ok(format!("Running to scanline {scanline}...")))
         }
+        "dot" => {
+            if parts.len() < 4 {
+                return Ok(Answer::ok("Usage: runto dot <scanline|any> <dot>"));
+            }
+            let scanline = if parts[2].eq_ignore_ascii_case("any") || parts[2] == "*" {
+                -2i32
+            } else {
+                parts[2].trim().parse::<i32>().map_err(|e| e.to_string())?
+            };
+            let dot = parts[3].trim().parse::<i32>().map_err(|e| e.to_string())?;
+            if dot < 0 {
+                return Ok(Answer::fail("Dot must be non-negative."));
+            }
+            let arg = (i64::from(scanline) << 32) | i64::from(dot as u32);
+            session.run_control(abi::run::TO_DOT, processor, arg)?;
+            if scanline == -2 {
+                Ok(Answer::ok(format!("Running to dot {dot} on any scanline...")))
+            } else {
+                Ok(Answer::ok(format!("Running to scanline {scanline} dot {dot}...")))
+            }
+        }
         "frame" => {
             let frame = if parts.len() > 2 { parts[2].trim().parse::<i64>().map_err(|e| e.to_string())? } else { session.info()?.int("frame") + 1 };
             session.run_control(abi::run::TO_FRAME, processor, frame)?;
@@ -587,7 +608,7 @@ pub fn runto(call: &Call, parts: &[String]) -> Run {
         }
         _ => {
             let Ok(address) = parse_hex(&parts[1]) else {
-                let subcommands = ["nmi", "irq", "brk", "cop", "scanline", "frame"];
+                let subcommands = ["nmi", "irq", "brk", "cop", "scanline", "dot", "frame"];
                 return Ok(Answer::ok(format!("Unknown 'runto' target '{}'.{} Try {} or an address.", parts[1], emusen_suggest::hint(&parts[1], &subcommands, 2), subcommands.join("/"))));
             };
             let id = session.run_control(abi::run::TO_ADDRESS, processor, i64::from(address as u32))?;
@@ -667,11 +688,177 @@ pub fn resume(call: &Call) -> Run {
 
 pub fn trace(call: &Call, parts: &[String]) -> Run {
     if parts.len() < 2 {
-        return Ok(Answer::ok("Usage: trace <count> | trace off"));
+        return Ok(Answer::ok(usage("trace")));
     }
-    let traces = session(call).ok().and_then(|s| s.can("trace").ok().filter(|&can| can).map(|_| s));
-    let Some(session) = traces else { return Ok(Answer::ok("No CPU trace switch is registered for this target.")) };
-    if parts[1].eq_ignore_ascii_case("off") {
+    let session = match required(call) {
+        Ok(session) => session,
+        Err(refused) => return Ok(refused),
+    };
+    let sub = parts[1].to_ascii_lowercase();
+    if session.has_trace_op() {
+        match sub.as_str() {
+            "on" => {
+                let mut capacity = 65_536i64;
+                let mut condition: Option<String> = None;
+                let mut memory = true;
+                let mut registers = true;
+                let mut processors: Vec<u32> = Vec::new();
+                let mut i = 2usize;
+                while i < parts.len() {
+                    match parts[i].as_str() {
+                        "--cap" if i + 1 < parts.len() => {
+                            i += 1;
+                            capacity = parts[i].parse::<i64>().map_err(|e| e.to_string())?;
+                        }
+                        "--cond" if i + 1 < parts.len() => {
+                            i += 1;
+                            condition = Some(parts[i].clone());
+                        }
+                        "--cpu" if i + 1 < parts.len() => {
+                            i += 1;
+                            processors.push(parts[i].parse::<u32>().map_err(|e| e.to_string())?);
+                        }
+                        "--no-mem" => memory = false,
+                        "--no-regs" => registers = false,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if processors.is_empty() {
+                    processors.push(0);
+                }
+                let args = serde_json::json!({
+                    "processors": processors,
+                    "capacity": capacity,
+                    "condition": condition,
+                    "memory": memory,
+                    "registers": registers,
+                })
+                .to_string();
+                session.trace_op(abi::trace::ARM, &args)?;
+                return Ok(Answer::ok(format!("Trace armed (capacity {capacity}).")));
+            }
+            "off" => {
+                session.trace_op(abi::trace::DISARM, "{}")?;
+                return Ok(Answer::ok("Trace disabled."));
+            }
+            "clear" => {
+                session.trace_op(abi::trace::CLEAR, "{}")?;
+                return Ok(Answer::ok("Trace buffer cleared."));
+            }
+            "status" => {
+                let json_out = parts.iter().any(|p| p == "--json");
+                let raw = session.trace_op(abi::trace::STATUS, "{}")?;
+                let doc: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+                if json_out {
+                    return Ok(Answer::ok(doc.to_string()));
+                }
+                let stream = doc.optional_text("streaming_path").unwrap_or_else(|| "(off)".into());
+                let cond = doc.optional_text("condition").unwrap_or_else(|| "(none)".into());
+                return Ok(Answer::ok(format!(
+                    "Trace: supported={} armed={} mask=0x{:X} buffered={}/{} total={} stream={} cond={}",
+                    doc.flag("supported"),
+                    doc.flag("armed"),
+                    doc.int("processor_mask"),
+                    doc.int("buffered"),
+                    doc.int("capacity"),
+                    doc.int("total_recorded"),
+                    stream,
+                    cond
+                )));
+            }
+            "tail" => {
+                let mut count = 20i64;
+                let mut offset = 0i64;
+                let mut processor: Option<i64> = None;
+                let mut json_out = false;
+                let mut i = 2usize;
+                while i < parts.len() {
+                    match parts[i].as_str() {
+                        "--json" => json_out = true,
+                        "--offset" if i + 1 < parts.len() => {
+                            i += 1;
+                            offset = parts[i].parse::<i64>().map_err(|e| e.to_string())?;
+                        }
+                        "--cpu" if i + 1 < parts.len() => {
+                            i += 1;
+                            processor = Some(parts[i].parse::<i64>().map_err(|e| e.to_string())?);
+                        }
+                        other => {
+                            if let Ok(n) = other.parse::<i64>() {
+                                count = n;
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                let args = serde_json::json!({"count": count, "offset": offset, "processor": processor}).to_string();
+                let raw = session.trace_op(abi::trace::TAIL, &args)?;
+                let doc: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+                if json_out {
+                    return Ok(Answer::ok(doc.to_string()));
+                }
+                let rows = doc.list("rows");
+                if rows.is_empty() {
+                    return Ok(Answer::ok("Trace buffer is empty."));
+                }
+                let mut lines = Vec::with_capacity(rows.len());
+                for r in rows {
+                    let mut line = format!(
+                        "  {} {:<8} {:<10} {:<12} {:<6} {}",
+                        r.text("cpu_name"),
+                        if r.int("scanline") >= 0 { format!("SL:{:03}", r.int("scanline")) } else { format!("C:{}", r.int("cycle")) },
+                        r.text("pc_text"),
+                        r.text("bytes_text"),
+                        r.text("mnemonic"),
+                        r.text("operands")
+                    );
+                    if let Some(lbl) = r.optional_text("label") {
+                        line.push_str(&format!(" ; {lbl}"));
+                    }
+                    let regs = r.text("regs_text");
+                    if !regs.is_empty() {
+                        line.push_str(&format!("  {regs}"));
+                    }
+                    let mem = r.text("mem_text");
+                    if !mem.is_empty() {
+                        line.push_str(&format!("  {mem}"));
+                    }
+                    lines.push(line);
+                }
+                return Ok(Answer::ok(lines.join("\n")));
+            }
+            "export" => {
+                if parts.len() < 3 {
+                    return Ok(Answer::ok("Usage: trace export <path> [<count>]"));
+                }
+                let Ok(path) = call.resolve(&parts[2]) else { return Ok(Answer::fail(format!("Path outside this sandbox: {}", parts[2]))) };
+                let count = parts.get(3).and_then(|s| s.parse::<i64>().ok());
+                let args = serde_json::json!({"path": path, "count": count}).to_string();
+                let raw = session.trace_op(abi::trace::EXPORT, &args)?;
+                let doc: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+                return Ok(Answer::ok(format!("Exported {} trace row(s) to {}.", doc.int("written"), parts[2])));
+            }
+            "stream" => {
+                if parts.len() < 3 {
+                    return Ok(Answer::ok("Usage: trace stream <path|off>"));
+                }
+                if parts[2].eq_ignore_ascii_case("off") {
+                    session.trace_op(abi::trace::STREAM, r#"{"path":null}"#)?;
+                    return Ok(Answer::ok("Trace file streaming stopped."));
+                }
+                let Ok(path) = call.resolve(&parts[2]) else { return Ok(Answer::fail(format!("Path outside this sandbox: {}", parts[2]))) };
+                let args = serde_json::json!({"path": path}).to_string();
+                session.trace_op(abi::trace::STREAM, &args)?;
+                return Ok(Answer::ok(format!("Streaming trace to {}.", parts[2])));
+            }
+            _ => {}
+        }
+    }
+    if !session.can("trace")? {
+        return Ok(Answer::ok("No CPU trace switch is registered for this target."));
+    }
+    if sub == "off" {
         session.trace_off(0)?;
         return Ok(Answer::ok("Trace disabled."));
     }

@@ -17,7 +17,10 @@ pub(crate) type Run = Result<Answer, String>;
 /// The commands this module has, with their read-only flags and today's usage lines.
 pub const COMMANDS: &[(&str, bool, &str)] = &[
     ("spaces", true, "  spaces                        list available memory spaces"),
-    ("mem", true, "  mem <space> <addr> [<len>] [--json]  hexdump <len> bytes (default 16) from <space> at <addr>"),
+    ("mem", true, concat!(
+        "  mem <space> <addr> [<len>] [--json]  hexdump <len> bytes (default 16) from <space> at <addr>\n",
+        "  mem find <space> <pattern> [--kind hex|u8|u16le|u16be|u32le|u32be|ascii|utf8|relative] [--limit N] [--json]"
+    )),
     ("write", false, "  write <space> <addr> <value> [-w 1|2|4] [--le|--be] [--dec|--float] [--json]  write 1, 2, or 4 bytes"),
     ("regs", true, concat!(
         "  regs                          CPU + video (+ APU/coprocessor) registers\n",
@@ -110,6 +113,7 @@ pub const COMMANDS: &[(&str, bool, &str)] = &[
     ("gfxview", true, concat!(
         "  gfxview [<id>] [--json]       list hardware graphics views or inspect a view (image or command stream)"
     )),
+    ("mmio", true, "  mmio [<group>] [--json]       inspect decoded hardware MMIO/unit registers and bitfields"),
 ];
 
 /// The module: one value, its per-shell state in the call's slot.
@@ -172,6 +176,7 @@ impl Module for Debug {
             "debugcaps" => views::debugcaps(call, &args),
             "tilemaps" => views::tilemaps(call, &args),
             "gfxview" => views::gfxview(call, &args),
+            "mmio" => views::mmio(call, &args),
             other => Err(format!("emusen.debug has no command '{other}'")),
         };
         call.answer(answer.unwrap_or_else(Answer::fault))
@@ -189,6 +194,6 @@ mod tests {
             assert_eq!(manifest.matches(&format!("\"name\":\"{name}\"")).count(), 1, "{name}");
         }
         assert!(manifest.contains("\"services\":[{\"name\":\"emusen.session\",\"major\":1,\"minor\":0,\"required\":false}]"));
-        assert_eq!(COMMANDS.len(), 29);
+        assert_eq!(COMMANDS.len(), 30);
     }
 }

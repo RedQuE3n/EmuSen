@@ -39,8 +39,8 @@ DianaSh's shell engine knows zero emulator types; every command domain is an ind
 | Module ID | Crate (`Platform/`) | Key Commands | Summary |
 |---|---|---|---|
 | `dianash.text` | `dianash-text` | `sed`, `grep`, `wc`, `sort`, `uniq`, `awk`, `ls`, `cp`, `cat`, `head`, `tail`, `touch`, `find`, `xxd` (`hexdump`) *(note: `mv` and `rm` are intentionally suspended in the sandbox)* | Portable Unix text processing and read-safe file utilities over sandboxed paths. |
-| `emusen.debug` | `emusen-debug` | `cpus`, `spaces`, `mem`, `write`, `regs`, `setreg`, `vectors`, `addr`, `sprites`, `pal`, `channels`, `mute`, `eval`, `label`, `search`, `memfind`, `snapshot`, `diff`, `dump`, `load`, `tile`, `tilemap`, `tilemaps`, `debugcaps`, `gfxview`, `disasm`, `callers`, `writers`, `readers` | Core-agnostic CPU, memory, graphics, pipeline, audio, disassembly, symbol, and memory-diff inspection over `emusen.session` (29 commands). |
-| `emusen.trace` | `emusen-trace` | `bp`, `watch`, `step`, `runto`, `resume` (`continue` / `c`), `bt`, `cov`, `profile`, `counters`, `freeze`, `trace`, `framelog`, `dma`, `cophist`, `copflow`, `log` | Execution control, breakpoints, read/write watchpoints, call stacks, code coverage, instruction profiling, DMA/coprocessor traces, and RAM freezes (16 commands). |
+| `emusen.debug` | `emusen-debug` | `cpus`, `spaces`, `mem` (including `mem find`), `write`, `regs`, `setreg`, `mmio`, `vectors`, `addr`, `sprites`, `pal`, `channels`, `mute`, `eval`, `label`, `search`, `memfind`, `snapshot`, `diff`, `dump`, `load`, `tile`, `tilemap`, `tilemaps`, `debugcaps`, `gfxview`, `disasm`, `callers`, `writers`, `readers` | Core-agnostic CPU, memory, MMIO bitfield, graphics, pipeline, audio, disassembly, symbol, and memory-diff inspection over `emusen.session` (30 commands). |
+| `emusen.trace` | `emusen-trace` | `bp`, `watch`, `step`, `runto` (including `runto dot`), `resume` (`continue` / `c`), `bt`, `cov`, `cdl`, `profile`, `counters`, `freeze`, `trace`, `events`, `framelog`, `dma`, `cophist`, `copflow`, `log` | Execution control, raster stepping, breakpoints, read/write watchpoints, call stacks, code coverage, 8-bit Code/Data Logging, instruction trace ring, hardware event capture, instruction profiling, access counters, DMA/coprocessor traces, and RAM freezes (18 commands). |
 | `emusen.cheat` | `emusen-cheat` | `cheat` (`add`, `list`, `enable`, `disable`, `remove`, `clear`, `master`, `import`, `export`, `db`, `db find`, `db load`, `db update`, `db prune`) | Multi-console RAM poke and ROM patch cheats, `.cht` import/export, and cheat database lookup/maintenance. |
 | `emusen.session` | `emusen-session` | `summary`, `coretop` | `summary` prints the attached core's free-text state dump (`No target attached.` when idle). Because `dianash_module.h` buffers command output rather than owning a live TTY, `coretop` currently returns an explicit refusal stating that an interactive terminal or frontend dashboard window is required. |
 | `emusen.cores` | `emusen-cores-module` | `cores` (`ls`, `info`, `fetch`, `get`, `update`, `rollback`, `rm`, `verify`, `approve`, `default`) | Lists native and hosted cores, downloads/verifies SHA-256 allowlisted Libretro cores, manages player approvals, and assigns default engines per console. |
@@ -95,6 +95,8 @@ search unknown wram -w 2 --dec
 search incby 50 --dec
 search list 10 --dec
 memfind wram "03 ?? FF"
+mem find wram "A9 ?? 8D 00 21"
+mem find rom "HERO" --kind relative
 
 # Pin a value across frames or promote it to a persisted custom cheat
 freeze add wram 007E 99 --dec
@@ -120,17 +122,35 @@ bt
 bp add main 0x8042
 resume
 
-# Step instructions or run to a scanline, interrupt, or frame number
+# Step instructions or run to a scanline, raster dot, interrupt, or frame number
 step 5
 runto scanline 224
+runto dot 120 88
+runto dot any 256
 runto irq
 runto frame 120
 
-# Measure executed code coverage and hottest functions
+# Arm the circular instruction trace logger, filter by expression, tail, export, or stream
+trace on --cap 65536 --cond "pc >= \$8000"
+trace tail 30
+trace export /Logs/MoonRT/capture.trace
+trace stream /Logs/MoonRT/live.trace
+trace off
+
+# Capture per-frame hardware register/DMA/IRQ events and inspect raster timing
+events on ppu,dma,irq
+events status
+events list 40
+
+# Measure executed code coverage, 8-bit Code/Data Logging (CDL), and hottest functions
 cov arm
+cdl on PRGROM
 profile arm
 # ... play section ...
 cov status
+cdl status
+cdl save PRGROM /Logs/MoonRT/stage1.cdl
+cdl load PRGROM /Logs/MoonRT/stage1.cdl --merge
 profile hottest 20
 cov export /Logs/VenusRT/stage1.cov
 ```
@@ -140,11 +160,14 @@ cov export /Logs/VenusRT/stage1.cov
 ### 4.4 Inspecting Graphics, Audio, DMA, and Binary Dumps
 
 ```sh
-# Render an 8x8 tile, bulk tilemap layers, or hardware graphics/pipeline views
+# Render an 8x8 tile, bulk tilemap layers, rendered tilemaps, MMIO bitfields, or hardware views
 debugcaps
+mmio
+mmio PPU
 tile vram 0x1000 4
 tilemap vram 0x0000
 tilemaps 0
+gfxview "tilemap:0?scroll=1&sprites=1&grid=1"
 gfxview ps1_vram
 gfxview n64_rdp --json
 sprites
@@ -197,14 +220,14 @@ A module implements two entry points: `manifest()` and `run(call)`:
 - **Read-only enforcement:** Commands marked `"read_only": true` remain usable even when the host attaches a read-only `emusen.session` table (`EMUSEN_CRYSTAL_SERVICE_READ_ONLY`).
 - **Structured answers:** `run(call)` completes by calling `call.answer(...)` with stdout, stderr, and an exit status (`Answer::ok`, `Answer::fail`, or `Answer::fault`).
 
-### 5.2 Session Service Table (`emusen_session.h` v1.5)
+### 5.2 Session Service Table (`emusen_session.h` v1.7)
 
 Modules requesting `"emusen.session"` major `1` receive a borrowed `emusen_session_v1` function table exposed by `emusen_crystal_session_service`. The table exposes:
 
-- **Run control (`EMUSEN_SESSION_RUN_*`):** Pause, resume, step (`n`), step over, step out, run to address/interrupt/scanline/frame.
-- **Inspection & watches (`EMUSEN_SESSION_WATCH_*`, `EMUSEN_SESSION_CONDITION_*`):** Memory spaces, registers (CPUs and hardware units), disassembly, write/read/both watchpoints, conditional or log-only breakpoints.
-- **Capabilities & hardware views (`@since 1.5`):** Architecture classification (`debug_caps`), bulk decoded tilemap layers (`tilemap_layers`), hardware image/pipeline views (`gfx_view`: PS1 VRAM/GP0-OT, N64 TMEM/RDP, framebuffer), and optional `oam_addr`/`tile_addr` on `sprites`.
-- **Analysis (`EMUSEN_SESSION_COVERAGE_*`, `PROFILE_*`, `COUNTERS_*`, `TELEMETRY_*`):** Coverage bitmaps (arm, mark, query, export/import/merge), instruction profiler (`hottest`, `reset_stack`), per-address hardware counters (reads/writes/executes/uninitialized reads), and live telemetry.
+- **Run control (`EMUSEN_SESSION_RUN_*`):** Pause, resume, step (`n`), step over, step out, run to address/interrupt/scanline/frame, and raster dot stepping (`EMUSEN_SESSION_RUN_TO_DOT`, `@since 1.7`).
+- **Inspection & watches (`EMUSEN_SESSION_WATCH_*`, `EMUSEN_SESSION_CONDITION_*`):** Memory spaces, registers (CPUs and hardware units, writable via `set_register` when `DEBUG_SET_REGISTER` is claimed), disassembly (with `EMUSEN_DISASM_*` mode hints when `DEBUG_DISASSEMBLE_EX` is claimed), multi-mode space search (`space_search`, `@since 1.7`), write/read/both watchpoints, conditional or log-only breakpoints.
+- **Capabilities & hardware views (`@since 1.5`, extended `@since 1.7`):** Architecture and v1.7 feature flags (`debug_caps`), bulk decoded tilemap layers (`tilemap_layers`), hardware image/pipeline views (`gfx_view`: PS1 VRAM/GP0-OT, N64 TMEM/RDP, framebuffer, and rendered composite `"tilemap:<index>[?scroll=1&sprites=1&grid=1]"`), declarative MMIO bitfield tables (`mmio_registers`, `@since 1.7`), and optional `oam_addr`/`tile_addr` on `sprites`.
+- **Analysis (`EMUSEN_SESSION_COVERAGE_*`, `PROFILE_*`, `COUNTERS_*`, `TRACE_*`, `HW_EVENTS_*`, `CDL_*`, `TELEMETRY_*`):** Coverage bitmaps (arm, mark, query, export/import/merge), instruction profiler (`hottest`, `reset_stack`), per-address hardware counters with frame-recency heat-map slices (`EMUSEN_SESSION_COUNTERS_SLICE`, `@since 1.7`), circular trace ring with conditional filtering and file streaming (`trace_op`, `@since 1.7`), per-frame hardware event snapshots and RGBA raster canvas (`hw_events_op`, `@since 1.7`), 8-bit Code/Data Logger bitmaps (`cdl_op`, `@since 1.7`), and live telemetry (`UNITS`, `COUNTERS`, `PHASES`).
 - **Cheats (`EMUSEN_SESSION_CHEAT_*`):** Add, list, enable, disable, remove, clear, master toggle, import, decode, and cheat database status.
 
 Callers check optional minor-version entries using `EMUSEN_SESSION_HAS(table, field)` against the table's leading `size` field.

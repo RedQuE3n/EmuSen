@@ -21,8 +21,11 @@ pub fn spaces(call: &Call) -> Run {
 }
 
 pub fn mem(call: &Call, parts: &[String]) -> Run {
+    if parts.get(1).is_some_and(|w| w.eq_ignore_ascii_case("find")) {
+        return mem_find_v17(call, &parts[2..]);
+    }
     if parts.len() < 3 {
-        return Ok(Answer::ok("Usage: mem <space> <addr> [<len>]"));
+        return Ok(Answer::ok("Usage: mem <space> <addr> [<len>] | mem find <space> <pattern> [--kind <kind>] [--limit <n>]"));
     }
     let (pos, flags) = split_common_flags(&parts[1..])?;
     if pos.len() < 2 {
@@ -74,6 +77,59 @@ pub fn mem(call: &Call, parts: &[String]) -> Run {
         out += &ascii;
         out.push('\n');
         row += 16;
+    }
+    Ok(Answer::ok(out.trim_end()))
+}
+
+fn mem_find_v17(call: &Call, args: &[String]) -> Run {
+    let mut kind = "hex".to_string();
+    let mut limit = 64i64;
+    let mut json_out = false;
+    let mut pos: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json_out = true,
+            "--kind" if i + 1 < args.len() => {
+                i += 1;
+                kind = args[i].clone();
+            }
+            "--limit" if i + 1 < args.len() => {
+                i += 1;
+                limit = args[i].parse::<i64>().map_err(|_| format!("invalid --limit '{}'", args[i]))?;
+            }
+            other => pos.push(other.to_string()),
+        }
+        i += 1;
+    }
+    if pos.len() < 2 {
+        return Ok(Answer::ok("Usage: mem find <space> <pattern> [--kind hex|u8|u16le|u16be|u32le|u32be|ascii|utf8|relative] [--limit N] [--json]"));
+    }
+    let session = session(call)?;
+    let space = find(&session, &pos[0])?;
+    let pattern = pos[1..].join(" ");
+    let req = json!({
+        "space": space.name,
+        "kind": kind,
+        "pattern": pattern,
+        "limit": limit,
+    })
+    .to_string();
+    let res = session.space_search(&req)?;
+    if json_out {
+        return Ok(Answer::ok(res.to_string()));
+    }
+    let total = res.get("total_matches").and_then(Value::as_u64).unwrap_or(0);
+    let truncated = res.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+    let matches = res.get("matches").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    if matches.is_empty() {
+        return Ok(Answer::ok(format!("No matches for {kind} '{pattern}' in {}.", space.name)));
+    }
+    let mut out = format!("{total} match(es) in {}{}:\n", space.name, if truncated { " (truncated)" } else { "" });
+    for m in matches {
+        let addr = m.get("address").and_then(Value::as_u64).unwrap_or(0);
+        let preview = m.get("preview").or_else(|| m.get("context")).and_then(Value::as_str).unwrap_or("");
+        out += &format!("  0x{addr:06X}: {preview}\n");
     }
     Ok(Answer::ok(out.trim_end()))
 }

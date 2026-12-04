@@ -5,8 +5,10 @@ use emusen_core_host::Machine;
 use emusen_crystal_debug::breakpoints::{BreakpointRegistry, CallKind};
 use emusen_crystal_debug::context::Set;
 use emusen_crystal_debug::Debugger;
+use emusen_native::core::sys::{caps, status as core_status};
+use emusen_native::debug::{disasm as disasm_flag, raster};
 use serde_json::Value;
-use emusen_session_service::abi::{run, status};
+use emusen_session_service::abi::{PROCESSOR_SESSION, run, status};
 
 use super::args::{self, Raw};
 use super::{Answer, Call, int32, not_supported, processor_of, refused, registers_json, space};
@@ -28,9 +30,13 @@ pub fn sessions(c: &Call) -> Answer<Vec<u8>> {
 
 /// A session's capabilities, named for the groups that answer NOT_SUPPORTED without them, `Capabilities`.
 fn capabilities(e: &mut Engine) -> Vec<&'static str> {
-    let has_audio_peek = e.claims(emusen_native::core::sys::caps::AUDIO_PEEK);
-    let has_phases = e.claims(emusen_native::core::sys::caps::PHASES);
-    let has_telemetry = e.claims(emusen_native::core::sys::caps::TELEMETRY);
+    let has_audio_peek = e.claims(caps::AUDIO_PEEK);
+    let has_phases = e.claims(caps::PHASES);
+    let has_telemetry = e.claims(caps::TELEMETRY);
+    let has_trace = e.claims(caps::DEBUG_TRACE);
+    let has_hw_events = e.claims(caps::DEBUG_EVENTS);
+    let has_cdl = e.claims(caps::DEBUG_CDL);
+    let has_mmio = emusen_systems::mmio::has_schema(&e.debug.d.info().system);
     let (d, m) = dm(e);
     let mut caps = vec!["breakpoints", "watches", "frame_logs", "cheats"];
     let halts = d.halts();
@@ -40,6 +46,7 @@ fn capabilities(e: &mut Engine) -> Vec<&'static str> {
     }
     if halts {
         caps.push("coverage");
+        caps.push("counters");
     }
     if halts && coprocessor {
         caps.push("coprocessor_coverage");
@@ -47,6 +54,18 @@ fn capabilities(e: &mut Engine) -> Vec<&'static str> {
     if halts {
         caps.push("call_stack");
         caps.push("profile");
+    }
+    if has_trace {
+        caps.push("trace");
+    }
+    if has_hw_events {
+        caps.push("hw_events");
+    }
+    if has_cdl {
+        caps.push("cdl");
+    }
+    if has_mmio {
+        caps.push("mmio");
     }
     caps.push("labels");
     caps.push("freezes");
@@ -124,17 +143,32 @@ fn halting<'d>(d: &'d mut Debugger, core: &str, processor: u32) -> Answer<&'d mu
     d.registry_of(p).ok_or_else(|| not_supported("This cartridge has no coprocessor to step."))
 }
 
+/// Maps a core ABI negative status code to a session service status code.
+pub(crate) fn map_core_status(code: i32, words: String) -> (i32, String) {
+    let svc = match code {
+        c if c == core_status::READ_ONLY => status::READ_ONLY,
+        c if c == core_status::NOT_SUPPORTED => status::NOT_SUPPORTED,
+        c if c == core_status::NO_SUCH_SPACE => status::NO_SUCH_SPACE,
+        c if c <= status::NO_SESSION && c >= status::FAULT => c,
+        _ => status::FAULT,
+    };
+    refused(svc, words)
+}
+
 /// What run control arms of the debugger, `OwnRunControl`, the request kept for `events_drain`.
 fn own_run_control(c: &Call, e: &mut Engine, op: u32, processor: u32, argument: i64) -> Answer<i64> {
     c.target()?;
     let core = e.name.clone();
-    let d = &mut e.debug.d;
+    let (d, m) = dm(e);
     let mut request = "step";
     let mut result = 0;
     match op {
         run::PAUSE => return Err(not_supported("This provider has no frame loop to pause; pausing is the frontend's (emusen.frontend@1).")),
         run::RESUME => {
             d.clear_ephemeral_breakpoints();
+            if let Some(m) = m {
+                d.hw_events.clear_raster_stop(m);
+            }
             request = "resume";
         }
         run::STEP => {
@@ -178,10 +212,31 @@ fn own_run_control(c: &Call, e: &mut Engine, op: u32, processor: u32, argument: 
             }
         }
         run::TO_SCANLINE => {
-            let registry = halting(d, &core, processor)?;
-            registry.arm_run_to_scanline(int32(argument, "scanline")?);
+            let scanline = int32(argument, "scanline")?;
+            if let Some(m) = m.filter(|m| m.library().claims(caps::DEBUG_EVENTS)) {
+                d.hw_events
+                    .arm_raster_stop(m, scanline, raster::NONE)
+                    .map_err(|(code, w)| map_core_status(code, w))?;
+            } else {
+                let registry = halting(d, &core, processor)?;
+                registry.arm_run_to_scanline(scanline);
+            }
         }
         run::TO_FRAME => halting(d, &core, processor)?.arm_run_to_frame(argument),
+        run::TO_DOT => {
+            let scanline = (argument >> 32) as i32;
+            let dot = (argument as u32) as i32;
+            let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+            if !m.library().claims(caps::DEBUG_EVENTS) {
+                return Err(not_supported("This core does not support raster dot stepping."));
+            }
+            if dot < 0 || (scanline < 0 && scanline != raster::ANY) {
+                return Err(refused(status::BAD_ARGUMENT, format!("invalid raster dot target ({scanline}, {dot})")));
+            }
+            d.hw_events
+                .arm_raster_stop(m, scanline, dot)
+                .map_err(|(code, w)| map_core_status(code, w))?;
+        }
         _ => return Err(not_supported(format!("no run-control op {op}"))),
     }
     c.s.provider.raise(request);
@@ -315,11 +370,12 @@ pub fn processors(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     c.read(|e, _| {
         let (d, m) = dm(e);
+        let writable = m.as_deref().is_some_and(|m| m.library().claims(caps::DEBUG_SET_REGISTER));
         let mut j = Json::new();
         j.begin_array();
         for (i, p) in d.processors().iter().enumerate() {
             j.begin_object().int("index", i as i64).str("name", &p.name).str("description", &p.description).bool("can_halt", p.can_halt);
-            j.str_or_null("code_space", p.code_space.as_deref()).bool("coverage", p.coverage).bool("call_stack", p.call_stack).bool("registers", true).bool("writable_registers", false);
+            j.str_or_null("code_space", p.code_space.as_deref()).bool("coverage", p.coverage).bool("call_stack", p.call_stack).bool("registers", true).bool("writable_registers", writable);
             match (&m, p.has_pc) {
                 (Some(m), true) => j.int("pc", d.program_counter(m, i) as u32 as i64),
                 _ => j.null("pc"),
@@ -344,28 +400,86 @@ pub fn registers(c: &Call, processor: u32) -> Answer<Vec<u8>> {
     })
 }
 
-/// A register written; no generic engine writes one, so a name it lists is refused as one it cannot write.
+fn check_register_width(reg_name: &str, bits: i32, value: u64) -> Answer<()> {
+    let max = if bits <= 0 || bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    if value > max {
+        return Err(refused(status::BAD_ARGUMENT, format!("{reg_name} is {bits}-bit, so 0x{value:X} does not fit (max 0x{max:X}).")));
+    }
+    Ok(())
+}
+
+/// Writes a CPU register (`processor < 256` or `PROCESSOR_SESSION`) or hardware unit register (`processor >= 256`).
 pub fn set_register(c: &Call, processor: u32, name: Raw, value: u64) -> Answer<i64> {
     c.change(|e, _| {
         let name = name.text()?;
         c.target()?;
         let core = e.name.clone();
-        let d = &e.debug.d;
+        let (d, m) = dm(e);
+        let target_name = name.unwrap_or("");
+        if processor != PROCESSOR_SESSION && processor >= 256 {
+            let Some(u) = d.info().units.iter().find(|u| u.id == processor).cloned() else {
+                return Err(refused(status::NO_SUCH_ID, format!("No hardware unit with id {processor}.")));
+            };
+            let Some((reg_idx, (reg_name, bits))) = u.registers.iter().enumerate().find(|(_, (r, _))| r.eq_ignore_ascii_case(target_name)) else {
+                return Err(refused(status::NO_SUCH_ID, format!("{} has no register named '{target_name}'.", u.name)));
+            };
+            check_register_width(reg_name, *bits, value)?;
+            let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+            if !m.library().claims(caps::DEBUG_SET_REGISTER) {
+                return Err(not_supported(format!("{} reports its unit registers but this core cannot write them.", u.name)));
+            }
+            d.set_register(m, processor, reg_idx as u32, value)
+                .map_err(|(code, w)| map_core_status(code, w))?;
+            return Ok(0);
+        }
         let cpus = d.processors();
         if cpus.is_empty() {
             return Err(not_supported(format!("{core} publishes no debug CPUs, so it has no writable registers.")));
         }
-        let Some(i) = processor_of(d, &core, processor)? else {
-            return Err(refused(status::FAULT, "Object reference not set to an instance of an object."));
-        };
+        let i = processor_of(d, &core, processor)?.unwrap_or(0);
         let cpu = &cpus[i];
-        let known = d.registers(Set::Processor(i));
-        if !known.iter().any(|r| name.is_some_and(|n| r.name.eq_ignore_ascii_case(&n))) {
-            return Err(refused(status::NO_SUCH_ID, format!("{} has no register named '{}'.", cpu.name, name.unwrap_or(""))));
+        let proc_info = d.info().processors.get(i).cloned();
+        let Some((reg_idx, (reg_name, bits))) = proc_info
+            .as_ref()
+            .and_then(|p| p.registers.iter().enumerate().find(|(_, (r, _))| r.eq_ignore_ascii_case(target_name)))
+        else {
+            return Err(refused(status::NO_SUCH_ID, format!("{} has no register named '{target_name}'.", cpu.name)));
+        };
+        check_register_width(reg_name, *bits, value)?;
+        let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+        if !m.library().claims(caps::DEBUG_SET_REGISTER) {
+            return Err(not_supported(format!("{} reports its registers but this core cannot write them.", cpu.name)));
         }
-        let _ = value;
-        Err(not_supported(format!("{} reports its registers but this core cannot write them.", cpu.name)))
+        let proc_id = proc_info.map_or(i as u32, |p| p.id);
+        d.set_register(m, proc_id, reg_idx as u32, value)
+            .map_err(|(code, w)| map_core_status(code, w))?;
+        Ok(0)
     })
+}
+
+fn parse_disasm_hints(hints: Option<&str>) -> Answer<u32> {
+    let Some(h) = hints else { return Ok(0) };
+    let parsed = args::parse(h.as_bytes())?;
+    let Value::Array(items) = &parsed else {
+        return Err(refused(status::BAD_ARGUMENT, "hints must be a JSON array of strings"));
+    };
+    let mut flags = 0u32;
+    for item in items {
+        let Some(word) = args::element_string(item)? else { continue };
+        match word.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" => {}
+            "m8" => flags |= disasm_flag::M8,
+            "m16" => flags |= disasm_flag::M16,
+            "x8" => flags |= disasm_flag::X8,
+            "x16" => flags |= disasm_flag::X16,
+            "emu" => flags |= disasm_flag::EMU,
+            "arm" => flags |= disasm_flag::ARM,
+            "thumb" => flags |= disasm_flag::THUMB,
+            "mips64" => flags |= disasm_flag::MIPS64,
+            other => return Err(refused(status::BAD_ARGUMENT, format!("unknown disassembly hint '{other}'"))),
+        }
+    }
+    Ok(flags)
 }
 
 /// `[{"address","bytes","mnemonic","operands","reference"}]` over a space, the processor's code space when none is named.
@@ -382,17 +496,13 @@ pub fn disassemble(c: &Call, processor: u32, space_name: Raw, address: u32, coun
                 None => "CpuBus".to_string(),
             },
         };
-        if let Some(h) = hints {
-            let parsed = args::parse(h.as_bytes())?;
-            let Value::Array(items) = &parsed else { return Err(refused(status::BAD_ARGUMENT, "hints must be a JSON array of strings")) };
-            for item in items {
-                args::element_string(item)?;
-            }
-        }
+        let disasm_flags = parse_disasm_hints(hints)?;
         let count = int32(count as i64, "count")?;
         let (d, m) = dm(e);
         let Some(m) = m else { return Ok(b"[]".to_vec()) };
-        let listed = d.disassemble_processor(m, proc_idx.unwrap_or(0), &name, address as i32, count);
+        let listed = d
+            .disassemble_processor_ex(m, proc_idx.unwrap_or(0), &name, address as i32, count, disasm_flags)
+            .map_err(|(code, w)| map_core_status(code, w))?;
         let mut j = Json::new();
         j.begin_array();
         for i in &listed {
@@ -519,4 +629,176 @@ pub fn state_load(c: &Call, path: Raw) -> Answer<i64> {
 pub fn state_default_path(c: &Call) -> Answer<Vec<u8>> {
     c.target()?;
     Ok(state_path(c, None).into_bytes())
+}
+
+enum SearchSpec {
+    Bytes(Vec<Option<u8>>),
+    Relative(Vec<u8>),
+}
+
+fn parse_search_int(text: &str) -> Answer<u64> {
+    let s = text.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).or_else(|| s.strip_prefix('$')) {
+        u64::from_str_radix(hex, 16).map_err(|_| refused(status::BAD_ARGUMENT, format!("invalid hex value '{text}'")))
+    } else if let Ok(v) = s.parse::<i64>() {
+        Ok(v as u64)
+    } else {
+        u64::from_str_radix(s, 16).map_err(|_| refused(status::BAD_ARGUMENT, format!("invalid integer value '{text}'")))
+    }
+}
+
+fn parse_search_pattern(kind: &str, pattern: &str) -> Answer<SearchSpec> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "hex" | "" => {
+            let cleaned: Vec<char> = pattern.chars().filter(|c| !matches!(c, ' ' | '\t' | ',' | ':' | '-' | '_')).collect();
+            if cleaned.is_empty() || cleaned.len() % 2 != 0 {
+                return Err(refused(status::BAD_ARGUMENT, "hex pattern must be non-empty byte pairs (use '??' for wildcards)"));
+            }
+            let mut out = Vec::with_capacity(cleaned.len() / 2);
+            for pair in cleaned.chunks_exact(2) {
+                if pair[0] == '?' && pair[1] == '?' {
+                    out.push(None);
+                } else {
+                    let s: String = pair.iter().collect();
+                    let byte = u8::from_str_radix(&s, 16).map_err(|_| refused(status::BAD_ARGUMENT, format!("invalid hex byte '{s}'")))?;
+                    out.push(Some(byte));
+                }
+            }
+            Ok(SearchSpec::Bytes(out))
+        }
+        "u8" => Ok(SearchSpec::Bytes(vec![Some((parse_search_int(pattern)? & 0xFF) as u8)])),
+        "u16le" => Ok(SearchSpec::Bytes((parse_search_int(pattern)? as u16).to_le_bytes().into_iter().map(Some).collect())),
+        "u16be" => Ok(SearchSpec::Bytes((parse_search_int(pattern)? as u16).to_be_bytes().into_iter().map(Some).collect())),
+        "u32le" => Ok(SearchSpec::Bytes((parse_search_int(pattern)? as u32).to_le_bytes().into_iter().map(Some).collect())),
+        "u32be" => Ok(SearchSpec::Bytes((parse_search_int(pattern)? as u32).to_be_bytes().into_iter().map(Some).collect())),
+        "ascii" | "utf8" => {
+            if pattern.is_empty() {
+                return Err(refused(status::BAD_ARGUMENT, "search pattern must not be empty"));
+            }
+            Ok(SearchSpec::Bytes(pattern.as_bytes().iter().copied().map(Some).collect()))
+        }
+        "relative" => {
+            let bytes = pattern.as_bytes();
+            if bytes.len() < 2 {
+                return Err(refused(status::BAD_ARGUMENT, "relative search pattern requires at least 2 characters"));
+            }
+            Ok(SearchSpec::Relative(bytes.to_vec()))
+        }
+        other => Err(refused(status::BAD_ARGUMENT, format!("unknown search kind '{other}'"))),
+    }
+}
+
+fn run_search_bytes(buf: &[u8], base_addr: u32, spec: &SearchSpec, limit: usize) -> (Vec<(u32, Vec<u8>, String)>, usize, bool) {
+    let mut matches = Vec::new();
+    let mut total = 0usize;
+    let mut truncated = false;
+    let pat_len = match spec {
+        SearchSpec::Bytes(p) => p.len(),
+        SearchSpec::Relative(p) => p.len(),
+    };
+    if pat_len == 0 || pat_len > buf.len() {
+        return (matches, 0, false);
+    }
+    let last = buf.len() - pat_len;
+    for i in 0..=last {
+        let hit = match spec {
+            SearchSpec::Bytes(p) => p.iter().enumerate().all(|(k, b)| b.is_none_or(|want| buf[i + k] == want)),
+            SearchSpec::Relative(p) => {
+                let base_b = buf[i];
+                let base_p = p[0];
+                (1..p.len()).all(|k| buf[i + k].wrapping_sub(base_b) == p[k].wrapping_sub(base_p))
+            }
+        };
+        if hit {
+            total += 1;
+            if matches.len() < limit {
+                let matched = buf[i..i + pat_len].to_vec();
+                let ctx_end = (i + pat_len.max(8)).min(buf.len());
+                let preview = buf[i..ctx_end].iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+                matches.push((base_addr.wrapping_add(i as u32), matched, preview));
+            } else {
+                truncated = true;
+            }
+        }
+    }
+    (matches, total, truncated)
+}
+
+/// Fast multi-mode search across a memory space: hex wildcards, integer LE/BE, ASCII/UTF-8, and relative delta search.
+pub fn space_search(c: &Call, raw: Raw) -> Answer<Vec<u8>> {
+    let bytes = raw.bytes()?;
+    c.target()?;
+    c.read(|e, _| {
+        let a = args::parse(bytes)?;
+        let sp_name = args::string(&a, "space")?;
+        let kind = args::optional_string(&a, "kind")?.unwrap_or_else(|| "hex".to_string());
+        let pattern = args::string(&a, "pattern")?;
+        let spec = parse_search_pattern(&kind, &pattern)?;
+        let limit = args::optional_int(&a, "limit")?.unwrap_or(512).clamp(1, 10_000) as usize;
+
+        let (d, m) = dm(e);
+        let canonical = space(d, m.as_deref(), Some(&sp_name))?;
+        let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+        let sp_view = d
+            .spaces(m)
+            .into_iter()
+            .find(|s| s.name == canonical)
+            .ok_or_else(|| refused(status::NO_SUCH_SPACE, format!("No memory space named '{canonical}'.")))?;
+        if sp_view.side_effects {
+            return Err(refused(status::BAD_ARGUMENT, format!("{canonical} has read side effects and cannot be bulk-searched.")));
+        }
+        let size = sp_view.size.max(0) as u64;
+        let start = args::optional_int(&a, "start")?.unwrap_or(0).max(0) as u64;
+        let end = args::optional_int(&a, "end")?.map_or(size, |v| (v.max(0) as u64).min(size));
+        if start > end || start > size {
+            return Err(refused(status::BAD_ARGUMENT, "search start exceeds end or space size"));
+        }
+        let len = (end - start).min(64 * 1024 * 1024) as usize;
+        let mut buf = vec![0u8; len];
+        d.space_read_bulk(m, &canonical, start as u32 as i32, &mut buf);
+        let (hits, total, truncated) = run_search_bytes(&buf, start as u32, &spec, limit);
+
+        let mut j = Json::new();
+        j.begin_object()
+            .str("space", &canonical)
+            .u64("total_matches", total as u64)
+            .bool("truncated", truncated)
+            .key_array("matches");
+        for (addr, matched, preview) in hits {
+            j.begin_object().u64("address", u64::from(addr)).key_array("bytes");
+            for b in matched {
+                j.int_value(i64::from(b));
+            }
+            j.end_array().str("preview", &preview).str("context", &preview).end_object();
+        }
+        j.end_array().end_object();
+        Ok(j.finish().into_bytes())
+    })
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn space_search_supports_hex_wildcards_integers_ascii_and_relative() {
+        let mut mem = vec![0u8; 64];
+        mem[4..9].copy_from_slice(&[0xA9, 0x0F, 0x8D, 0x00, 0x21]);
+        mem[16..20].copy_from_slice(&0x1234_5678u32.to_be_bytes());
+        mem[24..28].copy_from_slice(b"HERO");
+        mem[40..44].copy_from_slice(&[0x88, 0x85, 0x92, 0x8F]); // "HERO" shifted by +0x40
+
+        let (hits, total, trunc) = run_search_bytes(&mem, 0, &parse_search_pattern("hex", "A9 ?? 8D 00 21").unwrap(), 10);
+        assert_eq!((total, trunc, hits[0].0), (1, false, 4));
+
+        let (hits, _, _) = run_search_bytes(&mem, 0, &parse_search_pattern("u32be", "0x12345678").unwrap(), 10);
+        assert_eq!(hits[0].0, 16);
+
+        let (hits, _, _) = run_search_bytes(&mem, 0, &parse_search_pattern("ascii", "HERO").unwrap(), 10);
+        assert_eq!(hits[0].0, 24);
+
+        let (hits, total, _) = run_search_bytes(&mem, 0, &parse_search_pattern("relative", "HERO").unwrap(), 10);
+        assert_eq!(total, 2);
+        assert_eq!((hits[0].0, hits[1].0), (24, 40));
+    }
 }

@@ -14,6 +14,7 @@ pub mod debug;
 pub mod gb;
 pub mod genesis;
 pub mod media;
+pub mod mmio;
 pub mod n64;
 pub mod nes;
 pub mod openvgdb;
@@ -23,6 +24,7 @@ pub mod psx;
 pub mod sega_disc;
 pub mod sms;
 pub mod snes;
+pub mod tilemap_render;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::OnceLock;

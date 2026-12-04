@@ -58,6 +58,7 @@ pub const COMMANDS: &[(&str, bool, &str)] = &[
     ("runto", false, concat!(
         "  runto nmi | irq | brk | cop   resume until the next interrupt of that kind is taken\n",
         "  runto scanline <n>            resume until scanline <n> starts\n",
+        "  runto dot <scanline|any> <d>  resume until raster reaches (<scanline>, <d>)\n",
         "  runto frame [<n>]             resume until frame <n> (default: the next one)\n",
         "  runto <addr>                  resume until <addr> executes (a one-shot breakpoint)"
     )),
@@ -125,8 +126,22 @@ pub const COMMANDS: &[(&str, bool, &str)] = &[
         "  framelog remove <id>          remove a frame log entirely"
     )),
     ("trace", false, concat!(
-        "  trace <count>                 arm a live CPU instruction trace for the next <count> instructions\n",
-        "  trace off                     cancel an in-progress trace early"
+        "  trace on [--cap N] [--cond <expr>] [--no-mem] [--no-regs]  arm circular instruction trace logger\n",
+        "  trace off | clear | status [--json]                        stop, clear, or inspect trace logger\n",
+        "  trace tail [<n>] [--offset N] [--cpu N] [--json]           show newest <n> trace rows (default 20)\n",
+        "  trace export <path> [<n>] | trace stream <path|off>        export or stream .trace file\n",
+        "  trace <count>                                              arm bounded trace for <count> instructions"
+    )),
+    ("events", false, concat!(
+        "  events on [<mask|all|ppu,dma,irq,...>]  arm per-frame hardware event capture\n",
+        "  events off | status [--json]            disarm or show hardware event & raster status\n",
+        "  events list [<n>] [--current] [--json]  list captured hardware events (default last frame)"
+    )),
+    ("cdl", false, concat!(
+        "  cdl on|off|clear <space>                control 8-bit Code/Data Logger on <space>\n",
+        "  cdl status [<space>] [--json]           show CDL classification coverage summary\n",
+        "  cdl save <space> <path>                 export .cdl bitmap file\n",
+        "  cdl load <space> <path> [--merge]       import or bitwise-OR a .cdl bitmap file"
     )),
     ("log", false, concat!(
         "  log off                       silence every logging flag at once, without changing them\n",
@@ -209,6 +224,8 @@ impl Module for Trace {
             "copflow" => records::copflow(call, &args),
             "cophist" => records::cophist(call, &args),
             "dma" => records::dma(call, &args),
+            "events" => records::events(call, &args),
+            "cdl" => records::cdl(call, &args),
             other => Err(format!("emusen.trace has no command '{other}'")),
         })
     }
@@ -282,6 +299,6 @@ mod tests {
         }
         assert!(manifest.contains("\"jobs\":[\"bp\",\"watch\"]"));
         assert!(manifest.contains("\"aliases\":{\"c\":\"resume\",\"s\":\"step\"}"));
-        assert_eq!(COMMANDS.len(), 16);
+        assert_eq!(COMMANDS.len(), 18);
     }
 }

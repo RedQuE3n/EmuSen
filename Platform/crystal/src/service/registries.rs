@@ -4,13 +4,16 @@
 use emusen_crystal_debug::Debugger;
 use emusen_crystal_debug::breakpoints::BreakpointRegistry;
 use emusen_crystal_debug::coverage::{CallStackRegistry, CoverageRegistry};
+use emusen_crystal_debug::hw_events::{category_name, render_canvas};
 use emusen_crystal_debug::labels::LabelRegistry;
+use emusen_crystal_debug::trace::DEFAULT_CAPACITY;
 use emusen_crystal_debug::watches::WatchKind;
+use emusen_native::core::sys::{RasterPos, caps};
 use serde_json::Value;
-use emusen_session_service::abi::{coverage as cov, profile, status};
+use emusen_session_service::abi::{cdl as cdl_abi, counters as cnt, coverage as cov, hw_events as hw_abi, profile, status, trace as trace_abi};
 
 use super::args::{self, Raw};
-use super::machine::dm;
+use super::machine::{dm, map_core_status};
 use super::{Answer, Call, READ_ONLY_WORDS, int32, no_such_id, not_supported, processor_of, refused, space};
 use crate::engine::Engine;
 use crate::json::Json;
@@ -575,12 +578,138 @@ pub fn profile_op(c: &Call, processor: u32, op: u32, raw: Raw) -> Answer<Vec<u8>
     })
 }
 
-/// `EMUSEN_SESSION_COUNTERS_*`: the generic engine counts no accesses.
-pub fn counters_op(c: &Call, raw: Raw) -> Answer<Vec<u8>> {
-    c.gated(|_, _| {
-        raw.bytes()?;
+/// `EMUSEN_SESSION_COUNTERS_*`: per-byte reads, writes, executes, uninitialized reads, and frame-recency heat-map slice.
+pub fn counters_op(c: &Call, op: u32, raw: Raw) -> Answer<Vec<u8>> {
+    c.gated(|e, _| {
+        let bytes = raw.bytes()?;
         c.target()?;
-        Err(not_supported("This core does not count accesses."))
+        if !e.debug.d.halts() {
+            return Err(not_supported("This core does not count accesses."));
+        }
+        if op > cnt::SLICE {
+            return Err(not_supported(format!("no counters op {op}")));
+        }
+        if c.read_only && matches!(op, cnt::ARM | cnt::DISARM | cnt::CLEAR) {
+            return Err(refused(status::READ_ONLY, READ_ONLY_WORDS));
+        }
+        let a = args::parse(bytes)?;
+        let (d, m) = dm(e);
+        Ok(match op {
+            cnt::ARM => {
+                let name = args::string(&a, "space")?;
+                let canonical = space(d, m.as_deref(), Some(&name))?;
+                let fallback_size = m
+                    .as_deref()
+                    .and_then(|m| d.spaces(m).into_iter().find(|s| s.name == canonical).map(|s| s.size))
+                    .unwrap_or(0);
+                let size = args::optional_int(&a, "size")?.unwrap_or(i64::from(fallback_size));
+                if size <= 0 {
+                    return Err(refused(status::BAD_ARGUMENT, "the space's size must be above 0"));
+                }
+                d.access_counters.arm(&canonical, size as usize);
+                Vec::new()
+            }
+            cnt::DISARM => {
+                d.access_counters.disarm();
+                Vec::new()
+            }
+            cnt::CLEAR => {
+                d.access_counters.clear();
+                Vec::new()
+            }
+            cnt::STATUS => {
+                let mut j = Json::new();
+                j.begin_object()
+                    .bool("armed", d.access_counters.is_armed())
+                    .str("space", d.access_counters.space())
+                    .u64("size", d.access_counters.size() as u64)
+                    .end_object();
+                j.finish().into_bytes()
+            }
+            cnt::AT => {
+                let addr = args::address(&a, "address")? as u32;
+                let t = d.access_counters.at(addr);
+                let mut j = Json::new();
+                j.begin_object()
+                    .u64("reads", t.reads)
+                    .u64("writes", t.writes)
+                    .u64("executes", t.executes)
+                    .u64("uninitialized_reads", t.uninitialized_reads)
+                    .end_object();
+                j.finish().into_bytes()
+            }
+            cnt::TOTALS => {
+                let addr = args::address(&a, "address")? as u32;
+                let length = args::int(&a, "length")?.max(0) as usize;
+                let t = d.access_counters.totals(addr, length);
+                let mut j = Json::new();
+                j.begin_object()
+                    .u64("reads", t.reads)
+                    .u64("writes", t.writes)
+                    .u64("executes", t.executes)
+                    .u64("uninitialized_reads", t.uninitialized_reads)
+                    .u64("touched_bytes", t.touched_bytes as u64)
+                    .end_object();
+                j.finish().into_bytes()
+            }
+            cnt::HOTTEST => {
+                let sort = args::optional_string(&a, "sort")?.unwrap_or_else(|| "reads".to_string());
+                let limit = args::optional_int(&a, "limit")?.unwrap_or(20).max(0) as usize;
+                let mut j = Json::new();
+                j.begin_array();
+                for r in d.access_counters.hottest(&sort, limit) {
+                    j.begin_object()
+                        .u64("address", u64::from(r.address))
+                        .u64("reads", r.reads)
+                        .u64("writes", r.writes)
+                        .u64("executes", r.executes)
+                        .u64("uninitialized_reads", r.uninitialized_reads)
+                        .end_object();
+                }
+                j.end_array();
+                j.finish().into_bytes()
+            }
+            cnt::UNTOUCHED => {
+                let addr = args::address(&a, "address")? as u32;
+                let length = args::int(&a, "length")?.max(0) as usize;
+                let limit = args::optional_int(&a, "limit")?.unwrap_or(256).max(0) as usize;
+                let mut j = Json::new();
+                j.begin_array();
+                for a in d.access_counters.untouched(addr, length, limit) {
+                    j.u64_value(u64::from(a));
+                }
+                j.end_array();
+                j.finish().into_bytes()
+            }
+            _ => {
+                let addr = args::address(&a, "address")? as u32;
+                let length = args::int(&a, "length")?.clamp(0, 65_536) as usize;
+                let s = d.access_counters.slice(addr, length);
+                let mut j = Json::new();
+                j.begin_object().str("space", &s.space).u64("frame", s.frame).key_array("reads");
+                for v in s.reads {
+                    j.u64_value(u64::from(v));
+                }
+                j.end_array().key_array("writes");
+                for v in s.writes {
+                    j.u64_value(u64::from(v));
+                }
+                j.end_array().key_array("executes");
+                for v in s.executes {
+                    j.u64_value(u64::from(v));
+                }
+                j.end_array().key_array("write_age");
+                for v in s.write_age {
+                    j.int_value(i64::from(v));
+                }
+                j.end_array().key_array("read_age");
+                for v in s.read_age {
+                    j.int_value(i64::from(v));
+                }
+                j.end_array().end_object();
+                j.finish().into_bytes()
+            }
+        })
     })
 }
 
@@ -762,5 +891,354 @@ pub fn label_clear(c: &Call) -> Answer<i64> {
         c.target()?;
         e.debug.d.labels.clear();
         Ok(0)
+    })
+}
+
+fn write_raster(j: &mut Json, r: &RasterPos) {
+    j.begin_object()
+        .u64("frame", r.frame)
+        .int("scanline", i64::from(r.scanline))
+        .int("dot", i64::from(r.dot))
+        .u64("total_scanlines", u64::from(r.total_scanlines))
+        .u64("dots_per_scanline", u64::from(r.dots_per_scanline))
+        .u64("flags", u64::from(r.flags))
+        .end_object();
+}
+
+/// `EMUSEN_SESSION_TRACE_*`: circular instruction trace ring, conditional filtering, streaming, and `.trace` export.
+pub fn trace_op(c: &Call, op: u32, raw: Raw) -> Answer<Vec<u8>> {
+    c.gated(|e, _| {
+        let bytes = raw.bytes()?;
+        c.target()?;
+        if op > trace_abi::STREAM {
+            return Err(not_supported(format!("no trace op {op}")));
+        }
+        if c.read_only && matches!(op, trace_abi::ARM | trace_abi::DISARM | trace_abi::CLEAR | trace_abi::STREAM) {
+            return Err(refused(status::READ_ONLY, READ_ONLY_WORDS));
+        }
+        let a = args::parse(bytes)?;
+        let (d, m) = dm(e);
+        let supported = m.as_deref().is_some_and(|m| m.library().claims(caps::DEBUG_TRACE));
+        Ok(match op {
+            trace_abi::STATUS => {
+                let st = d.trace.status(supported);
+                let mut j = Json::new();
+                j.begin_object()
+                    .bool("supported", st.supported)
+                    .bool("armed", st.armed)
+                    .u64("processor_mask", u64::from(st.processor_mask))
+                    .u64("capacity", st.capacity as u64)
+                    .u64("buffered", st.buffered as u64)
+                    .u64("total_recorded", st.total_recorded)
+                    .str_or_null("streaming_path", st.streaming_path.as_deref())
+                    .str_or_null("condition", st.condition.as_deref())
+                    .end_object();
+                j.finish().into_bytes()
+            }
+            trace_abi::ARM => {
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                let mut mask = 0u32;
+                if let Some(arr) = a.get("processors").and_then(Value::as_array) {
+                    for v in arr {
+                        let Some(idx) = v.as_u64() else {
+                            return Err(refused(status::BAD_ARGUMENT, "\"processors\" entries must be unsigned integers"));
+                        };
+                        if idx >= 32 {
+                            return Err(refused(status::BAD_ARGUMENT, format!("processor index {idx} out of range")));
+                        }
+                        mask |= 1u32 << idx;
+                    }
+                }
+                if mask == 0 {
+                    mask = 1;
+                }
+                let capacity = args::optional_int(&a, "capacity")?.unwrap_or(DEFAULT_CAPACITY as i64).max(1) as usize;
+                let condition = args::optional_string(&a, "condition")?;
+                let memory = args::optional_bool(&a, "memory")?.unwrap_or(true);
+                let registers = args::optional_bool(&a, "registers")?.unwrap_or(true);
+                let info = d.info().clone();
+                d.trace
+                    .arm(m, &info, mask, capacity, condition, memory, registers)
+                    .map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            trace_abi::DISARM => {
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.trace.disarm(m).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            trace_abi::CLEAR => {
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.trace.clear(m).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            trace_abi::TAIL => {
+                let count = args::optional_int(&a, "count")?.unwrap_or(200).max(0) as usize;
+                let offset = args::optional_int(&a, "offset")?.unwrap_or(0).max(0) as usize;
+                let processor = args::optional_int(&a, "processor")?.map(|p| p as u32);
+                let (total, rows) = d.trace.tail(count, offset, processor);
+                let mut j = Json::new();
+                j.begin_object().u64("total", total as u64).key_array("rows");
+                for r in rows {
+                    j.begin_object()
+                        .u64("seq", r.seq)
+                        .u64("cycle", r.cycle)
+                        .int("scanline", i64::from(r.scanline))
+                        .int("dot", i64::from(r.dot))
+                        .u64("processor", u64::from(r.processor))
+                        .str("cpu_name", &r.cpu_name)
+                        .u64("pc", r.pc)
+                        .str("pc_text", &r.pc_text)
+                        .str("bytes_text", &r.bytes_text)
+                        .str("mnemonic", &r.mnemonic)
+                        .str("operands", &r.operands)
+                        .str_or_null("label", r.label.as_deref())
+                        .str("regs_text", &r.regs_text)
+                        .str("mem_text", &r.mem_text)
+                        .u64("flags", u64::from(r.flags))
+                        .end_object();
+                }
+                j.end_array().end_object();
+                j.finish().into_bytes()
+            }
+            trace_abi::EXPORT => {
+                let path = args::string(&a, "path")?;
+                let count = args::optional_int(&a, "count")?.map(|v| v.max(0) as usize);
+                let written = d.trace.export(&path, count).map_err(|w| refused(status::FAULT, w))?;
+                let mut j = Json::new();
+                j.begin_object().str("path", &path).u64("written", written as u64).end_object();
+                j.finish().into_bytes()
+            }
+            _ => {
+                let path = args::optional_string(&a, "path")?;
+                d.trace.set_stream(path.as_deref()).map_err(|w| refused(status::FAULT, w))?;
+                Vec::new()
+            }
+        })
+    })
+}
+
+/// `EMUSEN_SESSION_HW_EVENTS_*`: hardware event arming, snapshots, raster status, and RGBA canvas rendering.
+pub fn hw_events_op(c: &Call, op: u32, raw: Raw) -> Answer<Vec<u8>> {
+    c.gated(|e, _| {
+        let bytes = raw.bytes()?;
+        c.target()?;
+        if op > hw_abi::CANVAS {
+            return Err(not_supported(format!("no hw_events op {op}")));
+        }
+        if c.read_only && matches!(op, hw_abi::ARM | hw_abi::DISARM) {
+            return Err(refused(status::READ_ONLY, READ_ONLY_WORDS));
+        }
+        let a = args::parse(bytes)?;
+        if op == hw_abi::CANVAS {
+            let which = args::optional_int(&a, "which")?.unwrap_or(0) as u32;
+            let categories = args::optional_int(&a, "categories")?.map(|v| v as u32);
+            let want_backdrop = args::optional_bool(&a, "backdrop")?.unwrap_or(true);
+            let backdrop_buf = if want_backdrop && e.shape.width > 0 && e.shape.height > 0 {
+                let need = e.copy_picture(&mut [], true).unwrap_or(0);
+                if need > 0 {
+                    let mut rgba = vec![0u8; need];
+                    if e.copy_picture(&mut rgba, true).unwrap_or(0) == need {
+                        let h = e.shape.height.saturating_mul(e.shape.row_repeat.max(1)) as usize;
+                        Some((rgba, e.shape.width as usize, h))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let (d, m) = dm(e);
+            let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+            let snap = d
+                .hw_events
+                .snapshot(m, which, categories, None)
+                .map_err(|(code, w)| map_core_status(code, w))?;
+            let bg_ref = backdrop_buf.as_ref().map(|(b, w, h)| (b.as_slice(), *w, *h));
+            let (rgba, w, h) = render_canvas(&snap.raster, &snap.events, bg_ref);
+            let mut out = Vec::with_capacity(8 + rgba.len());
+            out.extend_from_slice(&(w as u32).to_le_bytes());
+            out.extend_from_slice(&(h as u32).to_le_bytes());
+            out.extend_from_slice(&rgba);
+            return Ok(out);
+        }
+        let (d, m) = dm(e);
+        Ok(match op {
+            hw_abi::STATUS => {
+                let st = match m.as_deref() {
+                    Some(m) => d.hw_events.status(m),
+                    None => emusen_crystal_debug::hw_events::HwEventsStatus {
+                        supported: false,
+                        armed: false,
+                        categories: 0,
+                        stop_scanline: -1,
+                        stop_dot: -1,
+                        raster: RasterPos::default(),
+                    },
+                };
+                let mut j = Json::new();
+                j.begin_object()
+                    .bool("supported", st.supported)
+                    .bool("armed", st.armed)
+                    .u64("categories", u64::from(st.categories))
+                    .int("stop_scanline", i64::from(st.stop_scanline))
+                    .int("stop_dot", i64::from(st.stop_dot))
+                    .key("raster");
+                write_raster(&mut j, &st.raster);
+                j.end_object();
+                j.finish().into_bytes()
+            }
+            hw_abi::ARM => {
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                let categories = args::optional_int(&a, "categories")?.unwrap_or(i64::from(emusen_native::debug::hw_event::ALL)) as u32;
+                d.hw_events.arm(m, categories).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            hw_abi::DISARM => {
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.hw_events.disarm(m).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            _ => {
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                let which = args::optional_int(&a, "which")?.unwrap_or(0) as u32;
+                let categories = args::optional_int(&a, "categories")?.map(|v| v as u32);
+                let limit = args::optional_int(&a, "limit")?.map(|v| v.max(0) as usize);
+                let snap = d
+                    .hw_events
+                    .snapshot(m, which, categories, limit)
+                    .map_err(|(code, w)| map_core_status(code, w))?;
+                let mut j = Json::new();
+                j.begin_object().u64("which", u64::from(snap.which)).key("raster");
+                write_raster(&mut j, &snap.raster);
+                j.key_array("events");
+                for ev in snap.events {
+                    j.begin_object()
+                        .u64("category", u64::from(ev.category))
+                        .str("category_name", category_name(ev.category))
+                        .int("scanline", i64::from(ev.scanline))
+                        .int("dot", i64::from(ev.dot))
+                        .u64("address", u64::from(ev.address))
+                        .u64("value", u64::from(ev.value))
+                        .u64("pc", u64::from(ev.pc))
+                        .u64("processor", u64::from(ev.processor))
+                        .u64("channel", u64::from(ev.channel))
+                        .u64("width", u64::from(ev.width))
+                        .u64("flags", u64::from(ev.flags))
+                        .end_object();
+                }
+                j.end_array().end_object();
+                j.finish().into_bytes()
+            }
+        })
+    })
+}
+
+/// `EMUSEN_SESSION_CDL_*`: 8-bit Code/Data Logger arming, status tallies, viewport slices, and `.cdl` import/export.
+pub fn cdl_op(c: &Call, op: u32, raw: Raw) -> Answer<Vec<u8>> {
+    c.gated(|e, _| {
+        let bytes = raw.bytes()?;
+        c.target()?;
+        if op > cdl_abi::IMPORT {
+            return Err(not_supported(format!("no cdl op {op}")));
+        }
+        if c.read_only && matches!(op, cdl_abi::ARM | cdl_abi::DISARM | cdl_abi::CLEAR | cdl_abi::IMPORT) {
+            return Err(refused(status::READ_ONLY, READ_ONLY_WORDS));
+        }
+        let a = args::parse(bytes)?;
+        let (d, m) = dm(e);
+        let resolve_space_id = |d: &Debugger, m: Option<&emusen_core_host::Machine>, name: &str| -> Answer<u32> {
+            let canonical = space(d, m, Some(name))?;
+            d.info()
+                .space_named(&canonical)
+                .map(|s| s.id)
+                .ok_or_else(|| refused(status::NO_SUCH_SPACE, format!("No memory space named '{name}'.")))
+        };
+        Ok(match op {
+            cdl_abi::STATUS => {
+                let filter_name = args::optional_string(&a, "space")?;
+                let filter_id = match filter_name.as_deref() {
+                    Some(name) => Some(resolve_space_id(d, m.as_deref(), name)?),
+                    None => None,
+                };
+                let (supported, spaces) = match m.as_deref() {
+                    Some(m) => d.cdl.status(m, d.info(), filter_id),
+                    None => (false, Vec::new()),
+                };
+                let mut j = Json::new();
+                j.begin_object().bool("supported", supported).key_array("spaces");
+                for s in spaces {
+                    j.begin_object()
+                        .str("space", &s.space)
+                        .u64("size", s.size as u64)
+                        .bool("armed", s.armed)
+                        .u64("code_bytes", s.code_bytes as u64)
+                        .u64("data_bytes", s.data_bytes as u64)
+                        .u64("drawn_bytes", s.drawn_bytes as u64)
+                        .u64("pcm_bytes", s.pcm_bytes as u64)
+                        .u64("unreached_bytes", s.unreached_bytes as u64)
+                        .u64("sub_entries", s.sub_entries as u64)
+                        .u64("jump_targets", s.jump_targets as u64)
+                        .end_object();
+                }
+                j.end_array().end_object();
+                j.finish().into_bytes()
+            }
+            cdl_abi::ARM => {
+                let name = args::string(&a, "space")?;
+                let sp_id = resolve_space_id(d, m.as_deref(), &name)?;
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.cdl.arm(m, sp_id).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            cdl_abi::DISARM => {
+                let name = args::string(&a, "space")?;
+                let sp_id = resolve_space_id(d, m.as_deref(), &name)?;
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.cdl.disarm(m, sp_id).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            cdl_abi::CLEAR => {
+                let name = args::string(&a, "space")?;
+                let sp_id = resolve_space_id(d, m.as_deref(), &name)?;
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.cdl.clear(m, sp_id).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+            cdl_abi::SLICE => {
+                let name = args::string(&a, "space")?;
+                let sp_id = resolve_space_id(d, m.as_deref(), &name)?;
+                let address = args::address(&a, "address")? as u32;
+                let length = args::int(&a, "length")?.clamp(0, 65_536) as usize;
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.cdl.slice(m, sp_id, address, length).map_err(|(code, w)| map_core_status(code, w))?
+            }
+            cdl_abi::EXPORT => {
+                let name = args::string(&a, "space")?;
+                let sp_id = resolve_space_id(d, m.as_deref(), &name)?;
+                let path = args::optional_string(&a, "path")?;
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                match path {
+                    Some(p) => {
+                        let written = d.cdl.export_file(m, sp_id, &p).map_err(|(code, w)| map_core_status(code, w))?;
+                        let mut j = Json::new();
+                        j.begin_object().str("path", &p).u64("bytes", written as u64).end_object();
+                        j.finish().into_bytes()
+                    }
+                    None => d.cdl.read_all(m, sp_id).map_err(|(code, w)| map_core_status(code, w))?,
+                }
+            }
+            _ => {
+                let name = args::string(&a, "space")?;
+                let path = args::string(&a, "path")?;
+                let merge = args::optional_bool(&a, "merge")?.unwrap_or(false);
+                let sp_id = resolve_space_id(d, m.as_deref(), &name)?;
+                let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+                d.cdl.import_file(m, sp_id, &path, merge).map_err(|(code, w)| map_core_status(code, w))?;
+                Vec::new()
+            }
+        })
     })
 }

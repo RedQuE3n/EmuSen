@@ -367,7 +367,10 @@ pub fn addr(call: &Call, parts: &[String]) -> Run {
 }
 
 fn is_width_hint(word: &str) -> bool {
-    matches!(word, "m8" | "m16" | "x8" | "x16" | "M8" | "M16" | "X8" | "X16")
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "m8" | "m16" | "x8" | "x16" | "emu" | "arm" | "thumb" | "mips64"
+    )
 }
 
 /// One disassembled instruction as the service gives it.

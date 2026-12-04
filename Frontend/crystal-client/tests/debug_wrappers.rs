@@ -53,7 +53,12 @@ fn session_service_debug_wrappers_enforce_read_only_and_step_frames() {
     assert!(rw.info_json(sid).unwrap()["frame"].as_u64().unwrap_or(0) > f0);
 
     let units = rw.units(sid).unwrap();
-    assert!(units.iter().any(|u| u.name == "Timer" && !u.writable_registers && !u.registers.is_empty()));
+    let timer = units.iter().find(|u| u.name == "Timer").expect("Timer unit present");
+    assert!(timer.writable_registers && !timer.registers.is_empty());
+    rw.set_register(sid, timer.id, "Count", 0x5A).unwrap();
+    assert!(rw.units(sid).unwrap().iter().find(|u| u.id == timer.id).unwrap().registers.iter().any(|r| r.name == "Count" && r.value == 0x5A));
+    assert!(matches!(rw.set_register(sid, timer.id, "Frames", 1), Err(Error::Status { name: "EMUSEN_SVC_READ_ONLY", .. })));
+    assert!(matches!(ro.set_register(sid, timer.id, "Count", 0x11), Err(Error::Status { name: "EMUSEN_SVC_READ_ONLY", .. })));
     let counters = rw.telemetry_counters(sid).unwrap();
     assert!(counters.iter().any(|c| c.name == "test.frames"));
     let phases = rw.telemetry_phases(sid).unwrap();

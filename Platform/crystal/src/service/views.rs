@@ -3,10 +3,11 @@
 
 use emusen_crystal_debug::context::Set;
 use emusen_crystal_debug::views;
+use emusen_native::core::sys::caps;
 use emusen_session_service::abi::{status, telemetry as kind};
 
 use super::args::Raw;
-use super::machine::dm;
+use super::machine::{dm, map_core_status};
 use super::{Answer, Call, int32, not_supported, processor_of, refused, registers_json, space};
 use crate::json::Json;
 
@@ -282,26 +283,42 @@ pub fn symbols(c: &Call, processor: u32, filter: Raw) -> Answer<Vec<u8>> {
     })
 }
 
-/// `Trace(session, processor)`: no generic engine registers a trace switch.
-fn trace_switch(c: &Call, processor: u32) -> Answer<()> {
-    c.target()?;
-    if processor != 0 {
-        return Err(not_supported("Only the main processor can be traced."));
-    }
-    Err(not_supported("This core has no instruction trace."))
-}
-
 pub fn trace(c: &Call, processor: u32, count: u32) -> Answer<i64> {
-    c.change(|_, _| {
+    c.change(|e, _| {
+        c.target()?;
         if count < 1 {
             return Err(refused(status::BAD_ARGUMENT, "Trace count must be at least 1."));
         }
-        trace_switch(c, processor).map(|()| 0)
+        let (d, m) = dm(e);
+        let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+        if !m.library().claims(caps::DEBUG_TRACE) {
+            if processor != 0 {
+                return Err(not_supported("Only the main processor can be traced."));
+            }
+            return Err(not_supported("This core has no instruction trace."));
+        }
+        let info = d.info().clone();
+        d.trace
+            .arm_countdown(m, &info, processor, count)
+            .map_err(|(code, w)| map_core_status(code, w))?;
+        Ok(0)
     })
 }
 
 pub fn trace_off(c: &Call, processor: u32) -> Answer<i64> {
-    c.change(|_, _| trace_switch(c, processor).map(|()| 0))
+    c.change(|e, _| {
+        c.target()?;
+        let (d, m) = dm(e);
+        let Some(m) = m else { return Err(refused(status::NO_SESSION, "the session has no machine")) };
+        if !m.library().claims(caps::DEBUG_TRACE) {
+            if processor != 0 {
+                return Err(not_supported("Only the main processor can be traced."));
+            }
+            return Err(not_supported("This core has no instruction trace."));
+        }
+        d.trace.disarm(m).map_err(|(code, w)| map_core_status(code, w))?;
+        Ok(0)
+    })
 }
 
 /// `EMUSEN_SESSION_TELEMETRY_*` as JSON, each as the snapshots the last refresh took.
@@ -460,11 +477,28 @@ pub fn debug_caps(c: &Call) -> Answer<Vec<u8>> {
         let shape_w = e.shape.width.max(0) as u32;
         let shape_h = e.shape.height.max(0) as u32;
         let has_machine = e.machine.is_some();
+        let can_set_register = e.claims(caps::DEBUG_SET_REGISTER);
+        let can_disassemble_ex = e.claims(caps::DEBUG_DISASSEMBLE_EX);
+        let can_trace = e.claims(caps::DEBUG_TRACE);
+        let can_hw_events = e.claims(caps::DEBUG_EVENTS);
+        let can_cdl = e.claims(caps::DEBUG_CDL);
+        let has_mmio_schema = emusen_systems::mmio::has_schema(&system);
+        let mmio_groups = emusen_systems::mmio::groups(&system);
         let (d, m) = dm(e);
         let spaces = m.as_deref().map(|m| d.spaces(m)).unwrap_or_default();
         let stride = d.tilemap_entry_stride();
         let max_sprites = d.max_sprites();
         let layer_count = if m.is_some() { tilemap_layer_count(&system, &spaces) } else { 0 };
+        let has_rendered_tilemaps = layer_count > 0 && emusen_systems::tilemap_render::supports_system(&system);
+        let disasm_hints: Vec<&str> = if !can_disassemble_ex {
+            Vec::new()
+        } else {
+            match system.as_str() {
+                "snes" => vec!["auto", "m8", "m16", "x8", "x16", "emu"],
+                "n64" | "ps2" => vec!["auto", "mips64"],
+                _ => vec!["auto"],
+            }
+        };
         let vram = find_space(&spaces, &["VRAM"]);
         let chr = find_space(&spaces, &["CHR"]);
         let oam = find_space(&spaces, &["OAM", "SPRAM", "SPRITES"]);
@@ -522,7 +556,24 @@ pub fn debug_caps(c: &Call) -> Answer<Vec<u8>> {
             .int("tilemap_layers", layer_count as i64)
             .bool("has_oam_addr", has_oam_addr)
             .bool("has_tile_addr", has_tile_addr)
+            .bool("can_set_register", can_set_register)
+            .bool("can_disassemble_ex", can_disassemble_ex)
+            .strs("disasm_hints", disasm_hints)
+            .bool("can_trace", can_trace)
+            .bool("can_hw_events", can_hw_events)
+            .bool("can_cdl", can_cdl)
+            .bool("has_mmio_schema", has_mmio_schema)
+            .strs("mmio_groups", mmio_groups)
+            .bool("has_rendered_tilemaps", has_rendered_tilemaps)
             .key_array("gfx_views");
+        if has_rendered_tilemaps {
+            let tm_space = find_space(&spaces, &["VRAM", "CIRAM", "NAMETABLE"]).map_or("", |s| s.name.as_str());
+            for idx in 0..layer_count {
+                let id = format!("tilemap:{idx}");
+                let label = format!("Tilemap Layer {idx}");
+                j.begin_object().str("id", &id).str("label", &label).str("kind", "image").int("width", 256).int("height", 256).str("space", tm_space).end_object();
+            }
+        }
         if is_ps1 {
             if let Some(v) = vram.filter(|s| s.size >= 1024 * 512 * 2) {
                 j.begin_object().str("id", "ps1_vram").str("label", "PS1 VRAM (1024x512)").str("kind", "image").int("width", 1024).int("height", 512).str("space", &v.name).end_object();
@@ -613,6 +664,12 @@ pub fn gfx_view(c: &Call, view: Raw) -> Answer<Vec<u8>> {
         let system = e.debug.d.info().system.clone();
         let (d, m) = dm(e);
         let Some(m) = m else { return Err(refused(status::ABSENT, "the target has no active machine")) };
+        if emusen_systems::tilemap_render::parse_query(view).is_some() {
+            return d
+                .gfx_image_view(m, view)
+                .map(picture)
+                .ok_or_else(|| refused(status::ABSENT, format!("gfx_view '{view}' is not exposed by this core")));
+        }
         let sys_ok = match view {
             "ps1_vram" | "ps1_gp0_ot" => system == "psx",
             "n64_tmem" | "n64_rdp" => system == "n64",
@@ -647,6 +704,53 @@ pub fn gfx_view(c: &Call, view: Raw) -> Answer<Vec<u8>> {
             }
             _ => Err(refused(status::ABSENT, format!("unknown gfx_view '{view}'"))),
         }
+    })
+}
+
+/// Structured declarative MMIO/unit bitfield decode for the active system, optionally filtered to one group.
+pub fn mmio_registers(c: &Call, group: Raw) -> Answer<Vec<u8>> {
+    let group = group.text()?;
+    c.target()?;
+    c.read(|e, _| {
+        let system = e.debug.d.info().system.clone();
+        let groups = emusen_systems::mmio::groups(&system);
+        let (d, m) = dm(e);
+        let regs = m.map(|m| d.mmio_registers(m, group)).unwrap_or_default();
+        let mut j = Json::new();
+        j.begin_object().str("system", &system).strs("groups", groups).key_array("registers");
+        for r in regs {
+            j.begin_object()
+                .str("group", r.group)
+                .u64("address", u64::from(r.address))
+                .str("addr_text", r.addr_text)
+                .str("name", r.name)
+                .str("label", r.label)
+                .int("bits", i64::from(r.bits))
+                .str("access", r.access)
+                .u64("value", r.value)
+                .bool("available", r.available);
+            match r.unit_id {
+                Some(id) => j.u64("unit_id", u64::from(id)),
+                None => j.null("unit_id"),
+            };
+            j.str_or_null("unit_name", r.unit_name.as_deref())
+                .str_or_null("unit_reg", r.unit_reg.as_deref())
+                .bool("writable", r.writable)
+                .key_array("fields");
+            for f in r.fields {
+                j.begin_object()
+                    .str("name", f.name)
+                    .int("msb", i64::from(f.msb))
+                    .int("lsb", i64::from(f.lsb))
+                    .u64("raw", f.raw)
+                    .str("text", &f.text)
+                    .str("kind", f.kind)
+                    .end_object();
+            }
+            j.end_array().end_object();
+        }
+        j.end_array().end_object();
+        Ok(j.finish().into_bytes())
     })
 }
 

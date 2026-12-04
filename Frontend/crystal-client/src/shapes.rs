@@ -648,7 +648,207 @@ pub struct DebugCaps {
     pub tilemap_layers: u32,
     pub has_oam_addr: bool,
     pub has_tile_addr: bool,
+    pub can_set_register: bool,
+    pub can_disassemble_ex: bool,
+    pub disasm_hints: Vec<String>,
+    pub can_trace: bool,
+    pub can_hw_events: bool,
+    pub can_cdl: bool,
+    pub has_mmio_schema: bool,
+    pub mmio_groups: Vec<String>,
+    pub has_rendered_tilemaps: bool,
     pub gfx_views: Vec<GfxViewInfo>,
+}
+
+/// Trace ring status returned by `EMUSEN_SESSION_TRACE_STATUS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct TraceStatus {
+    pub supported: bool,
+    pub armed: bool,
+    pub processor_mask: u32,
+    pub capacity: u64,
+    pub buffered: u64,
+    pub total_recorded: u64,
+    pub streaming_path: Option<String>,
+    pub condition: Option<String>,
+}
+
+/// One decoded instruction row returned by `EMUSEN_SESSION_TRACE_TAIL`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct TraceRow {
+    pub seq: u64,
+    pub cycle: u64,
+    pub scanline: i32,
+    pub dot: i32,
+    pub processor: u32,
+    pub cpu_name: String,
+    pub pc: u64,
+    pub pc_text: String,
+    pub bytes_text: String,
+    pub mnemonic: String,
+    pub operands: String,
+    pub label: Option<String>,
+    pub regs_text: String,
+    pub mem_text: String,
+    pub flags: u32,
+}
+
+/// Paged trace tail response returned by `EMUSEN_SESSION_TRACE_TAIL`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct TraceTail {
+    pub total: u64,
+    pub rows: Vec<TraceRow>,
+}
+
+/// Current beam position and frame raster dimensions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct RasterPos {
+    pub frame: u64,
+    pub scanline: i32,
+    pub dot: i32,
+    pub total_scanlines: u32,
+    pub dots_per_scanline: u32,
+    pub flags: u32,
+}
+
+/// Hardware event logger status returned by `EMUSEN_SESSION_HW_EVENTS_STATUS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct HwEventsStatus {
+    pub supported: bool,
+    pub armed: bool,
+    pub categories: u32,
+    pub stop_scanline: i32,
+    pub stop_dot: i32,
+    pub raster: RasterPos,
+}
+
+/// One recorded hardware/raster event in `EMUSEN_SESSION_HW_EVENTS_SNAPSHOT`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct HwEvent {
+    pub category: u32,
+    pub category_name: String,
+    pub scanline: i32,
+    pub dot: i32,
+    pub address: u32,
+    pub value: u32,
+    pub pc: u32,
+    pub processor: u32,
+    pub channel: u32,
+    pub width: u32,
+    pub flags: u32,
+}
+
+/// Frame hardware event snapshot returned by `EMUSEN_SESSION_HW_EVENTS_SNAPSHOT`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct HwEventsSnapshot {
+    pub which: u32,
+    pub raster: RasterPos,
+    pub events: Vec<HwEvent>,
+}
+
+/// Per-space 8-bit CDL classification summary.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CdlSpaceStatus {
+    pub space: String,
+    pub size: u64,
+    pub armed: bool,
+    pub code_bytes: u64,
+    pub data_bytes: u64,
+    pub drawn_bytes: u64,
+    pub pcm_bytes: u64,
+    pub unreached_bytes: u64,
+    pub sub_entries: u64,
+    pub jump_targets: u64,
+}
+
+/// Code/Data Logger status returned by `EMUSEN_SESSION_CDL_STATUS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CdlStatus {
+    pub supported: bool,
+    pub spaces: Vec<CdlSpaceStatus>,
+}
+
+/// Access counter and recency viewport slice returned by `EMUSEN_SESSION_COUNTERS_SLICE`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CountersSlice {
+    pub space: String,
+    pub frame: u64,
+    pub reads: Vec<u64>,
+    pub writes: Vec<u64>,
+    pub executes: Vec<u64>,
+    pub write_age: Vec<i32>,
+    pub read_age: Vec<i32>,
+}
+
+/// One decoded bitfield of an MMIO register.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MmioField {
+    pub name: String,
+    pub msb: u8,
+    pub lsb: u8,
+    pub raw: u64,
+    pub text: String,
+    pub kind: String,
+}
+
+/// One decoded MMIO/hardware unit register returned by `mmio_registers`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MmioRegister {
+    pub group: String,
+    pub address: u32,
+    pub addr_text: String,
+    pub name: String,
+    pub label: String,
+    pub bits: u8,
+    pub access: String,
+    pub value: u64,
+    pub available: bool,
+    pub unit_id: Option<u32>,
+    pub unit_name: Option<String>,
+    pub unit_reg: Option<String>,
+    pub writable: bool,
+    pub fields: Vec<MmioField>,
+}
+
+/// Structured MMIO bitfield response returned by `mmio_registers`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MmioRegisters {
+    pub system: String,
+    pub groups: Vec<String>,
+    pub registers: Vec<MmioRegister>,
+}
+
+/// One memory search match returned by `space_search`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SpaceSearchMatch {
+    pub address: u32,
+    pub bytes: Vec<u8>,
+    pub preview: String,
+    pub context: String,
+}
+
+/// Memory search response returned by `space_search`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SpaceSearchResult {
+    pub space: String,
+    pub total_matches: u64,
+    pub truncated: bool,
+    pub matches: Vec<SpaceSearchMatch>,
 }
 
 /// Decoded `audio_peek` buffer: sample rate in Hz and interleaved PCM samples.

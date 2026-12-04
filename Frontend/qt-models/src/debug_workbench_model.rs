@@ -2,10 +2,11 @@
 
 use crate::debug_pictures::{self, Buffers, DebugImageSource};
 use crate::debug_workbench::{
-    collect_view, collect_workbench, dispatch_diag_op, dispatch_run_op, parse_addr, probe_audio_at, probe_bp_at, probe_disasm_at,
-    probe_dma_at, probe_gfx_command, probe_memory_at, probe_palette, probe_palette_swatch, probe_sprite, probe_tile_at, probe_tilemap_at,
-    probe_unit_reg, probe_vector_at, probe_watch_at, tool_for_tab, watch_probe, CliEntry, LiveDebugSource, WorkbenchState,
-    MEMORY_PAGE_BYTES,
+    build_debug_artifact_path, collect_view, collect_workbench, compute_mmio_field_toggle, dispatch_diag_op, dispatch_run_op,
+    format_search_matches, parse_addr, parse_hex_u64, probe_audio_at, probe_bp_at, probe_disasm_at, probe_dma_at, probe_gfx_command,
+    probe_hw_event_at, probe_hw_event_near, probe_memory_at, probe_mmio_reg, probe_palette, probe_palette_swatch, probe_register_at,
+    probe_sprite, probe_tile_at, probe_tilemap_at, probe_trace_at, probe_unit_reg, probe_vector_at, probe_watch_at, tool_for_tab, watch_probe,
+    CliEntry, LiveDebugSource, WorkbenchState, MEMORY_PAGE_BYTES, MEM_SEARCH_KINDS,
 };
 use crate::help::pair_of;
 use crate::pictures::Shown;
@@ -77,6 +78,10 @@ pub mod qobject {
         #[qproperty(QString, profile_rows_json, cxx_name = "profileRowsJson", READ, NOTIFY)]
         #[qproperty(QString, cli_rows_json, cxx_name = "cliRowsJson", READ, NOTIFY)]
         #[qproperty(QString, gfx_commands_rows_json, cxx_name = "gfxCommandsRowsJson", READ, NOTIFY)]
+        #[qproperty(QString, trace_rows_json, cxx_name = "traceRowsJson", READ, NOTIFY)]
+        #[qproperty(QString, hw_events_rows_json, cxx_name = "hwEventsRowsJson", READ, NOTIFY)]
+        #[qproperty(QString, mem_search_rows_json, cxx_name = "memSearchRowsJson", READ, NOTIFY)]
+        #[qproperty(QString, mmio_rows_json, cxx_name = "mmioRowsJson", READ, NOTIFY)]
         #[qproperty(QString, empty_object_json, cxx_name = "emptyObjectJson", READ, CONSTANT)]
         #[qproperty(QString, footer_help, cxx_name = "footerHelp", READ, NOTIFY)]
         #[qproperty(QString, action_lines, cxx_name = "actionLines", READ, NOTIFY)]
@@ -84,6 +89,8 @@ pub mod qobject {
         #[qproperty(QString, cli_output, cxx_name = "cliOutput", READ, NOTIFY)]
         #[qproperty(QString, cli_draft, cxx_name = "cliDraft", READ, WRITE = set_cli_draft, NOTIFY)]
         #[qproperty(bool, cli_typing, cxx_name = "cliTyping", READ, WRITE = set_cli_typing, NOTIFY)]
+        #[qproperty(QString, keyboard_purpose, cxx_name = "keyboardPurpose", READ, NOTIFY)]
+        #[qproperty(QString, keyboard_prompt, cxx_name = "keyboardPrompt", READ, NOTIFY)]
         #[qproperty(bool, hex_pad_open, cxx_name = "hexPadOpen", READ, NOTIFY)]
         #[qproperty(QString, hex_pad_title, cxx_name = "hexPadTitle", READ, NOTIFY)]
         #[qproperty(QString, hex_pad_value, cxx_name = "hexPadValue", READ, NOTIFY)]
@@ -324,6 +331,142 @@ pub mod qobject {
         fn finish_cli_typing(self: Pin<&mut DebugWorkbenchModel>, kept: bool, text: &QString);
 
         #[qinvokable]
+        #[cxx_name = "openKeyboard"]
+        fn open_keyboard(self: Pin<&mut DebugWorkbenchModel>, purpose: &QString, initial_text: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "cycleDisasmHint"]
+        fn cycle_disasm_hint(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "selectDisasmHint"]
+        fn select_disasm_hint(self: Pin<&mut DebugWorkbenchModel>, hint: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "selectRegister"]
+        fn select_register(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "openRegisterWrite"]
+        fn open_register_write(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "traceToggleArm"]
+        fn trace_toggle_arm(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "traceClear"]
+        fn trace_clear(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "traceSetCondition"]
+        fn trace_set_condition(self: Pin<&mut DebugWorkbenchModel>, expr: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "traceToggleStream"]
+        fn trace_toggle_stream(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "traceExport"]
+        fn trace_export(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "selectTraceRow"]
+        fn select_trace_row(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "cdlToggleArm"]
+        fn cdl_toggle_arm(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "cdlClear"]
+        fn cdl_clear(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "cdlSave"]
+        fn cdl_save(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "cdlLoad"]
+        fn cdl_load(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "hwEventsToggleArm"]
+        fn hw_events_toggle_arm(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "hwEventsToggleCategory"]
+        fn hw_events_toggle_category(self: Pin<&mut DebugWorkbenchModel>, bit: i32);
+
+        #[qinvokable]
+        #[cxx_name = "hwEventsToggleWhich"]
+        fn hw_events_toggle_which(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "hwEventsToggleBackdrop"]
+        fn hw_events_toggle_backdrop(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "probeHwEventAt"]
+        fn probe_hw_event_at_norm(self: Pin<&mut DebugWorkbenchModel>, norm_x: f64, norm_y: f64);
+
+        #[qinvokable]
+        #[cxx_name = "selectHwEvent"]
+        fn select_hw_event(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "toggleTilemapRendered"]
+        fn toggle_tilemap_rendered(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "toggleTilemapScroll"]
+        fn toggle_tilemap_scroll(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "toggleTilemapSprites"]
+        fn toggle_tilemap_sprites(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "toggleTilemapGrid"]
+        fn toggle_tilemap_grid(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "cycleMemSearchKind"]
+        fn cycle_mem_search_kind(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "runMemSearch"]
+        fn run_mem_search(self: Pin<&mut DebugWorkbenchModel>, pattern: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "clearMemSearch"]
+        fn clear_mem_search(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "selectMemSearchMatch"]
+        fn select_mem_search_match(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "toggleMemHeatmap"]
+        fn toggle_mem_heatmap(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "toggleMemCdlOverlay"]
+        fn toggle_mem_cdl_overlay(self: Pin<&mut DebugWorkbenchModel>);
+
+        #[qinvokable]
+        #[cxx_name = "selectMmioGroup"]
+        fn select_mmio_group(self: Pin<&mut DebugWorkbenchModel>, group: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "selectMmioReg"]
+        fn select_mmio_reg(self: Pin<&mut DebugWorkbenchModel>, index: i32);
+
+        #[qinvokable]
+        #[cxx_name = "toggleMmioField"]
+        fn toggle_mmio_field(self: Pin<&mut DebugWorkbenchModel>, reg_index: i32, field_index: i32);
+
+        #[qinvokable]
         #[cxx_name = "openHexPad"]
         fn open_hex_pad(self: Pin<&mut DebugWorkbenchModel>, purpose: &QString, initial_hex: &QString);
 
@@ -422,6 +565,10 @@ pub struct DebugWorkbenchRust {
     profile_rows_json: QString,
     cli_rows_json: QString,
     gfx_commands_rows_json: QString,
+    trace_rows_json: QString,
+    hw_events_rows_json: QString,
+    mem_search_rows_json: QString,
+    mmio_rows_json: QString,
     empty_object_json: QString,
     footer_help: QString,
     action_lines: QString,
@@ -429,10 +576,13 @@ pub struct DebugWorkbenchRust {
     cli_output: QString,
     cli_draft: QString,
     cli_typing: bool,
+    keyboard_purpose: QString,
+    keyboard_prompt: QString,
     cli_history_idx: Option<usize>,
     hex_pad_open: bool,
     hex_pad_title: QString,
     hex_pad_purpose: String,
+    hex_pad_reg_name: String,
     hex_pad_value: QString,
     hex_pad_cursor: i32,
     hex_pad_max_len: usize,
@@ -456,7 +606,7 @@ fn help_row(button: UiButton, label: &str) -> Value {
     })
 }
 
-fn build_footer_help(zone: i32, tab: &str, hex_pad: bool, cli_typing: bool) -> String {
+fn build_footer_help(zone: i32, tab: &str, hex_pad: bool, cli_typing: bool, cpu_sub_pane: u8, writable_regs: bool) -> String {
     let entries = if hex_pad {
         vec![
             help_row(UiButton::Accept, "Press Key"),
@@ -491,8 +641,12 @@ fn build_footer_help(zone: i32, tab: &str, hex_pad: bool, cli_typing: bool) -> S
         ]
     } else {
         let primary = match tab {
+            "cpu" if cpu_sub_pane == 1 => {
+                if writable_regs { "Edit Reg" } else { "Inspect Reg" }
+            }
             "cpu" => "Toggle BP",
             "memory" => "Poke Byte",
+            "units" => "Toggle Bit",
             "audio" => "Mute / Unmute",
             "cli" => "Type Command",
             _ => "Inspect / Pin",
@@ -539,7 +693,7 @@ impl Default for DebugWorkbenchRust {
         let mut state = WorkbenchState::default();
         let (doc, _) = collect_view(None, &mut state, false, false);
         let active_tool = tool_for_tab(&state.active_tab).to_owned();
-        let footer = build_footer_help(0, &state.active_tab, false, false);
+        let footer = build_footer_help(0, &state.active_tab, false, false, 0, false);
         DebugWorkbenchRust {
             platform_library: QString::default(),
             session: std::ptr::null_mut(),
@@ -574,6 +728,10 @@ impl Default for DebugWorkbenchRust {
             profile_rows_json: QString::from("[]"),
             cli_rows_json: QString::from("[]"),
             gfx_commands_rows_json: QString::from("[]"),
+            trace_rows_json: QString::from("[]"),
+            hw_events_rows_json: QString::from("[]"),
+            mem_search_rows_json: QString::from("[]"),
+            mmio_rows_json: QString::from("[]"),
             empty_object_json: QString::from("{}"),
             footer_help: QString::from(footer.as_str()),
             action_lines: QString::from(build_action_lines(false).as_str()),
@@ -581,10 +739,13 @@ impl Default for DebugWorkbenchRust {
             cli_output: QString::default(),
             cli_draft: QString::default(),
             cli_typing: false,
+            keyboard_purpose: QString::from("cli"),
+            keyboard_prompt: QString::from("Enter DianaSh command (spaces, regs, mem WRAM 0 32, sysinfo)..."),
             cli_history_idx: None,
             hex_pad_open: false,
             hex_pad_title: QString::default(),
             hex_pad_purpose: String::new(),
+            hex_pad_reg_name: String::new(),
             hex_pad_value: QString::default(),
             hex_pad_cursor: 0,
             hex_pad_max_len: 8,
@@ -713,7 +874,11 @@ impl qobject::DebugWorkbenchModel {
     }
 
     fn update_help(mut self: Pin<&mut Self>) {
-        let next_help = QString::from(build_footer_help(self.focus_zone, &self.state.active_tab, self.hex_pad_open, self.cli_typing).as_str());
+        let writable_regs = self.last_doc["writableRegisters"].as_bool().unwrap_or(false);
+        let next_help = QString::from(
+            build_footer_help(self.focus_zone, &self.state.active_tab, self.hex_pad_open, self.cli_typing, self.state.cpu_sub_pane, writable_regs)
+                .as_str(),
+        );
         let next_act = QString::from(build_action_lines(self.hex_pad_open).as_str());
         if self.footer_help != next_help {
             self.as_mut().rust_mut().footer_help = next_help;
@@ -803,6 +968,10 @@ impl qobject::DebugWorkbenchModel {
 
     pub fn set_cli_typing(mut self: Pin<&mut Self>, typing: bool) {
         if self.cli_typing != typing {
+            if typing && self.keyboard_purpose.is_empty() {
+                self.as_mut().rust_mut().keyboard_purpose = QString::from("cli");
+                self.as_mut().keyboard_purpose_changed();
+            }
             self.as_mut().rust_mut().cli_typing = typing;
             self.as_mut().cli_typing_changed();
             self.as_mut().update_help();
@@ -816,10 +985,43 @@ impl qobject::DebugWorkbenchModel {
         }
     }
 
+    pub fn open_keyboard(mut self: Pin<&mut Self>, purpose: &QString, initial_text: &QString) {
+        let p = purpose.to_string();
+        let prompt = match p.as_str() {
+            "traceFilter" => "Condition expression (e.g. A == 0xFF)",
+            "memSearch" => "Search pattern (e.g. A9 ?? 8D or HERO)",
+            _ => "Enter DianaSh command (spaces, regs, mem WRAM 0 32, sysinfo)...",
+        };
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.keyboard_purpose = QString::from(p.as_str());
+            r.keyboard_prompt = QString::from(prompt);
+            r.cli_draft = initial_text.clone();
+        }
+        self.as_mut().keyboard_purpose_changed();
+        self.as_mut().keyboard_prompt_changed();
+        self.as_mut().cli_draft_changed();
+        self.as_mut().set_cli_typing(true);
+    }
+
     pub fn finish_cli_typing(mut self: Pin<&mut Self>, kept: bool, text: &QString) {
+        let purpose = self.keyboard_purpose.to_string();
+        self.as_mut().rust_mut().keyboard_purpose = QString::from("cli");
+        self.as_mut().rust_mut().keyboard_prompt = QString::from("Enter DianaSh command (spaces, regs, mem WRAM 0 32, sysinfo)...");
+        self.as_mut().keyboard_purpose_changed();
+        self.as_mut().keyboard_prompt_changed();
         self.as_mut().set_cli_typing(false);
-        if kept && !text.is_empty() {
-            self.run_cli(text);
+        if !kept {
+            return;
+        }
+        match purpose.as_str() {
+            "traceFilter" => self.trace_set_condition(text),
+            "memSearch" => self.run_mem_search(text),
+            _ => {
+                if !text.is_empty() {
+                    self.run_cli(text);
+                }
+            }
         }
     }
 
@@ -859,8 +1061,17 @@ impl qobject::DebugWorkbenchModel {
             }
         }
         let doc = collected.doc;
+        let has_sess = doc["hasSession"].as_bool().unwrap_or(false);
+        let tm_layer_key = format!("gfx_tilemap_{}", self.state.tilemap_layer);
         {
             let mut guard = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
+            if !has_sess {
+                guard.retain(|k, _| !k.starts_with("gfx_tilemap_"));
+            } else if let Some(ref tm_buf) = collected.tilemap_render {
+                guard.insert(tm_layer_key, tm_buf.clone());
+            } else {
+                guard.remove(&tm_layer_key);
+            }
             for (key, maybe) in [
                 ("tile_atlas", collected.tile_atlas),
                 ("tilemap_render", collected.tilemap_render),
@@ -868,6 +1079,7 @@ impl qobject::DebugWorkbenchModel {
                 ("probe_preview", collected.probe_preview),
                 ("audio_scope", collected.audio_scope),
                 ("gfx_view", collected.gfx_image),
+                ("hw_events", collected.hw_events_canvas),
             ] {
                 if let Some(buf) = maybe {
                     guard.insert(key.to_owned(), buf);
@@ -876,7 +1088,6 @@ impl qobject::DebugWorkbenchModel {
                 }
             }
         }
-        let has_sess = doc["hasSession"].as_bool().unwrap_or(false);
         let sys_lbl = doc["system"].as_str().unwrap_or("").to_owned();
         let core_lbl = doc["engine"].as_str().unwrap_or("").to_owned();
         let active_id = doc["activeTab"].as_str().unwrap_or("telemetry").to_owned();
@@ -907,6 +1118,10 @@ impl qobject::DebugWorkbenchModel {
         let next_profile = if !has_sess || active_id == "profile" { json_array_str(doc.get("profile").and_then(|p| p.get("entries"))) } else { self.profile_rows_json.clone() };
         let next_cli = json_array_str(doc.get("cliHistory"));
         let next_gfx_cmds = if !has_sess || active_id == "gfx" { json_array_str(doc.get("gfxView").and_then(|g| g.get("entries"))) } else { self.gfx_commands_rows_json.clone() };
+        let next_trace = if !has_sess || active_id == "trace" { json_array_str(doc.get("trace").and_then(|t| t.get("rows"))) } else { self.trace_rows_json.clone() };
+        let next_hw_events = if !has_sess || active_id == "events" { json_array_str(doc.get("hwEvents").and_then(|e| e.get("events"))) } else { self.hw_events_rows_json.clone() };
+        let next_mem_search = if !has_sess || active_tool_id == "memory" { json_array_str(doc.get("memSearch").and_then(|s| s.get("matches"))) } else { self.mem_search_rows_json.clone() };
+        let next_mmio = if !has_sess || active_id == "units" { json_array_str(doc.get("mmio").and_then(|m| m.get("registers"))) } else { self.mmio_rows_json.clone() };
         let doc_str = QString::from(doc.to_string().as_str());
 
         let changed_has = self.has_session != has_sess;
@@ -934,6 +1149,10 @@ impl qobject::DebugWorkbenchModel {
         let c_profile = self.profile_rows_json != next_profile;
         let c_cli = self.cli_rows_json != next_cli;
         let c_gfx_cmds = self.gfx_commands_rows_json != next_gfx_cmds;
+        let c_trace = self.trace_rows_json != next_trace;
+        let c_hw_events = self.hw_events_rows_json != next_hw_events;
+        let c_mem_search = self.mem_search_rows_json != next_mem_search;
+        let c_mmio = self.mmio_rows_json != next_mmio;
 
         {
             let mut r = self.as_mut().rust_mut();
@@ -966,6 +1185,10 @@ impl qobject::DebugWorkbenchModel {
             if c_profile { r.profile_rows_json = next_profile; }
             if c_cli { r.cli_rows_json = next_cli; }
             if c_gfx_cmds { r.gfx_commands_rows_json = next_gfx_cmds; }
+            if c_trace { r.trace_rows_json = next_trace; }
+            if c_hw_events { r.hw_events_rows_json = next_hw_events; }
+            if c_mem_search { r.mem_search_rows_json = next_mem_search; }
+            if c_mmio { r.mmio_rows_json = next_mmio; }
         }
         if changed_has { self.as_mut().has_session_changed(); }
         if changed_sys { self.as_mut().system_label_changed(); }
@@ -991,6 +1214,10 @@ impl qobject::DebugWorkbenchModel {
         if c_profile { self.as_mut().profile_rows_json_changed(); }
         if c_cli { self.as_mut().cli_rows_json_changed(); }
         if c_gfx_cmds { self.as_mut().gfx_commands_rows_json_changed(); }
+        if c_trace { self.as_mut().trace_rows_json_changed(); }
+        if c_hw_events { self.as_mut().hw_events_rows_json_changed(); }
+        if c_mem_search { self.as_mut().mem_search_rows_json_changed(); }
+        if c_mmio { self.as_mut().mmio_rows_json_changed(); }
         if changed_view { self.as_mut().view_json_changed(); }
         self.as_mut().update_help();
     }
@@ -1074,13 +1301,22 @@ impl qobject::DebugWorkbenchModel {
     pub fn select_space(mut self: Pin<&mut Self>, name: &QString) {
         let next = name.to_string();
         if !next.is_empty() {
+            let rearm_heatmap = self.state.mem_heatmap_enabled;
             {
                 let mut r = self.as_mut().rust_mut();
-                r.state.selected_space = next;
+                r.state.selected_space = next.clone();
                 r.state.memory_addr = 0;
                 r.state.memory_cursor = 0;
+                r.state.mem_search_matches.clear();
+                r.state.mem_search_total = 0;
+                r.state.mem_search_truncated = false;
+                r.state.mem_search_cursor = 0;
             }
-            self.as_mut().refresh();
+            if rearm_heatmap {
+                self.as_mut().apply_service_op(|svc, sid| svc.counters_arm(sid, &next, None).map_err(|e| e.to_string()));
+            } else {
+                self.as_mut().refresh();
+            }
             self.as_mut().sync_memory_probe();
         }
     }
@@ -1204,6 +1440,7 @@ impl qobject::DebugWorkbenchModel {
         let code_space = self.active_code_space();
         let pair = self.active_runtime_session().0;
         let mut st = self.state.clone();
+        st.cpu_sub_pane = 0;
         match pair {
             Some((rt, sid)) => {
                 if let Ok(svc) = rt.session_service(sid, READ_ONLY) {
@@ -1245,12 +1482,12 @@ impl qobject::DebugWorkbenchModel {
             self.as_mut().set_problem_text("Register name required.");
             return;
         }
-        let Some(val) = parse_addr(&value_hex.to_string()) else {
+        let Some(val) = parse_hex_u64(&value_hex.to_string()) else {
             self.as_mut().set_problem_text("Invalid hex register value.");
             return;
         };
         let cpu = self.state.selected_cpu;
-        self.apply_service_op(|svc, sid| svc.set_register(sid, cpu, &reg, u64::from(val)).map_err(|e| e.to_string()));
+        self.apply_service_op(|svc, sid| svc.set_register(sid, cpu, &reg, val).map_err(|e| e.to_string()));
     }
 
     pub fn run_control(mut self: Pin<&mut Self>, op: &QString) {
@@ -1822,19 +2059,31 @@ impl qobject::DebugWorkbenchModel {
     pub fn open_hex_pad(mut self: Pin<&mut Self>, purpose: &QString, initial_hex: &QString) {
         let p = purpose.to_string();
         let (title, max_len) = match p.as_str() {
-            "memSeek" => ("Seek Memory Address", 8usize),
-            "memPoke" => ("Poke Byte / Value", 8usize),
-            "bpAdd" => ("Toggle Code Breakpoint", 8usize),
-            "watchAdd" => ("Add Data Watch Address", 8usize),
-            "disasmSeek" => ("Seek Disassembly PC", 8usize),
-            "freezeVal" => ("Freeze Byte Value", 2usize),
-            _ => ("Enter Hex Value", 8usize),
+            "memSeek" => ("Seek Memory Address".to_owned(), 8usize),
+            "memPoke" => ("Poke Byte / Value".to_owned(), 8usize),
+            "bpAdd" => ("Toggle Code Breakpoint".to_owned(), 8usize),
+            "watchAdd" => ("Add Data Watch Address".to_owned(), 8usize),
+            "disasmSeek" => ("Seek Disassembly PC".to_owned(), 8usize),
+            "freezeVal" => ("Freeze Byte Value".to_owned(), 2usize),
+            "regWrite" => {
+                let rn = if self.hex_pad_reg_name.is_empty() { "Register".to_owned() } else { self.hex_pad_reg_name.clone() };
+                (format!("Write Register {rn}"), 16usize)
+            }
+            _ => ("Enter Hex Value".to_owned(), 8usize),
         };
-        let init: String = initial_hex.to_string().chars().filter(|c| c.is_ascii_hexdigit()).take(max_len).collect::<String>().to_uppercase();
+        let init: String = initial_hex
+            .to_string()
+            .trim_start_matches("0x")
+            .trim_start_matches("0X")
+            .chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .take(max_len)
+            .collect::<String>()
+            .to_uppercase();
         {
             let mut r = self.as_mut().rust_mut();
             r.hex_pad_purpose = p;
-            r.hex_pad_title = QString::from(title);
+            r.hex_pad_title = QString::from(title.as_str());
             r.hex_pad_value = QString::from(init.as_str());
             r.hex_pad_max_len = max_len;
             r.hex_pad_cursor = 0;
@@ -1922,8 +2171,387 @@ impl qobject::DebugWorkbenchModel {
                     self.add_freeze(&sp, &a, &val);
                 }
             }
+            "regWrite" => {
+                let reg_name = self.hex_pad_reg_name.clone();
+                if !reg_name.is_empty() {
+                    self.set_register(&QString::from(reg_name.as_str()), &val);
+                }
+            }
             _ => {}
         }
+    }
+
+    pub fn cycle_disasm_hint(mut self: Pin<&mut Self>) {
+        let hints: Vec<String> = self.last_doc["disasmHints"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
+        if hints.len() <= 1 {
+            return;
+        }
+        let cur = hints.iter().position(|h| h.eq_ignore_ascii_case(&self.state.disasm_hint)).unwrap_or(0);
+        let next = hints[(cur + 1) % hints.len()].clone();
+        self.as_mut().rust_mut().state.disasm_hint = next;
+        self.refresh();
+    }
+
+    pub fn select_disasm_hint(mut self: Pin<&mut Self>, hint: &QString) {
+        let next = hint.to_string();
+        if !next.is_empty() {
+            self.as_mut().rust_mut().state.disasm_hint = next;
+            self.refresh();
+        }
+    }
+
+    pub fn select_register(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let regs = self.last_doc["registers"].as_array().cloned().unwrap_or_default();
+        let mut st = self.state.clone();
+        st.cpu_sub_pane = 1;
+        probe_register_at(&mut st, &regs, index as usize);
+        self.as_mut().rust_mut().state = st;
+        self.refresh();
+    }
+
+    pub fn open_register_write(mut self: Pin<&mut Self>, index: i32) {
+        if !self.last_doc["writableRegisters"].as_bool().unwrap_or(false) {
+            self.as_mut().set_problem_text("Active core exposes read-only registers.");
+            return;
+        }
+        let regs = self.last_doc["registers"].as_array().cloned().unwrap_or_default();
+        let idx = if index < 0 { self.state.reg_cursor } else { index as usize };
+        let Some(r) = regs.get(idx) else { return };
+        let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+        let cur_hex = r.get("valueHex").and_then(Value::as_str).unwrap_or("").to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.as_mut().rust_mut().state.cpu_sub_pane = 1;
+        self.as_mut().rust_mut().state.reg_cursor = idx;
+        self.as_mut().rust_mut().hex_pad_reg_name = name;
+        self.open_hex_pad(&QString::from("regWrite"), &QString::from(cur_hex.as_str()));
+    }
+
+    fn debug_artifact_path(&self, name: &str, ext: &str) -> String {
+        build_debug_artifact_path(&self.platform_library.to_string(), &self.system_label.to_string(), name, ext)
+    }
+
+    pub fn trace_toggle_arm(self: Pin<&mut Self>) {
+        let armed = self.last_doc["trace"]["armed"].as_bool().unwrap_or(false);
+        let cpu = self.state.selected_cpu;
+        let cond = self.state.trace_condition.clone();
+        self.apply_service_op(|svc, sid| {
+            if armed {
+                svc.trace_disarm(sid).map_err(|e| e.to_string())
+            } else {
+                let cond_opt = (!cond.trim().is_empty()).then_some(cond.as_str());
+                svc.trace_arm(sid, &[cpu], Some(4096), cond_opt, true, true).map_err(|e| e.to_string())
+            }
+        });
+    }
+
+    pub fn trace_clear(self: Pin<&mut Self>) {
+        self.apply_service_op(|svc, sid| svc.trace_clear(sid).map_err(|e| e.to_string()));
+    }
+
+    pub fn trace_set_condition(mut self: Pin<&mut Self>, expr: &QString) {
+        let cond = expr.to_string().trim().to_owned();
+        self.as_mut().rust_mut().state.trace_condition = cond.clone();
+        let armed = self.last_doc["trace"]["armed"].as_bool().unwrap_or(false);
+        if armed {
+            let cpu = self.state.selected_cpu;
+            self.apply_service_op(|svc, sid| {
+                let cond_opt = (!cond.is_empty()).then_some(cond.as_str());
+                svc.trace_arm(sid, &[cpu], Some(4096), cond_opt, true, true).map_err(|e| e.to_string())
+            });
+        } else {
+            self.refresh();
+        }
+    }
+
+    pub fn trace_toggle_stream(mut self: Pin<&mut Self>) {
+        let streaming = self.last_doc["trace"]["streaming"].as_bool().unwrap_or(false);
+        let path = if streaming { None } else { Some(self.debug_artifact_path("stream", "trace")) };
+        if let Some(ref p) = path {
+            self.as_mut().rust_mut().state.trace_stream_path = p.clone();
+        }
+        self.apply_service_op(|svc, sid| svc.trace_stream(sid, path.as_deref()).map_err(|e| e.to_string()));
+    }
+
+    pub fn trace_export(mut self: Pin<&mut Self>) {
+        let path = self.debug_artifact_path("export", "trace");
+        self.as_mut().rust_mut().state.trace_last_export = path.clone();
+        self.apply_service_op(|svc, sid| svc.trace_export(sid, &path, None).map(drop).map_err(|e| e.to_string()));
+    }
+
+    pub fn select_trace_row(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let rows = self.last_doc["trace"]["rows"].as_array().cloned().unwrap_or_default();
+        let cs = self.active_code_space();
+        let mut st = self.state.clone();
+        probe_trace_at(&mut st, &rows, index as usize, &cs);
+        self.as_mut().rust_mut().state = st;
+        self.refresh();
+    }
+
+    pub fn cdl_toggle_arm(self: Pin<&mut Self>) {
+        let sp = self.state.cdl_space.clone();
+        if sp.is_empty() {
+            return;
+        }
+        let armed = self.last_doc["cdl"]["armed"].as_bool().unwrap_or(false);
+        self.apply_service_op(|svc, sid| {
+            if armed { svc.cdl_disarm(sid, &sp) } else { svc.cdl_arm(sid, &sp) }.map_err(|e| e.to_string())
+        });
+    }
+
+    pub fn cdl_clear(self: Pin<&mut Self>) {
+        let sp = self.state.cdl_space.clone();
+        if sp.is_empty() {
+            return;
+        }
+        self.apply_service_op(|svc, sid| svc.cdl_clear(sid, &sp).map_err(|e| e.to_string()));
+    }
+
+    pub fn cdl_save(mut self: Pin<&mut Self>) {
+        let sp = self.state.cdl_space.clone();
+        if sp.is_empty() {
+            return;
+        }
+        let path = self.debug_artifact_path(&sp, "cdl");
+        self.as_mut().rust_mut().state.cdl_last_path = path.clone();
+        self.apply_service_op(|svc, sid| svc.cdl_export(sid, &sp, Some(&path)).map(drop).map_err(|e| e.to_string()));
+    }
+
+    pub fn cdl_load(self: Pin<&mut Self>) {
+        let sp = self.state.cdl_space.clone();
+        if sp.is_empty() {
+            return;
+        }
+        let path = if self.state.cdl_last_path.is_empty() {
+            self.debug_artifact_path(&sp, "cdl")
+        } else {
+            self.state.cdl_last_path.clone()
+        };
+        self.apply_service_op(|svc, sid| svc.cdl_import(sid, &sp, &path, true).map_err(|e| e.to_string()));
+    }
+
+    pub fn hw_events_toggle_arm(self: Pin<&mut Self>) {
+        let armed = self.last_doc["hwEvents"]["armed"].as_bool().unwrap_or(false);
+        let mask = self.state.hw_events_mask;
+        self.apply_service_op(|svc, sid| {
+            if armed { svc.hw_events_disarm(sid) } else { svc.hw_events_arm(sid, mask) }.map_err(|e| e.to_string())
+        });
+    }
+
+    pub fn hw_events_toggle_category(mut self: Pin<&mut Self>, bit: i32) {
+        if bit <= 0 {
+            return;
+        }
+        let next = self.state.hw_events_mask ^ (bit as u32);
+        self.as_mut().rust_mut().state.hw_events_mask = next;
+        let armed = self.last_doc["hwEvents"]["armed"].as_bool().unwrap_or(false);
+        if armed {
+            self.apply_service_op(|svc, sid| svc.hw_events_arm(sid, next).map_err(|e| e.to_string()));
+        } else {
+            self.refresh();
+        }
+    }
+
+    pub fn hw_events_toggle_which(mut self: Pin<&mut Self>) {
+        let next = if self.state.hw_events_which == 0 { 1 } else { 0 };
+        self.as_mut().rust_mut().state.hw_events_which = next;
+        self.refresh();
+    }
+
+    pub fn hw_events_toggle_backdrop(mut self: Pin<&mut Self>) {
+        let next = !self.state.hw_events_backdrop;
+        self.as_mut().rust_mut().state.hw_events_backdrop = next;
+        self.refresh();
+    }
+
+    pub fn probe_hw_event_at_norm(mut self: Pin<&mut Self>, norm_x: f64, norm_y: f64) {
+        let dots = self.last_doc["hwEvents"]["dotsPerScanline"].as_i64().unwrap_or(341).max(1) as f64;
+        let lines = self.last_doc["hwEvents"]["totalScanlines"].as_i64().unwrap_or(262).max(1) as f64;
+        let dot = (norm_x.clamp(0.0, 1.0) * (dots - 1.0)).round() as i32;
+        let sl = (norm_y.clamp(0.0, 1.0) * (lines - 1.0)).round() as i32;
+        let events = self.last_doc["hwEvents"]["events"].as_array().cloned().unwrap_or_default();
+        let mut st = self.state.clone();
+        probe_hw_event_near(&mut st, &events, dot, sl);
+        self.as_mut().rust_mut().state = st;
+        self.refresh();
+    }
+
+    pub fn select_hw_event(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let events = self.last_doc["hwEvents"]["events"].as_array().cloned().unwrap_or_default();
+        let mut st = self.state.clone();
+        probe_hw_event_at(&mut st, &events, index as usize);
+        self.as_mut().rust_mut().state = st;
+        self.refresh();
+    }
+
+    pub fn toggle_tilemap_rendered(mut self: Pin<&mut Self>) {
+        let next = !self.state.tilemap_rendered_mode;
+        self.as_mut().rust_mut().state.tilemap_rendered_mode = next;
+        self.refresh();
+    }
+
+    pub fn toggle_tilemap_scroll(mut self: Pin<&mut Self>) {
+        let next = !self.state.tilemap_show_scroll;
+        self.as_mut().rust_mut().state.tilemap_show_scroll = next;
+        self.refresh();
+    }
+
+    pub fn toggle_tilemap_sprites(mut self: Pin<&mut Self>) {
+        let next = !self.state.tilemap_show_sprites;
+        self.as_mut().rust_mut().state.tilemap_show_sprites = next;
+        self.refresh();
+    }
+
+    pub fn toggle_tilemap_grid(mut self: Pin<&mut Self>) {
+        let next = !self.state.tilemap_show_grid;
+        self.as_mut().rust_mut().state.tilemap_show_grid = next;
+        self.refresh();
+    }
+
+    pub fn cycle_mem_search_kind(mut self: Pin<&mut Self>) {
+        let cur = MEM_SEARCH_KINDS.iter().position(|(k, _)| *k == self.state.mem_search_kind).unwrap_or(0);
+        let (next_k, _) = MEM_SEARCH_KINDS[(cur + 1) % MEM_SEARCH_KINDS.len()];
+        self.as_mut().rust_mut().state.mem_search_kind = next_k.to_owned();
+        self.refresh();
+    }
+
+    pub fn run_mem_search(mut self: Pin<&mut Self>, pattern: &QString) {
+        let pat = pattern.to_string().trim().to_owned();
+        if pat.is_empty() {
+            self.clear_mem_search();
+            return;
+        }
+        let space = self.state.selected_space.clone();
+        let kind = self.state.mem_search_kind.clone();
+        if space.is_empty() {
+            self.as_mut().set_problem_text("No memory space selected.");
+            return;
+        }
+        let result = match self.active_runtime_session().0 {
+            Some((rt, sid)) => match rt.session_service(sid, READ_ONLY) {
+                Ok(svc) => svc
+                    .space_search_json(sid, &json!({ "space": space, "kind": kind, "pattern": pat, "limit": 256 }))
+                    .map_err(|e| e.to_string()),
+                Err(err) => Err(err.to_string()),
+            },
+            None => Err("No active emulation session.".to_owned()),
+        };
+        match result {
+            Ok(val) => {
+                let raw = val.get("matches").and_then(Value::as_array).cloned().unwrap_or_default();
+                let total = val.get("total_matches").and_then(Value::as_u64).unwrap_or(raw.len() as u64);
+                let truncated = val.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+                let fmt = format_search_matches(raw, &space);
+                {
+                    let mut r = self.as_mut().rust_mut();
+                    r.state.mem_search_pattern = pat;
+                    r.state.mem_search_matches = fmt;
+                    r.state.mem_search_total = total;
+                    r.state.mem_search_truncated = truncated;
+                    r.state.mem_search_cursor = 0;
+                }
+                self.as_mut().set_problem_text("");
+            }
+            Err(err) => self.as_mut().set_problem_text(&err),
+        }
+        self.refresh();
+    }
+
+    pub fn clear_mem_search(mut self: Pin<&mut Self>) {
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.state.mem_search_pattern.clear();
+            r.state.mem_search_matches.clear();
+            r.state.mem_search_total = 0;
+            r.state.mem_search_truncated = false;
+            r.state.mem_search_cursor = 0;
+        }
+        self.refresh();
+    }
+
+    pub fn select_mem_search_match(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let idx = index as usize;
+        if let Some(m) = self.state.mem_search_matches.get(idx).cloned() {
+            self.as_mut().rust_mut().state.mem_search_cursor = idx;
+            if let Some(addr_hex) = m.get("addrHex").and_then(Value::as_str) {
+                self.seek_memory(&QString::from(addr_hex));
+            }
+        }
+    }
+
+    pub fn toggle_mem_heatmap(mut self: Pin<&mut Self>) {
+        let next = !self.state.mem_heatmap_enabled;
+        self.as_mut().rust_mut().state.mem_heatmap_enabled = next;
+        let sp = self.state.selected_space.clone();
+        if next && !sp.is_empty() {
+            self.apply_service_op(|svc, sid| svc.counters_arm(sid, &sp, None).map_err(|e| e.to_string()));
+        } else {
+            self.refresh();
+        }
+    }
+
+    pub fn toggle_mem_cdl_overlay(mut self: Pin<&mut Self>) {
+        let next = !self.state.mem_cdl_overlay_enabled;
+        self.as_mut().rust_mut().state.mem_cdl_overlay_enabled = next;
+        self.refresh();
+    }
+
+    pub fn select_mmio_group(mut self: Pin<&mut Self>, group: &QString) {
+        let next = group.to_string();
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.state.mmio_group = next;
+            r.state.mmio_cursor = 0;
+        }
+        self.refresh();
+    }
+
+    pub fn select_mmio_reg(mut self: Pin<&mut Self>, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let regs = self.last_doc["mmio"]["registers"].as_array().cloned().unwrap_or_default();
+        let mut st = self.state.clone();
+        if st.mmio_cursor != index as usize {
+            st.mmio_field_cursor = 0;
+        }
+        probe_mmio_reg(&mut st, &regs, index as usize);
+        self.as_mut().rust_mut().state = st;
+        self.refresh();
+    }
+
+    pub fn toggle_mmio_field(mut self: Pin<&mut Self>, reg_index: i32, field_index: i32) {
+        if reg_index < 0 || field_index < 0 {
+            return;
+        }
+        {
+            let mut r = self.as_mut().rust_mut();
+            r.state.mmio_cursor = reg_index as usize;
+            r.state.mmio_field_cursor = field_index as usize;
+        }
+        let regs = self.last_doc["mmio"]["registers"].as_array().cloned().unwrap_or_default();
+        let Some(reg) = regs.get(reg_index as usize) else { return };
+        let Some((unit_id, unit_reg, next_val)) = compute_mmio_field_toggle(reg, field_index as usize) else {
+            self.as_mut().set_problem_text("Selected MMIO register is read-only or not backed by a writable unit.");
+            return;
+        };
+        self.apply_service_op(|svc, sid| svc.set_register(sid, unit_id, &unit_reg, next_val).map_err(|e| e.to_string()));
     }
 
     pub fn trigger_inspector_action(mut self: Pin<&mut Self>, index: i32) {
@@ -2370,12 +2998,34 @@ impl qobject::DebugWorkbenchModel {
                         true
                     }
                     "cpu" => {
+                        let regs_len = self.last_doc["registers"].as_array().map_or(0, Vec::len);
+                        if self.state.cpu_sub_pane == 1 && regs_len > 0 {
+                            if dx < 0 {
+                                let cur = self.state.disasm_cursor as i32;
+                                self.as_mut().select_disasm_row(cur);
+                                return true;
+                            }
+                            if dx > 0 {
+                                self.as_mut().set_focus_zone(2);
+                                return true;
+                            }
+                            if dy != 0 {
+                                let next = (self.state.reg_cursor as i32 + dy).clamp(0, regs_len as i32 - 1);
+                                self.as_mut().select_register(next);
+                            }
+                            return true;
+                        }
                         if dx < 0 {
                             self.as_mut().set_focus_zone(0);
                             return true;
                         }
                         if dx > 0 {
-                            self.as_mut().set_focus_zone(2);
+                            if regs_len > 0 {
+                                let cur = self.state.reg_cursor.min(regs_len - 1) as i32;
+                                self.as_mut().select_register(cur);
+                            } else {
+                                self.as_mut().set_focus_zone(2);
+                            }
                             return true;
                         }
                         let len = self.last_doc["disasm"].as_array().map_or(0, Vec::len);
@@ -2446,6 +3096,43 @@ impl qobject::DebugWorkbenchModel {
                         true
                     }
                     "units" => {
+                        let mlen = self.last_doc["mmio"]["registers"].as_array().map_or(0, Vec::len);
+                        let flen = self.last_doc["mmio"]["registers"]
+                            .as_array()
+                            .and_then(|a| a.get(self.state.mmio_cursor))
+                            .and_then(|r| r["fields"].as_array())
+                            .map_or(0, Vec::len);
+                        if dx < 0 {
+                            if mlen > 0 && flen > 0 && self.state.mmio_field_cursor > 0 {
+                                self.as_mut().rust_mut().state.mmio_field_cursor -= 1;
+                                self.as_mut().refresh();
+                            } else {
+                                self.as_mut().set_focus_zone(0);
+                            }
+                            return true;
+                        }
+                        if dx > 0 {
+                            if mlen > 0 && flen > 0 && self.state.mmio_field_cursor + 1 < flen {
+                                self.as_mut().rust_mut().state.mmio_field_cursor += 1;
+                                self.as_mut().refresh();
+                            } else {
+                                self.as_mut().set_focus_zone(2);
+                            }
+                            return true;
+                        }
+                        if mlen > 0 {
+                            let next = (self.state.mmio_cursor as i32 + dy).clamp(0, mlen as i32 - 1);
+                            self.as_mut().select_mmio_reg(next);
+                        } else {
+                            let len = self.last_doc["hwUnits"].as_array().map_or(0, Vec::len);
+                            if len > 0 {
+                                let next = (self.state.unit_cursor as i32 + dy).clamp(0, len as i32 - 1);
+                                self.as_mut().select_unit_reg(next);
+                            }
+                        }
+                        true
+                    }
+                    "trace" => {
                         if dx < 0 {
                             self.as_mut().set_focus_zone(0);
                             return true;
@@ -2454,11 +3141,32 @@ impl qobject::DebugWorkbenchModel {
                             self.as_mut().set_focus_zone(2);
                             return true;
                         }
-                        let len = self.last_doc["hwUnits"].as_array().map_or(0, Vec::len);
+                        let len = self.last_doc["trace"]["rows"].as_array().map_or(0, Vec::len);
                         if len > 0 {
-                            let next = (self.state.unit_cursor as i32 + dy).clamp(0, len as i32 - 1);
-                            self.as_mut().select_unit_reg(next);
+                            let next = (self.state.trace_cursor as i32 + dy).clamp(0, len as i32 - 1);
+                            self.as_mut().select_trace_row(next);
                         }
+                        true
+                    }
+                    "events" => {
+                        let (cx, cy) = self.state.hw_events_cursor;
+                        let dots = self.last_doc["hwEvents"]["dotsPerScanline"].as_i64().unwrap_or(341).max(1) as i32;
+                        let lines = self.last_doc["hwEvents"]["totalScanlines"].as_i64().unwrap_or(262).max(1) as i32;
+                        if dx < 0 && cx == 0 {
+                            self.as_mut().set_focus_zone(0);
+                            return true;
+                        }
+                        if dx > 0 && cx + 8 >= dots {
+                            self.as_mut().set_focus_zone(2);
+                            return true;
+                        }
+                        let nd = (cx + dx * 8).clamp(0, dots - 1);
+                        let ns = (cy + dy * 4).clamp(0, lines - 1);
+                        let events = self.last_doc["hwEvents"]["events"].as_array().cloned().unwrap_or_default();
+                        let mut st = self.state.clone();
+                        probe_hw_event_near(&mut st, &events, nd, ns);
+                        self.as_mut().rust_mut().state = st;
+                        self.as_mut().refresh();
                         true
                     }
                     "cli" => {
@@ -2500,9 +3208,33 @@ impl qobject::DebugWorkbenchModel {
                     true
                 }
                 "cpu" => {
-                    if let Some(addr) = self.last_doc["disasm"].as_array().and_then(|a| a.get(self.state.disasm_cursor)).and_then(|r| r["address"].as_u64()) {
+                    if self.state.cpu_sub_pane == 1 || self.state.probe.as_ref().is_some_and(|p| p.kind == "register") {
+                        if self.last_doc["writableRegisters"].as_bool().unwrap_or(false) {
+                            self.as_mut().open_register_write(-1);
+                        } else {
+                            let cur = self.state.reg_cursor as i32;
+                            self.as_mut().select_register(cur);
+                        }
+                    } else if let Some(addr) = self.last_doc["disasm"].as_array().and_then(|a| a.get(self.state.disasm_cursor)).and_then(|r| r["address"].as_u64()) {
                         self.as_mut().toggle_breakpoint(&QString::from(format!("{addr:X}").as_str()));
                     }
+                    true
+                }
+                "units" => {
+                    let cur = self.state.mmio_cursor as i32;
+                    let f_cur = self.state.mmio_field_cursor as i32;
+                    let has_mmio = self.last_doc["mmio"]["registers"].as_array().is_some_and(|a| !a.is_empty());
+                    if has_mmio {
+                        self.as_mut().toggle_mmio_field(cur, f_cur);
+                    }
+                    true
+                }
+                "trace" => {
+                    self.as_mut().trace_toggle_arm();
+                    true
+                }
+                "events" => {
+                    self.as_mut().hw_events_toggle_arm();
                     true
                 }
                 "audio" => {
@@ -2522,5 +3254,18 @@ impl qobject::DebugWorkbenchModel {
             },
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_footer_help;
+
+    #[test]
+    fn footer_help_reflects_cpu_sub_pane_and_units_bit_toggle() {
+        assert!(build_footer_help(1, "cpu", false, false, 0, true).contains("Toggle BP"));
+        assert!(build_footer_help(1, "cpu", false, false, 1, true).contains("Edit Reg"));
+        assert!(build_footer_help(1, "cpu", false, false, 1, false).contains("Inspect Reg"));
+        assert!(build_footer_help(1, "units", false, false, 0, false).contains("Toggle Bit"));
     }
 }

@@ -114,10 +114,13 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     ] {
         assert!(!scene.object(control).is_null(), "DebugEclipse mounts {control}");
     }
-    for tab in ["tiles", "memory", "cpu", "breakpoints", "audio", "units", "cli"] {
+    for tab in ["tiles", "tilemaps", "events", "memory", "cpu", "trace", "breakpoints", "audio", "units", "cli"] {
         unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from(tab));
         scene.wait(40);
         assert_eq!(scene.property("debugWorkbench", "activeTab"), tab);
+        if tab == "trace" || tab == "events" || tab == "units" {
+            assert_no_horizontal_overflow(&mut scene, 1280.0, &format!("1280x800-{tab}"));
+        }
         if tab == "audio" || tab == "units" {
             let notice = if tab == "audio" { "debugEclipseAudioEmpty" } else { "debugEclipseUnitsEmpty" };
             let tree = scene.tree();
@@ -135,11 +138,15 @@ fn eclipse_debug_mounts_idle_and_active_session_without_hardcoded_switches() {
     scene.pad(UiButton::First);
     wait_for(&mut scene, "debugWorkbench", "activeTab", "cpu", 1000);
 
-    // Exercise Zone D-Pad navigation (Zone 0 Rail -> Zone 1 Stage -> Zone 2 Inspector -> back to Zone 0).
+    // Exercise Zone D-Pad navigation (Zone 0 Rail -> Zone 1 Disasm -> Zone 1 Registers -> Zone 2 Inspector -> back to Zone 0).
     unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_focus_zone(0);
     scene.wait(40);
     scene.pad(UiButton::Right);
     wait_for(&mut scene, "debugWorkbench", "focusZone", "1", 1000);
+    scene.pad(UiButton::Right);
+    scene.wait(60);
+    let cpu_v: serde_json::Value = serde_json::from_str(&scene.property("debugWorkbench", "viewJson")).unwrap();
+    assert_eq!(cpu_v["cpuSubPane"], 1);
     scene.pad(UiButton::Right);
     wait_for(&mut scene, "debugWorkbench", "focusZone", "2", 1000);
     scene.pad(UiButton::Back);

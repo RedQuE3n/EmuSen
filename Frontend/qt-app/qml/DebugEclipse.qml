@@ -96,6 +96,10 @@ FocusScope {
     EclipseListModel { id: profileModel; rows: root.debugModel.profileRowsJson }
     EclipseListModel { id: cliModel; rows: root.debugModel.cliRowsJson }
     EclipseListModel { id: gfxCmdModel; rows: root.debugModel.gfxCommandsRowsJson }
+    EclipseListModel { id: traceModel; rows: root.debugModel.traceRowsJson }
+    EclipseListModel { id: hwEventsModel; rows: root.debugModel.hwEventsRowsJson }
+    EclipseListModel { id: memSearchModel; rows: root.debugModel.memSearchRowsJson }
+    EclipseListModel { id: mmioModel; rows: root.debugModel.mmioRowsJson }
 
     component ActionPill: Rectangle {
         id: pill
@@ -1008,9 +1012,9 @@ FocusScope {
                                 objectName: "debugEclipseCpu"
                                 visible: root.activeTab === (root.keys.cpu ?? "") && root.panelNotice.length === 0
                                 anchors.fill: parent
-                                spacing: 10 * root.boardUnit
+                                spacing: 8 * root.boardUnit
 
-                                Row {
+                                Flow {
                                     Layout.fillWidth: true
                                     spacing: 8 * root.boardUnit
 
@@ -1040,6 +1044,13 @@ FocusScope {
                                         onTriggered: root.debugModel.openHexPad(root.keys.bpAdd ?? "", root.view.pcHex ?? "")
                                     }
 
+                                    ActionPill {
+                                        objectName: "debugEclipseDisasmModeBtn"
+                                        text: root.view.disasmHintLabel ?? ""
+                                        active: (root.view.disasmHints ?? []).length > 1
+                                        onTriggered: root.debugModel.cycleDisasmHint()
+                                    }
+
                                     Rectangle {
                                         visible: root.view.coverage?.available ?? false
                                         height: 34 * root.boardUnit
@@ -1060,12 +1071,65 @@ FocusScope {
                                     }
                                 }
 
+                                // CDL Summary & Controls Strip (shown when core exposes DEBUG_CDL)
+                                Flow {
+                                    objectName: "debugEclipseCdlStrip"
+                                    visible: root.view.cdl?.supported ?? false
+                                    Layout.fillWidth: true
+                                    spacing: 6 * root.boardUnit
+
+                                    Rectangle {
+                                        visible: (root.view.cdl?.coverageText ?? "").length > 0
+                                        height: 30 * root.boardUnit
+                                        width: Math.min(360 * root.boardUnit, cdlCovTxt.width + 18 * root.boardUnit)
+                                        radius: 15 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: (root.view.cdl?.armed ?? false) ? ThemeInk.success : ThemeInk.hairline
+                                        clip: true
+                                        CardLine {
+                                            id: cdlCovTxt
+                                            anchors.centerIn: parent
+                                            unit: root.boardUnit
+                                            boardLine: true
+                                            text: root.view.cdl?.coverageText ?? ""
+                                            size: 12
+                                            color: (root.view.cdl?.armed ?? false) ? ThemeInk.success : ThemeInk.corona
+                                        }
+                                    }
+                                    ActionPill {
+                                        text: (root.view.cdl?.armed ?? false) ? (root.labels.disarmBtn ?? "") : (root.labels.armBtn ?? "")
+                                        active: root.view.cdl?.armed ?? false
+                                        pillHeight: 30 * root.boardUnit
+                                        fontSize: 12
+                                        onTriggered: root.debugModel.cdlToggleArm()
+                                    }
+                                    ActionPill {
+                                        text: root.labels.clearBtn ?? ""
+                                        pillHeight: 30 * root.boardUnit
+                                        fontSize: 12
+                                        onTriggered: root.debugModel.cdlClear()
+                                    }
+                                    ActionPill {
+                                        text: root.labels.cdlSaveBtn ?? ""
+                                        pillHeight: 30 * root.boardUnit
+                                        fontSize: 12
+                                        onTriggered: root.debugModel.cdlSave()
+                                    }
+                                    ActionPill {
+                                        text: root.labels.cdlLoadBtn ?? ""
+                                        pillHeight: 30 * root.boardUnit
+                                        fontSize: 12
+                                        onTriggered: root.debugModel.cdlLoad()
+                                    }
+                                }
+
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     spacing: 14 * root.boardUnit
 
-                                    // Disassembly List (scroll-retaining EclipseListModel)
+                                    // Disassembly List (scroll-retaining EclipseListModel + CDL gutter badges)
                                     Rectangle {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
@@ -1090,6 +1154,7 @@ FocusScope {
                                                 readonly property bool selected: (root.view.disasmCursor ?? 0) === disRow.index
                                                 readonly property bool isPc: disRow.item.isPc ?? false
                                                 readonly property bool hasBp: disRow.item.hasBp ?? false
+                                                readonly property string cdlBadge: disRow.item.cdlBadge ?? ""
                                                 width: disasmList.width
                                                 height: 30 * root.boardUnit
                                                 radius: 6 * root.boardUnit
@@ -1103,7 +1168,7 @@ FocusScope {
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.margins: 8 * root.boardUnit
-                                                    spacing: 8 * root.boardUnit
+                                                    spacing: 6 * root.boardUnit
 
                                                     Text {
                                                         width: 14 * root.boardUnit
@@ -1111,6 +1176,15 @@ FocusScope {
                                                         color: disRow.hasBp ? ThemeInk.error : ThemeInk.attention
                                                         font.family: Kit.Tokens.faceCode
                                                         font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                    }
+                                                    Text {
+                                                        visible: disRow.cdlBadge.length > 0
+                                                        width: 54 * root.boardUnit
+                                                        text: disRow.cdlBadge
+                                                        color: (disRow.item.cdlColor ?? "").length > 0 ? disRow.item.cdlColor : ThemeInk.dim
+                                                        font.family: Kit.Tokens.faceCode
+                                                        font.pixelSize: Math.max(9, Math.round(11 * root.boardUnit))
+                                                        font.weight: Font.Bold
                                                     }
                                                     Text {
                                                         width: 82 * root.boardUnit
@@ -1121,7 +1195,7 @@ FocusScope {
                                                         font.weight: Font.Bold
                                                     }
                                                     Text {
-                                                        width: 96 * root.boardUnit
+                                                        width: 84 * root.boardUnit
                                                         text: disRow.item.bytesHex ?? ""
                                                         color: ThemeInk.dim
                                                         font.family: Kit.Tokens.faceCode
@@ -1129,7 +1203,7 @@ FocusScope {
                                                         elide: Text.ElideRight
                                                     }
                                                     Text {
-                                                        width: 68 * root.boardUnit
+                                                        width: 64 * root.boardUnit
                                                         text: disRow.item.mnemonic ?? ""
                                                         color: Kit.Tokens.textStrong
                                                         font.family: Kit.Tokens.faceCode
@@ -1137,7 +1211,7 @@ FocusScope {
                                                         font.weight: Font.Bold
                                                     }
                                                     Text {
-                                                        width: Math.max(40, parent.width - 292 * root.boardUnit)
+                                                        width: Math.max(40, parent.width - (disRow.cdlBadge.length > 0 ? 330 : 270) * root.boardUnit)
                                                         text: disRow.item.operands ?? ""
                                                         color: Kit.Tokens.text
                                                         font.family: Kit.Tokens.faceCode
@@ -1155,7 +1229,7 @@ FocusScope {
                                         }
                                     }
 
-                                    // Right split: Registers + Call Stack
+                                    // Right split: Registers (with inline HexPad write) + Call Stack
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
@@ -1177,7 +1251,19 @@ FocusScope {
                                                 anchors.margins: 10 * root.boardUnit
                                                 spacing: 6 * root.boardUnit
 
-                                                CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.regsHeading ?? ""; size: 14; weight: Font.Bold; color: ThemeInk.corona }
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.regsHeading ?? ""; size: 14; weight: Font.Bold; color: ThemeInk.corona }
+                                                    Item { Layout.fillWidth: true }
+                                                    ActionPill {
+                                                        objectName: "debugEclipseEditRegBtn"
+                                                        visible: (root.view.writableRegisters ?? false) && regsModel.count > 0
+                                                        text: root.labels.editRegBtn ?? ""
+                                                        pillHeight: 24 * root.boardUnit
+                                                        fontSize: 11
+                                                        onTriggered: root.debugModel.openRegisterWrite(root.view.regCursor ?? 0)
+                                                    }
+                                                }
                                                 ListView {
                                                     id: regsList
                                                     Layout.fillWidth: true
@@ -1185,24 +1271,40 @@ FocusScope {
                                                     clip: true
                                                     spacing: 3 * root.boardUnit
                                                     model: regsModel
-                                                    delegate: RowLayout {
+                                                    delegate: Rectangle {
                                                         id: regRow
+                                                        required property int index
                                                         required property var item
+                                                        readonly property bool selected: (root.view.regCursor ?? 0) === regRow.index
+                                                        readonly property bool regFocused: root.focusZone === 1 && (root.view.cpuSubPane ?? 0) === 1 && regRow.selected
                                                         width: regsList.width
-                                                        height: 24 * root.boardUnit
-                                                        Text {
-                                                            text: regRow.item.name ?? ""
-                                                            color: ThemeInk.muted
-                                                            font.family: Kit.Tokens.faceCode
-                                                            font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
-                                                            font.weight: Font.Bold
+                                                        height: 26 * root.boardUnit
+                                                        radius: 6 * root.boardUnit
+                                                        color: regRow.selected ? Qt.alpha(ThemeInk.corona, 0.16) : "transparent"
+                                                        border.width: regRow.regFocused ? Math.max(1, 1.5 * root.boardUnit) : 0
+                                                        border.color: ThemeInk.corona
+                                                        RowLayout {
+                                                            anchors.fill: parent
+                                                            anchors.leftMargin: 6 * root.boardUnit
+                                                            anchors.rightMargin: 6 * root.boardUnit
+                                                            Text {
+                                                                text: regRow.item.name ?? ""
+                                                                color: regRow.selected ? ThemeInk.corona : ThemeInk.muted
+                                                                font.family: Kit.Tokens.faceCode
+                                                                font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                                font.weight: Font.Bold
+                                                            }
+                                                            Item { Layout.fillWidth: true }
+                                                            Text {
+                                                                text: regRow.item.valueHex ?? ""
+                                                                color: Kit.Tokens.textStrong
+                                                                font.family: Kit.Tokens.faceCode
+                                                                font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                            }
                                                         }
-                                                        Item { Layout.fillWidth: true }
-                                                        Text {
-                                                            text: regRow.item.valueHex ?? ""
-                                                            color: Kit.Tokens.textStrong
-                                                            font.family: Kit.Tokens.faceCode
-                                                            font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                        TapHandler {
+                                                            onTapped: root.debugModel.selectRegister(regRow.index)
+                                                            onDoubleTapped: root.debugModel.openRegisterWrite(regRow.index)
                                                         }
                                                     }
                                                 }
@@ -1519,12 +1621,140 @@ FocusScope {
                                 }
                             }
 
-                            // 6. MEMORY HEX PANEL (fits 834u <= 996u with zero clipping + HexPad seek/poke).
+                            // 5B. INSTRUCTION TRACE LOGGER PANEL.
+                            ColumnLayout {
+                                objectName: "debugEclipseTrace"
+                                visible: root.activeTab === (root.keys.trace ?? "") && root.panelNotice.length === 0
+                                anchors.fill: parent
+                                spacing: 10 * root.boardUnit
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8 * root.boardUnit
+                                    ActionPill {
+                                        objectName: "debugEclipseTraceArmBtn"
+                                        text: (root.view.trace?.armed ?? false) ? (root.labels.disarmBtn ?? "") : (root.labels.armBtn ?? "")
+                                        primary: !(root.view.trace?.armed ?? false)
+                                        active: root.view.trace?.armed ?? false
+                                        onTriggered: root.debugModel.traceToggleArm()
+                                    }
+                                    ActionPill {
+                                        text: root.labels.clearBtn ?? ""
+                                        onTriggered: root.debugModel.traceClear()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseTraceFilterBtn"
+                                        text: (root.view.trace?.conditionLabel ?? "").length > 0 ? (root.view.trace?.conditionLabel ?? "") : (root.labels.traceFilterBtn ?? "")
+                                        active: (root.view.trace?.condition ?? "").length > 0
+                                        onTriggered: root.debugModel.openKeyboard(root.keys.traceFilter ?? "", root.view.trace?.condition ?? "")
+                                    }
+                                    ActionPill {
+                                        text: (root.view.trace?.streaming ?? false) ? (root.labels.traceStreamOn ?? "") : (root.labels.traceStreamOff ?? "")
+                                        active: root.view.trace?.streaming ?? false
+                                        onTriggered: root.debugModel.traceToggleStream()
+                                    }
+                                    ActionPill {
+                                        text: root.labels.traceExportBtn ?? ""
+                                        onTriggered: root.debugModel.traceExport()
+                                    }
+                                    CardLine {
+                                        unit: root.boardUnit
+                                        boardLine: true
+                                        text: root.view.trace?.statusText ?? ""
+                                        size: 13
+                                        color: ThemeInk.corona
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 14 * root.boardUnit
+                                    color: Kit.Tokens.inputSurface
+                                    border.width: Math.max(1, 1 * root.boardUnit)
+                                    border.color: ThemeInk.hairline
+                                    clip: true
+
+                                    ListView {
+                                        id: traceListView
+                                        anchors.fill: parent
+                                        anchors.margins: 10 * root.boardUnit
+                                        clip: true
+                                        spacing: 3 * root.boardUnit
+                                        model: traceModel
+                                        delegate: Rectangle {
+                                            id: trRow
+                                            required property int index
+                                            required property var item
+                                            readonly property bool selected: (root.view.trace?.cursor ?? 0) === trRow.index
+                                            width: traceListView.width
+                                            height: 28 * root.boardUnit
+                                            radius: 6 * root.boardUnit
+                                            color: trRow.selected ? Qt.alpha(ThemeInk.corona, 0.20) : "transparent"
+                                            Row {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.margins: 8 * root.boardUnit
+                                                spacing: 8 * root.boardUnit
+                                                Text {
+                                                    width: 72 * root.boardUnit
+                                                    text: trRow.item.beamText ?? ""
+                                                    color: ThemeInk.dim
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                }
+                                                Text {
+                                                    width: 82 * root.boardUnit
+                                                    text: trRow.item.pc_text ?? ""
+                                                    color: ThemeInk.corona
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                    font.weight: Font.Bold
+                                                }
+                                                Text {
+                                                    width: 140 * root.boardUnit
+                                                    text: trRow.item.insnText ?? ""
+                                                    color: Kit.Tokens.textStrong
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                    elide: Text.ElideRight
+                                                }
+                                                Text {
+                                                    width: Math.max(60, parent.width - 330 * root.boardUnit)
+                                                    text: trRow.item.detailText ?? ""
+                                                    color: ThemeInk.muted
+                                                    font.family: Kit.Tokens.faceCode
+                                                    font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit))
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                            TapHandler {
+                                                onTapped: root.debugModel.selectTraceRow(trRow.index)
+                                            }
+                                        }
+                                    }
+
+                                    CardLine {
+                                        visible: traceModel.count === 0
+                                        anchors.centerIn: parent
+                                        width: parent.width - 32 * root.boardUnit
+                                        unit: root.boardUnit
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.WordWrap
+                                        text: root.labels.traceEmpty ?? ""
+                                        size: 15
+                                        color: ThemeInk.muted
+                                    }
+                                }
+                            }
+
+                            // 6. MEMORY HEX PANEL (fits 834u <= 996u with zero clipping + HexPad seek/poke + Search + Heat-Map/CDL).
                             ColumnLayout {
                                 objectName: "debugEclipseMemory"
                                 visible: root.activeTab === (root.keys.memory ?? "") && root.panelNotice.length === 0
                                 anchors.fill: parent
-                                spacing: 10 * root.boardUnit
+                                spacing: 8 * root.boardUnit
 
                                 Flow {
                                     objectName: "debugEclipseMemSpaces"
@@ -1544,7 +1774,7 @@ FocusScope {
                                     }
                                 }
 
-                                Row {
+                                Flow {
                                     Layout.fillWidth: true
                                     spacing: 8 * root.boardUnit
 
@@ -1566,6 +1796,87 @@ FocusScope {
                                     ActionPill {
                                         text: root.labels.nextPageBtn ?? ""
                                         onTriggered: root.debugModel.stepMemoryPage(1)
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseMemHeatBtn"
+                                        text: (root.view.memOverlays?.heatmap ?? false) ? (root.labels.memHeatOn ?? "") : (root.labels.memHeatOff ?? "")
+                                        active: root.view.memOverlays?.heatmap ?? false
+                                        onTriggered: root.debugModel.toggleMemHeatmap()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseMemCdlBtn"
+                                        visible: root.view.memOverlays?.canCdl ?? false
+                                        text: (root.view.memOverlays?.cdl ?? false) ? (root.labels.memCdlOn ?? "") : (root.labels.memCdlOff ?? "")
+                                        active: root.view.memOverlays?.cdl ?? false
+                                        onTriggered: root.debugModel.toggleMemCdlOverlay()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseMemSearchKindBtn"
+                                        text: root.view.memSearch?.kindLabel ?? ""
+                                        onTriggered: root.debugModel.cycleMemSearchKind()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseMemSearchBtn"
+                                        text: (root.view.memSearch?.pattern ?? "").length > 0 ? (root.view.memSearch?.pattern ?? "") : (root.labels.memSearchBtn ?? "")
+                                        active: (root.view.memSearch?.pattern ?? "").length > 0
+                                        onTriggered: root.debugModel.openKeyboard(root.keys.memSearch ?? "", root.view.memSearch?.pattern ?? "")
+                                    }
+                                    ActionPill {
+                                        visible: (root.view.memSearch?.pattern ?? "").length > 0
+                                        text: root.labels.memSearchClearBtn ?? ""
+                                        onTriggered: root.debugModel.clearMemSearch()
+                                    }
+                                    CardLine {
+                                        visible: (root.view.memSearch?.statusText ?? "").length > 0
+                                        unit: root.boardUnit
+                                        boardLine: true
+                                        text: root.view.memSearch?.statusText ?? ""
+                                        size: 12
+                                        color: ThemeInk.corona
+                                    }
+                                }
+
+                                Rectangle {
+                                    objectName: "debugEclipseMemSearchMatches"
+                                    visible: memSearchModel.count > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 92 * root.boardUnit
+                                    radius: 10 * root.boardUnit
+                                    color: Kit.Tokens.inputSurface
+                                    border.width: Math.max(1, 1 * root.boardUnit)
+                                    border.color: ThemeInk.coronaSoft
+                                    clip: true
+
+                                    ListView {
+                                        id: memSearchList
+                                        anchors.fill: parent
+                                        anchors.margins: 6 * root.boardUnit
+                                        clip: true
+                                        spacing: 2 * root.boardUnit
+                                        model: memSearchModel
+                                        delegate: Rectangle {
+                                            id: msRow
+                                            required property int index
+                                            required property var item
+                                            width: memSearchList.width
+                                            height: 24 * root.boardUnit
+                                            radius: 5 * root.boardUnit
+                                            color: (root.view.memSearch?.cursor ?? 0) === msRow.index ? Qt.alpha(ThemeInk.corona, 0.22) : "transparent"
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.margins: 8 * root.boardUnit
+                                                text: msRow.item.summary ?? ""
+                                                color: Kit.Tokens.textStrong
+                                                font.family: Kit.Tokens.faceCode
+                                                font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                elide: Text.ElideRight
+                                            }
+                                            TapHandler {
+                                                onTapped: root.debugModel.selectMemSearchMatch(msRow.index)
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1614,17 +1925,20 @@ FocusScope {
                                                         required property var modelData
                                                         readonly property int cellOffset: hexRowDel.index * 16 + byteCell.index
                                                         readonly property bool selected: (root.view.memoryCursor?.offset ?? -1) === byteCell.cellOffset
+                                                        readonly property string heatBg: hexRowDel.item.cell_bgs?.[byteCell.index] ?? "transparent"
+                                                        readonly property string heatFg: hexRowDel.item.cell_fgs?.[byteCell.index] ?? ""
                                                         width: (byteCell.index === 7 ? 38 : 31) * root.boardUnit
                                                         height: 28 * root.boardUnit
                                                         radius: 5 * root.boardUnit
-                                                        color: byteCell.selected ? Kit.Tokens.accent : "transparent"
+                                                        color: byteCell.selected ? Kit.Tokens.accent : byteCell.heatBg
 
                                                         Text {
                                                             anchors.verticalCenter: parent.verticalCenter
                                                             anchors.left: parent.left
                                                             anchors.leftMargin: 4 * root.boardUnit
                                                             text: byteCell.modelData ?? ""
-                                                            color: byteCell.selected ? Kit.Tokens.overAccent : Kit.Tokens.textStrong
+                                                            color: byteCell.selected ? Kit.Tokens.overAccent
+                                                                : (byteCell.heatFg.length > 0 ? byteCell.heatFg : Kit.Tokens.textStrong)
                                                             font.family: Kit.Tokens.faceCode
                                                             font.pixelSize: Math.max(10, Math.round(15 * root.boardUnit))
                                                             font.weight: byteCell.selected ? Font.Bold : Font.Normal
@@ -1769,14 +2083,15 @@ FocusScope {
                                 }
                             }
 
-                            // 8. PPU TILEMAPS (Full RGBA rendered canvas + scroll viewport + high-contrast reticle).
+                            // 8. PPU TILEMAPS (Full RGBA rendered canvas + scroll viewport + sprite/grid overlays + high-contrast reticle).
                             ColumnLayout {
                                 objectName: "debugEclipseTilemaps"
                                 visible: root.activeTab === (root.keys.tilemaps ?? "") && root.panelNotice.length === 0
                                 anchors.fill: parent
                                 spacing: 10 * root.boardUnit
 
-                                Row {
+                                Flow {
+                                    Layout.fillWidth: true
                                     spacing: 8 * root.boardUnit
                                     Repeater {
                                         model: root.view.tilemapLayers ?? []
@@ -1789,8 +2104,34 @@ FocusScope {
                                             onTriggered: root.debugModel.selectTilemapLayer(tmLayerBtn.index)
                                         }
                                     }
+                                    ActionPill {
+                                        objectName: "debugEclipseTilemapRenderedBtn"
+                                        visible: root.view.tilemap?.hasRendered ?? false
+                                        text: (root.view.tilemap?.renderedMode ?? false) ? (root.labels.tilemapRenderedOn ?? "") : (root.labels.tilemapRenderedOff ?? "")
+                                        active: root.view.tilemap?.renderedMode ?? false
+                                        onTriggered: root.debugModel.toggleTilemapRendered()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseTilemapScrollBtn"
+                                        text: (root.view.tilemap?.showScroll ?? true) ? (root.labels.tilemapScrollOn ?? "") : (root.labels.tilemapScrollOff ?? "")
+                                        active: root.view.tilemap?.showScroll ?? true
+                                        onTriggered: root.debugModel.toggleTilemapScroll()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseTilemapSpritesBtn"
+                                        visible: root.view.tilemap?.hasRendered ?? false
+                                        text: (root.view.tilemap?.showSprites ?? false) ? (root.labels.tilemapSpritesOn ?? "") : (root.labels.tilemapSpritesOff ?? "")
+                                        active: root.view.tilemap?.showSprites ?? false
+                                        onTriggered: root.debugModel.toggleTilemapSprites()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseTilemapGridBtn"
+                                        visible: root.view.tilemap?.hasRendered ?? false
+                                        text: (root.view.tilemap?.showGrid ?? false) ? (root.labels.tilemapGridOn ?? "") : (root.labels.tilemapGridOff ?? "")
+                                        active: root.view.tilemap?.showGrid ?? false
+                                        onTriggered: root.debugModel.toggleTilemapGrid()
+                                    }
                                     CardLine {
-                                        anchors.verticalCenter: parent.verticalCenter
                                         unit: root.boardUnit
                                         boardLine: true
                                         text: root.view.tilemap?.scrollText ?? ""
@@ -1798,7 +2139,6 @@ FocusScope {
                                         color: ThemeInk.corona
                                     }
                                     CardLine {
-                                        anchors.verticalCenter: parent.verticalCenter
                                         unit: root.boardUnit
                                         boardLine: true
                                         text: root.view.tilemap?.text ?? ""
@@ -1835,9 +2175,10 @@ FocusScope {
                                             source: root.view.tilemapImageUrl ?? ""
                                         }
 
-                                        // Live Scroll Viewport Overlay Box
+                                        // Live Scroll Viewport Overlay Box (hidden when scroll toggle is off or compositor draws it)
                                         Rectangle {
                                             objectName: "debugEclipseTilemapScrollBox"
+                                            visible: (root.view.tilemap?.showScroll ?? true) && !((root.view.tilemap?.hasRendered ?? false) && (root.view.tilemap?.renderedMode ?? false))
                                             readonly property real sx: (((root.view.tilemap?.scrollX ?? 0) % tmRenderWrap.mapW) + tmRenderWrap.mapW) % tmRenderWrap.mapW
                                             readonly property real sy: (((root.view.tilemap?.scrollY ?? 0) % tmRenderWrap.mapH) + tmRenderWrap.mapH) % tmRenderWrap.mapH
                                             x: sx * tmRenderWrap.fitScale
@@ -2464,7 +2805,196 @@ FocusScope {
                                 }
                             }
 
-                            // 15. HARDWARE UNIT REGISTERS PANEL.
+                            // 14B. HARDWARE EVENT VIEWER PANEL (Raster canvas + category filters + crosshair + Step Scanline/Dot).
+                            ColumnLayout {
+                                objectName: "debugEclipseEvents"
+                                visible: root.activeTab === (root.keys.events ?? "") && root.panelNotice.length === 0
+                                anchors.fill: parent
+                                spacing: 8 * root.boardUnit
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8 * root.boardUnit
+                                    ActionPill {
+                                        objectName: "debugEclipseEventsArmBtn"
+                                        text: (root.view.hwEvents?.armed ?? false) ? (root.labels.disarmBtn ?? "") : (root.labels.armBtn ?? "")
+                                        primary: !(root.view.hwEvents?.armed ?? false)
+                                        active: root.view.hwEvents?.armed ?? false
+                                        onTriggered: root.debugModel.hwEventsToggleArm()
+                                    }
+                                    ActionPill {
+                                        text: (root.view.hwEvents?.which ?? 0) === 0 ? (root.labels.eventsLastFrame ?? "") : (root.labels.eventsCurFrame ?? "")
+                                        onTriggered: root.debugModel.hwEventsToggleWhich()
+                                    }
+                                    ActionPill {
+                                        text: (root.view.hwEvents?.backdrop ?? true) ? (root.labels.eventsBackdropOn ?? "") : (root.labels.eventsBackdropOff ?? "")
+                                        active: root.view.hwEvents?.backdrop ?? true
+                                        onTriggered: root.debugModel.hwEventsToggleBackdrop()
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseStepScanlineBtn"
+                                        text: root.labels.stepScanlineBtn ?? ""
+                                        onTriggered: root.debugModel.runControl(root.ops.stepScanline ?? "")
+                                    }
+                                    ActionPill {
+                                        objectName: "debugEclipseStepDotBtn"
+                                        text: root.labels.stepDotBtn ?? ""
+                                        onTriggered: root.debugModel.runControl(root.ops.stepDot ?? "")
+                                    }
+                                }
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6 * root.boardUnit
+                                    Repeater {
+                                        model: root.view.hwEvents?.categories ?? []
+                                        delegate: ActionPill {
+                                            id: evCatPill
+                                            required property var modelData
+                                            text: evCatPill.modelData.label ?? ""
+                                            active: evCatPill.modelData.active ?? false
+                                            pillHeight: 28 * root.boardUnit
+                                            fontSize: 12
+                                            onTriggered: root.debugModel.hwEventsToggleCategory(evCatPill.modelData.bit ?? 0)
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    spacing: 12 * root.boardUnit
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.preferredWidth: 56
+                                        radius: 14 * root.boardUnit
+                                        color: Kit.Tokens.voidFill
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: ThemeInk.hairline
+                                        clip: true
+
+                                        Item {
+                                            id: evCanvasWrap
+                                            anchors.fill: parent
+                                            anchors.margins: 8 * root.boardUnit
+
+                                            Image {
+                                                objectName: "debugEclipseEventsImage"
+                                                anchors.fill: parent
+                                                fillMode: Image.Stretch
+                                                smooth: false
+                                                cache: false
+                                                source: root.view.hwEventsImageUrl ?? ""
+                                            }
+
+                                            // Crosshair lines for D-pad/mouse nearest-event inspection
+                                            Rectangle {
+                                                visible: (root.view.hwEventsImageUrl ?? "").length > 0
+                                                x: (root.view.hwEvents?.crosshairX ?? 0) * evCanvasWrap.width
+                                                y: 0
+                                                width: Math.max(1, 1.5 * root.boardUnit)
+                                                height: evCanvasWrap.height
+                                                color: ThemeInk.corona
+                                            }
+                                            Rectangle {
+                                                visible: (root.view.hwEventsImageUrl ?? "").length > 0
+                                                x: 0
+                                                y: (root.view.hwEvents?.crosshairY ?? 0) * evCanvasWrap.height
+                                                width: evCanvasWrap.width
+                                                height: Math.max(1, 1.5 * root.boardUnit)
+                                                color: ThemeInk.corona
+                                            }
+
+                                            TapHandler {
+                                                onTapped: (pt) => root.debugModel.probeHwEventAt(
+                                                    pt.position.x / Math.max(1, evCanvasWrap.width),
+                                                    pt.position.y / Math.max(1, evCanvasWrap.height)
+                                                )
+                                            }
+                                        }
+
+                                        CardLine {
+                                            visible: (root.view.hwEventsImageUrl ?? "").length === 0
+                                            anchors.centerIn: parent
+                                            width: parent.width - 32 * root.boardUnit
+                                            unit: root.boardUnit
+                                            horizontalAlignment: Text.AlignHCenter
+                                            wrapMode: Text.WordWrap
+                                            text: root.labels.eventsEmpty ?? ""
+                                            size: 14
+                                            color: ThemeInk.muted
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.preferredWidth: 44
+                                        radius: 14 * root.boardUnit
+                                        color: Kit.Tokens.inputSurface
+                                        border.width: Math.max(1, 1 * root.boardUnit)
+                                        border.color: ThemeInk.hairline
+                                        clip: true
+
+                                        ListView {
+                                            id: hwEventsListView
+                                            anchors.fill: parent
+                                            anchors.margins: 8 * root.boardUnit
+                                            clip: true
+                                            spacing: 3 * root.boardUnit
+                                            model: hwEventsModel
+                                            delegate: Rectangle {
+                                                id: evRow
+                                                required property int index
+                                                required property var item
+                                                width: hwEventsListView.width
+                                                height: 28 * root.boardUnit
+                                                radius: 6 * root.boardUnit
+                                                color: (root.view.hwEvents?.cursor ?? 0) === evRow.index ? Qt.alpha(ThemeInk.corona, 0.22) : "transparent"
+                                                Row {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.margins: 6 * root.boardUnit
+                                                    spacing: 6 * root.boardUnit
+                                                    Rectangle {
+                                                        width: 8 * root.boardUnit
+                                                        height: 8 * root.boardUnit
+                                                        radius: 4 * root.boardUnit
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        color: (evRow.item.catColor ?? "").length > 0 ? evRow.item.catColor : ThemeInk.corona
+                                                    }
+                                                    Text {
+                                                        width: Math.max(60, parent.width - 20 * root.boardUnit)
+                                                        text: evRow.item.summary ?? ""
+                                                        color: Kit.Tokens.textStrong
+                                                        font.family: Kit.Tokens.faceCode
+                                                        font.pixelSize: Math.max(10, Math.round(11 * root.boardUnit))
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                                TapHandler {
+                                                    onTapped: root.debugModel.selectHwEvent(evRow.index)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                CardLine {
+                                    Layout.fillWidth: true
+                                    unit: root.boardUnit
+                                    boardLine: true
+                                    text: root.view.hwEvents?.rasterText ?? ""
+                                    size: 12
+                                    color: ThemeInk.corona
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            // 15. HARDWARE UNIT REGISTERS & DECODED MMIO BITFIELD INSPECTOR PANEL.
                             Rectangle {
                                 objectName: "debugEclipseUnits"
                                 visible: root.activeTab === (root.keys.units ?? "") && root.panelNotice.length === 0
@@ -2479,12 +3009,139 @@ FocusScope {
                                     anchors.fill: parent
                                     anchors.margins: 12 * root.boardUnit
                                     spacing: 8 * root.boardUnit
-                                    CardLine { unit: root.boardUnit; boardLine: true; text: root.labels.unitsHeading ?? ""; size: 15; weight: Font.Bold; color: ThemeInk.corona }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        CardLine {
+                                            unit: root.boardUnit
+                                            boardLine: true
+                                            text: mmioModel.count > 0 ? (root.labels.mmioHeading ?? "") : (root.labels.unitsHeading ?? "")
+                                            size: 15
+                                            weight: Font.Bold
+                                            color: ThemeInk.corona
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+
+                                    Flow {
+                                        objectName: "debugEclipseMmioGroups"
+                                        visible: (root.view.mmio?.groups ?? []).length > 0
+                                        Layout.fillWidth: true
+                                        spacing: 6 * root.boardUnit
+                                        ActionPill {
+                                            text: root.labels.mmioAllGroups ?? ""
+                                            active: (root.view.mmio?.selectedGroup ?? "").length === 0
+                                            pillHeight: 28 * root.boardUnit
+                                            fontSize: 12
+                                            onTriggered: root.debugModel.selectMmioGroup("")
+                                        }
+                                        Repeater {
+                                            model: root.view.mmio?.groups ?? []
+                                            delegate: ActionPill {
+                                                id: grpBtn
+                                                required property var modelData
+                                                text: grpBtn.modelData ?? ""
+                                                active: (root.view.mmio?.selectedGroup ?? "") === (grpBtn.modelData ?? "")
+                                                pillHeight: 28 * root.boardUnit
+                                                fontSize: 12
+                                                onTriggered: root.debugModel.selectMmioGroup(grpBtn.modelData ?? "")
+                                            }
+                                        }
+                                    }
+
                                     Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
+
+                                        // Decoded MMIO Bitfield Inspector List (grouped by PPU/APU/DMA/VDP/GPU/GS)
+                                        ListView {
+                                            id: mmioListView
+                                            objectName: "debugEclipseMmioList"
+                                            visible: mmioModel.count > 0
+                                            anchors.fill: parent
+                                            clip: true
+                                            spacing: 6 * root.boardUnit
+                                            model: mmioModel
+                                            delegate: Rectangle {
+                                                id: mmioRow
+                                                required property int index
+                                                required property var item
+                                                width: mmioListView.width
+                                                height: mmioCol.implicitHeight + 14 * root.boardUnit
+                                                radius: 8 * root.boardUnit
+                                                color: (root.view.mmio?.cursor ?? 0) === mmioRow.index ? ThemeInk.coronaSoft : Kit.Tokens.surfaceRaised
+                                                border.width: Math.max(1, 1 * root.boardUnit)
+                                                border.color: (root.view.mmio?.cursor ?? 0) === mmioRow.index ? ThemeInk.corona : ThemeInk.hairline
+
+                                                Column {
+                                                    id: mmioCol
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    anchors.margins: 8 * root.boardUnit
+                                                    spacing: 6 * root.boardUnit
+
+                                                    RowLayout {
+                                                        width: parent.width
+                                                        Text {
+                                                            text: mmioRow.item.title ?? ""
+                                                            color: ThemeInk.corona
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                            font.weight: Font.Bold
+                                                        }
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: mmioRow.item.subtitle ?? ""
+                                                            color: ThemeInk.muted
+                                                            font.family: Kit.Tokens.faceInterface
+                                                            font.pixelSize: Math.max(10, Math.round(12 * root.boardUnit))
+                                                            elide: Text.ElideRight
+                                                        }
+                                                        Text {
+                                                            text: mmioRow.item.valueHex ?? ""
+                                                            color: Kit.Tokens.textStrong
+                                                            font.family: Kit.Tokens.faceCode
+                                                            font.pixelSize: Math.max(10, Math.round(13 * root.boardUnit))
+                                                            font.weight: Font.Bold
+                                                        }
+                                                        TapHandler {
+                                                            onTapped: root.debugModel.selectMmioReg(mmioRow.index)
+                                                        }
+                                                    }
+
+                                                    Flow {
+                                                        width: parent.width
+                                                        spacing: 6 * root.boardUnit
+                                                        Repeater {
+                                                            model: mmioRow.item.fields ?? []
+                                                            delegate: ActionPill {
+                                                                id: fChip
+                                                                required property int index
+                                                                required property var modelData
+                                                                text: fChip.modelData.chipText ?? ""
+                                                                active: fChip.modelData.active ?? false
+                                                                focused: root.focusZone === 1 && (root.view.mmio?.cursor ?? 0) === mmioRow.index && (root.view.mmio?.fieldCursor ?? 0) === fChip.index
+                                                                pillHeight: 24 * root.boardUnit
+                                                                fontSize: 11
+                                                                onTriggered: {
+                                                                    if (fChip.modelData.canToggle ?? false) {
+                                                                        root.debugModel.toggleMmioField(mmioRow.index, fChip.index)
+                                                                    } else {
+                                                                        root.debugModel.selectMmioReg(mmioRow.index)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Fallback Raw Hardware Unit Registers List
                                         ListView {
                                             id: unitsListView
+                                            visible: mmioModel.count === 0
                                             anchors.fill: parent
                                             clip: true
                                             spacing: 4 * root.boardUnit
@@ -2521,7 +3178,7 @@ FocusScope {
                                         }
                                         CardLine {
                                             objectName: "debugEclipseUnitsEmpty"
-                                            visible: unitsModel.count === 0
+                                            visible: mmioModel.count === 0 && unitsModel.count === 0
                                             anchors.centerIn: parent
                                             width: parent.width - 32 * root.boardUnit
                                             unit: root.boardUnit
@@ -2959,7 +3616,7 @@ FocusScope {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.margins: 16 * root.boardUnit
-                                text: cliTypist.text.length > 0 ? cliTypist.text : (root.labels.cliPlaceholder ?? "")
+                                text: cliTypist.text.length > 0 ? cliTypist.text : root.debugModel.keyboardPrompt
                                 color: cliTypist.text.length > 0 ? Kit.Tokens.textStrong : ThemeInk.dim
                                 font.family: Kit.Tokens.faceCode
                                 font.pixelSize: Math.max(12, Math.round(18 * root.boardUnit))

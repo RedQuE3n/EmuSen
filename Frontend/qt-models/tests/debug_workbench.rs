@@ -114,8 +114,12 @@ Window {
     bufs.lock().unwrap().insert("tile_atlas".into(), (vec![255u8; 64 * 4], 8, 8));
     bufs.lock().unwrap().insert("tilemap_render".into(), (vec![128u8; 16 * 16 * 4], 16, 16));
     bufs.lock().unwrap().insert("sprite_atlas".into(), (vec![200u8; 256 * 16 * 4], 256, 16));
+    bufs.lock().unwrap().insert("hw_events".into(), (vec![96u8; 341 * 262 * 4], 341, 262));
+    bufs.lock().unwrap().insert("gfx_tilemap_0".into(), (vec![64u8; 32 * 32 * 4], 32, 32));
     assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "tile_atlas").is_some());
     assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "tilemap_render").is_some());
+    assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "hw_events").is_some());
+    assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "gfx_tilemap_0").is_some());
     let sp0 = debug_picture(&bufs, Some(&runtime), Some(sid), "sprite/0").expect("sprite/0 sliced from sprite_atlas");
     assert_eq!((sp0.1, sp0.2, sp0.0.len()), (16, 16, 16 * 16 * 4));
     assert!(debug_picture(&bufs, Some(&runtime), Some(sid), "unknown_kind").is_none());
@@ -220,6 +224,55 @@ Window {
     let bp_after: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
     assert_eq!(bp_after["breakpoints"]["code"].as_array().map_or(0, Vec::len), code_before);
     assert!(bp_after["breakpoints"]["data"].as_array().map_or(true, Vec::is_empty));
+
+    // Verify Phase 2 model properties, memory search/overlays, tilemap toggles, and keyboard purpose routing.
+    for prop in ["traceRowsJson", "hwEventsRowsJson", "memSearchRowsJson", "mmioRowsJson"] {
+        let parsed: serde_json::Value = serde_json::from_str(&scene.property("debugModel", prop)).unwrap();
+        assert!(parsed.is_array(), "{prop} must be a JSON array");
+    }
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("memory"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.cycle_mem_search_kind();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_mem_search(&QString::from("11 22"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.toggle_mem_heatmap();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.toggle_mem_cdl_overlay();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.clear_mem_search();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.open_keyboard(&QString::from("memSearch"), &QString::from(""));
+    assert_eq!(scene.property("debugModel", "keyboardPurpose"), "memSearch");
+    assert_eq!(scene.property("debugModel", "cliTyping"), "true");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.finish_cli_typing(false, &QString::from(""));
+    assert_eq!(scene.property("debugModel", "cliTyping"), "false");
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.toggle_tilemap_rendered();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.toggle_tilemap_scroll();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.toggle_tilemap_sprites();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.toggle_tilemap_grid();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("trace"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.trace_toggle_arm();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.cdl_toggle_arm();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("events"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.hw_events_toggle_arm();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.hw_events_toggle_which();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.hw_events_toggle_backdrop();
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("units"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_mmio_group(&QString::from("PPU"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.cycle_disasm_hint();
+    // Verify select_space clears stale search state and CPU sub-pane controller navigation.
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("memory"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.run_mem_search(&QString::from("11"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_space(&QString::from(space_name));
+    let mem_after_switch: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    assert!(mem_after_switch["memSearch"]["matches"].as_array().unwrap().is_empty());
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.select_tab(&QString::from("cpu"));
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.set_focus_zone(1);
+    let cpu_before: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+    if !cpu_before["registers"].as_array().unwrap().is_empty() {
+        assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0014, 0));
+        let cpu_regs: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+        assert_eq!(cpu_regs["cpuSubPane"], 1);
+        assert!(unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.handle_key(0x0100_0012, 0));
+        let cpu_dis: serde_json::Value = serde_json::from_str(&scene.property("debugModel", "viewJson")).unwrap();
+        assert_eq!(cpu_dis["cpuSubPane"], 0);
+    }
+    unsafe { Pin::new_unchecked(&mut *dbg_ptr) }.clear_problem();
 
     // Verify clearSessionIf / clearTelemetryIf cleanly detach matching peer pointers and refresh view.
     let tel_ptr = scene.object("telemetry");

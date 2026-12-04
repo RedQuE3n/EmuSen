@@ -8,7 +8,8 @@ use crate::out::{check, copy_out, copy_out_absent, json, string, text, to_json};
 use crate::raw;
 use crate::runtime::Runtime;
 use crate::shapes::{
-    AudioPeek, DebugCaps, ServiceInfo, SessionCodecs, SessionId, SessionRow, SpaceInfo, SystemRow, TelemetryCounter, TelemetryPhase, UnitInfo,
+    AudioPeek, CdlStatus, CountersSlice, DebugCaps, HwEventsSnapshot, HwEventsStatus, MmioRegisters, ServiceInfo, SessionCodecs, SessionId,
+    SessionRow, SpaceInfo, SpaceSearchResult, SystemRow, TelemetryCounter, TelemetryPhase, TraceStatus, TraceTail, UnitInfo,
 };
 use serde_json::Value;
 use std::ptr::NonNull;
@@ -207,6 +208,13 @@ impl SessionService {
         let hints_json = hints.map(to_json);
         let (hp, hpl) = hints_json.as_deref().map_or((std::ptr::null(), 0), |b| (b.as_ptr(), b.len()));
         json("disassemble", &self.read(|o, l| unsafe { f(self.ctx, session, processor, sp, spl, address, count, hp, hpl, o, l) })?)
+    }
+
+    /// Disassembles `count` instructions with optional mode hint strings (`m8`, `m16`, `x8`, `x16`, `emu`, `arm`, `thumb`, `mips64`).
+    pub fn disassemble_ex(&self, session: SessionId, processor: u32, space: Option<&str>, address: u32, count: u32, hints: &[&str]) -> Result<Value> {
+        let clean: Vec<&str> = hints.iter().copied().filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case("auto")).collect();
+        let val = (!clean.is_empty()).then(|| serde_json::json!(clean));
+        self.disassemble(session, processor, space, address, count, val.as_ref())
     }
 
     /// Adds a code breakpoint from a JSON spec; returns its id.
@@ -639,6 +647,60 @@ impl SessionService {
         self.status(unsafe { f(self.ctx, session, op, processor, argument) })
     }
 
+    /// Steps execution until the raster reaches `scanline`.
+    pub fn run_to_scanline(&self, session: SessionId, processor: u32, scanline: i32) -> Result<i64> {
+        self.run_control(session, raw::EMUSEN_SESSION_RUN_TO_SCANLINE, processor, i64::from(scanline))
+    }
+
+    /// Steps execution until the raster reaches `(scanline, dot)` (use `-2` for any scanline, v1.7+).
+    pub fn run_to_dot(&self, session: SessionId, processor: u32, scanline: i32, dot: i32) -> Result<i64> {
+        let arg = (i64::from(scanline) << 32) | i64::from(dot as u32);
+        self.run_control(session, raw::EMUSEN_SESSION_RUN_TO_DOT, processor, arg)
+    }
+
+    /// Executes an `EMUSEN_SESSION_COUNTERS_*` operation.
+    pub fn counters_op(&self, session: SessionId, op: u32, args: &Value) -> Result<Vec<u8>> {
+        let f = entry!(self, counters_op);
+        let bytes = to_json(args);
+        self.read(|o, l| unsafe { f(self.ctx, session, op, bytes.as_ptr(), bytes.len(), o, l) })
+    }
+
+    /// Arms access counters on `space` (optional explicit byte `size`).
+    pub fn counters_arm(&self, session: SessionId, space: &str, size: Option<u32>) -> Result<()> {
+        let args = match size {
+            Some(sz) => serde_json::json!({ "space": space, "size": sz }),
+            None => serde_json::json!({ "space": space }),
+        };
+        self.counters_op(session, raw::EMUSEN_SESSION_COUNTERS_ARM, &args).map(drop)
+    }
+
+    /// Disarms memory access counters.
+    pub fn counters_disarm(&self, session: SessionId) -> Result<()> {
+        self.counters_op(session, raw::EMUSEN_SESSION_COUNTERS_DISARM, &serde_json::json!({})).map(drop)
+    }
+
+    /// Clears recorded memory access counters.
+    pub fn counters_clear(&self, session: SessionId) -> Result<()> {
+        self.counters_op(session, raw::EMUSEN_SESSION_COUNTERS_CLEAR, &serde_json::json!({})).map(drop)
+    }
+
+    /// Reads memory access counter status as JSON.
+    pub fn counters_status(&self, session: SessionId) -> Result<Value> {
+        json("counters_status", &self.counters_op(session, raw::EMUSEN_SESSION_COUNTERS_STATUS, &serde_json::json!({}))?)
+    }
+
+    /// Reads a viewport heat-map slice of read/write/execute counts and frame recency ages (`COUNTERS_SLICE`, v1.7+).
+    pub fn counters_slice(&self, session: SessionId, address: u32, length: u32) -> Result<CountersSlice> {
+        let args = serde_json::json!({ "address": address, "length": length });
+        json("counters_slice", &self.counters_op(session, raw::EMUSEN_SESSION_COUNTERS_SLICE, &args)?)
+    }
+
+    /// Reads a viewport heat-map slice as raw JSON (`COUNTERS_SLICE`, v1.7+).
+    pub fn counters_slice_json(&self, session: SessionId, address: u32, length: u32) -> Result<Value> {
+        let args = serde_json::json!({ "address": address, "length": length });
+        json("counters_slice", &self.counters_op(session, raw::EMUSEN_SESSION_COUNTERS_SLICE, &args)?)
+    }
+
     /// A cheat op, EMUSEN_SESSION_CHEAT_*, its arguments and answer as JSON; a change that answers a number gives it.
     pub fn cheat_op(&self, session: SessionId, op: u32, args: &Value) -> Result<Value> {
         let f = entry!(self, cheat_op);
@@ -817,6 +879,293 @@ impl SessionService {
         let f = entry!(self, gfx_view);
         self.read_absent(|o, l| unsafe { f(self.ctx, session, view.as_ptr(), view.len(), o, l) })
     }
+
+    /// True when the provider implements `trace_op` (session service 1.7+).
+    pub fn has_trace_op(&self) -> bool {
+        has_entry!(self, trace_op)
+    }
+
+    /// Executes an `EMUSEN_SESSION_TRACE_*` operation (session service 1.7+).
+    pub fn trace_op(&self, session: SessionId, op: u32, args: &Value) -> Result<Vec<u8>> {
+        let f = entry!(self, trace_op);
+        let bytes = to_json(args);
+        self.read(|o, l| unsafe { f(self.ctx, session, op, bytes.as_ptr(), bytes.len(), o, l) })
+    }
+
+    /// Arms instruction tracing for `processors` with optional ring `capacity`, `condition`, memory and register capture.
+    pub fn trace_arm(
+        &self,
+        session: SessionId,
+        processors: &[u32],
+        capacity: Option<u32>,
+        condition: Option<&str>,
+        memory: bool,
+        registers: bool,
+    ) -> Result<()> {
+        let mut spec = serde_json::json!({
+            "processors": processors,
+            "memory": memory,
+            "registers": registers,
+        });
+        if let Some(cap) = capacity {
+            spec["capacity"] = serde_json::json!(cap);
+        }
+        if let Some(cond) = condition.filter(|c| !c.trim().is_empty()) {
+            spec["condition"] = serde_json::json!(cond);
+        }
+        self.trace_op(session, raw::EMUSEN_SESSION_TRACE_ARM, &spec).map(drop)
+    }
+
+    /// Disarms instruction tracing.
+    pub fn trace_disarm(&self, session: SessionId) -> Result<()> {
+        self.trace_op(session, raw::EMUSEN_SESSION_TRACE_DISARM, &serde_json::json!({})).map(drop)
+    }
+
+    /// Clears buffered trace records.
+    pub fn trace_clear(&self, session: SessionId) -> Result<()> {
+        self.trace_op(session, raw::EMUSEN_SESSION_TRACE_CLEAR, &serde_json::json!({})).map(drop)
+    }
+
+    /// Reads instruction trace ring status as typed `TraceStatus`.
+    pub fn trace_status(&self, session: SessionId) -> Result<TraceStatus> {
+        json("trace_status", &self.trace_op(session, raw::EMUSEN_SESSION_TRACE_STATUS, &serde_json::json!({}))?)
+    }
+
+    /// Reads instruction trace ring status as raw JSON.
+    pub fn trace_status_json(&self, session: SessionId) -> Result<Value> {
+        json("trace_status", &self.trace_op(session, raw::EMUSEN_SESSION_TRACE_STATUS, &serde_json::json!({}))?)
+    }
+
+    /// Reads recent instruction trace rows as typed `TraceTail`.
+    pub fn trace_tail(&self, session: SessionId, count: u32, offset: u32, processor: Option<u32>) -> Result<TraceTail> {
+        let mut spec = serde_json::json!({ "count": count, "offset": offset });
+        if let Some(p) = processor {
+            spec["processor"] = serde_json::json!(p);
+        }
+        json("trace_tail", &self.trace_op(session, raw::EMUSEN_SESSION_TRACE_TAIL, &spec)?)
+    }
+
+    /// Reads recent instruction trace rows as raw JSON.
+    pub fn trace_tail_json(&self, session: SessionId, count: u32, offset: u32, processor: Option<u32>) -> Result<Value> {
+        let mut spec = serde_json::json!({ "count": count, "offset": offset });
+        if let Some(p) = processor {
+            spec["processor"] = serde_json::json!(p);
+        }
+        json("trace_tail", &self.trace_op(session, raw::EMUSEN_SESSION_TRACE_TAIL, &spec)?)
+    }
+
+    /// Exports buffered instruction trace rows to `path`; returns `{"path","written"}`.
+    pub fn trace_export(&self, session: SessionId, path: &str, count: Option<u32>) -> Result<Value> {
+        let mut spec = serde_json::json!({ "path": path });
+        if let Some(n) = count {
+            spec["count"] = serde_json::json!(n);
+        }
+        json("trace_export", &self.trace_op(session, raw::EMUSEN_SESSION_TRACE_EXPORT, &spec)?)
+    }
+
+    /// Starts or stops live instruction trace streaming to `path` (`None` stops streaming).
+    pub fn trace_stream(&self, session: SessionId, path: Option<&str>) -> Result<()> {
+        let spec = match path {
+            Some(p) => serde_json::json!({ "path": p }),
+            None => serde_json::json!({ "path": null }),
+        };
+        self.trace_op(session, raw::EMUSEN_SESSION_TRACE_STREAM, &spec).map(drop)
+    }
+
+    /// True when the provider implements `hw_events_op` (session service 1.7+).
+    pub fn has_hw_events_op(&self) -> bool {
+        has_entry!(self, hw_events_op)
+    }
+
+    /// Executes an `EMUSEN_SESSION_HW_EVENTS_*` operation (session service 1.7+).
+    pub fn hw_events_op(&self, session: SessionId, op: u32, args: &Value) -> Result<Vec<u8>> {
+        let f = entry!(self, hw_events_op);
+        let bytes = to_json(args);
+        self.read(|o, l| unsafe { f(self.ctx, session, op, bytes.as_ptr(), bytes.len(), o, l) })
+    }
+
+    /// Arms hardware event recording for `categories` bitmask (`EMUSEN_HW_EVENT_*`).
+    pub fn hw_events_arm(&self, session: SessionId, categories: u32) -> Result<()> {
+        self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_ARM, &serde_json::json!({ "categories": categories })).map(drop)
+    }
+
+    /// Disarms hardware event recording.
+    pub fn hw_events_disarm(&self, session: SessionId) -> Result<()> {
+        self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_DISARM, &serde_json::json!({})).map(drop)
+    }
+
+    /// Reads hardware event logger status and current beam position as typed `HwEventsStatus`.
+    pub fn hw_events_status(&self, session: SessionId) -> Result<HwEventsStatus> {
+        json("hw_events_status", &self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_STATUS, &serde_json::json!({}))?)
+    }
+
+    /// Reads hardware event logger status as raw JSON.
+    pub fn hw_events_status_json(&self, session: SessionId) -> Result<Value> {
+        json("hw_events_status", &self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_STATUS, &serde_json::json!({}))?)
+    }
+
+    /// Reads a frame snapshot of hardware events as typed `HwEventsSnapshot`.
+    pub fn hw_events_snapshot(&self, session: SessionId, which: u32, categories: Option<u32>, limit: Option<u32>) -> Result<HwEventsSnapshot> {
+        let mut spec = serde_json::json!({ "which": which });
+        if let Some(c) = categories {
+            spec["categories"] = serde_json::json!(c);
+        }
+        if let Some(lim) = limit {
+            spec["limit"] = serde_json::json!(lim);
+        }
+        json("hw_events_snapshot", &self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_SNAPSHOT, &spec)?)
+    }
+
+    /// Reads a frame snapshot of hardware events as raw JSON.
+    pub fn hw_events_snapshot_json(&self, session: SessionId, which: u32, categories: Option<u32>, limit: Option<u32>) -> Result<Value> {
+        let mut spec = serde_json::json!({ "which": which });
+        if let Some(c) = categories {
+            spec["categories"] = serde_json::json!(c);
+        }
+        if let Some(lim) = limit {
+            spec["limit"] = serde_json::json!(lim);
+        }
+        json("hw_events_snapshot", &self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_SNAPSHOT, &spec)?)
+    }
+
+    /// Renders a raster hardware-event canvas as packed `[u32_le w][u32_le h][RGBA8888]`.
+    pub fn hw_events_canvas(&self, session: SessionId, which: u32, categories: Option<u32>, backdrop: bool) -> Result<Vec<u8>> {
+        let mut spec = serde_json::json!({ "which": which, "backdrop": backdrop });
+        if let Some(c) = categories {
+            spec["categories"] = serde_json::json!(c);
+        }
+        self.hw_events_op(session, raw::EMUSEN_SESSION_HW_EVENTS_CANVAS, &spec)
+    }
+
+    /// True when the provider implements `cdl_op` (session service 1.7+).
+    pub fn has_cdl_op(&self) -> bool {
+        has_entry!(self, cdl_op)
+    }
+
+    /// Executes an `EMUSEN_SESSION_CDL_*` operation (session service 1.7+).
+    pub fn cdl_op(&self, session: SessionId, op: u32, args: &Value) -> Result<Vec<u8>> {
+        let f = entry!(self, cdl_op);
+        let bytes = to_json(args);
+        self.read(|o, l| unsafe { f(self.ctx, session, op, bytes.as_ptr(), bytes.len(), o, l) })
+    }
+
+    /// Arms 8-bit Code/Data Logger tracking on `space`.
+    pub fn cdl_arm(&self, session: SessionId, space: &str) -> Result<()> {
+        self.cdl_op(session, raw::EMUSEN_SESSION_CDL_ARM, &serde_json::json!({ "space": space })).map(drop)
+    }
+
+    /// Disarms 8-bit Code/Data Logger tracking on `space`.
+    pub fn cdl_disarm(&self, session: SessionId, space: &str) -> Result<()> {
+        self.cdl_op(session, raw::EMUSEN_SESSION_CDL_DISARM, &serde_json::json!({ "space": space })).map(drop)
+    }
+
+    /// Clears the CDL bitmap for `space`.
+    pub fn cdl_clear(&self, session: SessionId, space: &str) -> Result<()> {
+        self.cdl_op(session, raw::EMUSEN_SESSION_CDL_CLEAR, &serde_json::json!({ "space": space })).map(drop)
+    }
+
+    /// Reads CDL classification summary as typed `CdlStatus`.
+    pub fn cdl_status(&self, session: SessionId, space: Option<&str>) -> Result<CdlStatus> {
+        let spec = match space {
+            Some(sp) => serde_json::json!({ "space": sp }),
+            None => serde_json::json!({}),
+        };
+        json("cdl_status", &self.cdl_op(session, raw::EMUSEN_SESSION_CDL_STATUS, &spec)?)
+    }
+
+    /// Reads CDL classification summary as raw JSON.
+    pub fn cdl_status_json(&self, session: SessionId, space: Option<&str>) -> Result<Value> {
+        let spec = match space {
+            Some(sp) => serde_json::json!({ "space": sp }),
+            None => serde_json::json!({}),
+        };
+        json("cdl_status", &self.cdl_op(session, raw::EMUSEN_SESSION_CDL_STATUS, &spec)?)
+    }
+
+    /// Reads raw 8-bit CDL classification flags over `[address, address + length)` in `space`.
+    pub fn cdl_slice(&self, session: SessionId, space: &str, address: u32, length: u32) -> Result<Vec<u8>> {
+        self.cdl_op(
+            session,
+            raw::EMUSEN_SESSION_CDL_SLICE,
+            &serde_json::json!({ "space": space, "address": address, "length": length }),
+        )
+    }
+
+    /// Exports `space`'s CDL bitmap to `path` (returning `{"path","bytes"}` JSON bytes) or raw bytes when `path` is `None`.
+    pub fn cdl_export(&self, session: SessionId, space: &str, path: Option<&str>) -> Result<Vec<u8>> {
+        let spec = match path {
+            Some(p) => serde_json::json!({ "space": space, "path": p }),
+            None => serde_json::json!({ "space": space }),
+        };
+        self.cdl_op(session, raw::EMUSEN_SESSION_CDL_EXPORT, &spec)
+    }
+
+    /// Imports a `.cdl` bitmap from `path` into `space` (overwriting or merging).
+    pub fn cdl_import(&self, session: SessionId, space: &str, path: &str, merge: bool) -> Result<()> {
+        self.cdl_op(
+            session,
+            raw::EMUSEN_SESSION_CDL_IMPORT,
+            &serde_json::json!({ "space": space, "path": path, "merge": merge }),
+        )
+        .map(drop)
+    }
+
+    /// True when the provider implements `mmio_registers` (session service 1.7+).
+    pub fn has_mmio_registers(&self) -> bool {
+        has_entry!(self, mmio_registers)
+    }
+
+    /// Reads structured MMIO/unit register bitfield decode for the session's system as typed `MmioRegisters`.
+    pub fn mmio_registers(&self, session: SessionId, group: Option<&str>) -> Result<MmioRegisters> {
+        let f = entry!(self, mmio_registers);
+        let (gp, gpl) = text(group);
+        json("mmio_registers", &self.read(|o, l| unsafe { f(self.ctx, session, gp, gpl, o, l) })?)
+    }
+
+    /// Reads structured MMIO/unit register bitfield decode as raw JSON.
+    pub fn mmio_registers_json(&self, session: SessionId, group: Option<&str>) -> Result<Value> {
+        let f = entry!(self, mmio_registers);
+        let (gp, gpl) = text(group);
+        json("mmio_registers", &self.read(|o, l| unsafe { f(self.ctx, session, gp, gpl, o, l) })?)
+    }
+
+    /// True when the provider implements `space_search` (session service 1.7+).
+    pub fn has_space_search(&self) -> bool {
+        has_entry!(self, space_search)
+    }
+
+    /// Searches `space` by `kind` (`hex`, `u8`, `u16le`, `u16be`, `u32le`, `u32be`, `ascii`, `utf8`, `relative`) as typed `SpaceSearchResult`.
+    pub fn space_search(
+        &self,
+        session: SessionId,
+        space: &str,
+        kind: &str,
+        pattern: &str,
+        start: Option<u32>,
+        end: Option<u32>,
+        limit: Option<u32>,
+    ) -> Result<SpaceSearchResult> {
+        let mut spec = serde_json::json!({ "space": space, "kind": kind, "pattern": pattern });
+        if let Some(s) = start {
+            spec["start"] = serde_json::json!(s);
+        }
+        if let Some(e) = end {
+            spec["end"] = serde_json::json!(e);
+        }
+        if let Some(lim) = limit {
+            spec["limit"] = serde_json::json!(lim);
+        }
+        let f = entry!(self, space_search);
+        let bytes = to_json(&spec);
+        json("space_search", &self.read(|o, l| unsafe { f(self.ctx, session, bytes.as_ptr(), bytes.len(), o, l) })?)
+    }
+
+    /// Searches a memory space using a raw JSON spec and returns raw JSON.
+    pub fn space_search_json(&self, session: SessionId, spec: &Value) -> Result<Value> {
+        let f = entry!(self, space_search);
+        let bytes = to_json(spec);
+        json("space_search", &self.read(|o, l| unsafe { f(self.ctx, session, bytes.as_ptr(), bytes.len(), o, l) })?)
+    }
 }
 
 #[cfg(test)]
@@ -835,31 +1184,58 @@ mod tests {
         0
     }
 
+    unsafe extern "C" fn stub_op(_: *mut std::ffi::c_void, _: u32, _: u32, _: *const u8, _: usize, _: *mut u8, _: usize) -> i64 {
+        0
+    }
+
     #[test]
-    fn v15_tail_slots_respect_table_size_and_nullability() {
+    fn v15_and_v17_tail_slots_respect_table_size_and_nullability() {
         let v14_size = std::mem::offset_of!(raw::emusen_session_v1, debug_caps);
         assert_eq!(v14_size % std::mem::size_of::<usize>(), 0);
-        let mut truncated = vec![0usize; v14_size / std::mem::size_of::<usize>()];
-        // Populate size=v14_size at start of allocation with no v1.5 tail bytes allocated.
-        unsafe { std::ptr::write(truncated.as_mut_ptr().cast::<u32>(), v14_size as u32) };
-        let w14 = Wrap { table: NonNull::new(truncated.as_mut_ptr().cast()).unwrap() };
+        let mut truncated14 = vec![0usize; v14_size / std::mem::size_of::<usize>()];
+        unsafe { std::ptr::write(truncated14.as_mut_ptr().cast::<u32>(), v14_size as u32) };
+        let w14 = Wrap { table: NonNull::new(truncated14.as_mut_ptr().cast()).unwrap() };
         assert!(!has_entry!(w14, debug_caps));
         assert!(!has_entry!(w14, tilemap_layers));
         assert!(!has_entry!(w14, gfx_view));
+        assert!(!has_entry!(w14, trace_op));
+        assert!(!has_entry!(w14, hw_events_op));
+        assert!(!has_entry!(w14, cdl_op));
+        assert!(!has_entry!(w14, mmio_registers));
+        assert!(!has_entry!(w14, space_search));
+
+        let v16_size = std::mem::offset_of!(raw::emusen_session_v1, trace_op);
+        assert_eq!(v16_size % std::mem::size_of::<usize>(), 0);
+        let mut truncated16 = vec![0usize; v16_size / std::mem::size_of::<usize>()];
+        unsafe { std::ptr::write(truncated16.as_mut_ptr().cast::<u32>(), v16_size as u32) };
+        let w16 = Wrap { table: NonNull::new(truncated16.as_mut_ptr().cast()).unwrap() };
+        assert!(!has_entry!(w16, trace_op));
+        assert!(!has_entry!(w16, hw_events_op));
+        assert!(!has_entry!(w16, cdl_op));
+        assert!(!has_entry!(w16, mmio_registers));
+        assert!(!has_entry!(w16, space_search));
 
         let full = raw::emusen_session_v1 {
             size: std::mem::size_of::<raw::emusen_session_v1>() as u32,
             debug_caps: Some(stub_caps),
             tilemap_layers: Some(stub_caps),
             gfx_view: Some(stub_gfx),
+            trace_op: Some(stub_op),
+            hw_events_op: Some(stub_op),
+            cdl_op: Some(stub_op),
+            mmio_registers: Some(stub_gfx),
+            space_search: Some(stub_gfx),
             ..unsafe { std::mem::zeroed() }
         };
-        let w15 = Wrap { table: NonNull::from(&full) };
-        assert!(has_entry!(w15, debug_caps));
-        assert!(has_entry!(w15, tilemap_layers));
-        assert!(has_entry!(w15, gfx_view));
-        let full_null = raw::emusen_session_v1 { gfx_view: None, ..full };
-        let w15_null = Wrap { table: NonNull::from(&full_null) };
-        assert!(!has_entry!(w15_null, gfx_view));
+        let w17 = Wrap { table: NonNull::from(&full) };
+        assert!(has_entry!(w17, debug_caps));
+        assert!(has_entry!(w17, trace_op));
+        assert!(has_entry!(w17, hw_events_op));
+        assert!(has_entry!(w17, cdl_op));
+        assert!(has_entry!(w17, mmio_registers));
+        assert!(has_entry!(w17, space_search));
+        let full_null = raw::emusen_session_v1 { space_search: None, ..full };
+        let w17_null = Wrap { table: NonNull::from(&full_null) };
+        assert!(!has_entry!(w17_null, space_search));
     }
 }

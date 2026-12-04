@@ -76,7 +76,10 @@ Kit.NormalizedCanvas {
         onSystemDebugAsked: cardCanvas.systemDebugAsked()
         onCoreOptionsAsked: cardCanvas.coreOptionsAsked()
         onShadersAsked: cardCanvas.screens.openTool(card.model.shadersToolKey)
-        onQuitGame: cardCanvas.session.close()
+        onQuitGame: {
+            cardCanvas.session.close()
+            cardCanvas.screens.closed()
+        }
         onQuitAll: cardCanvas.screens.quit()
         onGone: if (cardCanvas.gameShown) cardCanvas.session.resume()
     }

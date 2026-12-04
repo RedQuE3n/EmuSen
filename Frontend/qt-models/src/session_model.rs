@@ -58,6 +58,8 @@ pub mod qobject {
         /// Whether another window is in front of the program's: a game running then is paused where Pause in background
         /// says so, and resumed when the program is in front again.
         #[qproperty(bool, background, READ, WRITE = set_background, NOTIFY)]
+        /// Whether gameplay is the active foreground screen rather than paused under an overlay.
+        #[qproperty(bool, in_front, cxx_name = "inFront", READ, WRITE = set_in_front, NOTIFY)]
         /// The open game's sound player as it holds itself: its volume, and the device it plays on, empty for the system default.
         #[qproperty(f64, sound_volume, cxx_name = "soundVolume", READ, NOTIFY)]
         #[qproperty(QString, sound_device, cxx_name = "soundDevice", READ, NOTIFY)]
@@ -155,6 +157,9 @@ pub mod qobject {
 
         #[cxx_name = "setBackground"]
         fn set_background(self: Pin<&mut SessionModel>, on: bool);
+
+        #[cxx_name = "setInFront"]
+        fn set_in_front(self: Pin<&mut SessionModel>, on: bool);
 
         /// The game named by its path: naming one opens it, as `open` does; an empty name closes it.
         #[cxx_name = "setGame"]
@@ -393,6 +398,7 @@ pub struct SessionModelRust {
     sync_to_display: bool,
     pause_in_background: bool,
     background: bool,
+    in_front: bool,
     sound_volume: f64,
     sound_device: QString,
     fps: f64,
@@ -495,6 +501,7 @@ impl Default for SessionModelRust {
             sync_to_display: true,
             pause_in_background: true,
             background: false,
+            in_front: true,
             sound_volume: 0.0,
             sound_device: QString::default(),
             fps: 0.0,
@@ -815,6 +822,13 @@ impl qobject::SessionModel {
 
     fn start(mut self: Pin<&mut Self>, opening: Opening) {
         self.as_mut().close();
+        if let Opening::Game(path) = &opening {
+            let game = QString::from(path.as_str());
+            if self.game != game {
+                self.as_mut().rust_mut().game = game;
+                self.as_mut().game_changed();
+            }
+        }
         // Cleared first, so the same failure twice is said twice.
         self.as_mut().set_problem(QString::default());
         if !self.failed_folder.is_empty() {
@@ -988,14 +1002,18 @@ impl qobject::SessionModel {
             Answer::Load => self.let_go(true),
             Answer::Fresh => self.let_go(false),
             Answer::PickSlot => {
+                self.as_mut().rust_mut().holding = None;
+                self.as_mut().rust_mut().resume_waiting = false;
                 self.as_mut().clear_resume_facts();
                 self.as_mut().set_resume_asked(false);
-                self.as_mut().read_card_facts();
+                self.as_mut().pause();
                 self.pick_slot_asked();
             }
             // The game let go unplayed: no longer named, so choosing it again opens it again.
             Answer::Back => {
                 if self.game.is_empty() {
+                    self.as_mut().rust_mut().holding = None;
+                    self.as_mut().rust_mut().resume_waiting = false;
                     self.as_mut().clear_resume_facts();
                     self.as_mut().set_resume_asked(false);
                 } else {
@@ -1257,8 +1275,18 @@ impl qobject::SessionModel {
         }
     }
 
-    /// The program gone to the background pauses a game running in front, where Pause in background is on; come back,
-    /// the game it paused runs again, and one paused before stays paused.
+    fn set_in_front(mut self: Pin<&mut Self>, on: bool) {
+        if self.in_front == on {
+            return;
+        }
+        self.as_mut().rust_mut().in_front = on;
+        if !on {
+            self.as_mut().rust_mut().backgrounded = false;
+        }
+        self.in_front_changed();
+    }
+
+    /// Background pause runs only while gameplay is in front; returning never resumes over Pause.
     fn set_background(mut self: Pin<&mut Self>, on: bool) {
         if self.background == on {
             return;
@@ -1266,12 +1294,13 @@ impl qobject::SessionModel {
         self.as_mut().rust_mut().background = on;
         self.as_mut().background_changed();
         if on {
-            let playing = self.session.is_some() && !self.paused && !self.stepped && self.holding.is_none() && self.from_state.is_none();
+            let active = self.session.is_some() || (self.opened.is_some() && self.running);
+            let playing = self.in_front && active && !self.paused && !self.stepped && self.holding.is_none() && self.from_state.is_none();
             if self.pause_in_background && playing {
                 self.as_mut().pause();
                 self.as_mut().rust_mut().backgrounded = true;
             }
-        } else if std::mem::take(&mut self.as_mut().rust_mut().backgrounded) && self.paused {
+        } else if std::mem::take(&mut self.as_mut().rust_mut().backgrounded) && self.paused && self.in_front {
             self.resume();
         }
     }
@@ -1321,6 +1350,8 @@ impl qobject::SessionModel {
             self.as_mut().rust_mut().game = path;
             self.as_mut().game_changed();
             self.start_named();
+        } else if self.opened.is_none() && !path.is_empty() {
+            self.start_named();
         } else if !self.start_state.is_empty() && self.opened.is_some() {
             // The game named is the one open: the state chosen is loaded into it.
             let state = std::mem::take(&mut self.as_mut().rust_mut().start_state).to_string();
@@ -1343,6 +1374,7 @@ impl qobject::SessionModel {
     }
 
     pub fn pause(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().backgrounded = false;
         self.as_mut().rust_mut().resume_waiting = false;
         if let Some(session) = &self.session {
             session.set_paused(true);
@@ -1439,6 +1471,9 @@ impl qobject::SessionModel {
             self.as_mut().read_picture();
         } else if self.opened.is_some() {
             self.as_mut().set_paused(false);
+        }
+        if self.opened.is_some() {
+            self.as_mut().begin_play();
         }
         self.unstep();
     }
@@ -1690,8 +1725,13 @@ impl qobject::SessionModel {
     pub fn close(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().stepped = false;
         self.as_mut().rust_mut().backgrounded = false;
+        self.as_mut().rust_mut().resume_waiting = false;
         *self.shown.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         drop(self.as_mut().rust_mut().session.take());
+        if let Some(handoff) = self.handoff.as_ref() {
+            handoff.clear_current();
+            self.as_mut().picture_read();
+        }
         self.as_mut().rust_mut().opened = None;
         self.as_mut().rust_mut().cheats = None;
         if !self.master_cheats {
@@ -1712,6 +1752,10 @@ impl qobject::SessionModel {
         self.as_mut().set_paused(false);
         self.as_mut().set_sounding(false);
         self.as_mut().set_fps(0.0);
+        if !self.game.is_empty() {
+            self.as_mut().rust_mut().game = QString::default();
+            self.as_mut().game_changed();
+        }
         self.set_status(String::new());
     }
 
@@ -2293,5 +2337,84 @@ mod tests {
         assert!(!session.resume_when.is_empty() && !session.resume_console.is_empty());
         session.as_mut().close();
         assert!(!session.resume_asked && session.resume_when.is_empty() && session.resume_console.is_empty() && session.resume_core.is_empty() && session.resume_planet == -2);
+        assert!(session.game.is_empty(), "close() must clear session.game");
+    }
+
+    fn with_session_scene(tag: &str, qml_source: &str, check: impl FnOnce(&mut emusen_qt_test::Scene<'_>, Pin<&mut qobject::SessionModel>)) {
+        let dir = std::env::temp_dir().join(format!("emusen-session-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let qml = dir.join("Scene.qml");
+        std::fs::write(&qml, qml_source).unwrap();
+        let mut harness = emusen_qt_test::Harness::new();
+        let mut scene = harness.load(&format!("file://{}", qml.display()), 320, 240);
+        let session_ptr = scene.object("session");
+        assert!(!session_ptr.is_null(), "session object");
+        let session = unsafe { Pin::new_unchecked(&mut *(session_ptr as *mut qobject::SessionModel)) };
+        check(&mut scene, session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_background_false_never_resumes_over_explicit_pause_or_hidden_front() {
+        with_session_scene(
+            "bg",
+            "import QtQuick\nimport EmuSen.Models\nWindow {\n    id: root\n    objectName: \"scene\"\n    SessionModel { id: s; objectName: \"session\" }\n}\n",
+            |_scene, mut session| {
+                session.as_mut().rust_mut().opened = Some(1);
+                session.as_mut().set_running(true);
+                session.as_mut().set_pause_in_background(true);
+                session.as_mut().set_in_front(true);
+
+                // Normal background -> foreground resumes gameplay while in front.
+                session.as_mut().set_background(true);
+                assert!(session.paused && session.backgrounded, "background pauses active foreground game");
+                session.as_mut().set_background(false);
+                assert!(!session.paused && !session.backgrounded, "foreground resumes backgrounded game");
+
+                // Explicit pause while backgrounded clears backgrounded so foreground return stays paused.
+                session.as_mut().set_background(true);
+                assert!(session.paused && session.backgrounded);
+                session.as_mut().pause();
+                assert!(!session.backgrounded, "explicit pause supersedes background pause");
+                session.as_mut().set_background(false);
+                assert!(session.paused, "returning to foreground must not resume an explicit pause");
+
+                // Opening Pause overlay (`inFront = false`) while backgrounded prevents auto-resume.
+                session.as_mut().resume();
+                assert!(!session.paused);
+                session.as_mut().set_background(true);
+                assert!(session.paused && session.backgrounded);
+                session.as_mut().set_in_front(false);
+                session.as_mut().set_background(false);
+                assert!(session.paused, "returning to foreground must not resume underneath Pause overlay");
+            },
+        );
+    }
+
+    #[test]
+    fn answer_pick_slot_clears_holding_so_resume_is_not_blocked() {
+        with_session_scene(
+            "pickslot",
+            "import QtQuick\nimport EmuSen.Models\nWindow {\n    id: root\n    objectName: \"scene\"\n    property int pickAsked: 0\n    property int started: 0\n    SessionModel {\n        id: s\n        objectName: \"session\"\n        onPickSlotAsked: root.pickAsked += 1\n        onStartedPlaying: root.started += 1\n    }\n}\n",
+            |scene, mut session| {
+                session.as_mut().set_game(QString::from("/rom/Aurora.sfc"));
+                session.as_mut().rust_mut().opened = Some(7);
+                session.as_mut().set_running(true);
+                session.as_mut().rust_mut().holding = Some(resume::Setting::Ask);
+                session.as_mut().set_resume_asked(true);
+
+                session.as_mut().answer_resume(2);
+                assert_eq!(scene.property("scene", "pickAsked"), "1", "Answer::PickSlot emits pickSlotAsked");
+                assert!(session.holding.is_none(), "Answer::PickSlot must clear self.holding");
+                assert!(!session.resume_asked, "Answer::PickSlot dismisses resumeAsked");
+                assert!(session.paused, "Answer::PickSlot keeps session paused until slot/resume");
+
+                // Resuming after canceling or loading a slot must unpause and emit startedPlaying.
+                session.as_mut().resume();
+                assert!(!session.paused, "resume() must not stay blocked after Answer::PickSlot");
+                assert_eq!(scene.property("scene", "started"), "1", "resume() records startedPlaying");
+            },
+        );
     }
 }

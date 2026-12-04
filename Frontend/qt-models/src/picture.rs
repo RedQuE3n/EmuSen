@@ -58,10 +58,20 @@ pub struct Counts {
     pub last_swap: AtomicI64,
 }
 
+/// Pending frame slot and clear request shared between frame and render threads.
+#[derive(Default)]
+struct Newest {
+    frame: Frame,
+    pending: bool,
+    clear: bool,
+}
+
 /// What the frame thread and the render thread share.
 struct Shared {
     /// The newest frame handed over and not yet drawn.
-    newest: Mutex<(Frame, bool)>,
+    newest: Mutex<Newest>,
+    /// Incremented when `withdraw` or `clear_current` cancels pending draws.
+    clear_epoch: AtomicU64,
     /// The swaps and the frames taken by a draw, for a frame thread to wait on, with their one condition.
     swaps: Mutex<u64>,
     taken: Mutex<u64>,
@@ -90,7 +100,6 @@ struct Through {
 
 /// The render thread's own: the chain and the frame it last advanced from.
 struct Render {
-    device: Arc<Device>,
     through: Through,
     chain: Option<Chain>,
     generation: u64,
@@ -199,8 +208,9 @@ impl Drop for PictureFeed {
 }
 
 struct Context {
-    shared: Arc<Shared>,
+    // Dropped before `shared` so `render.chain` releases Vulkan resources before `builder.device`.
     render: Mutex<Render>,
+    shared: Arc<Shared>,
 }
 
 /// The frame thread's side: hand a frame over, wait for a swap.
@@ -215,7 +225,7 @@ impl PictureFeed {
     pub fn new(device: Arc<Device>, preset: Vec<u8>, presets: PathBuf) -> PictureFeed {
         let through = Through { preset, uniforms: Vec::new() };
         let builder = Arc::new(Builder {
-            device: device.clone(),
+            device,
             state: Mutex::new(BuilderQueue::new(&through)),
             wake: Condvar::new(),
         });
@@ -227,6 +237,7 @@ impl PictureFeed {
         locked(&builder.state).has_worker = builder_thread.is_some();
         let shared = Arc::new(Shared {
             newest: Mutex::default(),
+            clear_epoch: AtomicU64::new(0),
             swaps: Mutex::new(0),
             taken: Mutex::new(0),
             swapped: Condvar::new(),
@@ -239,7 +250,6 @@ impl PictureFeed {
             declared: Mutex::default(),
         });
         let render = Render {
-            device,
             through,
             chain: None,
             generation: 0,
@@ -250,7 +260,7 @@ impl PictureFeed {
             fresh_since_swap: false,
             problem: None,
         };
-        let context = Box::new(Context { shared, render: Mutex::new(render) });
+        let context = Box::new(Context { render: Mutex::new(render), shared });
         let pointer = std::ptr::from_ref::<Context>(&context).cast_mut().cast::<c_void>();
         let feed = Box::new(Feed { context: pointer, draw, swapped });
         PictureFeed { feed, context, builder_thread }
@@ -267,7 +277,7 @@ impl PictureFeed {
 
     /// The device the feed draws on, which the window adopted.
     pub fn device(&self) -> Arc<Device> {
-        locked(&self.context.render).device.clone()
+        self.context.shared.builder.device.clone()
     }
 
     /// The hand-off and the device of the feed a `GamePicture.feed` number names: the one way a QML-made model reaches
@@ -278,7 +288,7 @@ impl PictureFeed {
     pub unsafe fn at(address: u64) -> Option<(Handoff, Arc<Device>)> {
         let feed = unsafe { (address as *const Feed).as_ref() }?;
         let context = unsafe { &*feed.context.cast::<Context>() };
-        Some((Handoff { shared: context.shared.clone() }, locked(&context.render).device.clone()))
+        Some((Handoff { shared: context.shared.clone() }, context.shared.builder.device.clone()))
     }
 
     pub fn counts(&self) -> &Counts {
@@ -296,22 +306,32 @@ impl Handoff {
     pub fn hand_over(&self, frame: &mut Frame) {
         let mut newest = locked(&self.shared.newest);
         self.shared.counts.handed.fetch_add(1, Ordering::Relaxed);
-        if newest.1 {
+        if newest.pending {
             self.shared.counts.dropped.fetch_add(1, Ordering::Relaxed);
         }
-        std::mem::swap(&mut newest.0, frame);
-        newest.1 = true;
+        std::mem::swap(&mut newest.frame, frame);
+        newest.pending = true;
+        newest.clear = false;
     }
 
-    /// The frame waiting for a draw taken back, and any draw under way waited out: after it the render thread holds no
-    /// picture of a machine's lend or ring that it has not drawn, so the machine may be freed (EmuSen_Qt.md §1.8.7).
-    pub fn withdraw(&self) {
+    /// Clears pending and retained frames so closed sessions never render stale frames.
+    pub fn clear_current(&self) {
         {
             let mut newest = locked(&self.shared.newest);
-            newest.1 = false;
-            newest.0.source = Source::Pixels;
-            newest.0.width = 0;
+            newest.pending = false;
+            newest.frame.source = Source::Pixels;
+            newest.frame.width = 0;
+            newest.frame.height = 0;
+            newest.clear = true;
         }
+        self.shared.clear_epoch.fetch_add(1, Ordering::Release);
+        let _st = locked(&self.shared.builder.state);
+        self.shared.builder.wake.notify_all();
+    }
+
+    /// Clears pending and retained frames and waits out any active draw so machine resources may be freed.
+    pub fn withdraw(&self) {
+        self.clear_current();
         drop(locked(&self.shared.drawing));
     }
 
@@ -395,18 +415,96 @@ impl Handoff {
     }
 }
 
+/// Waits for `serenity-builder` outside `drawing` and `render`, waking early if `clear_epoch` advances.
+fn wait_for_ready<C>(
+    state: &Mutex<BuilderQueue<C>>,
+    wake: &Condvar,
+    clear_epoch: &AtomicU64,
+    start_epoch: u64,
+    running: bool,
+    no_chain: bool,
+    initial_through: Option<Through>,
+) {
+    let mut st = locked(state);
+    if let Some(through) = initial_through {
+        if st.ready.is_none() && st.pending.is_none() && st.building.is_none() && st.enqueue(through) {
+            wake.notify_all();
+        }
+    }
+    let cancelled = || clear_epoch.load(Ordering::Acquire) != start_epoch;
+    if !running {
+        st = wake
+            .wait_while(st, |s| !s.stop && !cancelled() && (s.pending.is_some() || s.building.is_some()))
+            .unwrap_or_else(PoisonError::into_inner);
+    } else if no_chain && st.ready.is_none() {
+        st = wake
+            .wait_while(st, |s| !s.stop && !cancelled() && s.ready.is_none() && (s.pending.is_some() || s.building.is_some()))
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+    drop(st);
+}
+
 /// `Feed::draw`: the newest frame advanced into the chain, the chain made first if it is not, every pass drawn.
 extern "C" fn draw(context: *mut c_void, width: i32, height: i32, out: *mut Picture) -> i32 {
     // SAFETY: the context is the feed's own, alive while an item names the feed.
     let context = unsafe { &*context.cast::<Context>() };
+    // Wait for shader builds before acquiring `drawing` or holding `render` across compilation.
+    let plan = {
+        let start_epoch = context.shared.clear_epoch.load(Ordering::Acquire);
+        let render = locked(&context.render);
+        let newest = locked(&context.shared.newest);
+        let has_frame = if newest.pending {
+            newest.frame.width > 0
+        } else if newest.clear {
+            false
+        } else {
+            render.current.width > 0
+        };
+        if !has_frame {
+            None
+        } else {
+            let swap_allowed = newest.pending || !(matches!(render.current.source, Source::Ring { .. }) && render.advanced);
+            let need_initial = render.chain.is_none() && render.problem.is_none() && !render.through.preset.is_empty();
+            Some((start_epoch, swap_allowed, render.chain.is_none(), need_initial.then(|| render.through.clone())))
+        }
+    };
+    if let Some((start_epoch, true, no_chain, initial_through)) = plan {
+        let builder = &context.shared.builder;
+        let running = context.shared.running.load(Ordering::Relaxed);
+        let has_worker = locked(&builder.state).has_worker;
+        if !has_worker {
+            let target = {
+                let mut st = locked(&builder.state);
+                if st.pending.is_some() || (no_chain && st.ready.is_none() && initial_through.is_some()) {
+                    st.take_next().or(initial_through)
+                } else {
+                    None
+                }
+            };
+            if let Some(target) = target {
+                let result = build(&builder.device, &target).map_err(|e| e.to_string());
+                locked(&builder.state).finish(target, result);
+            }
+        } else {
+            wait_for_ready(&builder.state, &builder.wake, &context.shared.clear_epoch, start_epoch, running, no_chain, initial_through);
+        }
+    }
     let _drawing = locked(&context.shared.drawing);
     let mut render = locked(&context.render);
     let render = &mut *render;
     {
         let mut newest = locked(&context.shared.newest);
-        if newest.1 {
-            std::mem::swap(&mut newest.0, &mut render.current);
-            newest.1 = false;
+        if newest.clear {
+            newest.clear = false;
+            render.current.source = Source::Pixels;
+            render.current.width = 0;
+            render.current.height = 0;
+            render.advanced = false;
+            render.fresh = false;
+        }
+        if newest.pending {
+            std::mem::swap(&mut newest.frame, &mut render.current);
+            newest.pending = false;
             render.advanced = false;
             render.fresh = true;
             *locked(&context.shared.taken) += 1;
@@ -418,48 +516,7 @@ extern "C" fn draw(context: *mut c_void, width: i32, height: i32, out: *mut Pict
     }
     let ring = matches!(render.current.source, Source::Ring { .. });
     let swap_allowed = !(ring && render.advanced);
-    let running = context.shared.running.load(Ordering::Relaxed);
-    let (retired, ready) = {
-        let builder = &context.shared.builder;
-        let mut st = locked(&builder.state);
-        if swap_allowed {
-            if !st.has_worker {
-                if st.pending.is_some()
-                    || (render.chain.is_none() && st.ready.is_none() && render.problem.is_none() && !render.through.preset.is_empty())
-                {
-                    let target = st.take_next().unwrap_or_else(|| render.through.clone());
-                    drop(st);
-                    let result = build(&render.device, &target).map_err(|e| e.to_string());
-                    st = locked(&builder.state);
-                    st.finish(target, result);
-                }
-            } else {
-                if render.chain.is_none()
-                    && st.ready.is_none()
-                    && st.pending.is_none()
-                    && st.building.is_none()
-                    && render.problem.is_none()
-                    && !render.through.preset.is_empty()
-                {
-                    if st.enqueue(render.through.clone()) {
-                        builder.wake.notify_all();
-                    }
-                }
-                if !running {
-                    st = builder
-                        .wake
-                        .wait_while(st, |s| !s.stop && (s.pending.is_some() || s.building.is_some()))
-                        .unwrap_or_else(PoisonError::into_inner);
-                } else if render.chain.is_none() && st.ready.is_none() {
-                    st = builder
-                        .wake
-                        .wait_while(st, |s| !s.stop && s.ready.is_none() && (s.pending.is_some() || s.building.is_some()))
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-            }
-        }
-        st.take_for_render(swap_allowed)
-    };
+    let (retired, ready) = locked(&context.shared.builder.state).take_for_render(swap_allowed);
     drop(retired);
     if let Some((built_through, built)) = ready {
         match built {
@@ -482,7 +539,9 @@ extern "C" fn draw(context: *mut c_void, width: i32, height: i32, out: *mut Pict
             }
         }
     }
-    let Some(chain) = render.chain.as_mut() else { return -1 };
+    let Some(chain) = render.chain.as_mut() else {
+        return if render.problem.is_some() { -1 } else { 0 };
+    };
     let live = std::mem::take(&mut *locked(&context.shared.live));
     if !live.is_empty() {
         for (id, value) in live {
@@ -633,5 +692,42 @@ mod tests {
         q.finish(valid, Ok((7, Vec::new())));
         assert_eq!(q.building, None);
         assert!(q.ready.is_some());
+    }
+
+    #[test]
+    fn builder_wait_wakes_immediately_on_clear_epoch_without_blocking() {
+        let preset = through(b"slow-crt");
+        let mut q: BuilderQueue<u32> = BuilderQueue::new(&preset);
+        q.has_worker = true;
+        assert_eq!(q.take_next(), Some(preset));
+        let state = Arc::new(Mutex::new(q));
+        let wake = Arc::new(Condvar::new());
+        let clear_epoch = Arc::new(AtomicU64::new(0));
+        let entered = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+
+        let worker = std::thread::spawn({
+            let (state, wake, clear_epoch, entered, done) = (state.clone(), wake.clone(), clear_epoch.clone(), entered.clone(), done.clone());
+            move || {
+                entered.store(true, Ordering::Release);
+                wait_for_ready(&state, &wake, &clear_epoch, 0, false, true, None);
+                done.store(true, Ordering::Release);
+            }
+        });
+        while !entered.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(!done.load(Ordering::Acquire), "draw waits while shader is compiling");
+
+        let started = std::time::Instant::now();
+        clear_epoch.fetch_add(1, Ordering::Release);
+        {
+            let _guard = locked(&state);
+            wake.notify_all();
+        }
+        worker.join().unwrap();
+        assert!(done.load(Ordering::Acquire));
+        assert!(started.elapsed() < Duration::from_millis(250), "clear_epoch cancels wait promptly");
     }
 }

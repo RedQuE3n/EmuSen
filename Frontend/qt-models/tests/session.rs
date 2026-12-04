@@ -185,3 +185,127 @@ fn the_picture_s_shape_is_the_runtime_s_display_aspect_else_the_frame_s_own() {
     (info.width, info.height, info.row_repeat) = (512, 224, 2);
     assert_eq!(shown_aspect(&info), 512.0 / 448.0, "each line drawn twice where the frame repeats its rows");
 }
+
+#[test]
+fn close_clears_game_and_stale_picture_and_reopens_same_rom_fresh_and_from_state() {
+    use cxx_qt_lib::QString;
+    use emusen_qt_models::session_model::qobject::SessionModel;
+    use std::pin::Pin;
+    unsafe { std::env::set_var("SDL_AUDIODRIVER", "dummy") };
+    let world = World::new("session-close-reopen");
+    let player = world.dir("Cores");
+    world.player_core(&player);
+    let api = Api::load(library()).unwrap();
+    let cfg = Config { development: false, cores: Some(Vec::new()), player_cores: Some(vec![player.to_str().unwrap().into()]) };
+    let rt = Runtime::new(&api, &cfg).unwrap();
+    let sha = rt.cores().unwrap().into_iter().find(|c| c.directory.as_deref() == Some("player")).and_then(|c| c.sha256).unwrap();
+    rt.core_approve(&sha).unwrap();
+    drop(rt);
+
+    let platform = Platform::load(library()).unwrap();
+    let mut settings = platform.model_new(emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS).unwrap();
+    settings["ResumeOnLaunch"] = serde_json::json!("Restart");
+    platform.model_save(emusen_platform_client::galaxia::consts::MODEL_APP_SETTINGS, None, "appsettings.json", &settings).unwrap();
+
+    let device = Arc::new(Device::new_for(&platform, std::env::var("EMUSEN_GPU_DEVICE").ok().as_deref(), true, &[], &[]).expect("a Vulkan device"));
+    let preset = builtin_preset(&platform, "effect.None.nearest", None, world.dir("presets").to_str().unwrap()).unwrap();
+    let picture = PictureFeed::new(device.clone(), preset, world.dir("presets"));
+    let feed = feed_of(&picture);
+    let game = world.game("reopen.tst", &[1, 2, 3, 4]);
+    let game_str = game.to_str().unwrap().to_owned();
+
+    let qml = world.root.join("ReopenScene.qml");
+    std::fs::write(
+        &qml,
+        "import QtQuick\nimport EmuSen.Models\nWindow {\n    id: root\n    objectName: \"scene\"\n    property int startedCount: 0\n    property string lastStarted: \"\"\n    property int gameChanges: 0\n    SessionModel {\n        id: s\n        objectName: \"session\"\n        onStartedPlaying: (path) => { root.startedCount += 1; root.lastStarted = path }\n        onGameChanged: root.gameChanges += 1\n    }\n}\n",
+    )
+    .unwrap();
+    let mut harness = emusen_qt_test::Harness::new();
+    let mut scene = harness.load(&format!("file://{}", qml.display()), 320, 240);
+    assert!(scene.set_property("session", "cores", player.to_str().unwrap()));
+    assert!(scene.set_property("session", "platformLibrary", library().to_str().unwrap()));
+    assert!(scene.set_property("session", "feed", &picture.address().to_string()));
+
+    fn wait_scene(scene: &mut emusen_qt_test::Scene<'_>, what: &str, mut done: impl FnMut(&mut emusen_qt_test::Scene<'_>) -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done(scene) {
+            assert!(Instant::now() < until, "{what}");
+            scene.wait(20);
+        }
+    }
+
+    // First launch starts playing and draws a live frame.
+    assert!(scene.set_property("session", "game", &game_str));
+    wait_scene(&mut scene, "first launch running and started", |s| {
+        s.property("session", "running") == "true" && s.property("scene", "startedCount") == "1"
+    });
+    wait_until("first frame handed over", || picture.counts().handed.load(Ordering::Relaxed) > 0);
+    let mut out = Picture::default();
+    assert_eq!((feed.draw)(feed.context, 64, 48, &mut out), 1, "{:?}", picture.problem());
+
+    // Save slot 1 so we can also test `set_start_state` + `set_game(same_path)` after close().
+    let session_ptr = scene.object("session") as *mut SessionModel;
+    assert!(!session_ptr.is_null());
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.save_state(1);
+    wait_scene(&mut scene, "slot 1 saved", |s| s.property("session", "notice").contains("slot 1"));
+    let slot1_path = {
+        let s = unsafe { &*session_ptr };
+        let (rt, sid) = s.active_runtime_session().expect("active runtime session");
+        rt.state_slots(sid).unwrap().into_iter().find(|slot| slot.slot == 1 && slot.exists).expect("slot 1 exists").path
+    };
+
+    // close() clears session.game and PictureFeed's retained current frame.
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    assert_eq!(scene.property("session", "running"), "false");
+    assert_eq!(scene.property("session", "game"), "", "close() clears session.game");
+    assert_eq!((feed.draw)(feed.context, 64, 48, &mut out), 0, "closed session must not render a stale frame");
+
+    // Re-opening the exact same ROM path (`onPlay`) starts a fresh session and fires startedPlaying.
+    assert!(scene.set_property("session", "game", &game_str));
+    wait_scene(&mut scene, "second launch of same ROM", |s| {
+        s.property("session", "running") == "true" && s.property("scene", "startedCount") == "2"
+    });
+    assert_eq!(scene.property("scene", "lastStarted"), game_str);
+    let handed_before = picture.counts().handed.load(Ordering::Relaxed);
+    wait_until("second launch frame handed over", || picture.counts().handed.load(Ordering::Relaxed) > handed_before);
+    assert_eq!((feed.draw)(feed.context, 64, 48, &mut out), 1, "{:?}", picture.problem());
+
+    // `onPlayFresh` closes then sets `forceFresh = true` and re-assigns the exact same ROM path.
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    assert_eq!(scene.property("session", "game"), "");
+    assert!(scene.set_property("session", "forceFresh", "true"));
+    assert!(scene.set_property("session", "game", &game_str));
+    wait_scene(&mut scene, "fresh relaunch of same ROM", |s| {
+        s.property("session", "running") == "true" && s.property("scene", "startedCount") == "3"
+    });
+
+    // `set_start_state` + `set_game(same_path)` after `close()` opens from the saved state.
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    assert_eq!(scene.property("session", "game"), "");
+    assert!(scene.set_property("session", "startState", &slot1_path));
+    assert!(scene.set_property("session", "game", &game_str));
+    wait_scene(&mut scene, "relaunch from saved state after close", |s| {
+        s.property("session", "running") == "true" && s.property("scene", "startedCount") == "4"
+    });
+
+    // `set_game(same_path)` when `opened.is_none()` still triggers `start_named()`.
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    assert!(scene.set_property("session", "feed", "0"));
+    assert!(scene.set_property("session", "game", &game_str));
+    assert_eq!(scene.property("session", "running"), "false");
+    assert!(scene.set_property("session", "feed", &picture.address().to_string()));
+    wait_scene(&mut scene, "reopen after feed restored", |s| {
+        s.property("session", "running") == "true" && s.property("scene", "startedCount") == "5"
+    });
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    // Explicitly invoke `set_game` with identical non-empty path after `close()` cleared `opened`.
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.open(&QString::from(game_str.as_str()));
+    wait_scene(&mut scene, "direct open restores self.game and starts", |s| {
+        s.property("session", "running") == "true" && s.property("session", "game") == game_str && s.property("scene", "startedCount") == "6"
+    });
+    unsafe { Pin::new_unchecked(&mut *session_ptr) }.close();
+    drop(scene);
+    drop(harness);
+    drop(picture);
+    assert_eq!(device.findings().unwrap(), Vec::<String>::new());
+}

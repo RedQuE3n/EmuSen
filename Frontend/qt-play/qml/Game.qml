@@ -15,6 +15,8 @@ Item {
     property double pads: 0
     // Whether the game is in front: a host clears it while a screen of its own is over the game.
     property bool inFront: true
+    // SteamOS Game Mode holds the session, where transient `!Window.active` blips are not background switches.
+    property bool gameMode: false
     // Guide held with Up, Down or the right shoulder saves, loads or takes a screenshot over the game (EmuSen_Kit.md §7.26).
     property bool guideChords: false
     // The lines over the game the settings turn on: the messages, the frame rate, and the bar behind them.
@@ -50,7 +52,7 @@ Item {
     }
     Connections {
         target: Kit.PadRouter
-        enabled: root.inFront
+        enabled: root.inFront && (session.running || (root.feed === 0 && session.game.length > 0))
         function onMenuChord() { root.menu() }
         function onGuideChord(button) { session.guideChord(button) }
     }
@@ -75,8 +77,9 @@ Item {
         pads: root.pads
         // A still picture is drawn again through what the settings now ask for.
         onPictureRead: picture.update()
-        // Another window in front of the game's, which Pause in background acts on (the window's own active state).
-        background: !root.Window.active
+        inFront: root.inFront
+        // Another window in front of the game's, disabled under Gamescope where focus blips are transient.
+        background: !root.gameMode && !root.Window.active
     }
 
     // The bars are the game's and always black, whatever the theme: nothing white or themed ever shows beside the picture.

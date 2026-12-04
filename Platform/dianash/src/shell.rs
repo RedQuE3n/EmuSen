@@ -347,6 +347,40 @@ impl Shell {
         self.submit_inner(session, line, true)
     }
 
+    /// Runs a line with a temporary positional parameter frame (`$0` = `argv0`, `$1..` = `args`), restoring afterward.
+    pub fn submit_with_args(&mut self, session: u32, line: &str, argv0: &str, args: &[String]) -> Result<Submitted, i32> {
+        let id = self.resolve(session).ok_or(status::NO_SUCH_SESSION)?;
+        self.interp(id).push_positional(argv0.to_string(), args.to_vec());
+        let res = self.submit_inner(id, line, false);
+        if let Some(interp) = self.interps.get_mut(&id) {
+            interp.pop_positional();
+        }
+        res
+    }
+
+    /// Sets the active positional parameters (`$1..$N`) on `session`.
+    pub fn set_positional_args(&mut self, session: u32, args: &[String]) -> Result<(), i32> {
+        let id = self.resolve(session).ok_or(status::NO_SUCH_SESSION)?;
+        self.interp(id).set_positional_args(args);
+        Ok(())
+    }
+
+    /// Computes contextual tab completions for `line` at byte offset `cursor`.
+    pub fn complete(&mut self, session: u32, line: &str, cursor: usize) -> Result<crate::complete::Completion, i32> {
+        let id = self.resolve(session).ok_or(status::NO_SUCH_SESSION)?;
+        let mut interp = self.interps.remove(&id).unwrap_or_else(|| Interp::new(id));
+        let completion = crate::complete::complete(&mut interp, &mut self.world, line, cursor);
+        if self.world.sessions.iter().any(|s| s.id == id) {
+            self.interps.insert(id, interp);
+        }
+        Ok(completion)
+    }
+
+    /// Computes contextual tab completions as JSON: `{"start":N,"end":N,"candidates":[...]}`.
+    pub fn complete_json(&mut self, session: u32, line: &str, cursor: usize) -> Result<String, i32> {
+        self.complete(session, line, cursor).map(|c| c.to_json())
+    }
+
     fn submit_inner(&mut self, session: u32, line: &str, read_only: bool) -> Result<Submitted, i32> {
         let id = self.resolve(session).ok_or(status::NO_SUCH_SESSION)?;
         let mut interp = self.interps.remove(&id).unwrap_or_else(|| Interp::new(id));

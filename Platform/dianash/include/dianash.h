@@ -1,4 +1,4 @@
-/* dianash.h - DianaSh's host API, version 1.1: how a program embeds the shell, feeds it lines, takes what they
+/* dianash.h - DianaSh's host API, version 1.2: how a program embeds the shell, feeds it lines, takes what they
  * printed and asked, keeps its sessions, and provides its own commands. Exported by emusen_platform. See
  * EmuSen_DianaSh.md §10, §11 and §13.7.
  *
@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 #define DIANASH_ABI_MAJOR 1u
-#define DIANASH_ABI_MINOR 1u
+#define DIANASH_ABI_MINOR 2u
 #define DIANASH_ABI_VERSION ((DIANASH_ABI_MAJOR << 16) | DIANASH_ABI_MINOR)
 
 /* What dianash_submit answers when the line ran. */
@@ -99,6 +99,8 @@ int64_t dianash_history(dianash_shell *sh, uint32_t session, uint8_t *out, size_
 int64_t dianash_banner(dianash_shell *sh, uint8_t *out, size_t len);
 /* JSON: [{"name", "kind" ("builtin" | "host"), "usage", "read_only"}], in help's order. */
 int64_t dianash_commands(dianash_shell *sh, uint32_t session, uint8_t *out, size_t len);
+/* @since 1.2. Contextual completions at byte offset cursor as JSON: {"start", "end", "candidates": [...]}. */
+int64_t dianash_complete(dianash_shell *sh, uint32_t session, const uint8_t *line, size_t line_len, size_t cursor, uint8_t *out, size_t len);
 int64_t dianash_user(dianash_shell *sh, uint32_t session, uint8_t *out, size_t len);
 /* With no check that the account exists, as a host's rebuild restores it. */
 int32_t dianash_set_user(dianash_shell *sh, uint32_t session, const uint8_t *name, size_t len);

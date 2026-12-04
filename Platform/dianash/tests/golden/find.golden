@@ -37,13 +37,13 @@ Saves
 Saves/Save States
 status 0
 action none
-$ find -name *.txt
+$ find -name '*.txt'
 out 15
 a.txt
 sub/b.txt
 status 0
 action none
-$ find . -name a*
+$ find . -name 'a*'
 out 5
 a.txt
 status 0

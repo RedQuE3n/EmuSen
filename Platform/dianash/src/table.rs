@@ -76,6 +76,11 @@ impl Table {
         self.aliases.iter().find(|(alias, _)| alias == lower).map(|(_, command)| command.as_str())
     }
 
+    /// Every registered alias name.
+    pub fn alias_names(&self) -> Vec<String> {
+        self.aliases.iter().map(|(alias, _)| alias.clone()).collect()
+    }
+
     pub fn is_read_only(&self, name: &str) -> bool {
         self.find(&self.canonical(name)).is_some_and(|e| e.read_only)
     }

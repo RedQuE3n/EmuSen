@@ -1,11 +1,13 @@
 //! The shell's own commands: those that are the language or read and change the shell's state, which no module may
 //! touch. Each prints what its C# class printed, word for word. See EmuSen_DianaSh.md §4.2 and §13.7.
 
+use crate::abi::RESOLVE_READ;
 use crate::host;
 use crate::interp::{Interp, Outcome};
 use crate::man;
 use crate::shell::{Request, World};
 use crate::table::{Kind, Table};
+use std::path::{Path, PathBuf};
 
 /// A command the shell answers itself; a host's command of the same name takes its place, as a frontend's always has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,14 +195,14 @@ pub(crate) fn run(builtin: Builtin, interp: &mut Interp, world: &mut World, args
             Outcome::ok("")
         }
         Builtin::False => Outcome::fail(""),
-        Builtin::Pwd => Outcome::ok(std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()),
-        Builtin::Cd => cd(world, args),
-        Builtin::Test => test_outcome(evaluate(world, &args[1..])?),
+        Builtin::Pwd => Outcome::ok(world.sandbox.display(&world.cwd(session).to_string_lossy())),
+        Builtin::Cd => cd(world, session, args),
+        Builtin::Test => test_outcome(evaluate(world, &world.cwd(session), &args[1..])?),
         Builtin::Bracket => {
             if args.len() < 2 || args[args.len() - 1] != "]" {
                 return Ok(Outcome::fail("Error: '[' must end with a matching ']'."));
             }
-            test_outcome(evaluate(world, &args[1..args.len() - 1])?)
+            test_outcome(evaluate(world, &world.cwd(session), &args[1..args.len() - 1])?)
         }
         Builtin::Shutdown => Outcome::with("Shutting down.", Request::Exit),
         Builtin::History => {
@@ -293,26 +295,26 @@ fn test_outcome(result: bool) -> Outcome {
     if result { Outcome::ok("") } else { Outcome::fail("") }
 }
 
-fn cd(world: &mut World, args: &[String]) -> Outcome {
+fn cd(world: &mut World, session: u32, args: &[String]) -> Outcome {
     let dir = if args.len() >= 2 { joined(args, 1) } else { "/".to_string() };
-    let (inside, resolved) = world.sandbox.resolve(&dir);
+    let cwd = world.cwd(session);
+    let (inside, resolved) = world.sandbox.resolve_from(&dir, &cwd, RESOLVE_READ);
     if !inside {
         return Outcome::fail(format!("cd: {}", world.sandbox.outside(&dir)));
     }
     if !emusen_galaxia::files::directory_exists(&resolved) {
         return Outcome::fail(format!("cd: no such directory: {dir}"));
     }
-    world.shown_cwd = None;
-    match std::env::set_current_dir(&resolved) {
-        Ok(()) => Outcome::ok(""),
-        Err(e) => Outcome::fail(format!("cd: {}: {}", resolved, e)),
+    if let Some(s) = world.session_mut(session) {
+        s.cwd = PathBuf::from(&resolved);
     }
+    Outcome::ok("")
 }
 
 /// `TestEvaluator`: a small subset, with `!` before the arity, and compound conditions left to `&&`.
-fn evaluate(world: &World, expr: &[String]) -> Result<bool, String> {
+fn evaluate(world: &World, cwd: &Path, expr: &[String]) -> Result<bool, String> {
     if expr.first().is_some_and(|e| e == "!") {
-        return evaluate(world, &expr[1..]).map(|v| !v);
+        return evaluate(world, cwd, &expr[1..]).map(|v| !v);
     }
     match expr {
         [] => Ok(false),
@@ -320,11 +322,11 @@ fn evaluate(world: &World, expr: &[String]) -> Result<bool, String> {
         [op, value] => match op.as_str() {
             "-z" => Ok(value.is_empty()),
             "-n" => Ok(!value.is_empty()),
-            "-f" => Ok(match world.sandbox.resolve(value) {
+            "-f" => Ok(match world.sandbox.resolve_from(value, cwd, RESOLVE_READ) {
                 (true, file) => emusen_galaxia::files::file_exists(&file),
                 _ => false,
             }),
-            "-d" => Ok(match world.sandbox.resolve(value) {
+            "-d" => Ok(match world.sandbox.resolve_from(value, cwd, RESOLVE_READ) {
                 (true, dir) => emusen_galaxia::files::directory_exists(&dir),
                 _ => false,
             }),

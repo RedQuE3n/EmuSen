@@ -2,6 +2,7 @@
 //! `$(...)`. Written as the C# `DianaShInterpreter` is, member for member, because the golden corpus holds what it
 //! prints byte for byte, quirks included (EmuSen_DianaSh.md §13.4's findings 1 to 5). See §4.1 and §13.7.
 
+use crate::abi::{RESOLVE_READ, RESOLVE_WRITE};
 use crate::ast::*;
 use crate::builtins;
 use crate::host;
@@ -10,6 +11,7 @@ use crate::parser::{self, ParseError};
 use crate::shell::{History, Request, World};
 use crate::table::{Kind, Table};
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -47,6 +49,7 @@ impl Outcome {
 }
 
 const MAX_SOURCE_DEPTH: u32 = 20;
+const MAX_SUBSHELL_DEPTH: u32 = 16;
 
 /// `$?` after an interrupt: 128 and SIGINT, as Unix shells give (EmuSen_DianaSh.md §10.2).
 const INTERRUPTED_STATUS: i32 = 130;
@@ -64,6 +67,7 @@ pub(crate) struct Interp {
     /// Raw text held across submits while a block is open.
     pending_input: String,
     source_depth: u32,
+    subshell_depth: u32,
     /// The last request a command of this line raised; read once at the end.
     pending_request: Option<Request>,
     /// Shared with a `$(...)` subshell, so a nested runaway gets no fresh budget.
@@ -75,7 +79,18 @@ impl Interp {
     pub fn new(session: u32) -> Interp {
         let mut variables = HashMap::new();
         variables.insert("?".to_string(), "0".to_string());
-        Interp { session, variables, exported: HashSet::new(), own_history: None, pending_input: String::new(), source_depth: 0, pending_request: None, started: None, is_root: true }
+        Interp {
+            session,
+            variables,
+            exported: HashSet::new(),
+            own_history: None,
+            pending_input: String::new(),
+            source_depth: 0,
+            subshell_depth: 0,
+            pending_request: None,
+            started: None,
+            is_root: true,
+        }
     }
 
     fn subshell(&self) -> Interp {
@@ -85,7 +100,8 @@ impl Interp {
             exported: self.exported.clone(),
             own_history: Some(History::default()),
             pending_input: String::new(),
-            source_depth: 0,
+            source_depth: self.source_depth,
+            subshell_depth: self.subshell_depth + 1,
             pending_request: None,
             started: self.started,
             is_root: false,
@@ -150,7 +166,7 @@ impl Interp {
     /// `SubmitCore`: a sourced line shares this scope but not history or `!` expansion.
     pub fn submit_core(&mut self, world: &mut World, raw: &str, interactive: bool) -> (bool, String, Option<Request>) {
         let mut line = raw.to_string();
-        if interactive && self.pending_input.is_empty() && line.trim_start().starts_with('!') {
+        if interactive && !world.read_only_context && self.pending_input.is_empty() && line.trim_start().starts_with('!') {
             match self.expand_history(world, line.trim()) {
                 Ok(expanded) => line = expanded,
                 Err(words) => return (false, format!("Error: {words}"), None),
@@ -160,6 +176,11 @@ impl Interp {
         let tokens = match lexer::tokenize(&combined) {
             Ok(Lexed::Tokens(tokens)) => tokens,
             Ok(Lexed::NeedsMoreInput) => {
+                if world.read_only_context {
+                    self.pending_input.clear();
+                    self.variables.insert("?".to_string(), "1".to_string());
+                    return (false, "Error: incomplete command is not allowed in read-only context".to_string(), None);
+                }
                 self.pending_input = combined;
                 return (true, String::new(), None);
             }
@@ -171,6 +192,11 @@ impl Interp {
         let script = match parser::parse(&tokens) {
             Ok(script) => script,
             Err(ParseError::Incomplete(_)) => {
+                if world.read_only_context {
+                    self.pending_input.clear();
+                    self.variables.insert("?".to_string(), "1".to_string());
+                    return (false, "Error: incomplete command is not allowed in read-only context".to_string(), None);
+                }
                 self.pending_input = combined;
                 return (true, String::new(), None);
             }
@@ -184,7 +210,7 @@ impl Interp {
         if final_text.is_empty() {
             return (false, String::new(), None);
         }
-        if interactive {
+        if interactive && !world.read_only_context {
             if let Some(history) = self.history(world) {
                 history.add(&final_text);
             }
@@ -263,6 +289,9 @@ impl Interp {
                 }
             }
             Node::For { var, items, body } => {
+                if world.read_only_context {
+                    return Err(Flow::Error("for loop variable assignment is not allowed in read-only context".to_string()));
+                }
                 let mut exit = 0;
                 let mut values = Vec::new();
                 for word in items {
@@ -363,6 +392,9 @@ impl Interp {
     }
 
     fn simple_command(&mut self, world: &mut World, command: &SimpleCommand, stdin: Option<String>) -> Exec<(String, String, i32)> {
+        if !command.assignments.is_empty() && world.read_only_context {
+            return Err(Flow::Error("variable assignment is not allowed in read-only context".to_string()));
+        }
         for assignment in &command.assignments {
             let value = self.expand_word_single(world, &assignment.value)?;
             self.variables.insert(assignment.name.clone(), value);
@@ -379,14 +411,22 @@ impl Interp {
         }
         let mut stdin = stdin;
         let mut redirect: Option<(String, bool)> = None;
+        let cwd = world.cwd(self.session);
         for redirection in &command.redirections {
+            if world.read_only_context && matches!(redirection.kind, RedirectKind::Truncate | RedirectKind::Append) {
+                return Err(Flow::Error("output redirection is not allowed in read-only context".to_string()));
+            }
             let target = self.expand_word_single(world, &redirection.target)?;
-            let (inside, resolved) = world.sandbox.resolve(&target);
+            let flags = match redirection.kind {
+                RedirectKind::Input => RESOLVE_READ,
+                RedirectKind::Truncate | RedirectKind::Append => RESOLVE_WRITE,
+            };
+            let (inside, resolved) = world.sandbox.resolve_from(&target, &cwd, flags);
             if !inside {
                 return Err(Flow::Error(world.sandbox.outside(&target)));
             }
             match redirection.kind {
-                RedirectKind::Input => stdin = Some(std::fs::read_to_string(&resolved).map_err(|e| format!("{}: {e}", resolved)).map_err(Flow::Error)?),
+                RedirectKind::Input => stdin = Some(read_text_capped(&resolved, host::MAX_OUTPUT_BYTES).map_err(Flow::Error)?),
                 RedirectKind::Truncate => redirect = Some((resolved, false)),
                 RedirectKind::Append => redirect = Some((resolved, true)),
             }
@@ -418,31 +458,65 @@ impl Interp {
             "help" => return Ok(Outcome::ok(builtins::help(&table))),
             "man" => return Ok(builtins::man(&table, args)),
             "export" => {
+                if world.read_only_context {
+                    return Ok(Outcome::fail("export: command is not allowed in read-only context"));
+                }
+                let mut errors = Vec::new();
+                let mut status = 0;
                 for arg in &args[1..] {
-                    match arg.find('=') {
-                        Some(eq) if eq > 0 => {
-                            self.variables.insert(arg[..eq].to_string(), arg[eq + 1..].to_string());
-                            self.exported.insert(arg[..eq].to_string());
+                    let (var_name, val) = match arg.find('=') {
+                        Some(eq) => (&arg[..eq], Some(&arg[eq + 1..])),
+                        None => (arg.as_str(), None),
+                    };
+                    if !parser::is_identifier(var_name) {
+                        errors.push(format!("export: '{arg}': not a valid identifier"));
+                        status = 1;
+                        continue;
+                    }
+                    match val {
+                        Some(v) => {
+                            self.variables.insert(var_name.to_string(), v.to_string());
+                            self.exported.insert(var_name.to_string());
                         }
-                        _ => {
-                            self.variables.entry(arg.clone()).or_default();
-                            self.exported.insert(arg.clone());
+                        None => {
+                            self.variables.entry(var_name.to_string()).or_default();
+                            self.exported.insert(var_name.to_string());
                         }
                     }
                 }
-                return Ok(Outcome::ok(""));
+                return Ok(Outcome { output: String::new(), errors: errors.join("\n"), status, request: None });
             }
             "unset" => {
+                if world.read_only_context {
+                    return Ok(Outcome::fail("unset: command is not allowed in read-only context"));
+                }
+                let mut errors = Vec::new();
+                let mut status = 0;
                 for arg in &args[1..] {
+                    if !parser::is_identifier(arg) {
+                        errors.push(format!("unset: '{arg}': not a valid identifier"));
+                        status = 1;
+                        continue;
+                    }
                     self.variables.remove(arg);
                     self.exported.remove(arg);
                 }
-                return Ok(Outcome::ok(""));
+                return Ok(Outcome { output: String::new(), errors: errors.join("\n"), status, request: None });
             }
-            "source" | "." => return Ok(self.run_script(world, args)),
+            "source" | "." => {
+                if world.read_only_context {
+                    return Ok(Outcome::fail(format!("{lower}: command is not allowed in read-only context")));
+                }
+                return Ok(self.run_script(world, args));
+            }
             "which" => return Ok(self.which(&table, args)),
             "command" => return self.run_as_itself(world, &table, args, stdin),
-            "trust" => return Ok(self.trust(world, args)),
+            "trust" => {
+                if world.read_only_context {
+                    return Ok(Outcome::fail("trust: command is not allowed in read-only context"));
+                }
+                return Ok(self.trust(world, args));
+            }
             _ => {}
         }
         let canonical = if as_itself { lower.clone() } else { table.canonical(&lower) };
@@ -450,6 +524,9 @@ impl Interp {
             let names: Vec<&str> = table.entries().iter().map(|e| e.name.as_str()).collect();
             return Ok(Outcome::fail(format!("Unknown command '{canonical}'.{} Type 'help' for a list.", emusen_suggest::hint(&canonical, &names, 2))));
         };
+        if world.read_only_context && !entry.read_only {
+            return Ok(Outcome::fail(format!("{canonical}: command is not allowed in read-only context")));
+        }
         let outcome = match entry.kind {
             Kind::Builtin(builtin) => builtins::run(builtin, self, world, args, stdin.as_deref()),
             Kind::Host(registration) => host::run(self, world, registration, &canonical, args, stdin.as_deref()),
@@ -527,7 +604,8 @@ impl Interp {
         if self.source_depth > 0 || !self.is_root {
             return Outcome::fail("trust: a module is approved at the prompt, not by a script");
         }
-        let (inside, resolved) = world.sandbox.resolve(&args[1]);
+        let cwd = world.cwd(self.session);
+        let (inside, resolved) = world.sandbox.resolve_from(&args[1], &cwd, RESOLVE_READ);
         if !inside {
             return Outcome::fail(format!("trust: {}", world.sandbox.outside(&args[1])));
         }
@@ -559,24 +637,29 @@ impl Interp {
             return Outcome::fail(format!("{name}: too many nested source calls (>{MAX_SOURCE_DEPTH}) - probably a self-referential script."));
         }
         let requested = &args[1];
-        let (inside, resolved) = world.sandbox.resolve(requested);
+        let cwd = world.cwd(self.session);
+        let (inside, resolved) = world.sandbox.resolve_from(requested, &cwd, RESOLVE_READ);
         if !inside {
             return Outcome::fail(format!("{name}: {}", world.sandbox.outside(requested)));
         }
         if !emusen_galaxia::files::file_exists(&resolved) {
             return Outcome::fail(format!("{name}: no such file: {requested}"));
         }
-        let lines = match std::fs::read_to_string(&resolved).map(|t| t.lines().map(str::to_string).collect::<Vec<_>>()).map_err(|e| format!("{}: {e}", resolved)) {
+        let lines = match read_text_capped(&resolved, host::MAX_OUTPUT_BYTES).map(|t| t.lines().map(str::to_string).collect::<Vec<_>>()) {
             Ok(lines) => lines,
             Err(words) => return Outcome::fail(format!("{name}: {words}")),
         };
         let mut out = String::new();
         let mut request = None;
+        let mut ran_any = false;
+        let mut failed_eof = false;
         self.source_depth += 1;
         for raw in &lines {
-            let trimmed = raw.trim_start();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
+            if !self.awaiting() {
+                let trimmed = raw.trim_start();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
             }
             let (needs_more, output, action) = self.submit_core(world, raw, false);
             if world.cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -585,6 +668,7 @@ impl Interp {
             if needs_more {
                 continue;
             }
+            ran_any = true;
             if !output.is_empty() {
                 out.push_str(&output);
                 out.push('\n');
@@ -599,11 +683,13 @@ impl Interp {
         if self.awaiting() {
             self.pending_input.clear();
             out.push_str(&format!("{name}: unexpected end of file - unterminated block in {requested}"));
+            failed_eof = true;
         }
         if out.ends_with('\n') {
             out.pop();
         }
-        Outcome { output: out, errors: String::new(), status: 0, request }
+        let status = if failed_eof { 1 } else if ran_any { self.last_status() } else { 0 };
+        Outcome { output: out, errors: String::new(), status, request }
     }
 
     /// Quoted spans survive splitting; an unquoted word that expands to nothing vanishes.
@@ -659,8 +745,16 @@ impl Interp {
 
     /// A subshell, so assignments inside do not leak out; its request is its own and is dropped.
     fn substitute(&mut self, world: &mut World, source: &str) -> Exec<String> {
+        if self.subshell_depth >= MAX_SUBSHELL_DEPTH {
+            return Err(Flow::Error(format!("Too many nested command substitutions (>{MAX_SUBSHELL_DEPTH}).")));
+        }
+        self.check_timeout(world)?;
+        let saved_cwd = world.cwd(self.session);
         let mut sub = self.subshell();
         let (needs_more, output, _) = sub.submit_core(world, source, true);
+        if let Some(s) = world.session_mut(self.session) {
+            s.cwd = saved_cwd;
+        }
         self.check_cancel(world)?;
         if needs_more {
             return Err(Flow::Error(
@@ -669,6 +763,17 @@ impl Interp {
         }
         Ok(output.trim_end_matches('\n').to_string())
     }
+}
+
+/// Reads UTF-8 text from `path`, failing cleanly if the file exceeds `cap` bytes.
+fn read_text_capped(path: &str, cap: usize) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take((cap as u64).saturating_add(1)).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.len() > cap {
+        return Err(format!("{path}: exceeds {cap} byte limit"));
+    }
+    String::from_utf8(bytes).map_err(|e| format!("{path}: {e}"))
 }
 
 /// Text written to a file, made or emptied first unless appended to; the system's words after the path when it will not be.

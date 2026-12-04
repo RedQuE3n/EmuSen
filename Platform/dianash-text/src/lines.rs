@@ -5,6 +5,10 @@ use crate::{Answer, Run};
 use dianash_module::Call;
 use regex::Regex;
 use std::cmp::Ordering;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Read};
+
+const MAX_AWK_BYTES: usize = 16 * 1024 * 1024;
 
 /// Standard input, else the words after the options joined by spaces, else none.
 fn input(stdin: Option<String>, args: &[String], from: usize) -> Option<String> {
@@ -145,17 +149,54 @@ pub fn grep(call: &Call, args: &[String], stdin: Option<String>) -> Run {
         return Ok(Answer::ok("Nothing to search - pipe a command's output in, or pass literal text: grep <pattern> <text...>"));
     };
     let regex = pattern::cached(call, regex, ignore_case)?;
-    let matches: Vec<(usize, &str)> = text.split('\n').enumerate().take_while(|_| !call.cancelled()).filter(|(_, line)| regex.is_match(line) != invert).map(|(n, line)| (n + 1, line)).collect();
+    let mut reader = BufReader::new(Cursor::new(text.as_bytes()));
+    let mut buf = String::new();
+    let mut line_no = 0usize;
+    let mut match_count = 0usize;
+    let mut out_lines = Vec::new();
+    let mut had_any = false;
+    let mut last_ended_nl = false;
+    loop {
+        if call.cancelled() {
+            break;
+        }
+        buf.clear();
+        let n = reader.read_line(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            if !had_any || last_ended_nl {
+                line_no += 1;
+                if regex.is_match("") != invert {
+                    match_count += 1;
+                    if !quiet && !count_only {
+                        out_lines.push(if numbered { format!("{line_no}:") } else { String::new() });
+                    }
+                }
+            }
+            break;
+        }
+        had_any = true;
+        last_ended_nl = buf.ends_with('\n');
+        let line = if last_ended_nl { &buf[..buf.len() - 1] } else { buf.as_str() };
+        line_no += 1;
+        if regex.is_match(line) != invert {
+            match_count += 1;
+            if quiet {
+                return Ok(Answer::with("", 0));
+            }
+            if !count_only {
+                out_lines.push(if numbered { format!("{line_no}:{line}") } else { line.to_string() });
+            }
+        }
+    }
     // Exit 0 on at least one match, which is what lets -q drive an if or while.
-    let status = if matches.is_empty() { 1 } else { 0 };
+    let status = if match_count == 0 { 1 } else { 0 };
     if quiet {
         return Ok(Answer::with("", status));
     }
     if count_only {
-        return Ok(Answer::with(matches.len().to_string(), status));
+        return Ok(Answer::with(match_count.to_string(), status));
     }
-    let lines: Vec<String> = matches.iter().map(|(n, line)| if numbered { format!("{n}:{line}") } else { line.to_string() }).collect();
-    Ok(Answer::with(lines.join("\n"), status))
+    Ok(Answer::with(out_lines.join("\n"), status))
 }
 
 const SED_USAGE: &str = concat!(
@@ -277,7 +318,15 @@ pub fn awk(call: &Call, args: &[String], stdin: Option<String>) -> Run {
     let text = match (stdin, path) {
         (Some(text), _) => text,
         (None, Some(path)) => match call.resolve(path) {
-            Ok(real) => std::fs::read_to_string(&real).map_err(|e| format!("{}: {e}", real))?,
+            Ok(real) => {
+                let file = File::open(&real).map_err(|e| format!("{}: {e}", real))?;
+                let mut bytes = Vec::new();
+                BufReader::new(file).take((MAX_AWK_BYTES as u64).saturating_add(1)).read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", real))?;
+                if bytes.len() > MAX_AWK_BYTES {
+                    return Err(format!("{real}: exceeds {MAX_AWK_BYTES} byte limit"));
+                }
+                String::from_utf8(bytes).map_err(|e| format!("{}: {e}", real))?
+            }
             // The C# names the last argument, which is the path but for a program given after it.
             Err(refusal) => return Ok(Answer::fail(format!("awk: '{}'{}", args[args.len() - 1], refusal.strip_prefix(&format!("'{path}'")).unwrap_or(&refusal)))),
         },

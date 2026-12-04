@@ -16,8 +16,8 @@ out 0
 status 0
 action none
 $ pwd
-out 6
-<ROOT>
+out 1
+/
 status 0
 action none
 $ cd Logs
@@ -26,8 +26,8 @@ out 0
 status 0
 action none
 $ pwd
-out 11
-<ROOT>/Logs
+out 5
+/Logs
 status 0
 action none
 $ cd ..
@@ -36,8 +36,8 @@ out 0
 status 0
 action none
 $ pwd
-out 6
-<ROOT>
+out 1
+/
 status 0
 action none
 $ cd ..
@@ -46,8 +46,8 @@ cd: '..' is outside the project sandbox (<ROOT>)
 status 1
 action none
 $ pwd
-out 6
-<ROOT>
+out 1
+/
 status 0
 action none
 $ cd /..
@@ -81,8 +81,8 @@ cd: no such directory: Saves/Save States
 status 1
 action none
 $ pwd
-out 24
-<ROOT>/Saves/Save States
+out 18
+/Saves/Save States
 status 0
 action none
 $ cd /
@@ -96,8 +96,8 @@ cd: no such directory: /LOGS
 status 1
 action none
 $ pwd
-out 6
-<ROOT>
+out 1
+/
 status 0
 action none
 $ cd /etc/EmuSen
@@ -106,8 +106,8 @@ out 0
 status 0
 action none
 $ pwd
-out 17
-<ROOT>/etc/EmuSen
+out 11
+/etc/EmuSen
 status 0
 action none
 $ cd note.txt

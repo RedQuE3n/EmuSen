@@ -7,7 +7,7 @@ mod files;
 mod lines;
 mod pattern;
 
-use dianash_module::{Call, Module};
+use dianash_module::{Call, Manifest, Module};
 
 pub(crate) use dianash_module::Answer;
 
@@ -66,32 +66,22 @@ pub struct Text;
 
 pub static MODULE: Text = Text;
 
-fn manifest() -> String {
-    let quote = |s: &str| {
-        let mut out = String::from("\"");
-        for c in s.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-        out
-    };
-    let commands: Vec<String> = COMMANDS.iter().map(|(name, read_only, usage)| format!("{{\"name\":{},\"usage\":{},\"read_only\":{read_only},\"man\":\"man/{name}.1\"}}", quote(name), quote(usage))).collect();
-    format!(
-        "{{\"manifest\":1,\"id\":\"dianash.text\",\"version\":\"{}\",\"abi\":\"1.0\",\"kind\":\"module\",\"services\":[],\"commands\":[{}],\"aliases\":{{\"hexdump\":\"xxd\"}}}}",
-        env!("CARGO_PKG_VERSION"),
-        commands.join(",")
-    )
-}
-
 impl Module for Text {
     fn manifest(&self) -> &'static str {
         static MANIFEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        MANIFEST.get_or_init(manifest)
+        MANIFEST.get_or_init(|| {
+            Manifest {
+                id: "dianash.text",
+                version: env!("CARGO_PKG_VERSION"),
+                services: &[],
+                commands: COMMANDS,
+                aliases: &[("hexdump", "xxd")],
+                jobs: &[],
+                settings: &[],
+                approvals: false,
+            }
+            .json()
+        })
     }
 
     fn run(&self, call: &Call) -> i32 {
@@ -130,5 +120,7 @@ mod tests {
             assert!(manifest.contains(&format!("\"name\":\"{name}\"")), "{name}");
         }
         assert!(manifest.starts_with("{\"manifest\":1,\"id\":\"dianash.text\""));
+        assert!(manifest.contains("\"aliases\":{\"hexdump\":\"xxd\"}"));
+        assert!(manifest.contains("\"jobs\":[]"));
     }
 }

@@ -9,14 +9,21 @@ use crate::shell::{Request, Slot, World};
 use crate::table::Kind;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Upper bound on captured stdout + stderr bytes per command invocation.
+pub(crate) const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// One call's context, which every io function is handed as its `ctx`.
 struct CallContext {
     /// What the call wrote, in order, each piece marked standard error or not.
     written: Vec<(bool, Vec<u8>)>,
+    total_bytes: usize,
+    truncated: bool,
     sandbox: Sandbox,
+    cwd: PathBuf,
     slots: *mut HashMap<usize, Slot>,
     registration: usize,
     cancel: *const AtomicBool,
@@ -76,17 +83,30 @@ unsafe extern "C" fn io_err(ctx: *mut c_void, data: *const u8, len: usize) -> i3
 fn write(ctx: *mut c_void, data: *const u8, len: usize, is_err: bool) -> i32 {
     let Some(bytes) = (unsafe { dianash_bytes { data, len }.slice() }) else { return status::NULL };
     let call = unsafe { context(ctx) };
+    let remaining = MAX_OUTPUT_BYTES.saturating_sub(call.total_bytes);
+    if bytes.len() > remaining {
+        if remaining > 0 {
+            match call.written.last_mut() {
+                Some((last_err, piece)) if *last_err == is_err => piece.extend_from_slice(&bytes[..remaining]),
+                _ => call.written.push((is_err, bytes[..remaining].to_vec())),
+            }
+            call.total_bytes = MAX_OUTPUT_BYTES;
+        }
+        call.truncated = true;
+        return status::BUFFER_TOO_SMALL;
+    }
     match call.written.last_mut() {
         Some((last_err, piece)) if *last_err == is_err => piece.extend_from_slice(bytes),
         _ => call.written.push((is_err, bytes.to_vec())),
     }
+    call.total_bytes += bytes.len();
     status::OK
 }
 
-unsafe extern "C" fn io_resolve(ctx: *mut c_void, path: *const u8, len: usize, _flags: u32, out: *mut u8, cap: usize, needed: *mut i64) -> i32 {
+unsafe extern "C" fn io_resolve(ctx: *mut c_void, path: *const u8, len: usize, flags: u32, out: *mut u8, cap: usize, needed: *mut i64) -> i32 {
     let Some(path) = (unsafe { text(path, len) }) else { return status::BAD_STRING };
     let call = unsafe { context(ctx) };
-    match call.sandbox.resolve(path) {
+    match call.sandbox.resolve_from(path, &call.cwd, flags) {
         (true, real) => unsafe { give(real.as_bytes(), out, cap, needed) },
         (false, _) => {
             let words = call.sandbox.outside(path);
@@ -104,7 +124,7 @@ unsafe extern "C" fn io_display(ctx: *mut c_void, real: *const u8, len: usize, o
 
 unsafe extern "C" fn io_cancelled(ctx: *mut c_void) -> i32 {
     let call = unsafe { context(ctx) };
-    let cancelled = unsafe { &*call.cancel }.load(Ordering::Relaxed) || call.started.is_some_and(|s| s.elapsed() > call.budget);
+    let cancelled = call.truncated || unsafe { &*call.cancel }.load(Ordering::Relaxed) || call.started.is_some_and(|s| s.elapsed() > call.budget);
     i32::from(cancelled)
 }
 
@@ -174,14 +194,8 @@ impl Callee {
 /// Builds a call over `args` for one callee and hands it to `with`, which calls the callee's function.
 fn call<R>(interp: &Interp, world: &mut World, callee: Callee, command: &str, args: &[String], stdin: Option<&str>, with: impl FnOnce(*mut c_void, &dianash_call) -> R) -> (R, CallContext) {
     let session = interp.session;
-    let cwd = match &world.shown_cwd {
-        Some(shown) => shown.clone(),
-        None => {
-            let shown = world.sandbox.display(&std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default());
-            world.shown_cwd = Some(shown.clone());
-            shown
-        }
-    };
+    let cwd_path = world.cwd(session);
+    let cwd = world.sandbox.display(&cwd_path.to_string_lossy());
     let user = world.session(session).map(|s| s.user.clone()).unwrap_or_default();
     let environment = interp.exported_variables();
     let slots: *mut HashMap<usize, Slot> = match world.session_mut(session) {
@@ -190,7 +204,10 @@ fn call<R>(interp: &Interp, world: &mut World, callee: Callee, command: &str, ar
     };
     let mut context = CallContext {
         written: Vec::new(),
+        total_bytes: 0,
+        truncated: false,
         sandbox: world.sandbox.clone(),
+        cwd: cwd_path,
         slots,
         registration: callee.slot_key(),
         cancel: &*world.cancel,
@@ -220,19 +237,35 @@ fn call<R>(interp: &Interp, world: &mut World, callee: Callee, command: &str, ar
     // As `trust` decides it: a line typed at the prompt, not a sourced script or a substitution, and here not fed by a pipe.
     let at_prompt = interp.at_prompt() && stdin.is_none();
     let mut services = world.services_for(session);
+    let mut bound_guard: Option<crate::settings::BoundSettingsGuard<'_>> = None;
+    let mut bound_table: Option<dianash_settings_v1> = None;
     if let Callee::Module(index) = callee {
         // A module reaches the settings service only through the shell's guard, as far as its manifest names (§9.9).
-        let guard = world.guards.get_mut(index).and_then(|g| g.as_deref_mut());
+        let policy = world.policies.get(index).and_then(|p| p.as_ref());
         let is_settings = |s: &dianash_service| s.major == SETTINGS_MAJOR && unsafe { s.name.slice() } == Some(SETTINGS_SERVICE.as_bytes());
-        match guard {
-            Some(g) => {
-                for s in services.iter_mut().filter(|s| is_settings(s)) {
-                    s.table = g.bind(s.table, at_prompt);
+        match policy {
+            Some(p) => {
+                if let Some(inner) = services.iter().find(|s| is_settings(s)).map(|s| s.table) {
+                    bound_guard = crate::settings::BoundSettingsGuard::new(p, inner, at_prompt);
+                }
+                if let Some(g) = bound_guard.as_ref() {
+                    bound_table = Some(g.table());
+                }
+                match bound_table.as_ref() {
+                    Some(table) => {
+                        for s in services.iter_mut().filter(|s| is_settings(s)) {
+                            s.table = table as *const dianash_settings_v1 as *const c_void;
+                        }
+                    }
+                    None => services.retain(|s| !is_settings(s)),
                 }
             }
             None => services.retain(|s| !is_settings(s)),
         }
     }
+    let flags = (if world.config.interactive { CALL_INTERACTIVE } else { 0 })
+        | (if at_prompt { CALL_AT_PROMPT } else { 0 })
+        | (if world.read_only_context { CALL_READ_ONLY_CONTEXT } else { 0 });
     let call = dianash_call {
         size: std::mem::size_of::<dianash_call>() as u32,
         command: dianash_bytes::of(command.as_bytes()),
@@ -240,7 +273,7 @@ fn call<R>(interp: &Interp, world: &mut World, callee: Callee, command: &str, ar
         argc: argv.len(),
         stdin_data: stdin.map_or(dianash_bytes::ABSENT, |s| dianash_bytes::of(s.as_bytes())),
         stdin_present: u32::from(stdin.is_some()),
-        flags: (if world.config.interactive { CALL_INTERACTIVE } else { 0 }) | if at_prompt { CALL_AT_PROMPT } else { 0 },
+        flags,
         cwd: dianash_bytes::of(cwd.as_bytes()),
         user: dianash_bytes::of(user.as_bytes()),
         io: &io,
@@ -264,11 +297,18 @@ fn failed(context: &CallContext, what: &str, code: i32) -> String {
     if words.is_empty() { format!("the host's {what} failed with status {code}") } else { words }
 }
 
+fn truncated_error(what: &str) -> String {
+    format!("{what}: output exceeded {MAX_OUTPUT_BYTES} byte limit (truncated)")
+}
+
 /// Runs a host's command.
 pub(crate) fn run(interp: &mut Interp, world: &mut World, registration: usize, command: &str, args: &[String], stdin: Option<&str>) -> Result<Outcome, String> {
     let run = world.hosts[registration].run;
     let mut result = new_result();
     let (code, context) = call(interp, world, Callee::Host(registration), command, args, stdin, |ctx, call| unsafe { run(ctx, call, &mut result) });
+    if context.truncated {
+        return Err(truncated_error(command));
+    }
     if code < 0 {
         return Err(failed(&context, command, code));
     }
@@ -299,6 +339,9 @@ pub(crate) fn jobs(interp: &mut Interp, world: &mut World, claimant: Kind) -> Re
         }
     };
     let (code, context) = code_and_context;
+    if context.truncated {
+        return Err(truncated_error("jobs"));
+    }
     if code < 0 {
         return Err(failed(&context, "jobs", code));
     }
@@ -325,6 +368,9 @@ pub(crate) fn kill(interp: &mut Interp, world: &mut World, claimant: Kind, id: &
             call(interp, world, callee(claimant), "kill", &args, None, |ctx, call| unsafe { kill(ctx, call, id.as_ptr(), id.len(), &mut result) })
         }
     };
+    if context.truncated {
+        return Err(truncated_error("kill"));
+    }
     match code {
         status::ABSENT => Ok(None),
         code if code < 0 => Err(failed(&context, "kill", code)),
@@ -337,6 +383,9 @@ pub(crate) fn run_module(interp: &mut Interp, world: &mut World, index: usize, c
     let module = world.modules[index];
     let mut result = dianash_result { size: std::mem::size_of::<dianash_result>() as u32, exit_status: 0 };
     let (code, context) = call(interp, world, Callee::Module(index), command, args, stdin, |_, call| unsafe { dianash_module::run_module(module, call, &mut result) });
+    if context.truncated {
+        return Err(truncated_error(command));
+    }
     if code < 0 {
         return Err(failed(&context, command, code));
     }
@@ -354,7 +403,10 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut ctx_null = CallContext {
             written: Vec::new(),
+            total_bytes: 0,
+            truncated: false,
             sandbox: Sandbox::default(),
+            cwd: PathBuf::from("/"),
             slots: std::ptr::null_mut(),
             registration: 1,
             cancel: &cancel,
@@ -377,5 +429,33 @@ mod tests {
         assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
         drop(slots);
         assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn io_out_caps_output_at_max_output_bytes() {
+        let cancel = AtomicBool::new(false);
+        let mut ctx = CallContext {
+            written: Vec::new(),
+            total_bytes: 0,
+            truncated: false,
+            sandbox: Sandbox::default(),
+            cwd: PathBuf::from("/"),
+            slots: std::ptr::null_mut(),
+            registration: 1,
+            cancel: &cancel,
+            started: None,
+            budget: Duration::from_secs(1),
+            environment: HashMap::new(),
+            interactive: false,
+        };
+        let chunk = vec![b'a'; 1024 * 1024];
+        for _ in 0..16 {
+            assert_eq!(unsafe { io_out(&mut ctx as *mut _ as *mut c_void, chunk.as_ptr(), chunk.len()) }, status::OK);
+        }
+        assert!(!ctx.truncated);
+        assert_eq!(unsafe { io_out(&mut ctx as *mut _ as *mut c_void, b"x".as_ptr(), 1) }, status::BUFFER_TOO_SMALL);
+        assert!(ctx.truncated);
+        assert_eq!(ctx.total_bytes, MAX_OUTPUT_BYTES);
+        assert_eq!(unsafe { io_cancelled(&mut ctx as *mut _ as *mut c_void) }, 1);
     }
 }

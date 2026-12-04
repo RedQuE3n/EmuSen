@@ -48,6 +48,8 @@ fn json_string(text: &str) -> String {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
             c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
             c => out.push(c),
         }
@@ -144,7 +146,8 @@ impl<'a> Call<'a> {
         let valid = raw.size as usize >= std::mem::size_of::<dianash_call>()
             && !raw.io.is_null()
             && (raw.argc == 0 || !raw.argv.is_null())
-            && (raw.service_count == 0 || !raw.services.is_null());
+            && (raw.service_count == 0 || !raw.services.is_null())
+            && (unsafe { (*raw.io).size } as usize >= std::mem::size_of::<dianash_io>());
         valid.then_some(Call { raw })
     }
 
@@ -204,8 +207,13 @@ impl<'a> Call<'a> {
 
     /// A shell path to a real one through the sandbox; the words that refuse it when it lies above the root.
     pub fn resolve(&self, path: &str) -> Result<String, String> {
+        self.resolve_flags(path, RESOLVE_READ)
+    }
+
+    /// A shell path resolved with explicit `RESOLVE_{READ,WRITE,REMOVE}` flags.
+    pub fn resolve_flags(&self, path: &str, flags: u32) -> Result<String, String> {
         let io = self.io();
-        match query(|out, cap, needed| unsafe { (io.resolve)(io.ctx, path.as_ptr(), path.len(), RESOLVE_READ, out, cap, needed) }) {
+        match query(|out, cap, needed| unsafe { (io.resolve)(io.ctx, path.as_ptr(), path.len(), flags, out, cap, needed) }) {
             Ok(real) => Ok(real),
             Err((_, words)) => Err(words),
         }
@@ -228,12 +236,21 @@ impl<'a> Call<'a> {
             return None;
         }
         let services = unsafe { std::slice::from_raw_parts(self.raw.services, self.raw.service_count) };
-        services.iter().find(|s| s.major == major && unsafe { s.name.slice() } == Some(name.as_bytes())).map(|s| s.table).filter(|t| !t.is_null())
+        services
+            .iter()
+            .find(|s| (s.size as usize) >= std::mem::size_of::<dianash_service>() && s.major == major && unsafe { s.name.slice() } == Some(name.as_bytes()))
+            .map(|s| s.table)
+            .filter(|t| !t.is_null())
     }
 
     /// Whether the call runs where a change must not be made: a read-only line on a thread that may not wait (§6.5).
     pub fn read_only_context(&self) -> bool {
         self.raw.flags & CALL_READ_ONLY_CONTEXT != 0
+    }
+
+    /// Whether the shell is attached to an interactive terminal.
+    pub fn interactive(&self) -> bool {
+        self.raw.flags & CALL_INTERACTIVE != 0
     }
 
     /// Since 1.1: whether the command was typed at the prompt, not run by a script, a substitution or a pipe.
@@ -575,6 +592,18 @@ mod tests {
 
     #[test]
     fn from_raw_and_module_entry_reject_null_argv_and_undersized_result() {
+        let small_io = dianash_io {
+            size: 4,
+            ctx: std::ptr::null_mut(),
+            out: none_out,
+            err: none_out,
+            resolve: none_resolve,
+            display: none_query,
+            cancelled: none_cancelled,
+            slot: keep,
+            environment: none_query,
+            terminal: none_terminal,
+        };
         let mut bad_call = dianash_call {
             size: std::mem::size_of::<dianash_call>() as u32,
             command: dianash_bytes::ABSENT,
@@ -585,7 +614,7 @@ mod tests {
             flags: 0,
             cwd: dianash_bytes::ABSENT,
             user: dianash_bytes::ABSENT,
-            io: 1usize as *const dianash_io,
+            io: &small_io,
             services: std::ptr::null(),
             service_count: 0,
         };
@@ -593,6 +622,14 @@ mod tests {
         bad_call.argc = 0;
         bad_call.service_count = 1;
         assert!(unsafe { Call::from_raw(&bad_call) }.is_none());
+        bad_call.service_count = 0;
+        assert!(unsafe { Call::from_raw(&bad_call) }.is_none());
+
+        let valid_io = dianash_io { size: std::mem::size_of::<dianash_io>() as u32, ..small_io };
+        let small_svc = dianash_service { size: 4, name: dianash_bytes::of(b"test.svc"), major: 1, minor: 0, table: 1usize as *const c_void };
+        let ok_call = dianash_call { io: &valid_io, services: &small_svc, service_count: 1, ..bad_call };
+        let view = unsafe { Call::from_raw(&ok_call) }.unwrap();
+        assert!(view.service("test.svc", 1).is_none());
 
         struct Dummy;
         impl Module for Dummy {
@@ -602,5 +639,21 @@ mod tests {
         let mut small = dianash_result { size: 4, exit_status: 0 };
         assert_eq!(unsafe { run_module(&Dummy, std::ptr::null(), &mut small) }, status::BAD_STRUCT);
         assert_eq!(unsafe { kill_module(&Dummy, std::ptr::null(), b"1".as_ptr(), 1, &mut small) }, status::BAD_STRUCT);
+    }
+
+    #[test]
+    fn manifest_json_escapes_control_characters() {
+        let json = Manifest {
+            id: "test.esc",
+            version: "1",
+            services: &[],
+            commands: &[("cmd", true, "a\tb\rc\nd\x01\"\\")],
+            aliases: &[],
+            jobs: &[],
+            settings: &[],
+            approvals: false,
+        }
+        .json();
+        assert!(json.contains(r#"a\tb\rc\nd\u0001\"\\"#), "{json}");
     }
 }

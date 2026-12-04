@@ -41,7 +41,7 @@ action none
 $ source t.sh
 out 58
 trust: a module is approved at the prompt, not by a script
-status 0
+status 1
 action none
 $ echo $(trust m.so)
 out 58

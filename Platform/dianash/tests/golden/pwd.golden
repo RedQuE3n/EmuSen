@@ -8,8 +8,8 @@ case where the shell starts and where cd takes it
 target none
 covers 1
 $ pwd
-out 6
-<ROOT>
+out 1
+/
 status 0
 action none
 $ cd Logs
@@ -18,8 +18,8 @@ out 0
 status 0
 action none
 $ pwd
-out 11
-<ROOT>/Logs
+out 5
+/Logs
 status 0
 action none
 $ cd /
@@ -28,8 +28,8 @@ out 0
 status 0
 action none
 $ pwd
-out 6
-<ROOT>
+out 1
+/
 status 0
 action none
 end

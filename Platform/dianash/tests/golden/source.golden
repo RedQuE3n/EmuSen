@@ -73,12 +73,12 @@ action none
 $ source loop.sh
 out 80
 source: too many nested source calls (>20) - probably a self-referential script.
-status 0
+status 1
 action none
 $ source open.sh
 out 62
 source: unexpected end of file - unterminated block in open.sh
-status 0
+status 1
 action none
 $ echo after
 out 5

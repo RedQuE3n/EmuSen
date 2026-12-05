@@ -15,8 +15,8 @@ use emusen_endymion::pads::{PadEvent, Pads};
 use emusen_galaxia::tree::{Override, tree, tree_mut};
 
 fn example(name: &str) -> PathBuf {
-    let profile = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-    profile.join("examples").join(if cfg!(windows) { format!("{name}.dll") } else if cfg!(target_os = "macos") { format!("lib{name}.dylib") } else { format!("lib{name}.so") })
+    let exe = std::env::current_exe().unwrap();
+    emusen_core_host::cargo_out::find_cdylib(&exe, "emusen-crystal", &emusen_core_host::cargo_out::cdylib_filename(name))
 }
 
 fn scratch(name: &str) -> PathBuf {

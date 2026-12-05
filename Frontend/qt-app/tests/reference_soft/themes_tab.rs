@@ -40,7 +40,19 @@ fn named_copy(store: &Path, fixture: &str, was: &str, id: &str, name: &str) {
 /// theme-audit as this build made it, beside the test's own program in the target folder.
 fn theme_audit() -> std::path::PathBuf {
     let exe = std::env::current_exe().unwrap();
-    let audit = exe.parent().and_then(Path::parent).unwrap().join("theme-audit");
+    let parent = exe.parent().unwrap();
+    let profile = if parent.file_name().and_then(std::ffi::OsStr::to_str) == Some("out") {
+        parent
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .filter(|d| d.file_name().and_then(std::ffi::OsStr::to_str) == Some("build"))
+            .and_then(Path::parent)
+            .unwrap_or(parent)
+    } else {
+        parent.parent().unwrap_or(parent)
+    };
+    let audit = profile.join("theme-audit");
     assert!(audit.exists(), "theme-audit is built beside this test ({}): cargo build --release -p emusen-theme-audit", audit.display());
     audit
 }

@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::library::Library;
 use emusen_core_host::machine::{Create, Machine};
 use emusen_native::core::sys::{DeviceFrame, DeviceLend, RingImage, RingLend};
@@ -17,14 +18,14 @@ const GAME: &[u8] = b"TCG1 a test game";
 fn library() -> &'static Library {
     LIB.get_or_init(|| {
         let suffix = emusen_core_entry::library_suffix();
-        let deps = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("deps");
+        let exe = std::env::current_exe().unwrap();
         let root = std::env::temp_dir().join(format!("emusen-libretro-measure-{}", std::process::id()));
         let entry = root.join("libretro").join(STEM);
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&entry).unwrap();
         let host = entry.join(format!("emusen-libretro-host.{suffix}"));
-        std::fs::copy(deps.join(format!("libemusen_libretro_host.{suffix}")), &host).unwrap();
-        std::fs::copy(deps.join(format!("libemusen_libretro_testcore.{suffix}")), entry.join(format!("{STEM}_libretro.{suffix}"))).unwrap();
+        std::fs::copy(find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("emusen_libretro_host")), &host).unwrap();
+        std::fs::copy(find_cdylib(&exe, "emusen-libretro-testcore", &cdylib_filename("emusen_libretro_testcore")), entry.join(format!("{STEM}_libretro.{suffix}"))).unwrap();
         std::fs::write(entry.join(format!("{STEM}_libretro.info")), "display_name = \"EmuSen - Test Core\"\ncorename = \"TestCore\"\nlicense = \"GPLv3\"\nsystemid = \"\"\ndatabase = \"\"\n").unwrap();
         Library::load(&host).unwrap_or_else(|e| panic!("{e:?}"))
     })
@@ -32,8 +33,8 @@ fn library() -> &'static Library {
 
 fn device_core() -> &'static Library {
     DEVICE_CORE.get_or_init(|| {
-        let suffix = emusen_core_entry::library_suffix();
-        let path = std::env::current_exe().unwrap().parent().unwrap().join(format!("libdevice_test_core.{suffix}"));
+        let exe = std::env::current_exe().unwrap();
+        let path = find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("device_test_core"));
         Library::load(&path).unwrap_or_else(|e| panic!("{e:?}: build the example device_test_core first"))
     })
 }

@@ -3026,9 +3026,8 @@ mod tests {
 
     /// The examples cargo built beside this test.
     fn library(name: &str) -> std::path::PathBuf {
-        let profile = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-        let file = if cfg!(windows) { format!("{name}.dll") } else if cfg!(target_os = "macos") { format!("lib{name}.dylib") } else { format!("lib{name}.so") };
-        profile.join("examples").join(file)
+        let exe = std::env::current_exe().unwrap();
+        emusen_core_host::cargo_out::find_cdylib(&exe, "emusen-core-conform", &emusen_core_host::cargo_out::cdylib_filename(name))
     }
 
     fn options(frames: u64) -> Options {

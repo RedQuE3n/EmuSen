@@ -8,9 +8,9 @@ use serde_json::Value;
 
 /// The examples cargo built beside this test.
 fn library(name: &str) -> PathBuf {
-    let profile = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-    let file = if cfg!(windows) { format!("{name}.dll") } else if cfg!(target_os = "macos") { format!("lib{name}.dylib") } else { format!("lib{name}.so") };
-    profile.join("examples").join(file)
+    let exe = std::env::current_exe().unwrap();
+    let file = emusen_core_host::cargo_out::cdylib_filename(name);
+    emusen_core_host::cargo_out::try_find_cdylib(&exe, "emusen-core-conform", &file).unwrap_or_else(|| emusen_core_host::cargo_out::profile_dir(&exe).join("examples").join(file))
 }
 
 fn image(payload: &[u8]) -> Vec<u8> {

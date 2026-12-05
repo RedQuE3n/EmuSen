@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::library::Library;
 use emusen_core_host::machine::{Create, Machine};
 use emusen_libretro_testcore::layout::*;
@@ -30,14 +31,14 @@ fn emusen_core_entry_suffix() -> &'static str {
 /// An entry laid out as Cores lays it out under `root`: the proxy as the file hosts load, the libretro host and the
 /// test core beside it; the proxy's path and the test core's hash.
 fn entry(root: &std::path::Path) -> (PathBuf, String) {
-    let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+    let exe = std::env::current_exe().unwrap();
     let entry = root.join("libretro").join("testcore");
     let _ = std::fs::remove_dir_all(root);
     std::fs::create_dir_all(&entry).unwrap();
     let s = suffix();
-    std::fs::copy(deps.join(format!("libemusen_libretro_proxy.{s}")), entry.join(format!("emusen-core-broker.{s}"))).unwrap();
-    std::fs::copy(deps.join(format!("libemusen_libretro_host.{s}")), entry.join(format!("emusen-libretro-host.{s}"))).unwrap();
-    std::fs::copy(deps.join(format!("libemusen_libretro_testcore.{s}")), entry.join(format!("testcore_libretro.{s}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-proxy", &cdylib_filename("emusen_libretro_proxy")), entry.join(format!("emusen-core-broker.{s}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("emusen_libretro_host")), entry.join(format!("emusen-libretro-host.{s}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-testcore", &cdylib_filename("emusen_libretro_testcore")), entry.join(format!("testcore_libretro.{s}"))).unwrap();
     std::fs::write(entry.join("testcore_libretro.info"), "corename = \"TestCore\"\nlicense = \"GPLv3\"\n").unwrap();
     unsafe { std::env::set_var("EMUSEN_CORE_RUNNER", env!("CARGO_BIN_EXE_emusen-core-runner")) };
     let hash = emusen_core_host::sha256::sha256_hex(&std::fs::read(entry.join(format!("testcore_libretro.{s}"))).unwrap());

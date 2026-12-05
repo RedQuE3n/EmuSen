@@ -51,11 +51,10 @@ pub fn reason() -> String {
     std::env::var(REASON_VARIABLE).ok().filter(|r| !r.is_empty()).unwrap_or_else(|| panic!("{RECORD_VARIABLE}=1 needs {REASON_VARIABLE} to say why the goldens are re-recorded."))
 }
 
-/// The cdylib cargo built with the tests, in their deps folder.
+/// The cdylib cargo built with the tests.
 pub fn library() -> PathBuf {
-    let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    let file = if cfg!(windows) { "venusrt.dll" } else if cfg!(target_os = "macos") { "libvenusrt.dylib" } else { "libvenusrt.so" };
-    deps.join(file)
+    let exe = std::env::current_exe().unwrap();
+    emusen_core_host::cargo_out::find_cdylib(&exe, "venusrt", &emusen_core_host::cargo_out::cdylib_filename("venusrt"))
 }
 
 /// Both pads' masks, PadButton bits, on a frame numbered from 0.

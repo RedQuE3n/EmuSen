@@ -4,18 +4,19 @@
 
 use std::path::PathBuf;
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::library::Library;
 
 #[test]
 fn a_listed_core_runs_only_the_systems_its_line_names() {
     let suffix = emusen_core_entry::library_suffix();
-    let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+    let exe = std::env::current_exe().unwrap();
     let entry = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("listed-{}", std::process::id())).join("libretro").join("picodrive");
     let _ = std::fs::remove_dir_all(&entry);
     std::fs::create_dir_all(&entry).unwrap();
     let host = entry.join(format!("emusen-libretro-host.{suffix}"));
-    std::fs::copy(deps.join(format!("libemusen_libretro_host.{suffix}")), &host).unwrap();
-    std::fs::copy(deps.join(format!("libemusen_libretro_testcore.{suffix}")), entry.join(format!("picodrive_libretro.{suffix}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("emusen_libretro_host")), &host).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-testcore", &cdylib_filename("emusen_libretro_testcore")), entry.join(format!("picodrive_libretro.{suffix}"))).unwrap();
     std::fs::write(
         entry.join("picodrive_libretro.info"),
         "display_name = \"PicoDrive\"\ncorename = \"PicoDrive\"\nlicense = \"MAME\"\nsystemid = \"mega_drive\"\ndatabase = \"Sega - Master System - Mark III|Sega - Mega-CD - Sega CD|Sega - Mega Drive - Genesis|Sega - 32X\"\n",

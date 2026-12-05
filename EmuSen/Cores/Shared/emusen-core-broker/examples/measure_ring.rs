@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib, profile_dir};
 use emusen_core_host::library::Library;
 use emusen_core_host::machine::{Create, Machine};
 use emusen_native::core::sys::{RingImage, RingLend};
@@ -15,15 +16,14 @@ fn suffix() -> &'static str {
 
 fn entry(root: &std::path::Path) -> (PathBuf, String) {
     let exe = std::env::current_exe().unwrap();
-    let profile = exe.parent().unwrap().parent().unwrap();
-    let deps = profile.join("deps");
+    let profile = profile_dir(&exe);
     let entry = root.join("libretro").join("testcore");
     let _ = std::fs::remove_dir_all(root);
     std::fs::create_dir_all(&entry).unwrap();
     let s = suffix();
-    std::fs::copy(deps.join(format!("libemusen_libretro_proxy.{s}")), entry.join(format!("emusen-core-broker.{s}"))).unwrap();
-    std::fs::copy(deps.join(format!("libemusen_libretro_host.{s}")), entry.join(format!("emusen-libretro-host.{s}"))).unwrap();
-    std::fs::copy(deps.join(format!("libemusen_libretro_testcore.{s}")), entry.join(format!("testcore_libretro.{s}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-proxy", &cdylib_filename("emusen_libretro_proxy")), entry.join(format!("emusen-core-broker.{s}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("emusen_libretro_host")), entry.join(format!("emusen-libretro-host.{s}"))).unwrap();
+    std::fs::copy(find_cdylib(&exe, "emusen-libretro-testcore", &cdylib_filename("emusen_libretro_testcore")), entry.join(format!("testcore_libretro.{s}"))).unwrap();
     std::fs::write(entry.join("testcore_libretro.info"), "corename = \"TestCore\"\nlicense = \"GPLv3\"\n").unwrap();
     if std::env::var_os("EMUSEN_CORE_RUNNER").is_none() {
         let runner = profile.join("emusen-core-runner");

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::entry::Entry;
 use emusen_core_host::trust::{MANIFEST, Standing};
 use emusen_crystal::abi::emusen_crystal_frame_info;
@@ -20,8 +21,9 @@ fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn deps() -> PathBuf {
-    std::env::current_exe().unwrap().parent().unwrap().to_path_buf()
+fn built(pkg: &str, stem: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    find_cdylib(&exe, pkg, &cdylib_filename(stem))
 }
 
 fn hash(path: &Path) -> String {
@@ -42,14 +44,14 @@ fn layout(name: &str) -> Layout {
     let _ = std::fs::remove_dir_all(&root);
     let (installation, cores) = (root.join("lib"), root.join("Cores"));
     std::fs::create_dir_all(&installation).unwrap();
-    let (proxy, host) = (deps().join(format!("libemusen_libretro_proxy.{SUFFIX}")), deps().join(format!("libemusen_libretro_host.{SUFFIX}")));
+    let (proxy, host) = (built("emusen-libretro-proxy", "emusen_libretro_proxy"), built("emusen-libretro-host", "emusen_libretro_host"));
     let manifest = format!("{}  libemusen_libretro_proxy.{SUFFIX}\n{}  libemusen_libretro_host.{SUFFIX}\n", hash(&proxy), hash(&host));
     std::fs::write(installation.join(MANIFEST), manifest).unwrap();
     let entry = Entry::new(&cores, "testcore").unwrap();
     std::fs::create_dir_all(&entry.folder).unwrap();
     std::fs::copy(&proxy, entry.broker_path()).unwrap();
     std::fs::copy(&host, entry.adapter_path()).unwrap();
-    std::fs::copy(deps().join(format!("libemusen_libretro_testcore.{SUFFIX}")), entry.core_path()).unwrap();
+    std::fs::copy(built("emusen-libretro-testcore", "emusen_libretro_testcore"), entry.core_path()).unwrap();
     std::fs::write(entry.info_path(), "display_name = \"EmuSen - Test Core\"\ncorename = \"TestCore\"\nlicense = \"GPLv3\"\nsystemid = \"\"\n").unwrap();
     {
         let mut t = tree_mut();
@@ -287,8 +289,8 @@ fn a_core_that_cannot_start_is_refused_through_the_runtime_in_its_own_words() {
 /// The copies an earlier build of EmuSen installed: a proxy this installation's manifest does not list; and the
 /// installation holding this build's libraries beside its manifest, as a published one does.
 fn an_earlier_builds_proxy(l: &Layout) {
-    for library in ["emusen_libretro_proxy", "emusen_libretro_host"] {
-        std::fs::copy(deps().join(format!("lib{library}.{SUFFIX}")), l.installation.join(format!("lib{library}.{SUFFIX}"))).unwrap();
+    for (pkg, library) in [("emusen-libretro-proxy", "emusen_libretro_proxy"), ("emusen-libretro-host", "emusen_libretro_host")] {
+        std::fs::copy(built(pkg, library), l.installation.join(cdylib_filename(library))).unwrap();
     }
     let mut earlier = std::fs::read(l.entry.broker_path()).unwrap();
     earlier.extend_from_slice(b"\0an earlier build");
@@ -307,7 +309,7 @@ fn an_entry_whose_copies_are_an_earlier_builds_is_refreshed_when_its_core_is_app
     rt.approve(&core).unwrap();
     let d = rt.discovery();
     assert!(d.waiting().is_empty(), "read once refreshed: {:?}", rt.held("testcore"));
-    assert_eq!(hash(&l.entry.broker_path()), hash(&deps().join(format!("libemusen_libretro_proxy.{SUFFIX}"))));
+    assert_eq!(hash(&l.entry.broker_path()), hash(&built("emusen-libretro-proxy", "emusen_libretro_proxy")));
     let found = d.found().iter().find(|c| c.entry.is_some()).unwrap();
     assert_eq!(found.standing(&rt.trust()), Standing::Approved);
     drop(d);

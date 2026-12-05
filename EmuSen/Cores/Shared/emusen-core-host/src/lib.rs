@@ -9,6 +9,7 @@
 //!
 //! The frame-end order, settings layers, cheats, rewind and states' files are the runtime's. See EmuSen_Backend.md §27.
 
+pub mod cargo_out;
 pub mod descriptors;
 pub mod discovery;
 pub mod entry;

@@ -1,10 +1,10 @@
 #version 450
 
-// One invocation per pixel of the multiple, walking its tile's rows in the order they were drawn - see Mars_Gpu.md §5 and §6.
-// Every stage is Rdp's C# restated; the names in comments are the methods ported. Integers only, and they wrap.
-layout(local_size_x = 64, local_size_y = 1) in;
+// Parallel tile shading or sequential carry shading (SERIAL_CARRY), integers only, wrapping.
+layout(local_size_x = 64, local_size_x_id = 1, local_size_y = 1) in;
+layout(constant_id = 0) const bool SERIAL_CARRY = false;
 
-// The memory at the multiple in sixteen-bit words of console order: the word in the low half, its two hidden bits above it.
+// Memory in sixteen-bit words: word in bits 15:0, hidden coverage in bits 17:16; word[memoryWords] holds pastStoredEncoded.
 layout(std430, set = 0, binding = 0) buffer Memory { uint memory[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Primitives { uint primitives[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Rows { uint rows[]; };
@@ -25,6 +25,9 @@ layout(push_constant) uniform Push
     uint tilesWide;
     uint tilesHigh;
     uint depthWord;
+    uint imageOdd;
+    uint rowCount;
+    uint pastZWord;
 } push;
 
 const uint PRIMITIVE_WORDS = 80;
@@ -36,7 +39,6 @@ const uint KIND_TWO_CYCLE = 1;
 const uint KIND_COPY = 2;
 const uint KIND_FILL = 3;
 
-// Primitive record, as GpuRasteriser lays it out.
 const uint P_KIND = 0, P_FILL = 1, P_FLAGS = 2, P_MODES = 3, P_COMBINE = 4, P_BLEND = 5;
 const uint P_PRIMITIVE = 6, P_ENVIRONMENT = 10, P_BLEND_COLOR = 14, P_FOG = 18, P_KEY_CENTER = 22, P_KEY_SCALE = 26, P_KEY_WIDTH = 30;
 const uint P_K4 = 33, P_K5 = 34, P_PRIMITIVE_LOD = 35, P_PRIMITIVE_Z = 36, P_DELTA_Z = 37, P_DELTA_Z_ENCODED = 38;
@@ -57,10 +59,10 @@ const uint F_DITHER_ALPHA = 1u << 4, F_ANTIALIAS = 1u << 5, F_COLOR_ON_COVERAGE 
 const uint F_IMAGE_READ = 1u << 8, F_DEPTH_UPDATE = 1u << 9, F_DEPTH_COMPARE = 1u << 10, F_PRIMITIVE_DEPTH = 1u << 11;
 const uint F_SCISSOR_FIELD = 1u << 12, F_MAJOR_ON_LEFT = 1u << 13, F_DITHER = 1u << 14, F_BLEND_SHIFTS = 1u << 15;
 
-// Row record.
 const uint R_PRIMITIVE = 0, R_Y = 1, R_LEFT = 2, R_RIGHT = 3, R_VALUES = 4, R_EDGE_LEFT = 12, R_EDGE_RIGHT = 16, R_INVALID = 20;
 const uint R_NEXT = 21, R_SPAN = 24;
 const uint S_NEXT_ROW_DRAWN = 1u << 0, S_LONG_SPAN = 1u << 1, S_MID_SPAN = 1u << 2, S_ONE_BEFORE_MID = 1u << 3, S_LENGTH_THREE = 1u << 4;
+const uint S_STORE_PAST_Z = 1u << 5;
 
 const int MAGIC_SQUARE[16] = int[16](0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0);
 const int BAYER[16] = int[16](0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2);
@@ -68,7 +70,6 @@ const int BAYER[16] = int[16](0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2);
 uint pb;
 uint rb;
 
-// What the stages share, as the C# keeps them in fields.
 ivec4 shade;
 ivec4 combined;
 ivec4 texel0;
@@ -94,6 +95,19 @@ uint filled(uint word, uint color)
 {
     uint value = (word & 1u) == 0u ? color >> 16 : color & 0xFFFFu;
     return value | ((value & 1u) * 3u) << 16;
+}
+
+uint fillByte(uint byteAddr, uint color)
+{
+    return (color >> (24u - 8u * (byteAddr & 3u))) & 0xFFu;
+}
+
+void writeByte(inout uint wordVal, bool odd, uint value, bool updateHidden)
+{
+    uint b = value & 0xFFu;
+    if (!odd) wordVal = (wordVal & 0xFFFF00FFu) | (b << 8);
+    else if (updateHidden) wordVal = (wordVal & 0x0000FF00u) | b | (((b & 1u) * 3u) << 16);
+    else wordVal = (wordVal & 0xFFFFFF00u) | b;
 }
 
 // Rdp.RowCoverage for one column.
@@ -133,7 +147,7 @@ int coverageMask(int x, int left, int right)
     return mask;
 }
 
-// Rdp.BuildCoverageOffsets, computed where the C# tabulates.
+// Rdp.BuildCoverageOffsets, computed where the host tabulates.
 ivec2 coverageOffset(int mask)
 {
     int samples = (mask & 0x5) | ((mask & 0x5A) << 4) | ((mask & 0xA0) << 8);
@@ -169,11 +183,26 @@ int correctDepth(int z, int dx, int dy, ivec2 offset, int coverage)
     return top == 2 ? 0x3FFFF : top == 3 ? 0 : corrected & 0x3FFFF;
 }
 
-// Rdp.TextureMemory as sixteen-bit words; a byte index is masked by the caller, as the C# masks it.
+int ditherValues(int x, int y, out int ditherColor)
+{
+    if (!flag(F_DITHER))
+    {
+        ditherColor = 7;
+        return 0;
+    }
+    int index = (((y >> (flag(F_SCISSOR_FIELD) ? 1 : 0)) & 3) << 2) | (x & 3);
+    int modes = pint(P_MODES);
+    int rgb = modes & 3, alphaMode = (modes >> 2) & 3;
+    int pattern = rgb == 0 || rgb == 2 ? MAGIC_SQUARE[index] : BAYER[index];
+    ditherColor = rgb == 0 ? MAGIC_SQUARE[index] : rgb == 1 ? BAYER[index] : rgb == 2 ? 0 : 7;
+    return alphaMode == 0 ? pattern : alphaMode == 1 ? ~pattern & 7 : 0;
+}
+
+// Rdp.TextureMemory as sixteen-bit words.
 int tmemByte(int at) { uint w = tmem[tmemBase + uint((at >> 1) & 0x7FF)]; return (at & 1) == 0 ? int(w >> 8) & 0xFF : int(w) & 0xFF; }
 int tmemWord(int at) { return int(tmem[tmemBase + uint(at & 0x7FF)]); }
 
-// Rdp.TextureTile, packed four words to a tile by Rdp.RecordTiles.
+// Rdp.TextureTile, packed four words to a tile.
 int tileWord(int tile, uint w) { return int(tiles[tileBase + uint(tile) * 4u + w]); }
 int tileFormat(int tile) { return tileWord(tile, 0u) & 7; }
 int tileSize(int tile) { return (tileWord(tile, 0u) >> 3) & 3; }
@@ -295,6 +324,13 @@ ivec4 converted(ivec4 chroma, int luma)
         luma & 0x1FF);
 }
 
+int convertedCorners(int t0, int t1, int t2, int t3, ivec4 p, bool upper, bool center)
+{
+    if (center) return p.b + ((p.r * (t2 - t3) + p.g * (t1 - t3) + ((~t3 + t0) << 6) + 0xC0) >> 8);
+    if (upper) return p.b + ((p.r * (t2 - t3) + p.g * (t1 - t3) + 0x80) >> 8);
+    return p.b + ((p.r * (t1 - t0) + p.g * (t2 - t0) + 0x80) >> 8);
+}
+
 int shiftedCoordinate(int c, int sh) { return sh < 11 ? short_(c) >> sh : short_(c << (16 - sh)); }
 
 int clampedCoordinate(int c, bool clamps, bool beyond, int limit)
@@ -310,9 +346,16 @@ int maskedCoordinate(int c, int mask, bool mirror, int mirrorBit)
     return c & (0xFFFF >> (16 - mask)) & 0x3FF;
 }
 
-// Rdp.PointTexel, after Rdp.Texel has shifted the coordinates and made them relative to the tile.
-ivec4 pointTexel(int s, int t, bool beyondS, bool beyondT, int tile, bool bilinear)
+// Rdp.PointTexel, with intra-pixel convert_one support.
+ivec4 pointTexel(int s, int t, bool beyondS, bool beyondT, int tile, bool bilinear, bool convert, ivec4 previous)
 {
+    if (convert)
+    {
+        if (bilinear) return ivec4(previous.b);
+        ivec4 p = signedNine(previous);
+        return converted(p, p.b);
+    }
+
     s = clampedCoordinate(s, tileClampsS(tile), beyondS, tileClampLimitS(tile));
     t = clampedCoordinate(t, tileClampsT(tile), beyondT, tileClampLimitT(tile));
 
@@ -377,8 +420,8 @@ ivec4 paletteColor(int entry, bool upperRg)
     return ivec4(fiveToEight(value >> 11), fiveToEight((value >> 6) & 0x1F), fiveToEight((value >> 1) & 0x1F), (value & 1) != 0 ? 0xFF : 0);
 }
 
-// Rdp.FourTexels without the second cycle's conversion, which the one-cycle mode never asks for.
-ivec4 fourTexels(int s, int t, bool beyondS, bool beyondT, int tile, bool bilinear)
+// Rdp.FourTexels, with intra-pixel convert_one support.
+ivec4 fourTexels(int s, int t, bool beyondS, bool beyondT, int tile, bool bilinear, bool convert, ivec4 previous)
 {
     bool clampsS = tileClampsS(tile), clampsT = tileClampsT(tile);
     int sFraction = clampsS && (beyondS || (s & 0x10000) != 0) ? 0 : s & 0x1F;
@@ -394,50 +437,44 @@ ivec4 fourTexels(int s, int t, bool beyondS, bool beyondT, int tile, bool biline
     int sFractionRg = format == 1 ? (sFraction >> 1) | ((s & 1) << 4) : sFraction;
     bool upperRg = ((sFractionRg + tFraction) & 0x20) != 0;
 
+    if (convert && !bilinear)
+    {
+        ivec4 p = signedNine(previous);
+        return converted(p, p.b);
+    }
+
     ivec4 tx[4];
     int row0 = t & 0xFF, row1 = row0 + tStep;
 
     if (!tflag(T_SAMPLE_FOUR))
     {
-        // Rdp.NearestPaletteTexels: one texel's palette entry from all four banks.
         int entry = paletteIndex(s, t, tile) << 2;
         for (int bank = 0; bank < 4; bank++) tx[bank] = paletteColor(entry | bank, upperRg);
     }
     else if (tflag(T_PALETTE))
     {
-        // Rdp.PaletteTexels.
         int s1 = s + (format == 1 ? sStep << 1 : sStep);
-        tx[0] = paletteColor(paletteIndex(s, row0, tile) << 2, upperRg);
-        tx[1] = paletteColor((paletteIndex(s1, row0, tile) << 2) | 1, upperRg);
-        tx[2] = paletteColor((paletteIndex(s, row1, tile) << 2) | 2, upperRg);
-        tx[3] = paletteColor((paletteIndex(s1, row1, tile) << 2) | 3, upperRg);
+        for (int k = 0; k < 4; k++)
+        {
+            int sx = (k & 1) == 0 ? s : s1;
+            int ry = (k & 2) == 0 ? row0 : row1;
+            tx[k] = paletteColor((paletteIndex(sx, ry, tile) << 2) | k, upperRg);
+        }
     }
     else
     {
-        // Rdp.Texels: YUV reads chroma a further step along, and at sixteen bits and above takes luma from the texel itself.
         int s1 = s + sStep;
-        tx[0] = fetchTexel(s, row0, tile);
-        tx[2] = fetchTexel(s, row1, tile);
-
-        if (format != 1)
+        int sChroma = format == 1 ? s1 + sStep : s1;
+        for (int k = 0; k < 4; k++)
         {
-            tx[1] = fetchTexel(s1, row0, tile);
-            tx[3] = fetchTexel(s1, row1, tile);
-        }
-        else
-        {
-            tx[1] = fetchTexel(s1 + sStep, row0, tile);
-            tx[3] = fetchTexel(s1 + sStep, row1, tile);
-            if (size >= 2)
-            {
-                ivec4 luma1 = fetchTexel(s1, row0, tile), luma3 = fetchTexel(s1, row1, tile);
-                tx[1].ba = luma1.ba;
-                tx[3].ba = luma3.ba;
-            }
+            int sx = (k & 1) == 0 ? s : sChroma;
+            int ry = (k & 2) == 0 ? row0 : row1;
+            tx[k] = fetchTexel(sx, ry, tile);
+            if (format == 1 && size >= 2 && (k & 1) != 0)
+                tx[k].ba = fetchTexel(s1, ry, tile).ba;
         }
     }
 
-    // Luma crosses to the other corner when the two triangles differ.
     if (upper != upperRg && ((format == 1 && size < 2) || tflag(T_PALETTE)))
     {
         ivec2 a = tx[0].ba, b = tx[1].ba;
@@ -450,6 +487,16 @@ ivec4 fourTexels(int s, int t, bool beyondS, bool beyondT, int tile, bool biline
     bool center = tflag(T_MID_TEXEL) && sFraction == 0x10 && tFraction == 0x10;
     bool centerRg = tflag(T_MID_TEXEL) && sFractionRg == 0x10 && tFraction == 0x10;
 
+    if (convert)
+    {
+        ivec4 p = signedNine(previous);
+        return ivec4(
+            convertedCorners(tx[0].r, tx[1].r, tx[2].r, tx[3].r, p, upperRg, centerRg),
+            convertedCorners(tx[0].g, tx[1].g, tx[2].g, tx[3].g, p, upperRg, centerRg),
+            convertedCorners(tx[0].b, tx[1].b, tx[2].b, tx[3].b, p, upper, center),
+            convertedCorners(tx[0].a, tx[1].a, tx[2].a, tx[3].a, p, upper, center));
+    }
+
     return ivec4(
         interpolated(tx[0].r, tx[1].r, tx[2].r, tx[3].r, sFractionRg, tFraction, upperRg, centerRg),
         interpolated(tx[0].g, tx[1].g, tx[2].g, tx[3].g, sFractionRg, tFraction, upperRg, centerRg),
@@ -457,8 +504,8 @@ ivec4 fourTexels(int s, int t, bool beyondS, bool beyondT, int tile, bool biline
         interpolated(tx[0].a, tx[1].a, tx[2].a, tx[3].a, sFraction, tFraction, upper, center));
 }
 
-// Rdp.Texel: shifted and made relative to the tile's corner, then sampled at one texel, or at four when filtering or a palette asks.
-ivec4 texelAt(int s, int t, int tile, bool bilinear)
+// Rdp.Texel: shifted and made relative to the tile's corner, then sampled at one or four texels.
+ivec4 texelAt(int s, int t, int tile, bool bilinear, bool convert, ivec4 previous)
 {
     s = shiftedCoordinate(s, tileShiftS(tile));
     t = shiftedCoordinate(t, tileShiftT(tile));
@@ -467,7 +514,9 @@ ivec4 texelAt(int s, int t, int tile, bool bilinear)
     s -= tileSL(tile) << 3;
     t -= tileTL(tile) << 3;
 
-    return tflag(T_SAMPLE_FOUR) || tflag(T_PALETTE) ? fourTexels(s, t, beyondS, beyondT, tile, bilinear) : pointTexel(s, t, beyondS, beyondT, tile, bilinear);
+    return tflag(T_SAMPLE_FOUR) || tflag(T_PALETTE)
+        ? fourTexels(s, t, beyondS, beyondT, tile, bilinear, convert, previous)
+        : pointTexel(s, t, beyondS, beyondT, tile, bilinear, convert, previous);
 }
 
 // Rdp.Divided.
@@ -518,8 +567,6 @@ int movement(int from, int to)
 }
 
 int saturated(int m) { return (m & 0x7FFF) | ((m & 0x1C000) != 0 ? 0x4000 : 0); }
-
-// Rdp.BuildLog2, computed where the C# tabulates it.
 int log2of(int i) { return i <= 0 ? 0 : findMSB(i); }
 
 // Rdp.LevelSignals, as level, magnify, distant and fraction.
@@ -557,7 +604,6 @@ ivec2 levelOfDetail(int nearS, int nearT, int nearW, int farS, int farT, int far
     return ivec2((tile + level + ((tflag(T_DETAIL) && signals.y == 0) ? 1 : 0)) & 7, signals.w);
 }
 
-// The three coordinates the next drawn row starts from, which a span's last pixel measures against.
 ivec3 rowStart() { return ivec3(int(rows[rb + R_NEXT]), int(rows[rb + R_NEXT + 1u]), int(rows[rb + R_NEXT + 2u])); }
 
 // Rdp.PixelLevelOfDetail: the next pixel against the one after, or near a span's end the one before, or the next row's.
@@ -589,7 +635,6 @@ int afterSpanTile(int s, int t, int w, int ds, int dt, int dw, bool nextRowDrawn
     return levelOfDetail(s + ds, t + dt, w + dw, s + (ds << 1), t + (dt << 1), w + (dw << 1), tile, maxLevel).x;
 }
 
-// Rdp.DownStep: a texture coordinate's step down one row, with its low fifteen bits cleared.
 int downStep(uint c) { return pint(P_DOWNSTEP + c); }
 
 // Rdp.TwoCycleLevelOfDetail: measured from the pixel itself, across to the next and down to the next row, for two tiles.
@@ -633,7 +678,8 @@ ivec3 nextRowLevelOfDetail(int ds, int dt, int dw, int tile, int maxLevel)
     int lod = overflow ? 0 : saturated(max(movement(c.x, y.x), movement(c.y, y.y)));
 
     ivec4 signals = levelSignals(lod, overflow, maxLevel);
-    if (!tflag(T_LOD)) return ivec3(tile, tile, signals.w);
+    int fraction = signals.w;
+    if (!tflag(T_LOD)) return ivec3(tile, tile, fraction);
 
     int first = (tile + (signals.z != 0 ? maxLevel : signals.x) + ((tflag(T_DETAIL) && signals.y == 0) ? 1 : 0)) & 7;
 
@@ -643,10 +689,9 @@ ivec3 nextRowLevelOfDetail(int ds, int dt, int dw, int tile, int maxLevel)
 
     signals = levelSignals(lod, overflow, maxLevel);
     int second = (tile + (signals.z != 0 ? maxLevel : signals.x) + ((tflag(T_DETAIL) && signals.y == 0) ? 1 : 0)) & 7;
-    return ivec3(first, second, signals.w);
+    return ivec3(first, second, fraction);
 }
 
-// The inputs that read the previous pixel's result never reach here: the host keeps such primitives back - see §6.
 ivec4 colorA(int s) { return s == 0 ? combined : s == 1 ? texel0 : s == 2 ? texel1 : s == 3 ? pcolor(P_PRIMITIVE) : s == 4 ? shade : s == 5 ? pcolor(P_ENVIRONMENT) : s == 6 ? ivec4(0x100, 0x100, 0x100, 0) : ivec4(0); }
 
 ivec4 colorB(int s)
@@ -686,7 +731,7 @@ int alphaC(int s) { return s == 0 ? lodFraction : s == 1 ? texel0.a : s == 2 ? t
 int colorEquation(int a, int b, int c, int d) { return ((extend9(a) - extend9(b)) * signedMultiplier(c) + (extend9(d) << 8) + 0x80) & 0x1FFFF; }
 int alphaEquation(int a, int b, int c, int d) { return (((extend9(a) - extend9(b)) * signedMultiplier(c) + (extend9(d) << 8) + 0x80) >> 8) & 0x1FF; }
 
-// Rdp.ChromaKey and Distance.
+// Rdp.ChromaKey distance.
 int keyDistance(int channel, int width)
 {
     int value = (channel << 15) >> 15;
@@ -745,8 +790,6 @@ int combine(int ditherAlpha, int coverage)
     ivec4 e = combinerEquations(c);
     int red = e.r, green = e.g, blue = e.b, alpha = e.a;
 
-    // This cycle's own result becomes COMBINED before the key reads its first input back, so a key whose first
-    // input is COMBINED passes through this cycle's colour, not the one before it - see Mars_Gpu.md §10.2.
     combined = ivec4(red >> 8, green >> 8, blue >> 8, alpha);
 
     int keyAlpha = 0;
@@ -793,12 +836,21 @@ int combine(int ditherAlpha, int coverage)
     return coverage;
 }
 
-// Rdp.ReadMemory on the invocation's own words; returns the stored coverage.
-int readMemory(uint word, uint first, uint second)
+// Rdp.ReadMemory for 4-, 8-, 16-, and 32-bit colour images; returns stored coverage.
+int readMemory(uint word, bool odd, uint first, uint second)
 {
     int modes = pint(P_MODES);
     int size = (modes >> 8) & 3, format = (modes >> 10) & 7;
     memoryColor = ivec4(0, 0, 0, 0xE0);
+
+    if (size == 0) return 7;
+
+    if (size == 1)
+    {
+        int value = word < push.memoryWords ? int((odd ? first : first >> 8) & 0xFFu) : 0;
+        memoryColor.rgb = ivec3(value);
+        return 7;
+    }
 
     if (size == 2)
     {
@@ -842,18 +894,27 @@ int compressDepth(int z)
     return (mantissa & 0x1FFC) | (leading << 13);
 }
 
-// Rdp.CompareDepth, the one-cycle half of it: the two-cycle mode's carried shifts are phase 4's.
-bool compareDepth(uint depth, int z, int deltaZ, int deltaZEncoded, int memoryCoverage, inout int coverage, out bool blend, out bool overflow)
+uint packDepth(int z, int deltaZEncoded)
+{
+    return uint((compressDepth(z & 0x3FFFF) | (deltaZEncoded >> 2)) & 0xFFFF) | uint(deltaZEncoded & 3) << 16;
+}
+
+// Rdp.CompareDepth, including carried pastStoredEncoded shifts for SERIAL_CARRY.
+bool compareDepth(uint depth, int z, int deltaZ, int deltaZEncoded, int memoryCoverage, bool pastShifts, inout int pastStoredEncoded, out int pastShiftA, out int pastShiftB, inout int coverage, out bool blend, out bool overflow)
 {
     z &= 0x3FFFF;
     overflow = ((memoryCoverage + coverage) & 8) != 0;
-    // Which cycle's second alpha decides this is the two-cycle mode's last blend, not its first - see Mars_Gpu.md §10.1.
     bool shifts = flag(F_BLEND_SHIFTS);
+    pastShiftA = 0;
+    pastShiftB = 0;
 
     if (!flag(F_DEPTH_COMPARE))
     {
         blend = flag(F_FORCE_BLEND) || (!overflow && flag(F_ANTIALIAS));
-        if (shifts) { blendShiftA = 0; blendShiftB = deltaZEncoded < 0xB ? 4 : 0xF - deltaZEncoded; }
+        int far = deltaZEncoded < 0xB ? 4 : 0xF - deltaZEncoded;
+        if (shifts) { blendShiftA = 0; blendShiftB = far; }
+        if (pastShifts) { pastShiftA = 0; pastShiftB = far; }
+        pastStoredEncoded = 0xF;
         return true;
     }
 
@@ -867,6 +928,14 @@ bool compareDepth(uint depth, int z, int deltaZ, int deltaZEncoded, int memoryCo
         blendShiftA = clamp(deltaZEncoded - storedEncoded, 0, 4);
         blendShiftB = clamp(storedEncoded - deltaZEncoded, 0, 4);
     }
+
+    if (pastShifts)
+    {
+        pastShiftA = clamp(deltaZEncoded - pastStoredEncoded, 0, 4);
+        pastShiftB = clamp(pastStoredEncoded - deltaZEncoded, 0, 4);
+    }
+
+    pastStoredEncoded = storedEncoded;
 
     if (((stored >> 13) & 0xF) < 3) storedSlope = storedSlope != 0x8000 ? max(storedSlope << 1, 16 >> ((stored >> 13) & 0xF)) : 0xFFFF;
 
@@ -896,7 +965,7 @@ ivec3 blendInput(int selector, ivec4 source)
     return selector == 0 ? source.rgb : selector == 1 ? memoryColor.rgb : selector == 2 ? pcolor(P_BLEND_COLOR).rgb : pcolor(P_FOG).rgb;
 }
 
-// Rdp.BuildBlendQuotients for one index: the bit-serial divider, run where the C# looks it up.
+// Rdp.BuildBlendQuotients bit-serial divider.
 int blendQuotient(int divisor, int dividend)
 {
     int complement = ~divisor & 0xF;
@@ -985,7 +1054,36 @@ int finalCoverage(bool blend, int coverage, int memoryCoverage)
     return destination == 1 ? (coverage + memoryCoverage) & 7 : destination == 2 ? 7 : memoryCoverage;
 }
 
-// Rdp.CopyBankWord: four addresses reach four banks at once, so a texel whose bank an earlier one claimed reads that one's word.
+// Rdp.WriteMemory for 4-, 8-, 16-, and 32-bit colour images.
+void writeMemoryPixel(uint word, bool odd, ivec3 color, int stored, inout uint first, inout uint second, inout bool touched)
+{
+    int modes = pint(P_MODES);
+    int size = (modes >> 8) & 3;
+    if (size == 0)
+    {
+        if (word < push.memoryWords) { writeByte(first, odd, 0u, false); touched = true; }
+    }
+    else if (size == 1)
+    {
+        if (word < push.memoryWords) { writeByte(first, odd, uint(odd ? color.g : color.r), true); touched = true; }
+    }
+    else if (size == 2)
+    {
+        int packed;
+        if (((modes >> 10) & 7) == 0) packed = ((color.r & ~7) << 8) | ((color.g & ~7) << 3) | ((color.b & ~7) >> 2);
+        else { packed = (color.r << 8) | (stored << 5); stored = 0; }
+        first = uint((packed | (stored >> 2)) & 0xFFFF) | uint(stored & 3) << 16;
+        touched = true;
+    }
+    else if (word + 1u < push.memoryWords)
+    {
+        first = uint((color.r << 8) | color.g) | uint((color.g & 1) * 3) << 16;
+        second = uint((color.b << 8) | ((stored << 5) & 0xFF));
+        touched = true;
+    }
+}
+
+// Rdp.CopyBankWord: four addresses reach four banks at once.
 int copyBankWord(int addresses[4], int texel, int upperHalf)
 {
     int bank = (addresses[texel] >> 2) & 3;
@@ -1025,7 +1123,7 @@ int copyPaletteIndex(int word, int nibble, int tile)
     return ((at != 0 ? (word >> 12) & 0xF : (word >> 4) & 0xF) << 4) | ((word >> at) & 0xF);
 }
 
-// Rdp.CopyTexels as its sixty-four bits in two halves, since the port keeps to 32-bit integers - see Mars_Gpu.md §4.
+// Rdp.CopyTexels as its sixty-four bits in two 32-bit halves.
 uvec2 copyTexels(int s, int t, int tile)
 {
     s = (shiftedCoordinate(s, tileShiftS(tile)) - (tileSL(tile) << 3)) >> 5;
@@ -1045,7 +1143,6 @@ uvec2 copyTexels(int s, int t, int tile)
         upper[k] = (start + along[k]) & 0x1FFF;
     }
 
-    // YUV reads its chroma from a further step along, in the lower half's read alone.
     lower[0] = upper[0];
     lower[2] = upper[2];
     lower[1] = yuv ? (upper[0] + ((along[1] - along[0]) << 1)) & 0x1FFF : upper[1];
@@ -1081,313 +1178,510 @@ void twoCycleTexels(int vs, int vt, int vw, int ds, int dt, int dw, bool beyond,
     int level = pint(P_TEXEL_LEVEL);
     if (level >= 3) return;
 
+    bool useNext = beyond && level == 0 && nextRowDrawn && length >= 3;
+    ivec3 pick = useNext ? nextRowLevelOfDetail(ds, dt, dw, tile, maxLevel) : twoCycleLevelOfDetail(vs, vt, vw, ds, dt, dw, tile, maxLevel);
+    lodFraction = pick.z;
+
+    ivec2 st = textureCoordinates(vs, vt, vw);
+    texel0 = texelAt(st.x, st.y, pick.x, tflag(T_BILINEAR), false, ivec4(0));
     if (level <= 1)
     {
-        // Past a long enough row's end, when both texels are read through the second cycle, the second is the next row's first.
-        if (beyond && level == 0 && nextRowDrawn && length >= 3)
-        {
-            ivec3 pick = nextRowLevelOfDetail(ds, dt, dw, tile, maxLevel);
-            lodFraction = pick.z;
+        ivec3 r = rowStart();
+        ivec2 st1 = useNext ? textureCoordinates(r.x, r.y, r.z) : st;
+        bool bil1 = useNext ? tflag(T_BILINEAR) : tflag(T_BILINEAR2);
+        bool conv1 = !useNext && tflag(T_CONVERT_ONE);
+        texel1 = texelAt(st1.x, st1.y, pick.y, bil1, conv1, texel0);
+    }
+}
 
-            ivec2 st = textureCoordinates(vs, vt, vw);
-            texel0 = texelAt(st.x, st.y, pick.x, tflag(T_BILINEAR));
+// Rdp.FirstCycles: shade, dither, texels and first combiner cycle for one pixel (or beyond-span dummy).
+int twoCycleFirstCycles(int x, int y, int n, int mask, bool beyond, bool nextRowDrawn, int length, int tile, int maxLevel, out int ditherColor, out int ditherAlpha)
+{
+    int coverage = bitCount(mask);
+    ivec2 firstSample = coverageOffset(mask);
+    for (uint c = 0u; c < 4u; c++)
+    {
+        int value = int(rows[rb + R_VALUES + c]) + pint(P_STEPS + c) * n;
+        shade[c] = correctShade(value >> 14, pint(P_SHADE_DX + c), pint(P_SHADE_DY + c), firstSample, coverage);
+    }
+    ditherAlpha = ditherValues(x, y, ditherColor);
 
-            ivec3 r = rowStart();
-            ivec2 next = textureCoordinates(r.x, r.y, r.z);
-            texel1 = texelAt(next.x, next.y, pick.y, tflag(T_BILINEAR));
-            return;
-        }
+    int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
+    int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
+    int vw = int(rows[rb + R_VALUES + ATTRIBUTE_W]) + pint(P_STEPS + ATTRIBUTE_W) * n;
+    int ds = pint(P_STEPS + ATTRIBUTE_S), dt = pint(P_STEPS + ATTRIBUTE_T), dw = pint(P_STEPS + ATTRIBUTE_W);
 
-        ivec3 pick = twoCycleLevelOfDetail(vs, vt, vw, ds, dt, dw, tile, maxLevel);
-        lodFraction = pick.z;
+    twoCycleTexels(vs, vt, vw, ds, dt, dw, beyond, nextRowDrawn, length, tile, maxLevel);
+    return combineFirstCycle(ditherAlpha, coverage);
+}
 
-        ivec2 st = textureCoordinates(vs, vt, vw);
-        texel0 = texelAt(st.x, st.y, pick.x, tflag(T_BILINEAR));
-        texel1 = texelAt(st.x, st.y, pick.y, tflag(T_BILINEAR2));
+// Rdp.DrawCopyScaled for one pixel across 4-, 8-, and 16-bit images.
+void shadeCopyPixel(int x, int left, int right, uint word, bool odd, inout uint first, inout bool touched)
+{
+    int size = (pint(P_MODES) >> 8) & 3;
+    if (size == 0)
+    {
+        if (flag(F_ALPHA_COMPARE)) return;
+        if (word < push.memoryWords) { writeByte(first, odd, 0u, true); touched = true; }
         return;
     }
 
-    ivec3 pick = twoCycleLevelOfDetail(vs, vt, vw, ds, dt, dw, tile, maxLevel);
-    lodFraction = pick.z;
+    int n = flag(F_MAJOR_ON_LEFT) ? x - left : right - x;
+    texture_ = primitives[pb + P_TEXTURE];
+    tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
+    tileBase = primitives[pb + P_TILES] * TILE_WORDS;
+
+    int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
+    int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
+    int vw = int(rows[rb + R_VALUES + ATTRIBUTE_W]) + pint(P_STEPS + ATTRIBUTE_W) * n;
+    int ds = pint(P_STEPS + ATTRIBUTE_S), dt = pint(P_STEPS + ATTRIBUTE_T), dw = pint(P_STEPS + ATTRIBUTE_W);
+
     ivec2 st = textureCoordinates(vs, vt, vw);
-    texel0 = texelAt(st.x, st.y, pick.x, tflag(T_BILINEAR));
+    int from = levelOfDetail(vs + ds, vt + dt, vw + dw, vs + (ds << 1), vt + (dt << 1), vw + (dw << 1), pint(P_TILE), pint(P_MAXLEVEL)).x;
+    uvec2 texels = copyTexels(st.x, st.y, from);
+
+    if (size == 1)
+    {
+        if (flag(F_ALPHA_COMPARE) && int((texels.y >> 24) & 0xFFu) < (flag(F_DITHER_ALPHA) ? 0 : pint(P_BLEND_COLOR + 3u))) return;
+        if (word < push.memoryWords) { writeByte(first, odd, texels.x >> 24, true); touched = true; }
+        return;
+    }
+
+    uint value = texels.x >> 16;
+    if (flag(F_ALPHA_COMPARE) && (value & 1u) == 0u) return;
+    first = value | ((value & 1u) * 3u) << 16;
+    touched = true;
+}
+
+uint encodePastZ(int enc) { return uint(((enc >> 2) & 3) | ((enc & 3) << 16)); }
+int decodePastZ(uint d) { return int(((d & 3u) << 2) | ((d >> 16) & 3u)); }
+
+void maybeStorePastZ(int x, int left, int right, int pastStoredEncoded)
+{
+    if (!SERIAL_CARRY && (rows[rb + R_SPAN] & S_STORE_PAST_Z) != 0u)
+    {
+        int lastX = flag(F_MAJOR_ON_LEFT) ? right : left;
+        if (x == lastX || (!flag(F_DEPTH_COMPARE) && flag(F_MAJOR_ON_LEFT) && right >= int(push.width) && x == int(push.width) - 1))
+            memory[push.memoryWords] = encodePastZ(pastStoredEncoded);
+    }
+}
+
+// Rdp.DrawOneCycle for one pixel (shared by parallel 16/32-bit, parallel 8-bit, and SERIAL_CARRY).
+void shadeOneCyclePixel(int x, int y, int left, int right, uint word, bool odd, inout uint first, inout uint second, inout uint depth, inout bool touched, inout bool depthTouched, inout int pastStoredEncoded)
+{
+    int n = flag(F_MAJOR_ON_LEFT) ? x - left : right - x;
+    int mask = coverageMask(x, left, right);
+    int coverage = bitCount(mask);
+    bool coverageBit = (mask & 0x80) != 0;
+    ivec2 firstSample = coverageOffset(mask);
+
+    for (uint c = 0u; c < 4u; c++)
+    {
+        int value = int(rows[rb + R_VALUES + c]) + pint(P_STEPS + c) * n;
+        shade[c] = correctShade(value >> 14, pint(P_SHADE_DX + c), pint(P_SHADE_DY + c), firstSample, coverage);
+    }
+
+    int zValue = flag(F_PRIMITIVE_DEPTH) ? pint(P_PRIMITIVE_Z) : int(rows[rb + R_VALUES + 4u]) + pint(P_STEPS + 4u) * n;
+    int z = correctDepth((zValue >> 10) & 0x3FFFFF, pint(P_DEPTH_DX), pint(P_DEPTH_DY), firstSample, coverage);
+
+    int ditherColor;
+    int ditherAlpha = ditherValues(x, y, ditherColor);
+
+    texture_ = primitives[pb + P_TEXTURE];
+    if (tflag(T_TEXEL0 | T_TEXEL1 | T_LOD_FRACTION))
+    {
+        tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
+        tileBase = primitives[pb + P_TILES] * TILE_WORDS;
+        int tile = pint(P_TILE), maxLevel = pint(P_MAXLEVEL);
+
+        int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
+        int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
+        int vw = int(rows[rb + R_VALUES + ATTRIBUTE_W]) + pint(P_STEPS + ATTRIBUTE_W) * n;
+        int ds = pint(P_STEPS + ATTRIBUTE_S), dt = pint(P_STEPS + ATTRIBUTE_T), dw = pint(P_STEPS + ATTRIBUTE_W);
+
+        uint span = rows[rb + R_SPAN];
+        bool nextRowDrawn = (span & S_NEXT_ROW_DRAWN) != 0u, longSpan = (span & S_LONG_SPAN) != 0u;
+        bool midSpan = (span & S_MID_SPAN) != 0u, oneBeforeMid = (span & S_ONE_BEFORE_MID) != 0u;
+        int last = right - left;
+
+        int levelTile = tile;
+        if (tflag(T_LOD | T_LOD_FRACTION))
+        {
+            ivec2 level = pixelLevelOfDetail(vs, vt, vw, ds, dt, dw, nextRowDrawn, n == last, n == last - 1, longSpan, midSpan, tile, maxLevel);
+            levelTile = level.x;
+            lodFraction = level.y;
+        }
+
+        if (tflag(T_TEXEL0 | T_TEXEL1))
+        {
+            ivec2 st = textureCoordinates(vs, vt, vw);
+            texel0 = texelAt(st.x, st.y, levelTile, tflag(T_BILINEAR), false, ivec4(0));
+
+            if (tflag(T_TEXEL1))
+            {
+                int nextTile = tile;
+                if (tflag(T_LOD | T_LOD_FRACTION))
+                    nextTile = n < last
+                        ? pixelLevelOfDetail(vs + ds, vt + dt, vw + dw, ds, dt, dw, nextRowDrawn, n + 1 == last, n + 1 == last - 1, longSpan, midSpan, tile, maxLevel).x
+                        : afterSpanTile(vs + ds, vt + dt, vw + dw, ds, dt, dw, nextRowDrawn, longSpan, midSpan, oneBeforeMid, tile, maxLevel);
+
+                ivec3 r = rowStart();
+                st = (n == last && longSpan && nextRowDrawn) ? textureCoordinates(r.x, r.y, r.z) : textureCoordinates(vs + ds, vt + dt, vw + dw);
+                texel1 = texelAt(st.x, st.y, nextTile, tflag(T_BILINEAR), false, ivec4(0));
+            }
+        }
+    }
+
+    coverage = combine(ditherAlpha, coverage);
+    int memoryCoverage = readMemory(word, odd, first, second);
+
+    bool blend, overflow;
+    int pastShiftA, pastShiftB;
+    bool depthOk = compareDepth(depth, z, pint(P_DELTA_Z), pint(P_DELTA_Z_ENCODED), memoryCoverage, false, pastStoredEncoded, pastShiftA, pastShiftB, coverage, blend, overflow);
+    maybeStorePastZ(x, left, right, pastStoredEncoded);
+    if (!depthOk) return;
+
+    if (flag(F_ALPHA_COMPARE) && pixel.a < (flag(F_DITHER_ALPHA) ? 0 : pint(P_BLEND_COLOR + 3u))) return;
+    if (flag(F_ANTIALIAS) ? coverage == 0 : !coverageBit) return;
+
+    ivec3 color = blendCycle(pint(P_BLEND), pixel, ditherColor, blend, overflow, blendShiftA, blendShiftB) & 0xFF;
+    writeMemoryPixel(word, odd, color, finalCoverage(blend, coverage, memoryCoverage), first, second, touched);
+
+    if (flag(F_DEPTH_UPDATE))
+    {
+        depth = packDepth(z, pint(P_DELTA_Z_ENCODED));
+        depthTouched = true;
+    }
+}
+
+void pixelAddress(int x, int y, out uint word, out bool odd, out uint depthAt)
+{
+    uint offset = uint(y * int(push.width) + x);
+    depthAt = push.depthWord + offset;
+    if (push.pixelWords == 0u)
+    {
+        uint byteAddr = (push.imageWord * 2u + push.imageOdd) + offset;
+        word = byteAddr >> 1;
+        odd = (byteAddr & 1u) != 0u;
+    }
+    else
+    {
+        word = push.imageWord + offset * push.pixelWords;
+        odd = false;
+    }
 }
 
 void main()
 {
-    uvec2 tile = gl_WorkGroupID.xy;
-    if (tile.x >= push.tilesWide || tile.y >= push.tilesHigh) return;
+    uint begin = 0u, end = 0u;
+    uint uy = 0u;
+    int baseX = 0;
+    int subCount = 1;
+    uint parWord = 0u, parDepthAt0 = 0u, parDepthAt1 = 0u;
+    uint parFirst = 0u, parSecond = 0u, parDepth0 = 0u, parDepth1 = 0u;
+    bool parTouched = false, parDepth0Touched = false, parDepth1Touched = false;
+    int pastStoredEncoded = 0;
+    uint lastPrimitive = 0xFFFFFFFFu;
 
-    uint ux = (push.tileX0 + tile.x) * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
-    uint uy = (push.tileY0 + tile.y) * gl_WorkGroupSize.y + gl_LocalInvocationID.y;
-    if (ux >= push.width) return;
-    int x = int(ux), y = int(uy);
+    if (SERIAL_CARRY)
+    {
+        end = push.rowCount;
+        if (push.pastZWord == 0xFFFFFFFDu)
+        {
+            pastStoredEncoded = 0;
+        }
+        else if (push.pastZWord == 0xFFFFFFFEu)
+        {
+            pastStoredEncoded = 0xF;
+        }
+        else
+        {
+            pastStoredEncoded = decodePastZ(memory[push.memoryWords]);
+        }
+    }
+    else
+    {
+        uvec2 tile = gl_WorkGroupID.xy;
+        if (tile.x >= push.tilesWide || tile.y >= push.tilesHigh) return;
 
-    uint slot = tile.y * push.tilesWide + tile.x;
-    uint begin = tileOffsets[slot], end = tileOffsets[slot + 1u];
-    if (begin == end) return;
+        uint ux = (push.tileX0 + tile.x) * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+        uy = (push.tileY0 + tile.y) * gl_WorkGroupSize.y + gl_LocalInvocationID.y;
+        uint slot = tile.y * push.tilesWide + tile.x;
+        begin = tileOffsets[slot];
+        end = tileOffsets[slot + 1u];
+        if (begin == end) return;
 
-    uint offset = uy * push.width + ux;
-    uint word = push.imageWord + offset * push.pixelWords;
-    uint depthAt = push.depthWord + offset;
-
-    uint first = word < push.memoryWords ? memory[word] : 0u;
-    uint second = push.pixelWords == 2u && word + 1u < push.memoryWords ? memory[word + 1u] : 0u;
-    uint depth = depthAt < push.memoryWords ? memory[depthAt] : 0u;
-    bool touched = false, depthTouched = false;
+        if (push.pixelWords == 0u)
+        {
+            uint x0u = ux * 2u;
+            if (x0u >= push.width) return;
+            baseX = int(x0u);
+            subCount = 2;
+            parWord = push.imageWord + uy * (push.width >> 1) + ux;
+            parDepthAt0 = push.depthWord + uy * push.width + x0u;
+            parDepthAt1 = parDepthAt0 + 1u;
+            parFirst = parWord < push.memoryWords ? memory[parWord] : 0u;
+            parDepth0 = parDepthAt0 < push.memoryWords ? memory[parDepthAt0] : 0u;
+            parDepth1 = parDepthAt1 < push.memoryWords ? memory[parDepthAt1] : 0u;
+        }
+        else
+        {
+            if (ux >= push.width) return;
+            baseX = int(ux);
+            subCount = 1;
+            uint offset = uy * push.width + ux;
+            parWord = push.imageWord + offset * push.pixelWords;
+            parDepthAt0 = push.depthWord + offset;
+            parFirst = parWord < push.memoryWords ? memory[parWord] : 0u;
+            parSecond = push.pixelWords == 2u && parWord + 1u < push.memoryWords ? memory[parWord + 1u] : 0u;
+            parDepth0 = parDepthAt0 < push.memoryWords ? memory[parDepthAt0] : 0u;
+        }
+    }
 
     for (uint i = begin; i < end; i++)
     {
-        rb = tileRows[i] * ROW_WORDS;
-        int left = int(rows[rb + R_LEFT]), right = int(rows[rb + R_RIGHT]);
-        if (rows[rb + R_Y] != uy || x < left || x > right) continue;
-
-        pb = rows[rb + R_PRIMITIVE] * PRIMITIVE_WORDS;
-        uint kind = primitives[pb + P_KIND];
-
-        if (kind == KIND_FILL)
+        rb = (SERIAL_CARRY ? i : tileRows[i]) * ROW_WORDS;
+        uint primIdx = rows[rb + R_PRIMITIVE];
+        if (SERIAL_CARRY && primIdx != lastPrimitive)
         {
-            first = filled(word, primitives[pb + P_FILL]);
-            second = filled(word + 1u, primitives[pb + P_FILL]);
-            touched = true;
-            continue;
+            combined = ivec4(0);
+            lastPrimitive = primIdx;
+        }
+        int y = int(rows[rb + R_Y]);
+        int left = int(rows[rb + R_LEFT]), right = int(rows[rb + R_RIGHT]);
+        if (SERIAL_CARRY)
+        {
+            if (right < left) continue;
+        }
+        else
+        {
+            if (uint(y) != uy || baseX + subCount - 1 < left || baseX > right) continue;
         }
 
-        flags = primitives[pb + P_FLAGS];
-        int n = flag(F_MAJOR_ON_LEFT) ? x - left : right - x;
+        pb = primIdx * PRIMITIVE_WORDS;
+        uint kind = primitives[pb + P_KIND];
+        flags = kind == KIND_FILL ? 0u : primitives[pb + P_FLAGS];
 
-        // Rdp.DrawCopyScaled for one pixel: its own texel, no combiner and no blender. The row's values here are the
-        // major edge's, not stepped to the first drawn pixel, which is how the CPU path at a multiple does it - see §11.3.
-        if (kind == KIND_COPY)
+        if (kind == KIND_TWO_CYCLE)
         {
             texture_ = primitives[pb + P_TEXTURE];
             tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
             tileBase = primitives[pb + P_TILES] * TILE_WORDS;
-
-            int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
-            int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
-            int vw = int(rows[rb + R_VALUES + ATTRIBUTE_W]) + pint(P_STEPS + ATTRIBUTE_W) * n;
-            int ds = pint(P_STEPS + ATTRIBUTE_S), dt = pint(P_STEPS + ATTRIBUTE_T), dw = pint(P_STEPS + ATTRIBUTE_W);
-
-            ivec2 st = textureCoordinates(vs, vt, vw);
-            int from = levelOfDetail(vs + ds, vt + dt, vw + dw, vs + (ds << 1), vt + (dt << 1), vw + (dw << 1), pint(P_TILE), pint(P_MAXLEVEL)).x;
-            uvec2 texels = copyTexels(st.x, st.y, from);
-
-            // A sixteen-bit image takes the top two bytes, both kept or both not by the first texel's low bit.
-            uint value = texels.x >> 16;
-            if (flag(F_ALPHA_COMPARE) && (value & 1u) == 0u) continue;
-
-            first = value | ((value & 1u) * 3u) << 16;
-            touched = true;
-            continue;
-        }
-
-        // Rdp.DrawOneCycle for one pixel: the row's values at its first pixel, stepped to this one.
-
-        int mask = coverageMask(x, left, right);
-        int coverage = bitCount(mask);
-        bool coverageBit = (mask & 0x80) != 0;
-        ivec2 firstSample = coverageOffset(mask);
-
-        for (uint c = 0u; c < 4u; c++)
-        {
-            int value = int(rows[rb + R_VALUES + c]) + pint(P_STEPS + c) * n;
-            shade[c] = correctShade(value >> 14, pint(P_SHADE_DX + c), pint(P_SHADE_DY + c), firstSample, coverage);
-        }
-
-        int zValue = flag(F_PRIMITIVE_DEPTH) ? pint(P_PRIMITIVE_Z) : int(rows[rb + R_VALUES + 4u]) + pint(P_STEPS + 4u) * n;
-        int z = correctDepth((zValue >> 10) & 0x3FFFFF, pint(P_DEPTH_DX), pint(P_DEPTH_DY), firstSample, coverage);
-
-        int ditherColor = 7, ditherAlpha = 0;
-        if (flag(F_DITHER))
-        {
-            int index = (((y >> (flag(F_SCISSOR_FIELD) ? 1 : 0)) & 3) << 2) | (x & 3);
-            int modes = pint(P_MODES);
-            int rgb = modes & 3, alphaMode = (modes >> 2) & 3;
-            int pattern = rgb == 0 || rgb == 2 ? MAGIC_SQUARE[index] : BAYER[index];
-            ditherColor = rgb == 0 ? MAGIC_SQUARE[index] : rgb == 1 ? BAYER[index] : rgb == 2 ? 0 : 7;
-            ditherAlpha = alphaMode == 0 ? pattern : alphaMode == 1 ? ~pattern & 7 : 0;
-        }
-
-        texture_ = primitives[pb + P_TEXTURE];
-
-        // Rdp.DrawTwoCycle for one pixel. Its two cycles are pipelined: this pixel's first run before its
-        // predecessor's last blend, so that blend reads the NEXT pixel's shade alpha - see Mars_Gpu.md §10.
-        if (kind == KIND_TWO_CYCLE)
-        {
-            tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
-            tileBase = primitives[pb + P_TILES] * TILE_WORDS;
             int tile = pint(P_TILE), maxLevel = pint(P_MAXLEVEL);
-
             uint span = rows[rb + R_SPAN];
             bool nextRowDrawn = (span & S_NEXT_ROW_DRAWN) != 0u;
             int length = (span & S_LENGTH_THREE) != 0u ? 3 : 0;
             int last = right - left;
             int direction = flag(F_MAJOR_ON_LEFT) ? 1 : -1;
+            bool pastShifts = SERIAL_CARRY && ((pint(P_BLEND) >> 6) & 3) == 1;
 
-            int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
-            int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
-            int vw = int(rows[rb + R_VALUES + ATTRIBUTE_W]) + pint(P_STEPS + ATTRIBUTE_W) * n;
-            int ds = pint(P_STEPS + ATTRIBUTE_S), dt = pint(P_STEPS + ATTRIBUTE_T), dw = pint(P_STEPS + ATTRIBUTE_W);
+            // Unified loop: SERIAL_CARRY pipelines k = 0..=last+1 (one firstCycles call site); parallel shades sub = 0..subCount.
+            int loopCount = SERIAL_CARRY ? last + 2 : subCount;
+            int curMask = 0, curCompareAlpha = 0, curDitherColor = 7, curDitherAlpha = 0;
+            int curX = flag(F_MAJOR_ON_LEFT) ? left : right;
 
-            twoCycleTexels(vs, vt, vw, ds, dt, dw, false, nextRowDrawn, length, tile, maxLevel);
-            int compareAlpha = combineFirstCycle(ditherAlpha, coverage);
-
-            // The second cycle reads the second texel as texel 0 and the first as texel 1.
-            ivec4 swapped = texel0;
-            texel0 = texel1;
-            texel1 = swapped;
-            coverage = combine(ditherAlpha, coverage);
-
-            int memoryCoverage = readMemory(word, first, second);
-            bool blend, overflow;
-            if (!compareDepth(depth, z, pint(P_DELTA_Z), pint(P_DELTA_Z_ENCODED), memoryCoverage, coverage, blend, overflow)) continue;
-            if (flag(F_ANTIALIAS) ? coverage == 0 : !coverageBit) continue;
-
-            // The first blend is never divided; a primitive whose first cycle weighs memory alpha is declined, so its shifts are zero.
-            ivec3 blended = blendEquation(pint(P_BLEND), pixel, false, 0, 0);
-
-            // The next pixel's shade alpha, which is the one thing its first cycles change that this pixel's last blend reads.
-            int nextX = x + direction;
-            int nextMask = n < last ? coverageMask(nextX, left, right) : 0;
-            int nextValue = int(rows[rb + R_VALUES + 3u]) + pint(P_STEPS + 3u) * (n + 1);
-            int nextShade = correctShade(nextValue >> 14, pint(P_SHADE_DX + 3u), pint(P_SHADE_DY + 3u), coverageOffset(nextMask), bitCount(nextMask));
-
-            int nextDitherAlpha = 0;
-            if (flag(F_DITHER))
+            for (int k = 0; k < loopCount; k++)
             {
-                int index = (((y >> (flag(F_SCISSOR_FIELD) ? 1 : 0)) & 3) << 2) | (nextX & 3);
-                int modes = pint(P_MODES);
-                int rgb = modes & 3, alphaMode = (modes >> 2) & 3;
-                int pattern = (rgb == 0 || rgb == 2) ? MAGIC_SQUARE[index] : BAYER[index];
-                nextDitherAlpha = alphaMode == 0 ? pattern : alphaMode == 1 ? ~pattern & 7 : 0;
+                int px = SERIAL_CARRY ? (curX - direction) : (baseX + k);
+                if (!SERIAL_CARRY && (px < left || px > right)) continue;
+
+                uint word = parWord, depthAt = k == 0 ? parDepthAt0 : parDepthAt1;
+                bool odd = !SERIAL_CARRY && (push.pixelWords == 0u && k == 1);
+                uint first = parFirst, second = parSecond, depth = k == 0 ? parDepth0 : parDepth1;
+                bool touched = false, depthTouched = false;
+
+                int cov = 0, memCov = 7, z = 0;
+                bool write = false, blend = false, overflow = false;
+                ivec3 blended = ivec3(0);
+                int prevCompareAlpha = curCompareAlpha, prevDitherColor = curDitherColor;
+
+                if (SERIAL_CARRY)
+                {
+                    if (k > 0)
+                    {
+                        int n = k - 1;
+                        cov = bitCount(curMask);
+                        bool covBit = (curMask & 0x80) != 0;
+                        ivec2 firstSample = coverageOffset(curMask);
+                        int zValue = flag(F_PRIMITIVE_DEPTH) ? pint(P_PRIMITIVE_Z) : int(rows[rb + R_VALUES + 4u]) + pint(P_STEPS + 4u) * n;
+                        z = correctDepth((zValue >> 10) & 0x3FFFFF, pint(P_DEPTH_DX), pint(P_DEPTH_DY), firstSample, cov);
+
+                        ivec4 swapped = texel0;
+                        texel0 = texel1;
+                        texel1 = swapped;
+                        cov = combine(curDitherAlpha, cov);
+
+                        pixelAddress(px, y, word, odd, depthAt);
+                        first = word < push.memoryWords ? memory[word] : 0u;
+                        second = push.pixelWords == 2u && word + 1u < push.memoryWords ? memory[word + 1u] : 0u;
+                        depth = depthAt < push.memoryWords ? memory[depthAt] : 0u;
+
+                        memCov = readMemory(word, odd, first, second);
+                        int pastShiftA, pastShiftB;
+                        write = compareDepth(depth, z, pint(P_DELTA_Z), pint(P_DELTA_Z_ENCODED), memCov, pastShifts, pastStoredEncoded, pastShiftA, pastShiftB, cov, blend, overflow)
+                            && (flag(F_ANTIALIAS) ? cov != 0 : covBit);
+                        if (write) blended = blendEquation(pint(P_BLEND), pixel, false, pastShiftA, pastShiftB);
+                    }
+
+                    int nextMask = k <= last ? coverageMask(curX, left, right) : 0;
+                    int nextDitherColor, nextDitherAlpha;
+                    int nextCompareAlpha = twoCycleFirstCycles(curX, y, k, nextMask, k > last, nextRowDrawn, length, tile, maxLevel, nextDitherColor, nextDitherAlpha);
+                    curMask = nextMask;
+                    curCompareAlpha = nextCompareAlpha;
+                    curDitherColor = nextDitherColor;
+                    curDitherAlpha = nextDitherAlpha;
+                    curX += direction;
+                    if (k == 0) continue;
+                }
+                else
+                {
+                    int n = flag(F_MAJOR_ON_LEFT) ? px - left : right - px;
+                    int mask = coverageMask(px, left, right);
+                    cov = bitCount(mask);
+                    bool covBit = (mask & 0x80) != 0;
+                    ivec2 firstSample = coverageOffset(mask);
+                    int zValue = flag(F_PRIMITIVE_DEPTH) ? pint(P_PRIMITIVE_Z) : int(rows[rb + R_VALUES + 4u]) + pint(P_STEPS + 4u) * n;
+                    z = correctDepth((zValue >> 10) & 0x3FFFFF, pint(P_DEPTH_DX), pint(P_DEPTH_DY), firstSample, cov);
+
+                    int ditherAlpha;
+                    prevCompareAlpha = twoCycleFirstCycles(px, y, n, mask, false, nextRowDrawn, length, tile, maxLevel, prevDitherColor, ditherAlpha);
+
+                    ivec4 swapped = texel0;
+                    texel0 = texel1;
+                    texel1 = swapped;
+                    cov = combine(ditherAlpha, cov);
+
+                    memCov = readMemory(word, odd, first, second);
+                    int pastStored = 0, pastShiftA, pastShiftB;
+                    bool depthOk = compareDepth(depth, z, pint(P_DELTA_Z), pint(P_DELTA_Z_ENCODED), memCov, false, pastStored, pastShiftA, pastShiftB, cov, blend, overflow);
+                    maybeStorePastZ(px, left, right, pastStored);
+                    write = depthOk && (flag(F_ANTIALIAS) ? cov != 0 : covBit);
+                    if (write)
+                    {
+                        blended = blendEquation(pint(P_BLEND), pixel, false, 0, 0);
+                        int nextX = px + direction;
+                        int nextMask = n < last ? coverageMask(nextX, left, right) : 0;
+                        int nextValue = int(rows[rb + R_VALUES + 3u]) + pint(P_STEPS + 3u) * (n + 1);
+                        int nextShade = correctShade(nextValue >> 14, pint(P_SHADE_DX + 3u), pint(P_SHADE_DY + 3u), coverageOffset(nextMask), bitCount(nextMask));
+                        int unusedColor;
+                        int nextDitherAlpha = ditherValues(nextX, y, unusedColor);
+                        blenderShadeAlpha = nextShade + nextDitherAlpha;
+                        if ((blenderShadeAlpha & 0x100) != 0) blenderShadeAlpha = 0xFF;
+                    }
+                }
+
+                if (write && (!flag(F_ALPHA_COMPARE) || prevCompareAlpha >= (flag(F_DITHER_ALPHA) ? 0 : pint(P_BLEND_COLOR + 3u))))
+                {
+                    ivec3 twoColor = blendCycle(pint(P_BLEND2), ivec4(blended, 0), prevDitherColor, blend, overflow, blendShiftA, blendShiftB) & 0xFF;
+                    writeMemoryPixel(word, odd, twoColor, finalCoverage(blend, cov, memCov), first, second, touched);
+                    if (flag(F_DEPTH_UPDATE))
+                    {
+                        depth = packDepth(z, pint(P_DELTA_Z_ENCODED));
+                        depthTouched = true;
+                    }
+                }
+
+                if (SERIAL_CARRY)
+                {
+                    if (touched)
+                    {
+                        if (word < push.memoryWords) memory[word] = first;
+                        if (push.pixelWords == 2u && word + 1u < push.memoryWords) memory[word + 1u] = second;
+                    }
+                    if (depthTouched && depthAt < push.memoryWords) memory[depthAt] = depth;
+                }
+                else
+                {
+                    if (touched) { parFirst = first; parSecond = second; parTouched = true; }
+                    if (depthTouched)
+                    {
+                        if (k == 0) { parDepth0 = depth; parDepth0Touched = true; }
+                        else { parDepth1 = depth; parDepth1Touched = true; }
+                    }
+                }
             }
-
-            blenderShadeAlpha = nextShade + nextDitherAlpha;
-            if ((blenderShadeAlpha & 0x100) != 0) blenderShadeAlpha = 0xFF;
-
-            if (flag(F_ALPHA_COMPARE) && compareAlpha < (flag(F_DITHER_ALPHA) ? 0 : pint(P_BLEND_COLOR + 3u))) continue;
-
-            ivec3 twoColor = blendCycle(pint(P_BLEND2), ivec4(blended, 0), ditherColor, blend, overflow, blendShiftA, blendShiftB) & 0xFF;
-
-            int twoStored = finalCoverage(blend, coverage, memoryCoverage);
-            int twoModes = pint(P_MODES);
-            if (((twoModes >> 8) & 3) == 2)
-            {
-                int packed;
-                if (((twoModes >> 10) & 7) == 0) packed = ((twoColor.r & ~7) << 8) | ((twoColor.g & ~7) << 3) | ((twoColor.b & ~7) >> 2);
-                else { packed = (twoColor.r << 8) | (twoStored << 5); twoStored = 0; }
-
-                first = uint((packed | (twoStored >> 2)) & 0xFFFF) | uint(twoStored & 3) << 16;
-                touched = true;
-            }
-            else if (word + 1u < push.memoryWords)
-            {
-                first = uint((twoColor.r << 8) | twoColor.g) | uint((twoColor.g & 1) * 3) << 16;
-                second = uint((twoColor.b << 8) | ((twoStored << 5) & 0xFF));
-                touched = true;
-            }
-
-            if (flag(F_DEPTH_UPDATE))
-            {
-                int deltaZEncoded = pint(P_DELTA_Z_ENCODED);
-                depth = uint((compressDepth(z & 0x3FFFF) | (deltaZEncoded >> 2)) & 0xFFFF) | uint(deltaZEncoded & 3) << 16;
-                depthTouched = true;
-            }
-
             continue;
         }
 
-        if (tflag(T_TEXEL0 | T_TEXEL1 | T_LOD_FRACTION))
+        // KIND_FILL, KIND_COPY, and KIND_ONE_CYCLE unified loop.
+        int stepCount = SERIAL_CARRY ? (right - left + 1) : subCount;
+        int direction = (kind == KIND_FILL || flag(F_MAJOR_ON_LEFT)) ? 1 : -1;
+        int startX = SERIAL_CARRY ? (direction > 0 ? left : right) : baseX;
+
+        for (int s = 0; s < stepCount; s++)
         {
-            tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
-            tileBase = primitives[pb + P_TILES] * TILE_WORDS;
-            int tile = pint(P_TILE), maxLevel = pint(P_MAXLEVEL);
+            int x = SERIAL_CARRY ? (startX + s * direction) : (startX + s);
+            if (!SERIAL_CARRY && (x < left || x > right)) continue;
 
-            int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
-            int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
-            int vw = int(rows[rb + R_VALUES + ATTRIBUTE_W]) + pint(P_STEPS + ATTRIBUTE_W) * n;
-            int ds = pint(P_STEPS + ATTRIBUTE_S), dt = pint(P_STEPS + ATTRIBUTE_T), dw = pint(P_STEPS + ATTRIBUTE_W);
+            uint word = parWord, depthAt = s == 0 ? parDepthAt0 : parDepthAt1;
+            bool odd = !SERIAL_CARRY && (push.pixelWords == 0u && s == 1);
+            uint first = parFirst, second = parSecond, depth = s == 0 ? parDepth0 : parDepth1;
+            bool touched = false, depthTouched = false;
 
-            uint span = rows[rb + R_SPAN];
-            bool nextRowDrawn = (span & S_NEXT_ROW_DRAWN) != 0u, longSpan = (span & S_LONG_SPAN) != 0u;
-            bool midSpan = (span & S_MID_SPAN) != 0u, oneBeforeMid = (span & S_ONE_BEFORE_MID) != 0u;
-            int last = right - left;
-
-            // Each pixel's level is what its predecessor measured for its texel 1, which is this pixel's own measurement - see Mars_Gpu.md §7.3.
-            int levelTile = tile;
-            if (tflag(T_LOD | T_LOD_FRACTION))
+            if (SERIAL_CARRY)
             {
-                ivec2 level = pixelLevelOfDetail(vs, vt, vw, ds, dt, dw, nextRowDrawn, n == last, n == last - 1, longSpan, midSpan, tile, maxLevel);
-                levelTile = level.x;
-                lodFraction = level.y;
+                pixelAddress(x, y, word, odd, depthAt);
+                first = word < push.memoryWords ? memory[word] : 0u;
+                second = push.pixelWords == 2u && word + 1u < push.memoryWords ? memory[word + 1u] : 0u;
+                depth = depthAt < push.memoryWords ? memory[depthAt] : 0u;
             }
 
-            if (tflag(T_TEXEL0 | T_TEXEL1))
+            if (kind == KIND_FILL)
             {
-                ivec2 st = textureCoordinates(vs, vt, vw);
-                texel0 = texelAt(st.x, st.y, levelTile, tflag(T_BILINEAR));
-
-                if (tflag(T_TEXEL1))
+                uint fillColor = primitives[pb + P_FILL];
+                if (push.pixelWords == 0u)
                 {
-                    int nextTile = tile;
-                    if (tflag(T_LOD | T_LOD_FRACTION))
-                        nextTile = n < last
-                            ? pixelLevelOfDetail(vs + ds, vt + dt, vw + dw, ds, dt, dw, nextRowDrawn, n + 1 == last, n + 1 == last - 1, longSpan, midSpan, tile, maxLevel).x
-                            : afterSpanTile(vs + ds, vt + dt, vw + dw, ds, dt, dw, nextRowDrawn, longSpan, midSpan, oneBeforeMid, tile, maxLevel);
+                    if (word < push.memoryWords) { writeByte(first, odd, fillByte(word * 2u + (odd ? 1u : 0u), fillColor), true); touched = true; }
+                }
+                else
+                {
+                    first = filled(word, fillColor);
+                    second = filled(word + 1u, fillColor);
+                    touched = true;
+                }
+            }
+            else if (kind == KIND_COPY)
+            {
+                shadeCopyPixel(x, left, right, word, odd, first, touched);
+            }
+            else
+            {
+                shadeOneCyclePixel(x, y, left, right, word, odd, first, second, depth, touched, depthTouched, pastStoredEncoded);
+            }
 
-                    // The next pixel's texel of a long span's last pixel is the next row's first - see Mars_RdpTextures.md §6.
-                    ivec3 r = rowStart();
-                    st = (n == last && longSpan && nextRowDrawn) ? textureCoordinates(r.x, r.y, r.z) : textureCoordinates(vs + ds, vt + dt, vw + dw);
-                    texel1 = texelAt(st.x, st.y, nextTile, tflag(T_BILINEAR));
+            if (SERIAL_CARRY)
+            {
+                if (touched)
+                {
+                    if (word < push.memoryWords) memory[word] = first;
+                    if (push.pixelWords == 2u && word + 1u < push.memoryWords) memory[word + 1u] = second;
+                }
+                if (depthTouched && depthAt < push.memoryWords) memory[depthAt] = depth;
+            }
+            else
+            {
+                if (touched) { parFirst = first; parSecond = second; parTouched = true; }
+                if (depthTouched)
+                {
+                    if (s == 0) { parDepth0 = depth; parDepth0Touched = true; }
+                    else { parDepth1 = depth; parDepth1Touched = true; }
                 }
             }
         }
-
-        coverage = combine(ditherAlpha, coverage);
-        int memoryCoverage = readMemory(word, first, second);
-
-        bool blend, overflow;
-        if (!compareDepth(depth, z, pint(P_DELTA_Z), pint(P_DELTA_Z_ENCODED), memoryCoverage, coverage, blend, overflow)) continue;
-
-        if (flag(F_ALPHA_COMPARE) && pixel.a < (flag(F_DITHER_ALPHA) ? 0 : pint(P_BLEND_COLOR + 3u))) continue;
-        if (flag(F_ANTIALIAS) ? coverage == 0 : !coverageBit) continue;
-
-        ivec3 color = blendCycle(pint(P_BLEND), pixel, ditherColor, blend, overflow, blendShiftA, blendShiftB) & 0xFF;
-
-        // Rdp.WriteMemory, sixteen and thirty-two bits.
-        int stored = finalCoverage(blend, coverage, memoryCoverage);
-        int imageModes = pint(P_MODES);
-        if (((imageModes >> 8) & 3) == 2)
-        {
-            int packed;
-            if (((imageModes >> 10) & 7) == 0) packed = ((color.r & ~7) << 8) | ((color.g & ~7) << 3) | ((color.b & ~7) >> 2);
-            else { packed = (color.r << 8) | (stored << 5); stored = 0; }
-
-            first = uint((packed | (stored >> 2)) & 0xFFFF) | uint(stored & 3) << 16;
-            touched = true;
-        }
-        else if (word + 1u < push.memoryWords)
-        {
-            first = uint((color.r << 8) | color.g) | uint((color.g & 1) * 3) << 16;
-            second = uint((color.b << 8) | ((stored << 5) & 0xFF));
-            touched = true;
-        }
-
-        // Rdp.StoreDepth.
-        if (flag(F_DEPTH_UPDATE))
-        {
-            int deltaZEncoded = pint(P_DELTA_Z_ENCODED);
-            depth = uint((compressDepth(z & 0x3FFFF) | (deltaZEncoded >> 2)) & 0xFFFF) | uint(deltaZEncoded & 3) << 16;
-            depthTouched = true;
-        }
     }
 
-    if (touched)
+    if (SERIAL_CARRY)
     {
-        if (word < push.memoryWords) memory[word] = first;
-        if (push.pixelWords == 2u && word + 1u < push.memoryWords) memory[word + 1u] = second;
+        memory[push.memoryWords] = encodePastZ(pastStoredEncoded);
     }
-
-    if (depthTouched && depthAt < push.memoryWords) memory[depthAt] = depth;
+    else
+    {
+        if (parTouched)
+        {
+            if (parWord < push.memoryWords) memory[parWord] = parFirst;
+            if (push.pixelWords == 2u && parWord + 1u < push.memoryWords) memory[parWord + 1u] = parSecond;
+        }
+        if (parDepth0Touched && parDepthAt0 < push.memoryWords) memory[parDepthAt0] = parDepth0;
+        if (parDepth1Touched && parDepthAt1 < push.memoryWords) memory[parDepthAt1] = parDepth1;
+    }
 }

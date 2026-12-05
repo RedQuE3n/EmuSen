@@ -1,7 +1,7 @@
 //! A processor at the multiple that walks and hands its rows to a device instead of shading them: C#'s `Rdp.Gpu.cs`, the record
 //! layouts `shade.comp`'s. See Mars_Gpu.md §5 and §6.
 
-use super::{Declined, GpuRasteriser};
+use super::GpuRasteriser;
 use crate::rdp::depth::delta_z_encoding;
 use crate::rdp::{ATTRIBUTE_S, ATTRIBUTE_Z, ATTRIBUTES, COPY_CYCLE, Color, CombinerSelectors, FILL_CYCLE, ONE_CYCLE, Rdp, Rows, TWO_CYCLE};
 
@@ -30,20 +30,16 @@ impl Rdp {
     /// `RecordForTheDevice`: the primitive walked here, its rows written down for the device instead of shaded.
     pub(crate) fn record_for_the_device(&mut self, gpu: &mut GpuRasteriser, rows: Rows, major_on_left: bool, tile: i32, max_level: i32) {
         let cycle = self.modes.cycle_type;
-        // A thirty-two-bit image in copy mode draws nothing on the CPU path either, so there is nothing to decline (Mars_Rdp.md §11).
-        if cycle == COPY_CYCLE && self.color_image_size == 3 {
+        // A 32-bit copy or 4-bit fill draws nothing on the CPU path either.
+        if (cycle == COPY_CYCLE && self.color_image_size == 3) || (cycle == FILL_CYCLE && self.color_image_size == 0) {
             return;
         }
-        if cycle != FILL_CYCLE && cycle != COPY_CYCLE && !self.the_device_shades_this_primitive() {
-            gpu.not_shaded(Declined::Carry);
-            return;
-        }
-        gpu.image(self.color_image & !((self.color_image_bytes - 1).max(0) as u32), self.color_image_width, if self.color_image_bytes == 1 { 0 } else { self.color_image_bytes });
+        let align = if self.color_image_bytes > 1 { (self.color_image_bytes - 1) as u32 } else { 0 };
+        gpu.image(self.color_image & !align, self.color_image_width, self.color_image_bytes);
         gpu.depth_image(self.depth_image);
-        if !gpu.shades() {
-            gpu.not_shaded(Declined::Image);
-            return;
-        }
+
+        let serial = self.needs_serial(rows, cycle);
+        gpu.set_serial(serial);
 
         if cycle == FILL_CYCLE {
             let (filled, fill) = gpu.primitive();
@@ -53,7 +49,7 @@ impl Rdp {
                 let yu = y as usize;
                 if self.span_drawn[yu] {
                     let (left, right) = (self.span_left[yu], self.span_right[yu]);
-                    gpu.row(filled, y, left, right, (right - left.max(self.color_image_width) + 1).max(0));
+                    gpu.row(filled, y, left, right, false, true, false);
                 }
             }
             return;
@@ -61,15 +57,55 @@ impl Rdp {
         self.record_shaded(gpu, rows, major_on_left, tile, max_level);
     }
 
-    /// In the two-cycle mode the second cycle's COMBINED is this pixel's first cycle and is fine; the first cycle's is the pixel before.
-    /// The first blend weighing memory alpha carries the previous pixel's depth slope (Mars_Gpu.md §10.1).
-    fn the_device_shades_this_primitive(&self) -> bool {
+    /// True when the primitive needs sequential pixel execution: cross-pixel carries, odd 4/8-bit alignment, overlapping depth, or past-width wraps.
+    fn needs_serial(&mut self, rows: Rows, cycle: i32) -> bool {
         let m = &self.modes;
-        if m.cycle_type == ONE_CYCLE {
-            !reads_combined(&m.second_combine_cycle)
-        } else {
-            !reads_combined(&m.first_combine_cycle) && m.first_blend_cycle.second_alpha != 1 && !m.convert_one
+        if cycle == ONE_CYCLE && reads_combined(&m.second_combine_cycle) {
+            return true;
         }
+        if cycle == TWO_CYCLE && (reads_combined(&m.first_combine_cycle) || m.first_blend_cycle.second_alpha == 1) {
+            return true;
+        }
+        if self.color_image_size <= 1 && ((self.color_image & 1) != 0 || (self.color_image_width & 1) != 0) {
+            return true;
+        }
+        if cycle <= TWO_CYCLE && (m.depth_compare || m.depth_update) && self.color_overlaps_depth(rows) {
+            return true;
+        }
+        self.writes_past_width(rows, cycle)
+    }
+
+    fn color_overlaps_depth(&self, rows: Rows) -> bool {
+        if rows.0 > rows.1 {
+            return false;
+        }
+        let align = if self.color_image_bytes > 1 { (self.color_image_bytes - 1) as u32 } else { 0 };
+        let color = (self.color_image & !align) as i64;
+        let width = self.color_image_width as i64;
+        let bytes = self.color_image_bytes.max(1) as i64;
+        let min_pixel = rows.0.max(0) as i64 * width;
+        let max_pixel = (rows.1.max(0) as i64 + 1) * width;
+        let (c_from, c_to) = (color + min_pixel * bytes, color + max_pixel * bytes);
+        let (d_from, d_to) = ((self.depth_image & !1) as i64 + min_pixel * 2, (self.depth_image & !1) as i64 + (max_pixel + 1) * 2);
+        c_from < d_to && d_from < c_to
+    }
+
+    fn writes_past_width(&mut self, rows: Rows, cycle: i32) -> bool {
+        let width = self.color_image_width;
+        for y in rows.0..=rows.1 {
+            let yu = y as usize;
+            if !self.span_drawn[yu] {
+                continue;
+            }
+            let (left, right) = (self.span_left[yu], self.span_right[yu]);
+            if right < left || right < width {
+                continue;
+            }
+            if cycle >= COPY_CYCLE || self.covered_past_the_width(y, left, right) > 0 {
+                return true;
+            }
+        }
+        false
     }
 
     /// `RecordTiles`: the eight tiles as the shader reads them, four words each (Mars_Gpu.md §7.1).
@@ -209,8 +245,7 @@ impl Rdp {
                 continue;
             }
             let (left, right) = (self.span_left[yu], self.span_right[yu]);
-            let covered = self.covered_past_the_width(y, left, right);
-            let Some(row) = gpu.row(primitive, y, left, right, covered) else { continue };
+            let Some(row) = gpu.row(primitive, y, left, right, !copy, major_on_left, m.depth_compare) else { continue };
 
             // The row's values at its first pixel, as DrawOneCycle steps them there from the major edge.
             let clipped = if major_on_left { left - self.span_major_x[yu] } else { self.span_major_x[yu] - right };

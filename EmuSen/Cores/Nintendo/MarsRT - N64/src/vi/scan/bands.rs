@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use super::walker::{Pass, Walker};
-use super::{Job, Rasters, View};
+use super::{Job, Picture, Rasters, View, box_average, compose_band, write_device_and_compose_band, write_device_picture_band};
 
 /// `Vi.MinimumBandRows`: a band shorter than this is not worth its hand-over.
 const MINIMUM_BAND_ROWS: i32 = 32;
@@ -30,15 +30,60 @@ const SUBMITTED: u32 = 1;
 const DONE: u32 = 2;
 const STOP: u32 = 3;
 
-/// One band handed to a helper: the pass it reads and the rows and bytes of the raster it writes, alive until the helper's `DONE`.
+/// One band's payload, holding disjoint slices kept alive by the presenter until `DONE`.
+enum Kind {
+    Walk {
+        pass: *const Pass<'static>,
+        chunk: *mut u8,
+        len: usize,
+        at: usize,
+        length: usize,
+        from: i32,
+        to: i32,
+    },
+    DevicePicture {
+        picture: Picture,
+        chunk: *mut u8,
+        len: usize,
+        at: usize,
+        length: usize,
+        raster_width: i32,
+        words: *const u32,
+        words_len: usize,
+        from: i32,
+        to: i32,
+    },
+    DeviceAndCompose {
+        picture: Picture,
+        raster_chunk: *mut u8,
+        frame_chunk: *mut u8,
+        row_bytes: usize,
+        repeat: usize,
+        words: *const u32,
+        words_len: usize,
+        y_from: usize,
+        y_to: usize,
+    },
+    BoxAverage {
+        source: *const u8,
+        source_len: usize,
+        source_width: usize,
+        side: usize,
+        into: *mut u8,
+        into_len: usize,
+    },
+    Compose {
+        raster: *const u8,
+        frame: *mut u8,
+        row_bytes: usize,
+        repeat: usize,
+        rows: usize,
+    },
+}
+
+/// One band handed to a helper, alive until the helper signals `DONE`.
 struct Task {
-    pass: *const Pass<'static>,
-    chunk: *mut u8,
-    len: usize,
-    at: usize,
-    length: usize,
-    from: i32,
-    to: i32,
+    kind: Kind,
     /// A test's hold: the helper waits here, before its rows, until the flag is set.
     #[cfg(test)]
     hold: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -74,56 +119,22 @@ pub(super) struct Bands {
 pub(super) type Hold = Option<(usize, Arc<std::sync::atomic::AtomicBool>)>;
 
 impl Bands {
-    /// `Vi.Walk`'s bands: the rows split into `count` runs, the first walked here and each other on a helper, and every one finished
-    /// before this returns, a panic included; one band is the walk of `Walker::walk` itself.
-    #[allow(clippy::too_many_arguments)]
-    pub fn walk(&mut self, walker: &mut Walker, count: usize, job: &Job, view: View, scaled: Option<View>, rasters: &mut Rasters, #[cfg(test)] hold: Hold) {
-        let pass = Pass::new(job, view, scaled);
-        let rows = pass.picture.rows;
-        let bands = (rows / MINIMUM_BAND_ROWS).clamp(1, count.clamp(1, MAXIMUM_BANDS) as i32) as usize;
-        self.last = bands;
-        if bands == 1 {
-            walker.walk(job, view, scaled, rasters);
-            return;
-        }
-        rasters.output_scale = job.scale();
-        let raster = rasters.at(job.scale());
-        let length = raster.len();
+    fn band_count(rows: i32, count: usize) -> usize {
+        (rows / MINIMUM_BAND_ROWS).clamp(1, count.clamp(1, MAXIMUM_BANDS) as i32) as usize
+    }
+
+    fn run_bands(&mut self, bands: usize, mut task_for: impl FnMut(usize) -> Task, own: impl FnOnce()) {
         while self.helpers.len() < bands - 1 {
             self.helpers.push(Helper::start(self.helpers.len() + 1));
         }
-
-        // Band b is rows [rows·b/n, rows·(b+1)/n), and its chunk starts at its first row's line, where the band before it stops writing.
-        let first_row = |b: usize| (rows as i64 * b as i64 / bands as i64) as i32;
-        let starts: Vec<usize> = (0..=bands).map(|b| if b == 0 { 0 } else if b == bands { length } else { (pass.line(first_row(b)) * 4).clamp(0, length as i64) as usize }).collect();
-        let mut rest = raster;
-        let mut chunks = Vec::with_capacity(bands);
-        for b in 0..bands {
-            let (chunk, tail) = rest.split_at_mut(starts[b + 1] - starts[b]);
-            chunks.push(chunk);
-            rest = tail;
+        let mut tasks: [Option<Task>; MAXIMUM_BANDS] = [const { None }; MAXIMUM_BANDS];
+        for (slot, b) in tasks[..bands - 1].iter_mut().zip(1..bands) {
+            *slot = Some(task_for(b));
         }
-        let mut chunks = chunks.into_iter();
-        let own = chunks.next().expect("a first band");
-
-        // SAFETY: the pass outlives every task, since each helper is waited for below before this frame returns or unwinds.
-        let erased = (&pass as *const Pass).cast::<Pass<'static>>();
-        for (b, chunk) in chunks.enumerate() {
-            let b = b + 1;
-            let task = Task {
-                pass: erased,
-                chunk: chunk.as_mut_ptr(),
-                len: chunk.len(),
-                at: starts[b],
-                length,
-                from: first_row(b),
-                to: first_row(b + 1),
-                #[cfg(test)]
-                hold: hold.as_ref().filter(|(band, _)| *band == b).map(|(_, flag)| flag.clone()),
-            };
-            self.helpers[b - 1].submit(task);
+        for (helper, slot) in self.helpers[..bands - 1].iter_mut().zip(&mut tasks[..bands - 1]) {
+            helper.submit(slot.take().expect("prepared band task"));
         }
-        let mine = catch_unwind(AssertUnwindSafe(|| walker.band(&pass, own, 0, length, 0, first_row(1))));
+        let mine = catch_unwind(AssertUnwindSafe(own));
         let mut fault = mine.err();
         for helper in &mut self.helpers[..bands - 1] {
             if let Some(panic) = helper.wait() {
@@ -133,6 +144,206 @@ impl Bands {
         if let Some(panic) = fault {
             resume_unwind(panic);
         }
+    }
+
+    fn split_raster<'a>(raster: &'a mut [u8], bands: usize, mut byte_start: impl FnMut(usize) -> usize) -> (&'a mut [u8], [usize; MAXIMUM_BANDS + 1], [(*mut u8, usize); MAXIMUM_BANDS]) {
+        let length = raster.len();
+        let mut starts = [0usize; MAXIMUM_BANDS + 1];
+        for (b, slot) in starts.iter_mut().enumerate().take(bands + 1) {
+            *slot = if b == 0 { 0 } else if b == bands { length } else { byte_start(b) };
+        }
+        let (own, mut rest) = raster.split_at_mut(starts[1]);
+        let mut helper_chunks = [(std::ptr::null_mut::<u8>(), 0usize); MAXIMUM_BANDS];
+        for b in 1..bands {
+            let (chunk, tail) = rest.split_at_mut(starts[b + 1] - starts[b]);
+            helper_chunks[b - 1] = (chunk.as_mut_ptr(), chunk.len());
+            rest = tail;
+        }
+        (own, starts, helper_chunks)
+    }
+
+    /// `Vi.Walk`'s bands: the rows split into `count` runs, the first walked here and each other on a helper, and every one finished before this returns.
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk(&mut self, walker: &mut Walker, count: usize, job: &Job, view: View, scaled: Option<View>, rasters: &mut Rasters, #[cfg(test)] hold: Hold) {
+        let pass = Pass::new(job, view, scaled);
+        let rows = pass.picture.rows;
+        let bands = Self::band_count(rows, count);
+        self.last = bands;
+        if bands == 1 {
+            walker.walk(job, view, scaled, rasters);
+            return;
+        }
+        rasters.output_scale = job.scale();
+        let raster = rasters.at(job.scale());
+        let length = raster.len();
+
+        // Band b is rows [rows·b/n, rows·(b+1)/n), and its chunk starts at its first row's line, where the band before it stops writing.
+        let first_row = |b: usize| (rows as i64 * b as i64 / bands as i64) as i32;
+        let (own, starts, helper_chunks) = Self::split_raster(raster, bands, |b| (pass.line(first_row(b)) * 4).clamp(0, length as i64) as usize);
+
+        // SAFETY: the pass outlives every task, since each helper is waited for in `run_bands` before this frame returns or unwinds.
+        let erased = (&pass as *const Pass).cast::<Pass<'static>>();
+        self.run_bands(
+            bands,
+            |b| {
+                let (chunk, len) = helper_chunks[b - 1];
+                Task {
+                    kind: Kind::Walk { pass: erased, chunk, len, at: starts[b], length, from: first_row(b), to: first_row(b + 1) },
+                    #[cfg(test)]
+                    hold: hold.as_ref().filter(|(band, _)| *band == b).map(|(_, flag)| flag.clone()),
+                }
+            },
+            || walker.band(&pass, own, 0, length, 0, first_row(1)),
+        );
+    }
+
+    /// Writes the device's scanned picture into disjoint raster row bands across helpers.
+    pub fn write_device_picture(&mut self, count: usize, picture: &Picture, raster: &mut [u8], raster_width: i32, words: &[u32]) {
+        let splittable = picture.stride > 0 && picture.columns <= picture.stride;
+        let bands = if splittable { Self::band_count(picture.rows, count) } else { 1 };
+        self.last = bands;
+        let length = raster.len();
+        if bands == 1 {
+            write_device_picture_band(picture, raster, 0, length, raster_width, words, 0, picture.rows);
+            return;
+        }
+        let first_row = |b: usize| (picture.rows as i64 * b as i64 / bands as i64) as i32;
+        let line = |row: i32| picture.top as i64 * picture.stride as i64 + picture.left as i64 + if picture.lower { raster_width as i64 } else { 0 } + picture.stride as i64 * row as i64;
+        let (own, starts, helper_chunks) = Self::split_raster(raster, bands, |b| (line(first_row(b)) * 4).clamp(0, length as i64) as usize);
+        let (picture_val, words_ptr, words_len) = (*picture, words.as_ptr(), words.len());
+        self.run_bands(
+            bands,
+            |b| {
+                let (chunk, len) = helper_chunks[b - 1];
+                Task {
+                    kind: Kind::DevicePicture { picture: picture_val, chunk, len, at: starts[b], length, raster_width, words: words_ptr, words_len, from: first_row(b), to: first_row(b + 1) },
+                    #[cfg(test)]
+                    hold: None,
+                }
+            },
+            || write_device_picture_band(&picture_val, own, 0, length, raster_width, words, 0, first_row(1)),
+        );
+    }
+
+    /// Writes the device's picture into `raster` and composes `compose_rows` into `frame` in one banded pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_device_and_compose(&mut self, count: usize, picture: &Picture, raster: &mut [u8], raster_width: usize, words: &[u32], compose_rows: usize, repeat: usize, frame: &mut [u8]) {
+        let row_bytes = raster_width * 4;
+        let bands = Self::band_count(compose_rows as i32, count);
+        self.last = bands;
+        if bands == 1 {
+            write_device_and_compose_band(picture, &mut raster[..compose_rows * row_bytes], frame, row_bytes, repeat, words, 0, compose_rows);
+        } else {
+            let first_y = |b: usize| compose_rows * b / bands;
+            let own_rows = first_y(1);
+            let (own_raster, mut raster_rest) = raster[..compose_rows * row_bytes].split_at_mut(own_rows * row_bytes);
+            let (own_frame, mut frame_rest) = frame.split_at_mut(own_rows * repeat * row_bytes);
+            let mut helper_pairs = [(std::ptr::null_mut::<u8>(), std::ptr::null_mut::<u8>()); MAXIMUM_BANDS];
+            for b in 1..bands {
+                let rows = first_y(b + 1) - first_y(b);
+                let (rc, rt) = raster_rest.split_at_mut(rows * row_bytes);
+                let (fc, ft) = frame_rest.split_at_mut(rows * repeat * row_bytes);
+                helper_pairs[b - 1] = (rc.as_mut_ptr(), fc.as_mut_ptr());
+                raster_rest = rt;
+                frame_rest = ft;
+            }
+            let (picture_val, words_ptr, words_len) = (*picture, words.as_ptr(), words.len());
+            self.run_bands(
+                bands,
+                |b| {
+                    let (raster_chunk, frame_chunk) = helper_pairs[b - 1];
+                    Task {
+                        kind: Kind::DeviceAndCompose { picture: picture_val, raster_chunk, frame_chunk, row_bytes, repeat, words: words_ptr, words_len, y_from: first_y(b), y_to: first_y(b + 1) },
+                        #[cfg(test)]
+                        hold: None,
+                    }
+                },
+                || write_device_and_compose_band(&picture_val, own_raster, own_frame, row_bytes, repeat, words, 0, own_rows),
+            );
+        }
+        // Write any picture rows that fall below `compose_rows` into the raster without touching `frame`.
+        let step = picture.stride as usize / raster_width;
+        let first_pic_y = picture.top as usize * step + picture.lower as usize;
+        if picture.rows > 0 && first_pic_y + (picture.rows as usize - 1) * step >= compose_rows {
+            let tail_row = if compose_rows <= first_pic_y { 0 } else { (compose_rows - first_pic_y).div_ceil(step) };
+            if (tail_row as i32) < picture.rows {
+                let length = raster.len();
+                write_device_picture_band(picture, raster, 0, length, raster_width as i32, words, tail_row as i32, picture.rows);
+            }
+        }
+    }
+
+    /// Averages `source` into `into` across output-row bands.
+    pub fn box_average(&mut self, count: usize, source: &[u8], source_width: usize, side: usize, into: &mut [u8]) {
+        let width = source_width / side;
+        let lines = into.len() / (width * 4);
+        let src_line_bytes = side * source_width * 4;
+        let dst_line_bytes = width * 4;
+        let source = &source[..lines * src_line_bytes];
+        let bands = Self::band_count(lines as i32, count);
+        if bands == 1 {
+            box_average(source, source_width, side, into);
+            return;
+        }
+        let first_line = |b: usize| lines * b / bands;
+        let own_lines = first_line(1);
+        let (own, mut into_rest) = into.split_at_mut(own_lines * dst_line_bytes);
+        let mut helper_chunks = [(std::ptr::null_mut::<u8>(), 0usize); MAXIMUM_BANDS];
+        for b in 1..bands {
+            let n = first_line(b + 1) - first_line(b);
+            let (chunk, tail) = into_rest.split_at_mut(n * dst_line_bytes);
+            helper_chunks[b - 1] = (chunk.as_mut_ptr(), chunk.len());
+            into_rest = tail;
+        }
+        self.run_bands(
+            bands,
+            |b| {
+                let y0 = first_line(b);
+                let y1 = first_line(b + 1);
+                let src = &source[y0 * src_line_bytes..y1 * src_line_bytes];
+                let (into_ptr, into_len) = helper_chunks[b - 1];
+                Task {
+                    kind: Kind::BoxAverage { source: src.as_ptr(), source_len: src.len(), source_width, side, into: into_ptr, into_len },
+                    #[cfg(test)]
+                    hold: None,
+                }
+            },
+            || box_average(&source[..own_lines * src_line_bytes], source_width, side, own),
+        );
+    }
+
+    /// Composes `rows` raster lines into `frame` with opaque alpha across disjoint row bands.
+    pub fn compose(&mut self, count: usize, raster: &[u8], frame: &mut [u8], row_bytes: usize, repeat: usize, rows: usize) {
+        let (raster, frame) = (&raster[..rows * row_bytes], &mut frame[..rows * repeat * row_bytes]);
+        let bands = Self::band_count(rows as i32, count);
+        if bands == 1 {
+            compose_band(raster, frame, row_bytes, repeat, rows);
+            return;
+        }
+        let first_row = |b: usize| rows * b / bands;
+        let own_rows = first_row(1);
+        let (own, mut frame_rest) = frame.split_at_mut(own_rows * repeat * row_bytes);
+        let mut helper_chunks = [std::ptr::null_mut::<u8>(); MAXIMUM_BANDS];
+        for b in 1..bands {
+            let n = first_row(b + 1) - first_row(b);
+            let (chunk, tail) = frame_rest.split_at_mut(n * repeat * row_bytes);
+            helper_chunks[b - 1] = chunk.as_mut_ptr();
+            frame_rest = tail;
+        }
+        self.run_bands(
+            bands,
+            |b| {
+                let r0 = first_row(b);
+                let r1 = first_row(b + 1);
+                let src = &raster[r0 * row_bytes..r1 * row_bytes];
+                Task {
+                    kind: Kind::Compose { raster: src.as_ptr(), frame: helper_chunks[b - 1], row_bytes, repeat, rows: r1 - r0 },
+                    #[cfg(test)]
+                    hold: None,
+                }
+            },
+            || compose_band(&raster[..own_rows * row_bytes], own, row_bytes, repeat, own_rows),
+        );
     }
 }
 
@@ -183,6 +394,7 @@ impl Drop for Helper {
 
 fn serve(slot: &Slot) {
     let mut walker = Walker::default();
+    let mut spins = 0u32;
     loop {
         match slot.state.load(Acquire) {
             SUBMITTED => {
@@ -194,10 +406,39 @@ fn serve(slot: &Slot) {
                         thread::yield_now();
                     }
                 }
-                let ran = catch_unwind(AssertUnwindSafe(|| {
-                    // SAFETY: the presenter keeps the pass alive and this chunk unshared until it has seen DONE below.
-                    let (pass, chunk) = unsafe { (&*task.pass, std::slice::from_raw_parts_mut(task.chunk, task.len)) };
-                    walker.band(pass, chunk, task.at, task.length, task.from, task.to);
+                let ran = catch_unwind(AssertUnwindSafe(|| match task.kind {
+                    Kind::Walk { pass, chunk, len, at, length, from, to } => {
+                        // SAFETY: the presenter keeps the pass alive and this chunk unshared until DONE.
+                        let (pass, chunk) = unsafe { (&*pass, std::slice::from_raw_parts_mut(chunk, len)) };
+                        walker.band(pass, chunk, at, length, from, to);
+                    }
+                    Kind::DevicePicture { picture, chunk, len, at, length, raster_width, words, words_len, from, to } => {
+                        // SAFETY: the presenter keeps words and this raster chunk alive and disjoint until DONE.
+                        let (chunk, words) = unsafe { (std::slice::from_raw_parts_mut(chunk, len), std::slice::from_raw_parts(words, words_len)) };
+                        write_device_picture_band(&picture, chunk, at, length, raster_width, words, from, to);
+                    }
+                    Kind::DeviceAndCompose { picture, raster_chunk, frame_chunk, row_bytes, repeat, words, words_len, y_from, y_to } => {
+                        let rows = y_to - y_from;
+                        // SAFETY: the presenter keeps words, raster_chunk and frame_chunk alive and disjoint until DONE.
+                        let (rc, fc, words) = unsafe {
+                            (
+                                std::slice::from_raw_parts_mut(raster_chunk, rows * row_bytes),
+                                std::slice::from_raw_parts_mut(frame_chunk, rows * repeat * row_bytes),
+                                std::slice::from_raw_parts(words, words_len),
+                            )
+                        };
+                        write_device_and_compose_band(&picture, rc, fc, row_bytes, repeat, words, y_from, y_to);
+                    }
+                    Kind::BoxAverage { source, source_len, source_width, side, into, into_len } => {
+                        // SAFETY: the presenter keeps source and into alive and disjoint until DONE.
+                        let (src, dst) = unsafe { (std::slice::from_raw_parts(source, source_len), std::slice::from_raw_parts_mut(into, into_len)) };
+                        box_average(src, source_width, side, dst);
+                    }
+                    Kind::Compose { raster, frame, row_bytes, repeat, rows } => {
+                        // SAFETY: the presenter keeps raster and frame alive and disjoint until DONE.
+                        let (src, dst) = unsafe { (std::slice::from_raw_parts(raster, rows * row_bytes), std::slice::from_raw_parts_mut(frame, rows * repeat * row_bytes)) };
+                        compose_band(src, dst, row_bytes, repeat, rows);
+                    }
                 }));
                 // The test's flag goes before the slot is handed back, so nothing of the task outlives the band.
                 #[cfg(test)]
@@ -205,8 +446,13 @@ fn serve(slot: &Slot) {
                 // SAFETY: still this thread's until the Release below.
                 unsafe { *slot.fault.get() = ran.err() };
                 slot.state.store(DONE, Release);
+                spins = 64;
             }
             STOP => return,
+            _ if spins > 0 => {
+                spins -= 1;
+                std::hint::spin_loop();
+            }
             _ => thread::park(),
         }
     }

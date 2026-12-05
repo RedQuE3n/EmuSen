@@ -496,7 +496,11 @@ fn walk(walker: &mut Walker, bands: Option<(&mut Bands, usize, Hold)>, rasters: 
     }
     if device_scanned {
         let picture = job.scaled_picture;
-        pictures.expect("a device scanned").scanned(|words| write_device_picture(&picture, raster, raster_width, words));
+        let pictures = pictures.expect("a device scanned");
+        match bands {
+            Some((pool, count, _)) => pictures.scanned(|words| pool.write_device_picture(count, &picture, raster, raster_width, words)),
+            None => pictures.scanned(|words| write_device_picture(&picture, raster, raster_width, words)),
+        }
         return false;
     }
     match bands {
@@ -509,18 +513,87 @@ fn walk(walker: &mut Walker, bands: Option<(&mut Bands, usize, Hold)>, rasters: 
     false
 }
 
+/// Effective box-averaging factor for a given render scale and requested average.
+#[inline(always)]
+fn effective_averaging(scale: i32, average: i32) -> i32 {
+    if scale > 1 && average > 1 && scale % average == 0 { average } else { 1 }
+}
+
+/// True when every row of `picture` lies cleanly inside a single raster line so device copy and compose can fuse.
+fn can_fuse_device_compose(picture: &Picture, raster_width: usize, raster_len: usize, compose_rows: usize) -> bool {
+    raster_width > 0
+        && raster_len >= compose_rows * raster_width * 4
+        && picture.stride > 0
+        && (picture.stride as usize).is_multiple_of(raster_width)
+        && picture.left >= 0
+        && picture.columns >= 0
+        && (picture.left as i64) + (picture.columns as i64) <= raster_width as i64
+        && picture.top >= 0
+        && picture.rows >= 0
+}
+
+/// Writes the device's scanned picture into `rasters` and composes `frame` across `pool` in one pass when unaveraged.
+#[allow(clippy::too_many_arguments)]
+fn walk_device_and_compose(pool: &mut Bands, bands: usize, rasters: &mut Rasters, job: &Job, rows: usize, serrate: bool, repeat_rows: bool, pictures: &Pictures, frame: &mut Vec<u8>) -> (u32, u32, u32) {
+    let scale = job.scale.max(1);
+    rasters.output_scale = scale;
+    let raster = rasters.at(scale);
+    let repeat = if serrate || !repeat_rows { 1 } else { 2 };
+    let shown_scale = scale as usize;
+    let width = RASTER_WIDTH * shown_scale;
+    let compose_rows = rows * shown_scale;
+    let row_bytes = width * 4;
+    frame.resize(row_bytes * compose_rows * repeat, 0);
+    let picture = job.scaled_picture;
+    let fused = can_fuse_device_compose(&picture, width, raster.len(), compose_rows);
+    pictures.scanned(|words| {
+        if fused {
+            pool.write_device_and_compose(bands, &picture, raster, width, words, compose_rows, repeat, frame);
+        } else {
+            pool.write_device_picture(bands, &picture, raster, width as i32, words);
+            pool.compose(bands, raster, frame, row_bytes, repeat, compose_rows);
+        }
+    });
+    (width as u32, (compose_rows * repeat) as u32, if serrate || repeat_rows { 1 } else { 2 })
+}
+
 /// A test's hold on a band, or nothing outside tests.
 #[cfg(test)]
 pub(super) type Hold = bands::Hold;
 #[cfg(not(test))]
 pub(super) type Hold = ();
 
-/// `Vi.WriteDevicePicture`: the device's words into the raster as the walk writes them: a shown pixel whole, a dark one's colour cleared and its coverage kept.
-/// A row at a time, its clipped columns split into dark, shown and dark runs; the pixel at a time it replaces is the test's reference (Mars_Performance.md §42).
-fn write_device_picture(picture: &Picture, raster: &mut [u8], raster_width: i32, words: &[u32]) {
-    let limit = raster.len() as i64 / 4;
+/// Writes one clipped row's dark, shown and missing pixel runs from `words` into `pixels`.
+#[inline(always)]
+fn write_device_row_pixels(pixels: &mut [u8], shown_from_bytes: usize, shown_to_bytes: usize, word_from: usize, word_to: usize, words: &[u32]) {
+    let (dark_before, rest) = pixels.split_at_mut(shown_from_bytes);
+    let (shown, dark_after) = rest.split_at_mut(shown_to_bytes - shown_from_bytes);
+    for dark in [dark_before, dark_after] {
+        for pixel in dark.as_chunks_mut::<4>().0 {
+            pixel[..3].fill(0);
+        }
+    }
+    let (start, end) = (word_from.min(words.len()), word_to.min(words.len()));
+    let (written, missing) = shown.split_at_mut((end - start) * 4);
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: `u32` has no padding and little-endian byte order matches `u32::to_le_bytes`.
+        let src = unsafe { std::slice::from_raw_parts(words[start..end].as_ptr().cast::<u8>(), (end - start) * 4) };
+        written.copy_from_slice(src);
+    }
+    #[cfg(not(target_endian = "little"))]
+    for (pixel, word) in written.as_chunks_mut::<4>().0.iter_mut().zip(&words[start..end]) {
+        *pixel = word.to_le_bytes();
+    }
+    missing.fill(0);
+}
+
+/// `Vi.WriteDevicePicture` over rows `[from_row, to_row)` into `chunk`, starting `at` bytes into a raster of `length`.
+#[allow(clippy::too_many_arguments)]
+fn write_device_picture_band(picture: &Picture, chunk: &mut [u8], at: usize, length: usize, raster_width: i32, words: &[u32], from_row: i32, to_row: i32) {
+    let limit = length as i64 / 4;
     let columns = picture.columns.max(0) as i64;
-    for row in 0..picture.rows {
+    for row in from_row..to_row {
         let line = picture.top as i64 * picture.stride as i64 + picture.left as i64 + if picture.lower { raster_width as i64 } else { 0 } + picture.stride as i64 * row as i64;
         let from = row as i64 * columns;
         let (first, last) = ((-line).clamp(0, columns), (limit - line).clamp(0, columns));
@@ -529,20 +602,43 @@ fn write_device_picture(picture: &Picture, raster: &mut [u8], raster_width: i32,
         }
         let (shown_from, shown_to) = ((picture.first_column as i64).clamp(first, last), (picture.last_column as i64).clamp(first, last));
         let shown_to = shown_to.max(shown_from);
-        let pixels = &mut raster[((line + first) * 4) as usize..((line + last) * 4) as usize];
-        let (dark_before, rest) = pixels.split_at_mut(((shown_from - first) * 4) as usize);
-        let (shown, dark_after) = rest.split_at_mut(((shown_to - shown_from) * 4) as usize);
-        for dark in [dark_before, dark_after] {
-            for pixel in dark.as_chunks_mut::<4>().0 {
-                pixel[..3].fill(0);
+        let pixels = &mut chunk[((line + first) * 4) as usize - at..((line + last) * 4) as usize - at];
+        write_device_row_pixels(pixels, ((shown_from - first) * 4) as usize, ((shown_to - first) * 4) as usize, (from + shown_from) as usize, (from + shown_to) as usize, words);
+    }
+}
+
+/// `Vi.WriteDevicePicture`: writes the device's words into the raster a row at a time.
+fn write_device_picture(picture: &Picture, raster: &mut [u8], raster_width: i32, words: &[u32]) {
+    let length = raster.len();
+    write_device_picture_band(picture, raster, 0, length, raster_width, words, 0, picture.rows);
+}
+
+/// Fused band worker: updates `raster_chunk` from `words` and immediately composes each line into `frame_chunk`.
+#[allow(clippy::too_many_arguments)]
+fn write_device_and_compose_band(picture: &Picture, raster_chunk: &mut [u8], frame_chunk: &mut [u8], row_bytes: usize, repeat: usize, words: &[u32], y_from: usize, y_to: usize) {
+    let raster_width = row_bytes / 4;
+    let step = picture.stride as usize / raster_width;
+    let first_pic_y = picture.top as usize * step + picture.lower as usize;
+    let columns = picture.columns as usize;
+    let left_bytes = picture.left as usize * 4;
+    let col_bytes = columns * 4;
+    let shown_from = picture.first_column.clamp(0, picture.columns) as usize;
+    let shown_to = picture.last_column.clamp(shown_from as i32, picture.columns) as usize;
+    let shown_from_bytes = shown_from * 4;
+    let shown_to_bytes = shown_to * 4;
+
+    for (local_y, y) in (y_from..y_to).enumerate() {
+        let raster_row = &mut raster_chunk[local_y * row_bytes..(local_y + 1) * row_bytes];
+        if y >= first_pic_y && (y - first_pic_y).is_multiple_of(step) {
+            let pic_row = (y - first_pic_y) / step;
+            if (pic_row as i32) < picture.rows {
+                let pixels = &mut raster_row[left_bytes..left_bytes + col_bytes];
+                let row_base = pic_row * columns;
+                write_device_row_pixels(pixels, shown_from_bytes, shown_to_bytes, row_base + shown_from, row_base + shown_to, words);
             }
         }
-        let (start, end) = ((from + shown_from).min(words.len() as i64) as usize, (from + shown_to).min(words.len() as i64) as usize);
-        let (written, missing) = shown.split_at_mut((end - start) * 4);
-        for (pixel, word) in written.as_chunks_mut::<4>().0.iter_mut().zip(&words[start..end]) {
-            *pixel = word.to_le_bytes();
-        }
-        missing.fill(0);
+        let frame_at = local_y * repeat * row_bytes;
+        compose_row(raster_row, &mut frame_chunk[frame_at..frame_at + repeat * row_bytes], row_bytes, repeat);
     }
 }
 
@@ -957,20 +1053,20 @@ fn darken(raster: &mut Canvas, line: i32, from: i32, count: i32) {
 /// `MarsCore.Compose`: the raster's first rows with the coverage byte made opaque, each repeated when asked; at a multiple the raster the walk wrote, averaged down when asked.
 fn compose(vi: &Vi, out: &mut Scanout, pictures: Option<&Pictures>) {
     let (rows, serrate) = (frame_height(&vi.registers), serrate(&vi.registers));
-    let shown = compose_from(&mut out.rasters, rows, serrate, out.repeat_rows, out.average, out.shown_from_device, pictures, &mut out.frame);
+    let shown = compose_from(&mut out.rasters, rows, serrate, out.repeat_rows, out.average, out.shown_from_device, pictures, &mut out.frame, None);
     (out.width, out.height, out.row_repeat) = shown;
 }
 
 /// `compose_into`, reading the device's averaged raster when that is what is shown.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compose_from(rasters: &mut Rasters, rows: usize, serrate: bool, repeat_rows: bool, average: i32, shown_from_device: bool, pictures: Option<&Pictures>, frame: &mut Vec<u8>) -> (u32, u32, u32) {
+fn compose_from(rasters: &mut Rasters, rows: usize, serrate: bool, repeat_rows: bool, average: i32, shown_from_device: bool, pictures: Option<&Pictures>, frame: &mut Vec<u8>, bands: Option<(&mut Bands, usize)>) -> (u32, u32, u32) {
     match (shown_from_device, pictures) {
         (true, Some(pictures)) => {
             let mut shown = (0, 0, 0);
-            pictures.averaged(|words| shown = compose_into(rasters, rows, serrate, repeat_rows, average, Some(words), frame));
+            pictures.averaged(|words| shown = compose_into(rasters, rows, serrate, repeat_rows, average, Some(words), frame, bands));
             shown
         }
-        _ => compose_into(rasters, rows, serrate, repeat_rows, average, None, frame),
+        _ => compose_into(rasters, rows, serrate, repeat_rows, average, None, frame, bands),
     }
 }
 
@@ -1002,12 +1098,68 @@ pub fn box_average(source: &[u8], source_width: usize, side: usize, into: &mut [
     }
 }
 
-/// `Vi.Raster` then `Compose`: the raster the last walk wrote, at one or at the multiple, averaged down when the multiple divides by the
-/// averaging (`Averaging`), or the device's averaged raster when that is what is shown; returns the frame's width, height and row repeat.
-pub(super) fn compose_into(rasters: &mut Rasters, rows: usize, serrate: bool, repeat_rows: bool, average: i32, device_averaged: Option<&[u32]>, frame: &mut Vec<u8>) -> (u32, u32, u32) {
+/// Sets the alpha byte to `0xFF` across four packed RGBA pixels.
+#[inline(always)]
+fn opaque_chunk(src: &[u8; 16]) -> [u8; 16] {
+    let a = (u64::from_le_bytes([src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7]]) | 0xFF00_0000_FF00_0000).to_le_bytes();
+    let b = (u64::from_le_bytes([src[8], src[9], src[10], src[11], src[12], src[13], src[14], src[15]]) | 0xFF00_0000_FF00_0000).to_le_bytes();
+    [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]
+}
+
+/// Copies `from` into `into` with every pixel's alpha byte set to `0xFF`.
+#[inline(always)]
+fn copy_opaque(from: &[u8], into: &mut [u8]) {
+    let (dst_chunks, dst_rem) = into.as_chunks_mut::<16>();
+    let (src_chunks, src_rem) = from.as_chunks::<16>();
+    for (to, src) in dst_chunks.iter_mut().zip(src_chunks) {
+        *to = opaque_chunk(src);
+    }
+    for (to, src) in dst_rem.as_chunks_mut::<4>().0.iter_mut().zip(src_rem.as_chunks::<4>().0) {
+        *to = (u32::from_le_bytes(*src) | 0xFF00_0000).to_le_bytes();
+    }
+}
+
+/// Composes one raster row into `repeat` contiguous output rows with opaque alpha.
+#[inline(always)]
+fn compose_row(from: &[u8], frame_rows: &mut [u8], row_bytes: usize, repeat: usize) {
+    if repeat == 2 {
+        let (row0, row1) = frame_rows.split_at_mut(row_bytes);
+        let (d0_chunks, d0_rem) = row0.as_chunks_mut::<16>();
+        let (d1_chunks, d1_rem) = row1.as_chunks_mut::<16>();
+        let (src_chunks, src_rem) = from.as_chunks::<16>();
+        for ((t0, t1), src) in d0_chunks.iter_mut().zip(d1_chunks).zip(src_chunks) {
+            let chunk = opaque_chunk(src);
+            *t0 = chunk;
+            *t1 = chunk;
+        }
+        for ((t0, t1), src) in d0_rem.as_chunks_mut::<4>().0.iter_mut().zip(d1_rem.as_chunks_mut::<4>().0).zip(src_rem.as_chunks::<4>().0) {
+            let p = (u32::from_le_bytes(*src) | 0xFF00_0000).to_le_bytes();
+            *t0 = p;
+            *t1 = p;
+        }
+        return;
+    }
+    copy_opaque(from, &mut frame_rows[..row_bytes]);
+    for copy in 1..repeat {
+        frame_rows.copy_within(0..row_bytes, copy * row_bytes);
+    }
+}
+
+/// Composes `rows` raster rows into `frame` with opaque alpha and optional row repetition.
+fn compose_band(raster: &[u8], frame: &mut [u8], row_bytes: usize, repeat: usize, rows: usize) {
+    for row in 0..rows {
+        let from = &raster[row * row_bytes..(row + 1) * row_bytes];
+        let at = row * repeat * row_bytes;
+        compose_row(from, &mut frame[at..at + repeat * row_bytes], row_bytes, repeat);
+    }
+}
+
+/// `Vi.Raster` then `Compose`: composes the shown raster (averaged when requested) into `frame`, banded when `bands` is given.
+#[allow(clippy::too_many_arguments)]
+fn compose_into(rasters: &mut Rasters, rows: usize, serrate: bool, repeat_rows: bool, average: i32, device_averaged: Option<&[u32]>, frame: &mut Vec<u8>, mut bands: Option<(&mut Bands, usize)>) -> (u32, u32, u32) {
     let repeat = if serrate || !repeat_rows { 1 } else { 2 };
     let output_scale = rasters.output_scale.max(1);
-    let averaging = if output_scale > 1 && average > 1 && output_scale % average == 0 { average } else { 1 };
+    let averaging = effective_averaging(output_scale, average);
     let shown_scale = (output_scale / averaging) as usize;
     let width = RASTER_WIDTH * shown_scale;
     let rows = rows * shown_scale;
@@ -1025,7 +1177,11 @@ pub(super) fn compose_into(rasters: &mut Rasters, rows: usize, serrate: bool, re
         if rasters.averaged.len() < needed {
             rasters.averaged = vec![0; needed];
         }
-        box_average(&rasters.scaled, RASTER_WIDTH * output_scale as usize, averaging as usize, &mut rasters.averaged[..needed]);
+        if let Some((pool, count)) = bands.as_mut() {
+            pool.box_average(*count, &rasters.scaled, RASTER_WIDTH * output_scale as usize, averaging as usize, &mut rasters.averaged[..needed]);
+        } else {
+            box_average(&rasters.scaled, RASTER_WIDTH * output_scale as usize, averaging as usize, &mut rasters.averaged[..needed]);
+        }
     }
     let raster: &[u8] = if let Some(device) = device {
         device
@@ -1038,16 +1194,9 @@ pub(super) fn compose_into(rasters: &mut Rasters, rows: usize, serrate: bool, re
     };
     frame.resize(row_bytes * rows * repeat, 0);
 
-    for row in 0..rows {
-        let from = &raster[row * row_bytes..(row + 1) * row_bytes];
-        let at = row * repeat * row_bytes;
-        let into = &mut frame[at..at + row_bytes];
-        for (to, pixel) in into.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0) {
-            *to = (u32::from_le_bytes(*pixel) | 0xFF00_0000).to_le_bytes();
-        }
-        for copy in 1..repeat {
-            frame.copy_within(at..at + row_bytes, at + copy * row_bytes);
-        }
+    match bands {
+        Some((pool, count)) => pool.compose(count, raster, frame, row_bytes, repeat, rows),
+        None => compose_band(raster, frame, row_bytes, repeat, rows),
     }
 
     (width as u32, (rows * repeat) as u32, if serrate || repeat_rows { 1 } else { 2 })

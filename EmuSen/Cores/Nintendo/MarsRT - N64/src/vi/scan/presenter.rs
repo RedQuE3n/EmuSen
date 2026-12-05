@@ -41,17 +41,25 @@ pub(super) struct Work {
 impl Work {
     /// `Walk` over the capture, or the device's picture, then `Compose`, as the pool item of `PresentDeferred` runs them.
     fn run(&mut self, pool: &mut Bands) {
+        pool.last = 0;
         if let Some(job) = self.job {
+            let averaging = super::effective_averaging(job.scale(), self.average);
+            if self.capture.device_scanned && !self.device_raster && averaging == 1 {
+                let pictures = self.pictures.as_deref().expect("a device scanned");
+                self.shown_from_device = false;
+                self.shown = super::walk_device_and_compose(pool, self.bands, &mut self.rasters, &job, self.rows, self.serrate, self.repeat_rows, pictures, &mut self.frame);
+                self.walked_in = pool.last;
+                return;
+            }
             let scaled = (job.scale() > 1).then(|| self.capture.scaled_view());
             #[cfg(test)]
             let hold = self.hold.clone();
             #[cfg(not(test))]
             let hold = ();
-            pool.last = 0;
             self.shown_from_device = super::walk(&mut self.walker, Some((pool, self.bands, hold)), &mut self.rasters, &job, self.capture.view(), scaled, self.capture.device_scanned, self.device_raster, self.pictures.as_deref());
         }
         self.walked_in = pool.last;
-        self.shown = compose_from(&mut self.rasters, self.rows, self.serrate, self.repeat_rows, self.average, self.shown_from_device, self.pictures.as_deref(), &mut self.frame);
+        self.shown = compose_from(&mut self.rasters, self.rows, self.serrate, self.repeat_rows, self.average, self.shown_from_device, self.pictures.as_deref(), &mut self.frame, Some((pool, self.bands)));
     }
 }
 

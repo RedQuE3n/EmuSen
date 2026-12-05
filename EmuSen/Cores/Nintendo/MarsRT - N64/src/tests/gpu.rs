@@ -1380,4 +1380,109 @@ fn a_slot_is_staged_again_only_once_the_submissions_that_read_it_have_finished()
         }
     }
 }
+
+/// A scan of `FRAMEBUFFER` runs without waiting for later pending draws targeting the disjoint `SECOND` buffer.
+#[test]
+fn disjoint_device_scan_runs_before_pending_draws_on_another_buffer() {
+    let _ = devices();
+    let fb_list = shaded(0x7E57_5CA2, 2, false, false);
+    let second_list = vec![FILL_CYCLE, color_image(SECOND, 2, WIDTH), scissor(0, 0, WIDTH * 4, ROWS * 4), fill_color(0xF83F_F83F), fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4)];
+    let registers = with(vi_registers(2, 0, 320, 0x200, 0x400, 108, 640, 34, 240, 0, 0), DITHER_FILTER | DIVOT_ON, 525);
+
+    let expected = {
+        let mut cpu = machine(2, false, 1);
+        hand(&mut cpu, &fb_list, 0x0010_0000);
+        program(&mut cpu, &registers);
+        let mut out = Scanout::default();
+        scan(&mut cpu, &mut out, false)
+    };
+
+    let mut m = drained(2, 3);
+    m.set_deferred(true);
+    hand(&mut m, &fb_list, 0x0010_0000);
+    m.join_rdp();
+
+    // Hold the device recorder before handing over draws to `SECOND`, then present `FRAMEBUFFER`.
+    let release = m.bus.dp.threads.as_ref().unwrap().hold_behind();
+    hand_only(&mut m, &second_list, 0x0011_0000);
+    assert!(behind(&m) > 0, "recorder already drained SECOND before scan");
+
+    program(&mut m, &registers);
+    let mut out = Scanout::default();
+    let frame = scan(&mut m, &mut out, true);
+    let still_behind = behind(&m);
+    release();
+    m.join_rdp();
+
+    assert!(still_behind > 0, "disjoint scan waited for SECOND draws (behind={still_behind})");
+    assert_same_frame(&expected, &frame, "disjoint FRAMEBUFFER scan while SECOND is pending");
+}
+
+/// Averaged device scans skip unchanged repeat frames while remaining bit-exact across border expiry and blank transitions.
+#[test]
+fn averaged_device_scan_skips_unchanged_repeats_and_matches_cpu_bit_for_bit() {
+    let _ = devices();
+    let tall = with(vi_registers(2, 1, 320, 0x200, 0x400, 128, 560, 44, 200, 0, 0), DIVOT_ON, 525);
+    let short = with(vi_registers(2, 1, 320, 0x200, 0x400, 128, 560, 44, 120, 0, 0), DIVOT_ON, 525);
+    let blank = vi_registers(0, 3, 320, 0x200, 0x400, 128, 560, 44, 120, 0, 0);
+    let list = shaded(0x5A1E_AA22, 2, false, false);
+
+    for (scale, average) in [(2, 2), (4, 2)] {
+        let make = |gpu: bool| {
+            let mut m = machine(scale, gpu, if gpu { 3 } else { 1 });
+            m.set_deferred(true);
+            hand(&mut m, &list, 0x0010_0000);
+            let mut out = Scanout::default();
+            out.average = average;
+            (m, out)
+        };
+        let (mut cpu, mut cpu_out) = make(false);
+        let (mut dev, mut dev_out) = make(true);
+        assert!(dev.bus.dp.multiple.can_scan_out());
+
+        let sequence = [&tall, &tall, &tall, &tall, &short, &short, &short, &short, &short, &blank, &tall, &tall, &tall];
+        for (step, regs) in sequence.iter().enumerate() {
+            program(&mut cpu, regs);
+            program(&mut dev, regs);
+            let expected = scan(&mut cpu, &mut cpu_out, true);
+            let actual = scan(&mut dev, &mut dev_out, true);
+            assert_same_frame(&expected, &actual, &format!("{scale}x aa={average} repeat skip step {step}"));
+        }
+        assert!(dev_out.repeated_scans >= 4, "{scale}x aa={average}: expected skipped repeat scans, got {}", dev_out.repeated_scans);
+    }
+}
+
+/// GPU scaled scanout falls back to 1x when CPU overwrites the entire framebuffer and resumes scaled GPU on the next RDP draw.
+#[test]
+fn gpu_scanout_falls_back_on_cpu_framebuffer_and_resumes_on_rdp_draw() {
+    let _ = devices();
+    let list = shaded(0x3344_5566, 2, false, false);
+    let registers = vi_registers(2, 3, WIDTH, 0x200, 0x400, 108, 640, 34, ROWS, 0, 0);
+    for average in [1, 2] {
+        let mut m = drained(2, 3);
+        m.set_deferred(true);
+        let mut out = Scanout::default();
+        out.average = average;
+        hand(&mut m, &list, 0x0010_0000);
+        program(&mut m, &registers);
+        let first = scan(&mut m, &mut out, true);
+        assert_eq!(out.width, if average == 2 { 640 } else { 1280 });
+        assert_eq!(out.shown_from_device(), average == 2);
+
+        for off in (0..WIDTH * ROWS * 2).step_by(4) {
+            m.bus.write32(FRAMEBUFFER + off, 0x003F_003F);
+        }
+        let fallback = scan(&mut m, &mut out, true);
+        assert_eq!(out.width, 640, "average={average}: CPU framebuffer must fall back to 1x");
+        assert!(!out.shown_from_device(), "average={average}: 1x fallback must not show stale device raster");
+        let center = (120 * 640 + 320) * 4;
+        assert!(fallback[center + 2] > 200 && fallback[center] < 20, "average={average}: 1x fallback must show live CPU blue pixels");
+
+        hand(&mut m, &list, 0x0011_0000);
+        let resumed = scan(&mut m, &mut out, true);
+        assert_eq!(out.width, if average == 2 { 640 } else { 1280 });
+        assert_eq!(out.shown_from_device(), average == 2);
+        assert_same_frame(&first, &resumed, &format!("average={average}: resumed GPU frame must match initial RDP frame"));
+    }
+}
 }

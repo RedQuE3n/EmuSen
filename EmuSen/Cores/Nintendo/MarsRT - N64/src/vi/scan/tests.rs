@@ -809,3 +809,84 @@ fn short_slice_compose_unwinds_cleanly_reuses_pool_and_drops() {
     });
     finished.recv_timeout(std::time::Duration::from_secs(10)).expect("pool hung on reuse or drop after short-slice unwind");
 }
+
+#[test]
+fn device_lit_tracks_bit_spans_across_word_boundaries() {
+    let mut lit = DeviceLit::default();
+    lit.reset_lit(2);
+    assert!(lit.clear_range(0, 0, 1));
+    assert!(!lit.clear_range(0, 0, 1));
+    assert!(lit.clear_range(0, 63, 2));
+    assert!(!lit.clear_range(0, 63, 2));
+    assert!(lit.clear_range(1, 0, RASTER_WIDTH));
+    assert!(!lit.clear_range(1, 0, RASTER_WIDTH));
+    lit.mark_range(1, 63, 3);
+    assert!(!lit.clear_range(1, 0, 63));
+    assert!(!lit.clear_range(1, 66, RASTER_WIDTH - 66));
+    assert!(lit.clear_range(1, 62, 5));
+    assert!(!lit.clear_range(1, 0, RASTER_WIDTH));
+    lit.clear_all();
+    assert!(!lit.clear_range(10, 0, RASTER_WIDTH));
+}
+
+#[test]
+fn shown_scale_falls_back_on_full_cpu_framebuffer_write_and_resumes_on_rdp_draw() {
+    const FB: u32 = 0x0020_0000;
+    const W: u32 = 320;
+    const H: u32 = 240;
+    let dp_cmd = [
+        (0x2Fu64 << 56) | (3 << 52),
+        (0x3Fu64 << 56) | (2 << 51) | (((W - 1) as u64) << 32) | FB as u64,
+        (0x2Du64 << 56) | (((W * 4) as u64) << 12) | (H * 4) as u64,
+        (0x37u64 << 56) | 0x07C1_07C1,
+        (0x36u64 << 56) | (((W * 4 - 4) as u64) << 44) | (((H * 4 - 4) as u64) << 32),
+    ];
+    let vi_regs = regs(2, 3, W, 0x200, 0x400, 108, 640, 34, H, 0, 0).words();
+    for threaded in [false, true] {
+        let mut bus = MemoryBus::new(0x0040_0000);
+        bus.dp_set_scale(2);
+        bus.dp_set_threaded(threaded, false, 2);
+        let hand = |bus: &mut MemoryBus, at: u32, words: &[u64]| {
+            for (i, &w) in words.iter().enumerate() {
+                bus.write64(at + i as u32 * 8, w);
+            }
+            bus.write32(0x0410_0000, at);
+            bus.write32(0x0410_0004, at + words.len() as u32 * 8);
+            bus.dp.join();
+        };
+        let mut out = Scanout::default();
+        bus.vi.registers = vi_regs;
+
+        // Initial RDP draw switches shown_scale to 2x.
+        hand(&mut bus, 0x0010_0000, &dp_cmd);
+        present_now(&mut bus, &mut out);
+        assert_eq!(out.width, 1280, "threaded={threaded}: initial RDP frame must scan at 2x");
+
+        // CPU reads and a partial HUD write must not trigger a 1x fallback.
+        let _ = bus.read32(FB);
+        for off in (0..0x2000u32).step_by(4) {
+            bus.write32(FB + off, 0xF801_F801);
+        }
+        present_now(&mut bus, &mut out);
+        assert_eq!(out.width, 1280, "threaded={threaded}: partial CPU poke must stay at 2x");
+
+        // Overwriting every page of the active framebuffer body via CPU falls back to live 1x.
+        let fb_bytes = W * H * 2;
+        for off in (0..fb_bytes).step_by(4) {
+            bus.write32(FB + off, 0xF801_F801);
+        }
+        present_now(&mut bus, &mut out);
+        assert_eq!(out.width, 640, "threaded={threaded}: full CPU framebuffer write must fall back to 1x");
+        let center = (120 * 640 + 320) * 4;
+        assert!(out.frame[center] > 200 && out.frame[center + 1] < 20, "threaded={threaded}: 1x fallback must show live CPU red pixels");
+
+        // A repeat frame with no new RDP draws stays at 1x.
+        present_now(&mut bus, &mut out);
+        assert_eq!(out.width, 640, "threaded={threaded}: unchanged CPU framebuffer must remain at 1x");
+
+        // A subsequent RDP draw into the framebuffer immediately resumes 2x.
+        hand(&mut bus, 0x0011_0000, &dp_cmd);
+        present_now(&mut bus, &mut out);
+        assert_eq!(out.width, 1280, "threaded={threaded}: subsequent RDP draw must resume 2x");
+    }
+}

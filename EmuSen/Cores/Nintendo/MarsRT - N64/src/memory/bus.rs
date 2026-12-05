@@ -73,6 +73,8 @@ pub struct MemoryBus {
     pub sp_synced_cycle: Skip<i64>,
     /// Per-4 KiB physical RDRAM page write generation stamps for block validation.
     pub page_gen: Skip<Detached<[u32; RDRAM_PAGES]>>,
+    /// Per-4 KiB physical RDRAM page generation recorded at each page's last RDP write.
+    pub rdp_page_gen: Skip<Detached<[u32; RDRAM_PAGES]>>,
 }
 
 impl MemoryBus {
@@ -102,6 +104,7 @@ impl MemoryBus {
             sp_deferred: Skip(false),
             sp_synced_cycle: Skip(0),
             page_gen: Skip(Detached::from_box(boxed(0))),
+            rdp_page_gen: Skip(Detached::from_box(boxed(0))),
         }
     }
 
@@ -111,12 +114,26 @@ impl MemoryBus {
         self.page_gen.as_ptr().cast()
     }
 
+    /// Raw pointer to the detached per-page RDP write generation table.
+    #[inline(always)]
+    pub fn rdp_page_gen_ptr(&self) -> *mut u32 {
+        self.rdp_page_gen.as_ptr().cast()
+    }
+
     /// Reads the current generation stamp for physical page `page`.
     #[inline(always)]
     pub fn page_gen_at(&self, page: usize) -> u32 {
         debug_assert!(page < RDRAM_PAGES);
         // SAFETY: `page < RDRAM_PAGES` and `page_gen` is only accessed on the main thread.
         unsafe { self.page_gen_ptr().add(page).read() }
+    }
+
+    /// Reads the generation stamp recorded at physical page `page`'s last RDP write.
+    #[inline(always)]
+    pub fn rdp_page_gen_at(&self, page: usize) -> u32 {
+        debug_assert!(page < RDRAM_PAGES);
+        // SAFETY: `page < RDRAM_PAGES` and `rdp_page_gen` is only accessed on the main thread.
+        unsafe { self.rdp_page_gen_ptr().add(page).read() }
     }
 
     /// Bumps the write generation for the 4 KiB physical page containing `physical`.
@@ -157,11 +174,14 @@ impl MemoryBus {
     /// Bumps every physical page generation stamp, forcing cached blocks to recheck RDRAM bytes.
     pub fn bump_all_page_gens(&mut self) {
         let base = self.page_gen_ptr();
+        let rdp = self.rdp_page_gen_ptr();
         for page in 0..RDRAM_PAGES {
-            // SAFETY: `page < RDRAM_PAGES` and `page_gen` is only accessed on the main thread.
+            // SAFETY: `page < RDRAM_PAGES` and both tables are only accessed on the main thread.
             unsafe {
                 let p = base.add(page);
-                p.write(p.read().wrapping_add(1));
+                let next = p.read().wrapping_add(1);
+                p.write(next);
+                rdp.add(page).write(next);
             }
         }
     }

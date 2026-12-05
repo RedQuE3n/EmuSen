@@ -181,6 +181,7 @@ impl Machine {
         machine.blocks = std::mem::take(&mut self.blocks);
         machine.blocks.invalidate_fetch();
         std::mem::swap(&mut machine.bus.page_gen, &mut self.bus.page_gen);
+        std::mem::swap(&mut machine.bus.rdp_page_gen, &mut self.bus.rdp_page_gen);
         machine.bus.bump_all_page_gens();
         machine.cpu.run.tlb_generation = self.cpu.run.tlb_generation.wrapping_add(1);
         machine.cpu.hooks = std::mem::take(&mut self.cpu.hooks);

@@ -169,6 +169,7 @@ pub(crate) fn instruction(r: &mut Rng) -> u32 {
 
 fn put(m: &mut Machine, at: u32, word: u32) {
     m.bus.rdram[at as usize..at as usize + 4].copy_from_slice(&word.to_be_bytes());
+    m.bus.bump_page_gen(at);
 }
 
 /// `MarsRtTests.Randomise`: registers, the FPU, the timer, the TLB and memory at random; s0-s7 into the data, t8 and t9 into the program.
@@ -931,4 +932,211 @@ fn restoring_same_rdram_state_invalidates_mapped_fetch_cache_at_same_tlb_generat
     direct_load.cpu.schedule_timer(&direct_load.bus);
     direct_load.run_steps(400);
     assert_eq!(direct_load.cpu.gpr[10], reference.cpu.gpr[10]);
+}
+
+#[test]
+fn deferred_rsp_flushes_on_dmem_imem_and_status_mmio_and_matches_interpreter() {
+    let cpu_program = [
+        lui(4, 0xA400),
+        lui(5, 0xA408),
+        addiu(6, 0, 120),
+        addiu(7, 0, 0x000D),
+        lw(8, 4, 0),
+        addu(10, 10, 8),
+        lw(9, 5, 0),
+        addu(11, 11, 9),
+        addiu(6, 6, -1),
+        bne(6, 0, -6),
+        NOP,
+        sw(7, 4, 0x1008),
+        addiu(12, 0, 40),
+        addiu(12, 12, -1),
+        bne(12, 0, -2),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &cpu_program);
+    let rsp_program = [
+        addiu(2, 2, 1),
+        sw(2, 0, 0),
+        bne(2, 0, -3),
+        NOP,
+    ];
+    for (i, &word) in rsp_program.iter().enumerate() {
+        m.bus.write32(0x0400_1000 + 4 * i as u32, word);
+    }
+    m.bus.write32(0x0408_0000, 0);
+    m.bus.write32(0x0404_0010, 0x0105);
+    assert!(!m.bus.sp.processor.halted);
+
+    let mut reference = m.clone();
+    let mut subject = recompiled(&m, Tier::Cached);
+    subject.blocks.beside_variant = false;
+    subject.blocks.threshold = 1;
+    subject.blocks.synchronous = true;
+    subject.blocks.configure(Tier::Cached, true);
+
+    reference.run_steps(2_000);
+    subject.run_steps(2_000);
+    assert!(reference == subject, "deferred RSP diverged from interpreter");
+    assert!(subject.blocks.stats.compiled_beside >= 4, "expected deferred compiled entries: {:?}", subject.blocks.stats);
+    assert!(subject.blocks.stats.compiled_instructions > 800, "expected compiled loop execution: {:?}", subject.blocks.stats);
+    assert!(subject.bus.sp.processor.halted && subject.bus.sp.processor.broke);
+    assert!(subject.cpu.gpr[10] > 0 && subject.cpu.gpr[11] > 0);
+}
+
+#[test]
+fn deferred_rsp_respects_single_step_and_exact_break_cycle() {
+    let cpu_program = [addiu(10, 10, 1), bne(10, 11, -2), NOP, beq(0, 0, -1), NOP];
+    let mut m = machine_with(0x1000, &cpu_program);
+    m.cpu.gpr[11] = 80;
+    for i in 0..24u32 {
+        m.bus.write32(0x0400_1000 + 4 * i, addiu(2, 2, 1));
+    }
+    m.bus.write32(0x0400_1000 + 4 * 24, 0x0000_000D);
+    m.bus.write32(0x0408_0000, 0);
+    m.bus.write32(0x0404_0010, 0x0105);
+
+    let mut reference = m.clone();
+    let mut subject = recompiled(&m, Tier::Compiled);
+    subject.blocks.beside_variant = false;
+    subject.blocks.threshold = 1;
+    subject.blocks.synchronous = true;
+    subject.blocks.configure(Tier::Compiled, true);
+    reference.run_steps(400);
+    subject.run_steps(400);
+    assert!(reference == subject, "exact break cycle mismatch");
+    assert_eq!(subject.bus.sp.processor.gpr[2], 24);
+    assert!(subject.bus.sp.processor.halted && subject.bus.sp.processor.broke);
+
+    let mut ss = machine_with(0x1000, &cpu_program);
+    ss.cpu.gpr[11] = 80;
+    ss.bus.write32(0x0400_1000, addiu(2, 2, 1));
+    ss.bus.write32(0x0400_1004, beq(0, 0, -2));
+    ss.bus.write32(0x0400_1008, NOP);
+    ss.bus.write32(0x0408_0000, 0);
+    ss.bus.write32(0x0404_0010, 0x0045);
+    let mut ss_ref = ss.clone();
+    let mut ss_sub = recompiled(&ss, Tier::Compiled);
+    ss_sub.blocks.beside_variant = false;
+    ss_sub.blocks.threshold = 1;
+    ss_sub.blocks.synchronous = true;
+    ss_sub.blocks.configure(Tier::Compiled, true);
+    ss_ref.run_steps(200);
+    ss_sub.run_steps(200);
+    assert!(ss_ref == ss_sub, "single-step mismatch");
+    assert_eq!(ss_sub.bus.sp.processor.gpr[2], 1);
+    assert!(ss_sub.bus.sp.processor.halted);
+}
+
+#[test]
+fn page_gen_tracks_multi_page_blocks_data_sharing_and_self_modifying_stores() {
+    let program = [
+        addiu(10, 10, 1),
+        addiu(10, 10, 2),
+        addiu(10, 10, 3),
+        sw(10, 4, 0),
+        addiu(11, 11, -1),
+        bne(11, 0, -6),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1FF8, &program);
+    m.cpu.gpr[4] = 0xFFFF_FFFF_8000_2080;
+    m.cpu.gpr[11] = 40;
+
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut reference = m.clone();
+        let mut subject = recompiled(&m, tier);
+        subject.blocks.threshold = 1;
+        subject.blocks.synchronous = true;
+        subject.blocks.configure(tier, true);
+        let gen_before = subject.bus.page_gen_at(2);
+        reference.run_steps(400);
+        subject.run_steps(400);
+        assert!(reference == subject, "{tier:?}: shared-page data write diverged");
+        assert!(subject.bus.page_gen_at(2) > gen_before, "{tier:?}: page_gen[2] did not bump on data store");
+        assert_eq!(subject.blocks.stats.discarded, 0, "{tier:?}: data store on code page should refresh gen without discard");
+
+        let mut core_sub = crate::ffi::Core::new(subject);
+        let mut core_ref = crate::ffi::Core::new(reference);
+        let patched = addiu(10, 10, 9).to_be_bytes();
+        core_sub.write_memory(crate::ffi::space::RDRAM, 0x2000, &patched).unwrap();
+        core_ref.write_memory(crate::ffi::space::RDRAM, 0x2000, &patched).unwrap();
+        for c in [&mut core_sub, &mut core_ref] {
+            c.machine.cpu.pc = 0xFFFF_FFFF_8000_1FF8;
+            c.machine.cpu.next_pc = 0xFFFF_FFFF_8000_1FFC;
+            c.machine.cpu.gpr[11] = 20;
+        }
+        core_ref.machine.run_steps(200);
+        core_sub.machine.run_steps(200);
+        assert!(core_ref.machine == core_sub.machine, "{tier:?}: second-page code patch diverged");
+        assert!(core_sub.machine.blocks.stats.discarded > 0, "{tier:?}: expected discard after second-page code patch");
+    }
+}
+
+#[test]
+fn cross_page_cached_block_probed_via_4k_tlb_waits_for_threaded_rdp_second_page() {
+    let base = 0x0010_1FF8u32;
+    let program = [addiu(10, 10, 1), addiu(10, 10, 2), addiu(10, 10, 3), beq(0, 0, -4), NOP];
+    let mut m = machine_with(base, &program);
+    let entry = &mut m.cpu.tlb.entries[0];
+    entry.page_mask = 0;
+    entry.entry_hi = 0x7F00_0000;
+    entry.entry_lo0 = ((0x0010_0000u64 >> 12) << 6) | 0x1F;
+    entry.entry_lo1 = ((0x0010_1000u64 >> 12) << 6) | 0x1F;
+    m.cpu.cop0_written(&m.bus);
+    m.set_threaded_rdp(true);
+    m.set_rdp_workers(1);
+    m.set_recompiler(true);
+    m.blocks.threshold = 1;
+    m.blocks.synchronous = true;
+    m.blocks.configure(Tier::Compiled, false);
+
+    m.run_steps(60);
+    assert!(m.blocks.stats.compiled_entries > 0);
+    assert_eq!(m.blocks.stats.discarded, 0);
+
+    let patched = addiu(10, 10, 9);
+    let list = [
+        (0x2Fu64 << 56) | (3 << 52),
+        (0x3Fu64 << 56) | (3 << 51) | (63u64 << 32) | 0x0010_2000,
+        (0x2Du64 << 56) | ((64u64 << 2) << 12) | (4u64 << 2),
+        (0x37u64 << 56) | patched as u64,
+        0x36u64 << 56,
+        0x29u64 << 56,
+    ];
+    let list_at = 0x0018_0000u32;
+    for (i, &word) in list.iter().enumerate() {
+        m.bus.write64(list_at + i as u32 * 8, word);
+    }
+    m.bus.dp.threads.as_deref().unwrap().hold();
+    m.bus.write32(0x0410_0000, list_at);
+    m.bus.write32(0x0410_0004, list_at + list.len() as u32 * 8);
+    assert!(!m.bus.dp.read_marked(0x0010_1FF8));
+    assert!(m.bus.dp.read_marked(0x0010_2000));
+
+    let resume = m.bus.dp.threads.as_deref().unwrap().resumer();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        resume();
+    });
+
+    m.cpu.pc = 0x7F00_1FF8;
+    m.cpu.next_pc = 0x7F00_1FFC;
+    let started = std::time::Instant::now();
+    m.run_steps(2);
+    let waited = started.elapsed();
+    releaser.join().unwrap();
+    assert!(waited >= std::time::Duration::from_millis(80), "4 KiB probe bypassed pending draw on second page ({waited:?})");
+    assert_eq!(m.bus.rdram.be32(0x0010_2000), patched);
+
+    m.cpu.gpr[10] = 0;
+    m.cpu.pc = 0xFFFF_FFFF_8010_1FF8;
+    m.cpu.next_pc = 0xFFFF_FFFF_8010_1FFC;
+    m.run_steps(5);
+    assert_eq!(m.cpu.gpr[10], 12, "KSEG0 ran stale compiled code after 4 KiB probe");
+    assert!(m.blocks.stats.discarded > 0);
 }

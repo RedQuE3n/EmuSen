@@ -211,6 +211,10 @@ impl<T> Detached<T> {
         Detached(NonNull::new(Box::into_raw(Box::new(value))).expect("a box is never null"))
     }
 
+    pub fn from_box(value: Box<T>) -> Detached<T> {
+        Detached(NonNull::new(Box::into_raw(value)).expect("a box is never null"))
+    }
+
     #[inline(always)]
     pub fn as_ptr(&self) -> *mut T {
         self.0.as_ptr()

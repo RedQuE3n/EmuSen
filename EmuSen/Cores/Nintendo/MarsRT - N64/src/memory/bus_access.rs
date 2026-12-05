@@ -121,6 +121,9 @@ impl MemoryBus {
         if in_range(physical, RDRAM_REGISTERS_BASE, RDRAM_REGISTERS_SIZE) {
             return RDRAM_REGISTERS[((physical >> 2) & 0xF) as usize];
         }
+        if *self.sp_deferred && (SP_DMEM_BASE..MI_BASE).contains(&physical) {
+            self.sp_catch_up_deferred();
+        }
         if let Some((imem, offset)) = sp_memory(physical) {
             return be32(if imem { &self.sp_imem[..] } else { &self.sp_dmem[..] }, offset);
         }
@@ -170,6 +173,11 @@ impl MemoryBus {
                 self.dp.wait_write(physical, 4, site::BUS_WRITE);
             }
             self.rdram.put_be32(physical, value);
+            if (physical & 0xFFF) <= 0xFFC {
+                self.bump_page_gen(physical);
+            } else {
+                self.bump_page_gen_range(physical, 4);
+            }
             return;
         }
         if physical < RDRAM_SIZE_EXPANDED as u32 {
@@ -178,8 +186,14 @@ impl MemoryBus {
         if in_range(physical, RDRAM_REGISTERS_BASE, RDRAM_REGISTERS_SIZE) {
             return;
         }
+        if *self.sp_deferred && (SP_DMEM_BASE..MI_BASE).contains(&physical) {
+            self.sp_catch_up_deferred();
+        }
         if let Some((imem, offset)) = sp_memory(physical) {
             put_be32(if imem { &mut self.sp_imem[..] } else { &mut self.sp_dmem[..] }, offset, value);
+            if imem {
+                self.sp.decoded.invalidate_horizon();
+            }
             return;
         }
         if in_range(physical, IS_VIEWER_BASE, IS_VIEWER_SIZE) {

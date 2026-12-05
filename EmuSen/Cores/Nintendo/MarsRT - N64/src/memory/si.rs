@@ -73,6 +73,7 @@ impl MemoryBus {
             }
             self.rdram[address as usize] = self.pif_ram[i as usize];
         }
+        self.bump_page_gen_range(to, PIF_RAM_SIZE as u32);
         *self.written += 1;
     }
 

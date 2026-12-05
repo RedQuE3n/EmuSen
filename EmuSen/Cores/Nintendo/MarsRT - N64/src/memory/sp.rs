@@ -416,6 +416,32 @@ impl MemoryBus {
         }
     }
 
+    /// Catches up deferred RSP cycles before any SP or DP MMIO observation mid-block.
+    #[cold]
+    #[inline(never)]
+    pub fn sp_catch_up_deferred(&mut self) {
+        let delta = self.cycles - *self.sp_synced_cycle;
+        if delta > 0 {
+            *self.sp_synced_cycle = self.cycles;
+            let was = *self.sp_deferred;
+            *self.sp_deferred = false;
+            self.sp_step(delta);
+            *self.sp_deferred = was;
+        }
+    }
+
+    /// Flushes remaining deferred RSP cycles at block exit or unwind and clears the deferred flag.
+    #[inline(always)]
+    pub fn sp_flush_deferred(&mut self) {
+        if *self.sp_deferred {
+            let delta = self.cycles - *self.sp_synced_cycle;
+            *self.sp_deferred = false;
+            if delta > 0 {
+                self.sp_step(delta);
+            }
+        }
+    }
+
     /// `SpInterface.Step`: at least one step, then on while cycles remain and nothing halted it; a single step halts after one.
     #[inline(always)]
     pub fn sp_step(&mut self, cycles: i64) {
@@ -603,6 +629,9 @@ impl MemoryBus {
             bank_offset = (bank_offset + length) % MEM_SIZE;
             self.sp.dram_address = dram.wrapping_add(length).wrapping_add(skip);
         }
+        if to_sp && imem {
+            self.sp.decoded.invalidate_horizon();
+        }
         self.sp.mem_address = (self.sp.mem_address & IMEM_SELECT) | bank_offset;
     }
 
@@ -620,6 +649,7 @@ impl MemoryBus {
         } else {
             dram[..first].copy_from_slice(&bank[offset..offset + first]);
             dram[first..].copy_from_slice(&bank[..length - first]);
+            self.bump_page_gen_range(at as u32, length as u32);
             *self.written += length as i64;
         }
     }

@@ -305,3 +305,39 @@ fn a_word_rewritten_under_the_table_is_run_as_rewritten() {
         assert!(same(&plain, &table).is_none());
     }
 }
+
+#[test]
+fn event_horizon_bounds_events_branches_loops_and_delay_slots() {
+    let mut m = Machine::new(crate::memory::bus::RDRAM_SIZE).unwrap();
+    let put_imem = |m: &mut Machine, at: u32, word: u32| {
+        m.bus.write32(IMEM + at, word);
+    };
+    put_imem(&mut m, 0x000, 0x2421_0001);
+    put_imem(&mut m, 0x004, 0x1000_FFFE);
+    put_imem(&mut m, 0x008, 0x0000_0000);
+    put_imem(&mut m, 0x00C, 0x0000_000D);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x000, 0x004, &m.bus.sp_imem), 255);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x00C, 0x010, &m.bus.sp_imem), 0);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x008, 0x00C, &m.bus.sp_imem), 1);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x008, 0x000, &m.bus.sp_imem), 255);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x00C, 0x000, &m.bus.sp_imem), 0);
+
+    put_imem(&mut m, 0x020, 0x1420_0003);
+    put_imem(&mut m, 0x024, 0x0000_0000);
+    put_imem(&mut m, 0x028, 0x1000_FFFD);
+    put_imem(&mut m, 0x02C, 0x0000_0000);
+    put_imem(&mut m, 0x030, 0x4001_0000);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x020, 0x024, &m.bus.sp_imem), 2);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x024, 0x030, &m.bus.sp_imem), 1);
+
+    put_imem(&mut m, 0x040, 0x0020_0008);
+    put_imem(&mut m, 0x044, 0x0000_0000);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x040, 0x044, &m.bus.sp_imem), 2);
+    put_imem(&mut m, 0x044, 0x0000_000D);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0x040, 0x044, &m.bus.sp_imem), 1);
+
+    put_imem(&mut m, 0xFFC, 0x2421_0001);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0xFFC, 0x000, &m.bus.sp_imem), 255);
+    put_imem(&mut m, 0x000, 0x0000_000D);
+    assert_eq!(m.bus.sp.decoded.safe_steps(0xFFC, 0x000, &m.bus.sp_imem), 1);
+}

@@ -667,6 +667,7 @@ impl Cpu {
                 bus.dp.wait_write(physical, size, site::STORE);
             }
             bus.rdram.write(physical, value, size);
+            bus.bump_page_gen(physical);
             if HOOKED {
                 self.report_store_hooked(bus, physical, size, value);
             }

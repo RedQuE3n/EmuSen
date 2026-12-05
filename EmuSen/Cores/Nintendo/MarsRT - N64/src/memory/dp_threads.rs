@@ -1954,7 +1954,8 @@ fn run_worker(shared: &Shared, index: usize) {
         completed += 1;
         me.completed.store(completed, Release);
         if keeps {
-            shared.wake_recorder(false);
+            let surely = completed == shared.issued.load(Relaxed) || shared.device_tail.load(Relaxed) != shared.device_head.load(Relaxed);
+            shared.wake_recorder(surely);
         }
     }
 }

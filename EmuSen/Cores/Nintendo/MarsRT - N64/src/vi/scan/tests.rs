@@ -632,3 +632,180 @@ fn the_device_picture_written_by_runs_is_the_picture_written_by_pixels() {
         assert!(by_runs == by_pixels, "case {case}: {picture:?} with {} words of {pixels}", words.len());
     }
 }
+
+/// Scalar reference for `compose_into` over a raster slice, pixel by pixel.
+fn compose_reference(raster: &[u8], row_bytes: usize, repeat: usize, rows: usize) -> Vec<u8> {
+    let mut frame = vec![0u8; row_bytes * rows * repeat];
+    for row in 0..rows {
+        let from = &raster[row * row_bytes..(row + 1) * row_bytes];
+        for copy in 0..repeat {
+            let into = &mut frame[(row * repeat + copy) * row_bytes..(row * repeat + copy + 1) * row_bytes];
+            for (to, pixel) in into.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0) {
+                *to = [pixel[0], pixel[1], pixel[2], 0xFF];
+            }
+        }
+    }
+    frame
+}
+
+#[test]
+fn banded_write_device_picture_matches_scalar_reference() {
+    let mut pool = Bands::default();
+    let cases = [
+        (1, false, false, 0, 0, 640, 240, 8, 633, 0usize),
+        (2, false, false, 16, 22, 1248, 436, 16, 1234, 0),
+        (3, false, false, 24, 33, 1872, 654, 24, 1851, 300),
+        (2, true, false, 0, 10, 1280, 240, 16, 1266, 0),
+        (2, true, true, 0, 10, 1280, 240, 16, 1266, 128),
+        (1, false, false, 10, 5, 12, 120, 8, 5, 0),
+        (1, false, false, -12, -4, 660, 140, 0, 660, 40),
+    ];
+    for (idx, &(scale, serrate, lower, left, top, columns, rows, first_col, last_col, short)) in cases.iter().enumerate() {
+        let raster_width = RASTER_WIDTH as i32 * scale;
+        let raster_rows = 300 * scale as usize;
+        let stride = raster_width << if serrate { 1 } else { 0 };
+        let picture = Picture {
+            left,
+            top,
+            columns,
+            rows,
+            stride,
+            active_lines: 0,
+            start_x: 0,
+            step_x: 0,
+            start_y: 0,
+            step_y: 0,
+            first_column: first_col,
+            last_column: last_col,
+            lower,
+        };
+        let pixels = (columns.max(0) * rows.max(0)) as usize;
+        let words: Vec<u32> = (0..pixels.saturating_sub(short)).map(|i| (i as u32).wrapping_mul(0x0403_0201) ^ (idx as u32 * 0x1357_9BDF)).collect();
+        let initial: Vec<u8> = (0..raster_width as usize * raster_rows * 4).map(|i| (i as u32 * 29 + idx as u32) as u8).collect();
+        let mut expected = initial.clone();
+        write_device_picture_by_pixel(&picture, &mut expected, raster_width, &words);
+        for bands in [1, 2, 4, 8] {
+            let mut got = initial.clone();
+            pool.write_device_picture(bands, &picture, &mut got, raster_width, &words);
+            assert!(got == expected, "case {idx} bands {bands} differs");
+        }
+    }
+}
+
+#[test]
+fn fused_device_picture_and_compose_matches_scalar_reference() {
+    let mut pool = Bands::default();
+    let cases = [
+        (1, false, false, false, 16, 11, 608, 218, 240, 8, 601, 0usize),
+        (2, false, false, true, 16, 22, 1248, 436, 480, 16, 1234, 0),
+        (3, false, false, true, 24, 33, 1872, 654, 720, 24, 1851, 512),
+        (2, true, false, false, 0, 12, 1280, 220, 480, 16, 1266, 0),
+        (2, true, true, true, 0, 12, 1280, 220, 480, 16, 1266, 99),
+        (2, false, false, false, 0, 20, 1280, 500, 480, 16, 1266, 0),
+        (1, false, false, true, 10, 5, 10, 100, 240, 8, 3, 0),
+    ];
+    for (idx, &(scale, serrate, lower, repeat_rows, left, top, columns, rows, compose_rows, first_col, last_col, short)) in cases.iter().enumerate() {
+        let raster_width = RASTER_WIDTH * scale as usize;
+        let raster_rows = RASTER_HEIGHT * scale as usize;
+        let row_bytes = raster_width * 4;
+        let repeat = if serrate || !repeat_rows { 1 } else { 2 };
+        let stride = (raster_width as i32) << if serrate { 1 } else { 0 };
+        let picture = Picture {
+            left,
+            top,
+            columns,
+            rows,
+            stride,
+            active_lines: 0,
+            start_x: 0,
+            step_x: 0,
+            start_y: 0,
+            step_y: 0,
+            first_column: first_col,
+            last_column: last_col,
+            lower,
+        };
+        assert!(can_fuse_device_compose(&picture, raster_width, raster_rows * row_bytes, compose_rows));
+        let pixels = (columns * rows) as usize;
+        let words: Vec<u32> = (0..pixels.saturating_sub(short)).map(|i| (i as u32).wrapping_mul(0x0103_0507) ^ (idx as u32 * 0x2468_ACE1)).collect();
+        let initial: Vec<u8> = (0..raster_rows * row_bytes).map(|i| ((i as u32).wrapping_mul(17) ^ (idx as u32 * 53)) as u8).collect();
+        let mut expected_raster = initial.clone();
+        write_device_picture_by_pixel(&picture, &mut expected_raster, raster_width as i32, &words);
+        let expected_frame = compose_reference(&expected_raster, row_bytes, repeat, compose_rows);
+        for bands in [1, 2, 4, 8] {
+            let mut got_raster = initial.clone();
+            let mut got_frame = vec![0xAAu8; compose_rows * repeat * row_bytes];
+            pool.write_device_and_compose(bands, &picture, &mut got_raster, raster_width, &words, compose_rows, repeat, &mut got_frame);
+            assert!(got_raster == expected_raster, "fused raster case {idx} bands {bands} differs");
+            assert!(got_frame == expected_frame, "fused frame case {idx} bands {bands} differs");
+        }
+    }
+}
+
+#[test]
+fn banded_compose_and_box_average_match_scalar_reference() {
+    let mut pool = Bands::default();
+    for width_px in [1usize, 3, 4, 5, 7, 15, 16, 17, 64, 640] {
+        let row_bytes = width_px * 4;
+        let rows = 131;
+        let raster: Vec<u8> = (0..rows * row_bytes).map(|i| (i as u32 * 37 + width_px as u32) as u8).collect();
+        for repeat in [1usize, 2] {
+            let expected = compose_reference(&raster, row_bytes, repeat, rows);
+            for bands in [1, 2, 4, 8] {
+                let mut got = vec![0x55u8; rows * repeat * row_bytes];
+                pool.compose(bands, &raster, &mut got, row_bytes, repeat, rows);
+                assert!(got == expected, "compose width {width_px} repeat {repeat} bands {bands} differs");
+            }
+        }
+    }
+
+    for (scale, average, serrate, repeat_rows) in [(1, 1, false, false), (2, 1, false, true), (2, 2, false, true), (2, 2, true, false), (3, 3, false, false)] {
+        let mut rasters = Rasters::default();
+        rasters.ensure();
+        rasters.output_scale = scale;
+        let target = rasters.at(scale);
+        for (i, byte) in target.iter_mut().enumerate() {
+            *byte = ((i as u32).wrapping_mul(13) ^ (scale as u32 * 97)) as u8;
+        }
+        let rows = if serrate { 480 } else { 240 };
+        let mut ref_frame = Vec::new();
+        let ref_shown = compose_into(&mut rasters, rows, serrate, repeat_rows, average, None, &mut ref_frame, None);
+        for bands in [1, 2, 4, 8] {
+            let mut got_frame = Vec::new();
+            let got_shown = compose_into(&mut rasters, rows, serrate, repeat_rows, average, None, &mut got_frame, Some((&mut pool, bands)));
+            assert_eq!(got_shown, ref_shown);
+            assert!(got_frame == ref_frame, "compose_into scale {scale} aa {average} serrate {serrate} repeat {repeat_rows} bands {bands} differs");
+        }
+    }
+}
+
+#[test]
+fn short_slice_compose_unwinds_cleanly_reuses_pool_and_drops() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut pool = Bands::default();
+        let row_bytes = 64 * 4;
+        let rows = 160usize;
+        let valid_raster: Vec<u8> = (0..rows * row_bytes).map(|i| (i as u32 * 19 + 3) as u8).collect();
+        let expected = compose_reference(&valid_raster, row_bytes, 1, rows);
+        let mut frame = vec![0u8; rows * row_bytes];
+        pool.compose(4, &valid_raster, &mut frame, row_bytes, 1, rows);
+        assert!(frame == expected, "initial compose failed");
+
+        let short_raster = vec![0x11u8; 100 * row_bytes];
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pool.compose(4, &short_raster, &mut frame, row_bytes, 1, rows);
+        }));
+        assert!(panicked.is_err(), "short raster slice must panic cleanly before submitting helpers");
+
+        frame.fill(0);
+        pool.compose(4, &valid_raster, &mut frame, row_bytes, 1, rows);
+        assert!(frame == expected, "pool reuse after unwind produced mismatched pixels");
+        drop(pool);
+
+        let huge = Picture { left: i32::MAX, top: 0, columns: i32::MAX, rows: 10, stride: 640, active_lines: 0, start_x: 0, step_x: 0, start_y: 0, step_y: 0, first_column: 0, last_column: 10, lower: false };
+        assert!(!can_fuse_device_compose(&huge, 640, 640 * 240 * 4, 240));
+        let _ = done.send(());
+    });
+    finished.recv_timeout(std::time::Duration::from_secs(10)).expect("pool hung on reuse or drop after short-slice unwind");
+}

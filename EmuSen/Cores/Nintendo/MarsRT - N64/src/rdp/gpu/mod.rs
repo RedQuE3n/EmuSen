@@ -4,7 +4,7 @@
 
 mod record;
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -39,11 +39,12 @@ enum PendingPastZ {
     Fifteen,
 }
 pub const PRIMITIVE_WORDS: usize = 80;
-pub const ROW_WORDS: usize = 32;
-/// A snapshot of the processor's four kilobytes, in sixteen-bit words, and the eight tile descriptors packed into four words each (Mars_Gpu.md §7).
-pub const TEXTURE_MEMORY_WORDS: usize = 2048;
+pub const ROW_WORDS: usize = 25;
+/// A snapshot of four kilobytes of texture memory packed two 16-bit words per u32, plus eight 4-word tiles.
+pub const TEXTURE_MEMORY_WORDS: usize = 1024;
 pub const TILE_WORDS: usize = 32;
 pub const MAX_SPANS: usize = 65535;
+const ARENA_FLUSH_BYTES: usize = 4 << 20;
 
 pub const SCAN_WIDE: u32 = 1;
 pub const SCAN_RESAMPLE: u32 = 2;
@@ -64,10 +65,15 @@ struct Push {
     tile_y0: u32,
     tiles_wide: u32,
     tiles_high: u32,
-    depth_word: u32,
     image_odd: u32,
     row_count: u32,
     past_z_word: u32,
+    prim_base: u32,
+    row_base: u32,
+    tile_off_base: u32,
+    tile_row_base: u32,
+    tmem_base: u32,
+    tile_base: u32,
 }
 
 /// What the VI's walk needs to know about one scan, as `scan.comp` reads it (Mars_Gpu.md §13), and where it lands in the raster at the
@@ -149,7 +155,8 @@ pub struct HostPicture {
 /// drain's device thread, asked for and submitted, which a reader waits to meet before the fence (Mars_Native.md §6.15).
 pub struct Pictures {
     pub pending: Arc<Pending>,
-    pub scanned: Mutex<HostPicture>,
+    pub scanned: [Mutex<HostPicture>; 2],
+    scanned_slot: AtomicUsize,
     pub averaged: Mutex<HostPicture>,
     /// Device work handed to the device's thread, counted on the machine's thread, and submitted, counted on the device's: the order is these
     /// atomics', which ThreadSanitizer sees; the lock and the condition only put a reader to sleep (Mars_Native.md §5.6.7, §6.15).
@@ -163,7 +170,8 @@ impl Pictures {
     fn new(pending: Arc<Pending>) -> Pictures {
         Pictures {
             pending,
-            scanned: Mutex::new(HostPicture::default()),
+            scanned: [Mutex::new(HostPicture::default()), Mutex::new(HostPicture::default())],
+            scanned_slot: AtomicUsize::new(0),
             averaged: Mutex::new(HostPicture::default()),
             asked: AtomicU64::new(0),
             submitted: AtomicU64::new(0),
@@ -210,7 +218,8 @@ impl Pictures {
     pub fn scanned(&self, read: impl FnOnce(&[u32])) {
         self.wait_submitted();
         self.pending.wait();
-        let picture = self.scanned.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = self.scanned_slot.load(Acquire);
+        let picture = self.scanned[slot].lock().unwrap_or_else(|e| e.into_inner());
         read(picture.buffer.as_ref().map_or(&[][..], |b| &b.slice::<u32>()[..picture.pixels]));
     }
 
@@ -266,9 +275,10 @@ pub struct GpuRasteriser {
     width: u32,
     pixel_words: u32,
     depth_word: u32,
+    depth_ranges: Vec<(u32, u64, u64)>,
     serial: bool,
     serial_pixels: usize,
-    last_shaded_row: Option<(usize, i32, i32, bool, bool)>,
+    last_shaded_row: Option<(usize, i32, i32, bool, bool, u32)>,
     batch_post_past_z: Option<PendingPastZ>,
     pending_past_z: PendingPastZ,
     min_x: i32,
@@ -276,15 +286,21 @@ pub struct GpuRasteriser {
     max_x: i32,
     max_y: i32,
 
-    /// The six inputs of a batch, one set to each of the `AHEAD` slots, staged in turn (Mars_Performance.md §42).
-    inputs: [[Staged; 6]; AHEAD],
+    /// One host/device staging arena per `AHEAD` slot holding all passes of a submission.
+    arenas: [Staged; AHEAD],
+    arena_align_words: usize,
+    pending_passes: Vec<Pass>,
+    arena_slot: Option<usize>,
+    arena_words: usize,
+    pending_serial_pixels: usize,
     held: [Held; AHEAD],
     slot: usize,
+    last_ahead_slot: usize,
+    scanned_slot: usize,
     /// The submission each slot was last recorded into, as the recording says, for the tests' check that a slot is never staged while it is read.
     #[cfg(test)]
     readers: Mutex<[Submission; AHEAD]>,
     readback: Option<GpuBuffer>,
-    scan_device: Option<GpuBuffer>,
     raster: Option<GpuBuffer>,
     averaged: Option<GpuBuffer>,
     spans: Option<GpuBuffer>,
@@ -355,6 +371,7 @@ impl GpuRasteriser {
         device.submit(|c| c.copy(&staged, &divide, 0, 0, 0));
         device.destroy_buffer(staged);
         let pictures = Arc::new(Pictures::new(device.pending()));
+        let arena_align_words = (device.min_storage_buffer_offset_alignment().max(4) / 4) as usize;
 
         Ok(Box::new(move |device: GpuDevice| {
             let mut made = GpuRasteriser {
@@ -383,6 +400,7 @@ impl GpuRasteriser {
                 width: 0,
                 pixel_words: 0,
                 depth_word: 0,
+                depth_ranges: Vec::new(),
                 serial: false,
                 serial_pixels: 0,
                 last_shaded_row: None,
@@ -392,13 +410,19 @@ impl GpuRasteriser {
                 min_y: i32::MAX,
                 max_x: i32::MIN,
                 max_y: i32::MIN,
-                inputs: Default::default(),
+                arenas: Default::default(),
+                arena_align_words,
+                pending_passes: Vec::new(),
+                arena_slot: None,
+                arena_words: 0,
+                pending_serial_pixels: 0,
                 held: [Held::Free; AHEAD],
                 slot: 0,
+                last_ahead_slot: 0,
+                scanned_slot: 0,
                 #[cfg(test)]
                 readers: Mutex::new([Submission::Now; AHEAD]),
                 readback: None,
-                scan_device: None,
                 raster: None,
                 averaged: None,
                 spans: None,
@@ -429,11 +453,15 @@ impl GpuRasteriser {
     /// `Clear`: the memory emptied, as the shadow is when a state is read.
     pub fn clear(&mut self) {
         self.reset_batch();
+        self.pending_passes.clear();
+        self.arena_slot = None;
+        self.arena_words = 0;
+        self.pending_serial_pixels = 0;
         self.pending_past_z = PendingPastZ::Stored;
         self.device.submit(|c| c.fill(&self.memory, 0));
     }
 
-    /// `Image`: the image the rows that follow are drawn into; a change of image ends the batch (Mars_Gpu.md §5).
+    /// `Image`: the image the rows that follow are drawn into; a change of image seals the current pass.
     pub fn image(&mut self, address: u32, width: i32, pixel_bytes: i32) {
         let words = (pixel_bytes / 2) as u32;
         let word = address >> 1;
@@ -441,31 +469,46 @@ impl GpuRasteriser {
         if word == self.image_word && odd == self.image_odd && width as u32 == self.width && words == self.pixel_words {
             return;
         }
-        self.flush();
+        self.finish_pass();
         self.image_word = word;
         self.image_odd = odd;
         self.width = width as u32;
         self.pixel_words = words;
     }
 
-    /// `DepthImage`: a change of it ends the batch, since an invocation carries one depth word (Mars_Gpu.md §6).
+    /// `DepthImage`: recorded per primitive in `p[75]`, so disjoint depth switches do not split the batch.
     pub fn depth_image(&mut self, address: u32) {
-        if address >> 1 == self.depth_word {
-            return;
-        }
-        self.flush();
         self.depth_word = address >> 1;
     }
 
-    /// Switches between parallel tile shading and sequential carry shading, flushing any open batch first.
+    /// Seals the open parallel pass when a shifted depth origin overlaps a prior depth range in this pass.
+    pub fn depth_range(&mut self, min_row: i32, max_row: i32) {
+        if self.serial || min_row > max_row || max_row < 0 || self.width == 0 {
+            return;
+        }
+        let w = self.width as u64;
+        let z_from = self.depth_word as u64 + min_row.max(0) as u64 * w;
+        let z_to = self.depth_word as u64 + (max_row as u64 + 1) * w;
+        if self.depth_ranges.iter().any(|&(dw, from, to)| dw != self.depth_word && z_from < to && from < z_to) {
+            self.finish_pass();
+        }
+        if let Some(entry) = self.depth_ranges.iter_mut().find(|(dw, _, _)| *dw == self.depth_word) {
+            entry.1 = entry.1.min(z_from);
+            entry.2 = entry.2.max(z_to);
+        } else {
+            self.depth_ranges.push((self.depth_word, z_from, z_to));
+        }
+    }
+
+    /// Switches between parallel tile shading and sequential carry shading, sealing any open pass first.
     pub fn set_serial(&mut self, serial: bool) {
         if self.serial != serial || (serial && self.serial_pixels >= SERIAL_BATCH_PIXELS) {
-            self.flush();
+            self.finish_pass();
             self.serial = serial;
         }
     }
 
-    /// `Primitive`: a primitive's record, zeroed, for the caller to fill; its index is what its rows name.
+    /// `Primitive`: a primitive's record for the caller to fill; its index is what its rows name.
     pub fn primitive(&mut self) -> (usize, &mut [u32]) {
         if (self.primitive_count + 1) * PRIMITIVE_WORDS > self.primitives.len() {
             self.primitives.resize(self.primitives.len() * 2, 0);
@@ -473,7 +516,6 @@ impl GpuRasteriser {
         let index = self.primitive_count;
         self.primitive_count += 1;
         let record = &mut self.primitives[index * PRIMITIVE_WORDS..(index + 1) * PRIMITIVE_WORDS];
-        record.fill(0);
         (index, record)
     }
 
@@ -517,12 +559,11 @@ impl GpuRasteriser {
             self.serial_pixels += (right - left + 1) as usize;
         } else if shaded {
             let last_x = if major_on_left { right } else { left };
-            self.last_shaded_row = Some((index, y, last_x, major_on_left, depth_compare));
+            self.last_shaded_row = Some((index, y, last_x, major_on_left, depth_compare, self.depth_word));
             self.batch_post_past_z = None;
             self.pending_past_z = PendingPastZ::Stored;
         }
         let record = &mut self.rows[index * ROW_WORDS..(index + 1) * ROW_WORDS];
-        record.fill(0);
         record[0] = primitive as u32;
         record[1] = y as u32;
         record[2] = left as u32;
@@ -530,7 +571,7 @@ impl GpuRasteriser {
         Some(record)
     }
 
-    /// `TextureMemory`: the snapshot the primitives that follow sample, pushed only when the processor's own has changed since the last (Mars_Gpu.md §7.1).
+    /// `TextureMemory`: the snapshot the primitives that follow sample, packed two 16-bit big-endian words per u32.
     pub fn texture_memory(&mut self, memory: &[u8], changed: bool) -> u32 {
         if !changed && self.texture_memory_count > 0 {
             return (self.texture_memory_count - 1) as u32;
@@ -539,8 +580,8 @@ impl GpuRasteriser {
             self.texture_memory.resize(self.texture_memory.len() * 2, 0);
         }
         let at = self.texture_memory_count * TEXTURE_MEMORY_WORDS;
-        for i in 0..TEXTURE_MEMORY_WORDS {
-            self.texture_memory[at + i] = ((memory[i * 2] as u32) << 8) | memory[i * 2 + 1] as u32;
+        for (dst, chunk) in self.texture_memory[at..at + TEXTURE_MEMORY_WORDS].iter_mut().zip(memory.chunks_exact(4)) {
+            *dst = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]).rotate_left(16);
         }
         self.texture_memory_count += 1;
         (self.texture_memory_count - 1) as u32
@@ -565,6 +606,7 @@ impl GpuRasteriser {
         self.texture_memory_count = 0;
         self.tile_count = 0;
         self.serial_pixels = 0;
+        self.depth_ranges.clear();
         self.last_shaded_row = None;
         self.batch_post_past_z = None;
         (self.min_x, self.min_y) = (i32::MAX, i32::MAX);
@@ -614,81 +656,139 @@ impl GpuRasteriser {
         total
     }
 
-    fn upload(&mut self, slot: usize, which: usize, count: usize) {
-        let bytes = count.max(1) as u64 * 4;
-        let staged = &mut self.inputs[slot][which];
-        if staged.host.as_ref().is_none_or(|h| h.bytes() < bytes) {
-            if let Some(h) = staged.host.take() {
-                self.device.destroy_buffer(h);
-            }
-            if let Some(d) = staged.device.take() {
-                self.device.destroy_buffer(d);
-            }
-            let capacity = round_up(bytes);
-            staged.host = Some(self.device.create_buffer(capacity, Where::Host).expect("a staging buffer"));
-            staged.device = Some(self.device.create_buffer(capacity, Where::Device).expect("a device buffer"));
+    fn ensure_arena_slot(&mut self) -> usize {
+        if let Some(slot) = self.arena_slot {
+            return slot;
         }
-        let source: &[u32] = match which {
-            0 => &self.primitives,
-            1 => &self.rows,
-            2 => &self.tile_offsets,
-            3 => &self.tile_rows,
-            4 => &self.texture_memory,
-            _ => &self.tiles,
-        };
-        staged.host.as_ref().expect("staged").slice_mut::<u32>()[..count].copy_from_slice(&source[..count]);
-    }
-
-    /// `Flush`: everything recorded is submitted to be shaded, without waiting for it; the queue's order puts it before whatever is submitted next (Mars_Performance.md §42).
-    pub fn flush(&mut self) {
-        if let Some(shade) = self.stage() {
-            let (device, this) = (&self.device, &*self);
-            device.submit_ahead(shade.slot, |c| this.record_shading(c, &shade));
-            self.held[shade.slot] = Held::Ahead;
-        }
-    }
-
-    /// The slot's inputs and descriptor set free to be written: its last submission, flushed or pending, has finished.
-    fn free(&mut self, slot: usize) {
-        match self.held[slot] {
-            Held::Ahead => self.device.wait_ahead(slot),
-            Held::Pending => self.device.wait_for_pending(),
-            Held::Free => {}
-        }
-        self.held[slot] = Held::Free;
-    }
-
-    /// Whether the last flush's submission has finished; the tests' look, which waits for nothing.
-    #[cfg(test)]
-    pub fn last_flush_finished(&self) -> bool {
-        self.device.finished(Submission::Ahead((self.slot + AHEAD - 1) % AHEAD))
-    }
-
-    /// The pending submission has finished, so no slot is held by it any longer.
-    fn pending_finished(&mut self) {
-        for held in &mut self.held {
-            if *held == Held::Pending {
-                *held = Held::Free;
-            }
-        }
-    }
-
-    /// `Stage`: the batch binned and its inputs staged, as what the commands that shade it need; None when nothing was recorded.
-    fn stage(&mut self) -> Option<Shading> {
-        if self.row_count == 0 {
-            self.reset_batch();
-            return None;
-        }
-        // A slot's staging buffers and its set of the program belong to the submission that last read them until it finishes (Mars_Gpu.md §14).
         let slot = self.slot;
-        self.slot = (slot + 1) % AHEAD;
         self.free(slot);
         #[cfg(test)]
         {
             let reader = self.readers.lock().unwrap_or_else(|e| e.into_inner())[slot];
             assert!(self.device.finished(reader), "slot {slot} staged while {reader:?}, which reads it, is still out");
         }
+        self.arena_slot = Some(slot);
+        self.arena_words = 0;
+        slot
+    }
 
+    fn append_arena(&mut self, slot: usize, counts: [usize; 6]) -> [u32; 6] {
+        let align = self.arena_align_words;
+        let mut cursor = self.arena_words;
+        let mut bases = [0u32; 6];
+        for (i, &count) in counts.iter().enumerate() {
+            cursor = (cursor + align - 1) & !(align - 1);
+            bases[i] = cursor as u32;
+            cursor += count.max(1);
+        }
+        let needed_bytes = (cursor.max(1) as u64) * 4;
+        let staged = &mut self.arenas[slot];
+        if staged.host.as_ref().is_none_or(|h| h.bytes() < needed_bytes) {
+            let new_host = self.device.create_buffer(round_up(needed_bytes), Where::Host).expect("a staging arena");
+            if let Some(old_host) = staged.host.take() {
+                if self.arena_words > 0 {
+                    new_host.slice_mut::<u32>()[..self.arena_words].copy_from_slice(&old_host.slice::<u32>()[..self.arena_words]);
+                }
+                self.device.destroy_buffer(old_host);
+            }
+            staged.host = Some(new_host);
+        }
+        let dst = staged.host.as_ref().expect("staged").slice_mut::<u32>();
+        let sources: [&[u32]; 6] = [&self.primitives, &self.rows, &self.tile_offsets, &self.tile_rows, &self.texture_memory, &self.tiles];
+        for (i, &count) in counts.iter().enumerate() {
+            let base = bases[i] as usize;
+            if count > 0 {
+                dst[base..base + count].copy_from_slice(&sources[i][..count]);
+            } else {
+                dst[base] = 0;
+            }
+        }
+        self.arena_words = cursor;
+        bases
+    }
+
+    fn ensure_arena_device(&mut self, slot: usize, words: usize) {
+        let bytes = words.max(1) as u64 * 4;
+        let staged = &mut self.arenas[slot];
+        if staged.device.as_ref().is_none_or(|d| d.bytes() < bytes) {
+            if let Some(old) = staged.device.take() {
+                self.device.destroy_buffer(old);
+            }
+            staged.device = Some(self.device.create_buffer(round_up(bytes), Where::Device).expect("a device arena"));
+        }
+    }
+
+    /// `Flush`: everything recorded is submitted to be shaded, without waiting for it (Mars_Performance.md §42).
+    pub fn flush(&mut self) {
+        self.finish_pass();
+        self.submit_passes();
+    }
+
+    fn submit_passes(&mut self) {
+        if let Some(staged) = self.take_staged() {
+            let (device, this) = (&self.device, &*self);
+            device.submit_ahead(staged.slot, |c| this.record_passes(c, &staged));
+            self.held[staged.slot] = Held::Ahead;
+            self.last_ahead_slot = staged.slot;
+        }
+    }
+
+    fn take_staged(&mut self) -> Option<StagedSubmission> {
+        if self.pending_passes.is_empty() {
+            return None;
+        }
+        let slot = self.arena_slot.take().expect("arena slot");
+        let words = self.arena_words;
+        self.arena_words = 0;
+        self.pending_serial_pixels = 0;
+        self.slot = (slot + 1) % AHEAD;
+        self.ensure_arena_device(slot, words);
+        let passes = std::mem::take(&mut self.pending_passes);
+        Some(StagedSubmission { slot, words, passes })
+    }
+
+    /// The slot's inputs and descriptor set free to be written: its last submission, flushed or pending, has finished.
+    fn free(&mut self, slot: usize) {
+        match self.held[slot] {
+            Held::Ahead => {
+                self.device.wait_ahead(slot);
+                self.held[slot] = Held::Free;
+            }
+            Held::Pending => {
+                self.device.wait_for_pending();
+                self.pending_finished();
+            }
+            Held::Free => {}
+        }
+    }
+
+    /// Whether the last flush's submission has finished; the tests' look, which waits for nothing.
+    #[cfg(test)]
+    pub fn last_flush_finished(&self) -> bool {
+        self.device.finished(Submission::Ahead(self.last_ahead_slot))
+    }
+
+    /// The pending submission has finished, so no slot is held by it any longer.
+    fn pending_finished(&mut self) {
+        for (slot, held) in self.held.iter_mut().enumerate() {
+            let _ = slot;
+            if *held == Held::Pending {
+                *held = Held::Free;
+                #[cfg(test)]
+                {
+                    self.readers.lock().unwrap_or_else(|e| e.into_inner())[slot] = Submission::Now;
+                }
+            }
+        }
+    }
+
+    /// Seals the currently open pass into the active staging arena, auto-submitting if the arena exceeds its cap.
+    fn finish_pass(&mut self) {
+        if self.row_count == 0 {
+            self.reset_batch();
+            return;
+        }
+        let slot = self.ensure_arena_slot();
         let serial = self.serial;
         let pre_copy_past_z = match self.pending_past_z {
             PendingPastZ::Copy(z) => {
@@ -716,9 +816,9 @@ impl GpuRasteriser {
                     }
                     other => self.pending_past_z = other,
                 }
-            } else if let Some((row_idx, y, last_x, major_on_left, depth_compare)) = self.last_shaded_row {
+            } else if let Some((row_idx, y, last_x, major_on_left, depth_compare, depth_word)) = self.last_shaded_row {
                 if last_x >= self.width as i32 && major_on_left && depth_compare {
-                    let z = self.depth_word.wrapping_add(y.wrapping_mul(self.width as i32).wrapping_add(last_x) as u32);
+                    let z = depth_word.wrapping_add(y.wrapping_mul(self.width as i32).wrapping_add(last_x) as u32);
                     if z < self.memory_words {
                         post_copy_past_z = Some(z);
                         self.pending_past_z = PendingPastZ::Stored;
@@ -744,9 +844,7 @@ impl GpuRasteriser {
             ];
             (tile_x0, tile_y0, tiles_wide, tiles_high, counts, PAST_Z_STORED, post_copy_past_z)
         };
-        for (i, &count) in counts.iter().enumerate() {
-            self.upload(slot, i, count);
-        }
+        let bases = self.append_arena(slot, counts);
         let push = Push {
             image_word: self.image_word,
             width: self.width,
@@ -756,40 +854,63 @@ impl GpuRasteriser {
             tile_y0: tile_y0 as u32,
             tiles_wide: tiles_wide as u32,
             tiles_high: tiles_high as u32,
-            depth_word: self.depth_word,
             image_odd: self.image_odd,
             row_count: self.row_count as u32,
             past_z_word,
+            prim_base: bases[0],
+            row_base: bases[1],
+            tile_off_base: bases[2],
+            tile_row_base: bases[3],
+            tmem_base: bases[4],
+            tile_base: bases[5],
         };
         self.counters.flushes += 1;
         self.counters.rows_shaded += self.row_count as i64;
         if serial {
             self.counters.serial_flushes += 1;
             self.counters.serial_rows_shaded += self.row_count as i64;
+            self.pending_serial_pixels += self.serial_pixels;
         }
+        self.pending_passes.push(Pass { push, serial, pre_copy_past_z, post_copy_past_z });
         self.reset_batch();
-        Some(Shading { counts, push, slot, serial, pre_copy_past_z, post_copy_past_z })
+        if self.arena_words * 4 >= ARENA_FLUSH_BYTES || self.pending_serial_pixels >= SERIAL_BATCH_PIXELS {
+            self.submit_passes();
+        }
     }
 
-    /// The staged batch's commands: six copies, optional pre/post past-Z snapshots, and one shading dispatch.
-    fn record_shading(&self, c: &mut Commands, shading: &Shading) {
+    /// Records one staging arena copy plus all batched shading passes in draw order.
+    fn record_passes(&self, c: &mut Commands, staged: &StagedSubmission) {
         #[cfg(test)]
         {
-            self.readers.lock().unwrap_or_else(|e| e.into_inner())[shading.slot] = c.submission();
+            self.readers.lock().unwrap_or_else(|e| e.into_inner())[staged.slot] = c.submission();
         }
-        let inputs = &self.inputs[shading.slot];
-        for (i, &count) in shading.counts.iter().enumerate() {
-            let staged = &inputs[i];
-            c.copy(staged.host.as_ref().expect("staged"), staged.device.as_ref().expect("staged"), count.max(1) as u64 * 4, 0, 0);
-        }
-        let d = |i: usize| inputs[i].device.as_ref().expect("staged");
-        if let Some(z) = shading.pre_copy_past_z {
-            c.copy(&self.memory, &self.memory, 4, z as u64 * 4, self.memory_words as u64 * 4);
-        }
-        let (program, gx, gy) = if shading.serial { (&self.shade_serial, 1, 1) } else { (&self.shade, shading.push.tiles_wide, shading.push.tiles_high) };
-        c.dispatch_in(program, shading.slot, &[&self.memory, d(0), d(1), d(2), d(3), d(4), d(5), &self.divide], &shading.push, gx, gy, 1);
-        if let Some(z) = shading.post_copy_past_z {
-            c.copy(&self.memory, &self.memory, 4, z as u64 * 4, self.memory_words as u64 * 4);
+        let arena = &self.arenas[staged.slot];
+        let host = arena.host.as_ref().expect("staged");
+        let device = arena.device.as_ref().expect("staged");
+        c.copy_raw(host, device, staged.words.max(1) as u64 * 4, 0, 0);
+        c.barrier();
+        let (mut bound_parallel, mut bound_serial) = (false, false);
+        let buffers = [&self.memory, device, device, device, device, device, device, &self.divide];
+        for pass in &staged.passes {
+            if let Some(z) = pass.pre_copy_past_z {
+                c.copy(&self.memory, &self.memory, 4, z as u64 * 4, self.memory_words as u64 * 4);
+            }
+            if pass.serial {
+                if !bound_serial {
+                    c.dispatch_in(&self.shade_serial, staged.slot, &buffers, &pass.push, 1, 1, 1);
+                    bound_serial = true;
+                } else {
+                    c.dispatch_again(&self.shade_serial, staged.slot, &pass.push, 1, 1, 1);
+                }
+            } else if !bound_parallel {
+                c.dispatch_in(&self.shade, staged.slot, &buffers, &pass.push, pass.push.tiles_wide, pass.push.tiles_high, 1);
+                bound_parallel = true;
+            } else {
+                c.dispatch_again(&self.shade, staged.slot, &pass.push, pass.push.tiles_wide, pass.push.tiles_high, 1);
+            }
+            if let Some(z) = pass.post_copy_past_z {
+                c.copy(&self.memory, &self.memory, 4, z as u64 * 4, self.memory_words as u64 * 4);
+            }
         }
     }
 
@@ -818,44 +939,41 @@ impl GpuRasteriser {
         }
     }
 
-    /// `ScanOut`: the last batch and the walk, submitted without waiting; `Pictures::scanned` waits for them. Drawing must be finished (Mars_Gpu.md §14).
+    /// `ScanOut`: batched shading passes and direct host scan submitted without waiting; `Pictures::scanned` waits for them.
     pub fn scan_out(&mut self, scan: &ScanParameters) {
-        let shade = self.stage();
+        self.finish_pass();
+        let staged = self.take_staged();
         self.device.wait_for_pending();
         self.pending_finished();
 
         let pixels = (scan.rows as usize) * (scan.columns as usize);
         let bytes = pixels.max(1) as u64 * 4;
+        let pic_slot = self.scanned_slot ^ 1;
         {
-            let mut scanned = self.pictures.scanned.lock().unwrap_or_else(|e| e.into_inner());
-            if self.scan_device.as_ref().is_none_or(|d| d.bytes() < bytes) {
-                if let Some(d) = self.scan_device.take() {
-                    self.device.destroy_buffer(d);
-                }
+            let mut scanned = self.pictures.scanned[pic_slot].lock().unwrap_or_else(|e| e.into_inner());
+            if scanned.buffer.as_ref().is_none_or(|h| h.bytes() < bytes) {
                 if let Some(h) = scanned.buffer.take() {
                     self.device.destroy_buffer(h);
                 }
-                let capacity = round_up(bytes);
-                self.scan_device = Some(self.device.create_buffer(capacity, Where::Device).expect("a scan buffer"));
-                scanned.buffer = Some(self.device.create_buffer(capacity, Where::Host).expect("a scan buffer"));
+                scanned.buffer = Some(self.device.create_buffer(round_up(bytes), Where::Host).expect("a scan buffer"));
             }
             scanned.pixels = pixels;
             let mut push = *scan;
             push.source_bytes = self.memory_words * 2;
-            let device = self.scan_device.as_ref().expect("scan");
             let host = scanned.buffer.as_ref().expect("scan");
             let (groups_x, groups_y) = (push.columns.div_ceil(8), push.rows.div_ceil(8));
             let this = &*self;
             self.device.submit_pending(|c| {
-                if let Some(shade) = &shade {
-                    this.record_shading(c, shade);
+                if let Some(staged) = &staged {
+                    this.record_passes(c, staged);
                 }
-                c.dispatch(&this.scan, &[&this.memory, device], &push, groups_x, groups_y, 1);
-                c.copy(device, host, bytes, 0, 0);
+                c.dispatch(&this.scan, &[&this.memory, host], &push, groups_x, groups_y, 1);
             });
+            self.pictures.scanned_slot.store(pic_slot, Release);
         }
-        if let Some(shade) = &shade {
-            self.held[shade.slot] = Held::Pending;
+        self.scanned_slot = pic_slot;
+        if let Some(staged) = &staged {
+            self.held[staged.slot] = Held::Pending;
         }
         self.counters.scans += 1;
     }
@@ -868,7 +986,12 @@ impl GpuRasteriser {
     #[allow(clippy::too_many_arguments)]
     pub fn scan_into_raster(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters) {
         assert!(spans.len() <= MAX_SPANS * 2, "at most {MAX_SPANS} spans a submission");
-        let shade = if walk { self.stage() } else { None };
+        let staged = if walk {
+            self.finish_pass();
+            self.take_staged()
+        } else {
+            None
+        };
         self.device.wait_for_pending();
         self.pending_finished();
 
@@ -934,8 +1057,8 @@ impl GpuRasteriser {
                 c.dispatch(&this.clear, &[raster, listed], &cleared, cleared.count, 1, 1);
             }
             if walk {
-                if let Some(shade) = &shade {
-                    this.record_shading(c, shade);
+                if let Some(staged) = &staged {
+                    this.record_passes(c, staged);
                 }
                 c.dispatch(&this.scan, &[&this.memory, raster], &push, push.columns.div_ceil(8), push.rows.div_ceil(8), 1);
             }
@@ -943,8 +1066,8 @@ impl GpuRasteriser {
             c.copy(averaged, host, (columns * rows) as u64 * 4, 0, 0);
         });
         drop(averaged_host);
-        if let Some(shade) = &shade {
-            self.held[shade.slot] = Held::Pending;
+        if let Some(staged) = &staged {
+            self.held[staged.slot] = Held::Pending;
         }
 
         // The seed's host copy is read by the submission, so it goes when that has finished.
@@ -958,14 +1081,19 @@ impl GpuRasteriser {
     }
 }
 
-/// A staged batch: what its commands copy and dispatch, the slot it was staged in, and whether it runs serially.
-struct Shading {
-    counts: [usize; 6],
+/// One sealed pass inside a batched submission: its push constants, serial flag, and optional past-Z copies.
+struct Pass {
     push: Push,
-    slot: usize,
     serial: bool,
     pre_copy_past_z: Option<u32>,
     post_copy_past_z: Option<u32>,
+}
+
+/// One arena slot and its list of sealed passes ready to record into a single submission.
+struct StagedSubmission {
+    slot: usize,
+    words: usize,
+    passes: Vec<Pass>,
 }
 
 impl Drop for GpuRasteriser {
@@ -974,15 +1102,15 @@ impl Drop for GpuRasteriser {
         for slot in 0..AHEAD {
             self.device.wait_ahead(slot);
         }
-        for buffer in [self.raster.take(), self.averaged.take(), self.spans.take(), self.scan_device.take(), self.readback.take()].into_iter().flatten() {
+        for buffer in [self.raster.take(), self.averaged.take(), self.spans.take(), self.readback.take()].into_iter().flatten() {
             self.device.destroy_buffer(buffer);
         }
-        for staged in self.inputs.iter_mut().flatten() {
+        for staged in &mut self.arenas {
             for buffer in [staged.host.take(), staged.device.take()].into_iter().flatten() {
                 self.device.destroy_buffer(buffer);
             }
         }
-        for picture in [&self.pictures.scanned, &self.pictures.averaged] {
+        for picture in [&self.pictures.scanned[0], &self.pictures.scanned[1], &self.pictures.averaged] {
             if let Some(buffer) = picture.lock().unwrap_or_else(|e| e.into_inner()).buffer.take() {
                 self.device.destroy_buffer(buffer);
             }

@@ -6,7 +6,7 @@
 use std::cell::{Cell, UnsafeCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, fence};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, fence};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
@@ -25,6 +25,11 @@ const BOX_COUNT: usize = 1 << 14;
 const DEVICE_SLOTS: usize = 8;
 /// Loads the leader keeps for the device's processor to replay; past these the leader waits for it (Mars_Performance.md §41).
 const LOADS: usize = 1024;
+const LOAD_HAZARD: u8 = 0;
+const LOAD_DIRECT: u8 = 1;
+const LOAD_RECORDER_READING: u8 = 2;
+const LOAD_RECORDER_DONE: u8 = 3;
+const LOAD_WORKER_KEPT: u8 = 4;
 /// Pages of the largest RDRAM, 8 MB in 4 KB.
 pub const PAGES: usize = 2048;
 /// `Idle`: an image's mark while its batch is open, everything handed over so far.
@@ -292,6 +297,7 @@ pub struct Shared {
     loads: Box<[LoadSlot]>,
     loads_tail: AtomicI64,
     loads_head: AtomicI64,
+    ring_load_state: Box<[AtomicU8]>,
     recorder_sleeping: AtomicBool,
     recorder_thread: OnceLock<Thread>,
     pub recorder_nanos: AtomicI64,
@@ -767,6 +773,7 @@ impl Threads {
             loads: (0..if recorder.is_null() { 0 } else { LOADS }).map(|_| LoadSlot::default()).collect(),
             loads_tail: AtomicI64::new(0),
             loads_head: AtomicI64::new(0),
+            ring_load_state: (0..if recorder.is_null() { 0 } else { RING }).map(|_| AtomicU8::new(LOAD_HAZARD)).collect(),
             recorder_sleeping: AtomicBool::new(false),
             recorder_thread: OnceLock::new(),
             recorder_nanos: AtomicI64::new(0),
@@ -909,6 +916,9 @@ impl Threads {
             if w.sleeping.load(Relaxed) {
                 t.unpark();
             }
+        }
+        if self.shared.apart {
+            self.shared.wake_recorder(false);
         }
         sync
     }
@@ -1261,8 +1271,58 @@ impl Threads {
         // The first window is read from the first texel's pointer aligned down to eight bytes; C# keeps sixteen bytes of slack (Mars_Native.md §6.14).
         let from = if self.texture_size >= 1 { start & !7 } else { start - 16 };
         let to = to.max(from + 1);
+        if self.shared.apart {
+            let state = if self.load_is_direct(word, block, from, to) { LOAD_DIRECT } else { LOAD_HAZARD };
+            self.shared.ring_load_state[((after - 1) as usize) & (RING - 1)].store(state, Relaxed);
+        }
         self.mark(from, to - from, after, false, false);
         self.append(from, to, after, after, false);
+    }
+
+    /// True when the load reads strictly in-bounds RDRAM with no pending RDP draws writing those pages.
+    fn load_is_direct(&self, word: u64, block: bool, from: i64, to: i64) -> bool {
+        if self.texture_size == 0 {
+            return true;
+        }
+        let sl = ((word >> 44) & 0xFFF) as i32;
+        let tl = ((word >> 32) & 0xFFF) as i32;
+        let sh = ((word >> 12) & 0xFFF) as i32;
+        let th = (word & 0xFFF) as i32;
+        let ordered = if block {
+            let left = (sl << 20) >> 20;
+            left >= 0 && sh >= left
+        } else {
+            (sh >> 2) >= (sl >> 2) && (th >> 2) >= (tl >> 2)
+        };
+        if !ordered || from < 0 || to > self.shared.rdram_len as i64 {
+            return false;
+        }
+        if self.shared.workers.len() > 1 {
+            let bytes = self.color_bytes.max(1) as i64;
+            let most = 1024 * self.color_width as i64 + 1024 + 3;
+            let (color, depth) = (self.color_image as i64, self.depth_image as i64);
+            let check_from = from - 16;
+            if (check_from < color + most * bytes && to > color - 2 * bytes) || (check_from < depth + most * 2 && to > depth) {
+                return false;
+            }
+        }
+        let first = (from >> 12) as usize;
+        let last = ((to - 1) >> 12) as usize;
+        let mut completed: Option<i64> = None;
+        for page in first..=last {
+            let mark = self.shared.marks.write_marks[page].load(Relaxed);
+            if mark == 0 {
+                continue;
+            }
+            if mark == IDLE {
+                return false;
+            }
+            let done = *completed.get_or_insert_with(|| self.shared.completed());
+            if mark > done {
+                return false;
+            }
+        }
+        true
     }
 
     /// `MarkIdle`: marked idle until the batch ends, and listed; a batch changing images more often than the list holds keeps them idle.
@@ -1698,7 +1758,7 @@ impl Drop for Threads {
 fn release(shared: &Shared, threads: &[Thread]) {
     shared.pause_request.store(0, SeqCst);
     shared.pause_at.store(-1, SeqCst);
-    for t in threads {
+    for t in threads.iter().chain(shared.recorder_thread.get()) {
         t.unpark();
     }
 }
@@ -1770,16 +1830,17 @@ fn serve_device(shared: &Shared, completed: i64) {
     shared.device_nanos.fetch_add(started.elapsed().as_nanos() as i64, Relaxed);
 }
 
-/// One load the leader ran, kept for the device's processor: its word, and the texture memory it left when it wrote any.
+/// One load the leader ran, kept for the device's processor: its word and the dirty texture-memory byte span it wrote.
 struct LoadSlot {
     at: AtomicI64,
-    wrote: AtomicBool,
+    from: AtomicU16,
+    len: AtomicU16,
     memory: UnsafeCell<[u8; 4096]>,
 }
 
 impl Default for LoadSlot {
     fn default() -> Self {
-        LoadSlot { at: AtomicI64::new(-1), wrote: AtomicBool::new(false), memory: UnsafeCell::new([0; 4096]) }
+        LoadSlot { at: AtomicI64::new(-1), from: AtomicU16::new(0), len: AtomicU16::new(0), memory: UnsafeCell::new([0; 4096]) }
     }
 }
 
@@ -1795,41 +1856,62 @@ fn keep_load(shared: &Shared, at: i64, native: &Rdp) {
         backoff(&mut spins);
     }
     let slot = &shared.loads[tail as usize % LOADS];
-    let loaded = native.loaded();
-    if let Some(memory) = loaded {
-        // SAFETY: the slot is the leader's until `loads_tail` passes it, since the device's Release of `loads_head` past it was acquired above.
-        unsafe { (*slot.memory.get()).copy_from_slice(memory) };
+    if let Some((from, bytes)) = native.loaded() {
+        // SAFETY: the slot is the leader's until `loads_tail` passes it, since `loads_head` was acquired above.
+        unsafe { (&mut *slot.memory.get())[from..from + bytes.len()].copy_from_slice(bytes) };
+        slot.from.store(from as u16, Relaxed);
+        slot.len.store(bytes.len() as u16, Relaxed);
+    } else {
+        slot.from.store(0, Relaxed);
+        slot.len.store(0, Relaxed);
     }
-    slot.wrote.store(loaded.is_some(), Relaxed);
     slot.at.store(at, Relaxed);
     shared.loads_tail.store(tail + 1, Release);
 }
 
-/// One word of the device's processor: it reads no RDRAM, since a load takes what the leader's load left (Mars_Performance.md §41).
-///
-/// # Safety
-/// The device's thread alone, with the leader's count acquired past the word.
-unsafe fn step_behind(shared: &Shared, at: i64) {
-    let (scaled, word) = (shared.recorder, shared.ring[(at as usize) & (RING - 1)].load(Relaxed));
-    // SAFETY: the processor, the shadow and the device are this thread's; the texture view is empty, so a load that read RDRAM would read zeros.
+/// Steps one word on the device's processor; returns false when a hazard or worker-owned load must wait for worker 0.
+unsafe fn step_behind(shared: &Shared, at: i64) -> bool {
+    let slot_idx = (at as usize) & (RING - 1);
+    let (scaled, word) = (shared.recorder, shared.ring[slot_idx].load(Relaxed));
+    // SAFETY: the recorder owns `scaled` and `scaled_gpu`; direct loads hold `LOAD_RECORDER_READING` against worker 0.
     unsafe {
+        if (*scaled).taken == 0 && matches!(command_id(word), rdp::LOAD_TILE | rdp::LOAD_BLOCK | rdp::LOAD_PALETTE) {
+            let state = &shared.ring_load_state[slot_idx];
+            if state.compare_exchange(LOAD_DIRECT, LOAD_RECORDER_READING, AcqRel, Acquire).is_ok() {
+                let mut at_multiple = RdpMemory::scaled_shared((shared.scaled_rdram, shared.scaled_rdram_len), (shared.scaled_hidden, shared.scaled_hidden_len), (shared.rdram.cast_const(), shared.rdram_len)).with_gpu(shared.scaled_gpu);
+                let _ = (*scaled).gather(word);
+                (*scaled).execute_gathered(&mut at_multiple);
+                state.store(LOAD_RECORDER_DONE, Release);
+                shared.scaled_completed.store(at + 1, Release);
+                return true;
+            }
+            if shared.workers[0].completed.load(Acquire) <= at {
+                return false;
+            }
+            let _ = (*scaled).gather(word);
+            let head = shared.loads_head.load(Relaxed);
+            let slot = &shared.loads[head as usize % LOADS];
+            debug_assert_eq!(slot.at.load(Relaxed), at, "a load replayed at another word");
+            let len = slot.len.load(Relaxed) as usize;
+            let loaded = (len > 0).then(|| {
+                let from = slot.from.load(Relaxed) as usize;
+                (from, &(&*slot.memory.get())[from..from + len])
+            });
+            (*scaled).replay_load(loaded);
+            shared.loads_head.store(head + 1, Release);
+            shared.scaled_completed.store(at + 1, Release);
+            return true;
+        }
         let mut at_multiple = RdpMemory::scaled_shared((shared.scaled_rdram, shared.scaled_rdram_len), (shared.scaled_hidden, shared.scaled_hidden_len), (std::ptr::NonNull::<u8>::dangling().as_ptr(), 0)).with_gpu(shared.scaled_gpu);
         if (*scaled).gather(word) != Step::More {
-            if (*scaled).gathered_load() {
-                let head = shared.loads_head.load(Relaxed);
-                let slot = &shared.loads[head as usize % LOADS];
-                debug_assert_eq!(slot.at.load(Relaxed), at, "a load replayed at another word");
-                (*scaled).replay_load(slot.wrote.load(Relaxed).then(|| &*slot.memory.get()));
-                shared.loads_head.store(head + 1, Release);
-            } else {
-                (*scaled).execute_gathered(&mut at_multiple);
-            }
+            (*scaled).execute_gathered(&mut at_multiple);
             if (*scaled).drew() && !shared.scaled_drawn.load(Relaxed) {
                 shared.scaled_drawn.store(true, Relaxed);
             }
         }
     }
     shared.scaled_completed.store(at + 1, Release);
+    true
 }
 
 /// False unless a test holds the device's processor behind.
@@ -1854,7 +1936,7 @@ fn record(shared: Arc<Shared>) {
     }
 }
 
-/// The processor at the multiple, every word as far as the leader has run, and the device work handed to it at its word (Mars_Performance.md §41).
+/// The processor at the multiple, advancing up to `issued` and syncing on worker 0 only for hazard or worker-owned loads.
 fn run_recorder(shared: &Shared) {
     let mut at = shared.scaled_completed.load(Relaxed);
     let mut started = Instant::now();
@@ -1865,21 +1947,30 @@ fn run_recorder(shared: &Shared) {
         if device_due(shared, at, Acquire) {
             serve_device(shared, at);
         }
-        if at < shared.workers[0].completed.load(Acquire).min(shared.issued.load(Acquire)) && !held_behind(shared) {
-            // SAFETY: this is the device's thread, and the Acquire above passed the leader's count, and its kept load, past `at`.
-            unsafe { step_behind(shared, at) };
-            at += 1;
-            continue;
+        let mut need_worker = false;
+        let may_step = shared.pause_request.load(Acquire) == 0 || at < shared.workers[0].completed.load(Acquire);
+        if may_step && !held_behind(shared) && at < shared.issued.load(Acquire) {
+            // SAFETY: this is the device's thread, and `issued` was acquired past `at`.
+            if unsafe { step_behind(shared, at) } {
+                at += 1;
+                continue;
+            }
+            need_worker = true;
         }
         shared.recorder_nanos.fetch_add(started.elapsed().as_nanos() as i64, Relaxed);
-        rest(shared, at);
+        rest(shared, at, need_worker);
         started = Instant::now();
     }
 }
 
-/// The device's thread's `sleep`: spinning for the leader's count or device work, then parked, with a timeout for a wake the leader's plain look missed.
-fn rest(shared: &Shared, at: i64) {
-    let wanted = |order| shared.workers[0].completed.load(order) != at && !held_behind(shared) || shared.stopping.load(order) || device_due(shared, at, order);
+/// The device's thread's `sleep`: spinning for issued words, worker 0's load, or device work, then parked.
+fn rest(shared: &Shared, at: i64, need_worker: bool) {
+    let wanted = |order| {
+        let may_step = shared.pause_request.load(order) == 0 || at < shared.workers[0].completed.load(order);
+        shared.stopping.load(order)
+            || device_due(shared, at, order)
+            || (may_step && !held_behind(shared) && at < shared.issued.load(order) && (!need_worker || shared.workers[0].completed.load(order) > at))
+    };
     for _ in 0..400 {
         if wanted(Acquire) {
             return;
@@ -1931,6 +2022,7 @@ fn run_worker(shared: &Shared, index: usize) {
 
         let word = shared.ring[(completed as usize) & (RING - 1)].load(Relaxed);
         let check = if shared.verifying.load(Relaxed) { Some((shared, completed + 1, &checked)) } else { None };
+        let mut kept_load = false;
         // SAFETY: published words are the workers' to run until the machine's Acquire of every count passes them (the module's rule); each worker has its own processor, the leader's reached by the others only at barriers.
         unsafe {
             let mut memory = RdpMemory::shared((shared.rdram, shared.rdram_len), (shared.hidden, shared.hidden_len), check);
@@ -1950,6 +2042,26 @@ fn run_worker(shared: &Shared, index: usize) {
                 (*processor).execute_gathered(memory);
                 if !scaled.is_null() {
                     (*scaled).execute_gathered(at_multiple);
+                }
+            };
+            let mut load_handled = false;
+            let finish_load = |kept: &mut bool| {
+                let state = &shared.ring_load_state[(completed as usize) & (RING - 1)];
+                match state.compare_exchange(LOAD_DIRECT, LOAD_WORKER_KEPT, AcqRel, Acquire) {
+                    Ok(_) | Err(LOAD_HAZARD) => {
+                        keep_load(shared, completed, &*processor);
+                        *kept = true;
+                    }
+                    Err(LOAD_RECORDER_READING) => {
+                        let mut spins = 0;
+                        while state.load(Acquire) == LOAD_RECORDER_READING {
+                            if shared.stopping.load(Acquire) || shared.faulted.load(Acquire) {
+                                break;
+                            }
+                            backoff(&mut spins);
+                        }
+                    }
+                    Err(_) => {}
                 }
             };
             match step {
@@ -1978,6 +2090,10 @@ fn run_worker(shared: &Shared, index: usize) {
                         return;
                     }
                     execute(&mut memory, &mut at_multiple);
+                    if replayed {
+                        finish_load(&mut kept_load);
+                        load_handled = true;
+                    }
                     if !shared.barrier.arrive(shared, completed + 1) {
                         return;
                     }
@@ -1986,14 +2102,14 @@ fn run_worker(shared: &Shared, index: usize) {
             if !scaled.is_null() && (*scaled).drew() && !shared.scaled_drawn.load(Relaxed) {
                 shared.scaled_drawn.store(true, Relaxed);
             }
-            if replayed {
-                keep_load(shared, completed, &*processor);
+            if replayed && !load_handled {
+                finish_load(&mut kept_load);
             }
         }
         completed += 1;
         me.completed.store(completed, Release);
         if keeps {
-            let surely = completed == shared.issued.load(Relaxed) || shared.device_tail.load(Relaxed) != shared.device_head.load(Relaxed);
+            let surely = kept_load || completed == shared.issued.load(Relaxed) || shared.device_tail.load(Relaxed) != shared.device_head.load(Relaxed);
             shared.wake_recorder(surely);
         }
     }

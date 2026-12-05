@@ -137,6 +137,7 @@ fn submissions_ahead_go_out_without_waiting_and_are_waited_for_by_slot() {
             device.submit_ahead(slot, |c| {
                 assert_eq!(c.submission(), Submission::Ahead(slot));
                 c.dispatch_in(&program, slot, &[buffer], &add, (words as u32).div_ceil(64), 1, 1);
+                c.barrier_to_host();
             });
         }
     }
@@ -243,5 +244,28 @@ fn the_tally_counts_what_is_made_and_not_yet_destroyed_and_outlives_the_device()
     device.destroy_buffer(own);
     drop(device);
     assert_eq!(tally.count(), 0);
+}
+
+#[test]
+fn copy_raw_and_storage_alignment_copy_multiple_subranges_with_one_barrier() {
+    let device = device();
+    let align = device.min_storage_buffer_offset_alignment();
+    assert!(align >= 4 && align.is_power_of_two(), "unexpected storage alignment {align}");
+    let words = 256usize;
+    let src = device.create_buffer(words as u64 * 4, Where::Host).expect("host buffer");
+    let mid = device.create_buffer(words as u64 * 4, Where::Device).expect("device buffer");
+    let dst = device.create_buffer(words as u64 * 4, Where::Host).expect("host buffer");
+    let sent = seeds(words, 0xC001_0001);
+    src.slice_mut::<u32>().copy_from_slice(&sent);
+    device.submit(|c| {
+        c.copy_raw(&src, &mid, (words / 2) as u64 * 4, 0, 0);
+        c.copy_raw(&src, &mid, (words / 2) as u64 * 4, (words / 2) as u64 * 4, (words / 2) as u64 * 4);
+        c.barrier();
+        c.copy_raw(&mid, &dst, 0, 0, 0);
+    });
+    assert_eq!(dst.slice::<u32>(), &sent[..]);
+    for buffer in [src, mid, dst] {
+        device.destroy_buffer(buffer);
+    }
 }
 }

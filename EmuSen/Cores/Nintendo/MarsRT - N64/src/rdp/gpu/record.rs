@@ -40,11 +40,15 @@ impl Rdp {
 
         let serial = self.needs_serial(rows, cycle);
         gpu.set_serial(serial);
+        if !serial && cycle <= TWO_CYCLE && (self.modes.depth_compare || self.modes.depth_update) {
+            gpu.depth_range(rows.0, rows.1);
+        }
 
         if cycle == FILL_CYCLE {
             let (filled, fill) = gpu.primitive();
             fill[0] = 3;
             fill[1] = self.fill_color;
+            fill[75] = 0;
             for y in rows.0..=rows.1 {
                 let yu = y as usize;
                 if self.span_drawn[yu] {
@@ -238,6 +242,7 @@ impl Rdp {
         p[65] = self.k1 as u32;
         p[66] = self.k2 as u32;
         p[67] = self.k3 as u32;
+        p[75] = self.depth_image >> 1;
 
         for y in rows.0..=rows.1 {
             let yu = y as usize;
@@ -262,6 +267,10 @@ impl Rdp {
                 for c in 0..3 {
                     row[21 + c] = self.span_attributes[(yu + 1) * ATTRIBUTES + ATTRIBUTE_S + c] as u32;
                 }
+            } else {
+                row[21] = 0;
+                row[22] = 0;
+                row[23] = 0;
             }
             let mut invalid = 0u32;
             for sub in 0..4 {

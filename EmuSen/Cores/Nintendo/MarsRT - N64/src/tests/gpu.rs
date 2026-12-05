@@ -1782,4 +1782,64 @@ fn decoupled_recorder_handles_direct_and_hazard_loads_with_partial_tmem() {
         assert_identical(&expected, &shadow(&mut m), &format!("decoupled recorder on {workers} workers"));
     }
 }
+
+/// Shifting depth_image to an overlapping Z range mid-pass inserts a pass barrier and matches the CPU byte for byte.
+#[test]
+fn overlapping_shifted_depth_image_mid_pass_matches_processor() {
+    let mut s = 0x541F_7D00u32;
+    let shifted = DEPTH_BUFFER + 16 * WIDTH * 2;
+    let mut list = vec![
+        FILL_CYCLE,
+        color_image(DEPTH_BUFFER, 2, WIDTH),
+        scissor(0, 0, WIDTH * 4, ROWS * 4),
+        fill_color(0xFFFC_FFFC),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(FRAMEBUFFER, 2, WIDTH),
+        fill_color(0x2109_8421),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+    ];
+    for i in 0..24 {
+        let depth = if i % 2 == 0 { DEPTH_BUFFER } else { shifted };
+        list.push((0x3E << 56) | depth as u64);
+        list.push((0x2F << 56) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 14));
+        list.push(combine(&mut s));
+        colors(&mut list, &mut s);
+        let mut corner = |extent: u32| (next(&mut s) % extent) as f64 + (next(&mut s) & 3) as f64 / 4.0;
+        list.extend(triangle([(corner(WIDTH), corner(ROWS)), (corner(WIDTH), corner(ROWS)), (corner(WIDTH), corner(ROWS))], &mut s));
+    }
+    for name in devices() {
+        for scale in [2usize, 3] {
+            let mut gpu = rasteriser(&name, scale);
+            let cpu = on_the_cpu(&list, scale);
+            let device = on_the_device(&mut gpu, &list, scale);
+            assert_identical(&cpu, &device, &format!("overlapping shifted depth_image at {scale}x on {name}"));
+            assert!(gpu.counters.flushes > 3, "overlapping shifted depth_image must seal passes ({} flushes)", gpu.counters.flushes);
+        }
+    }
+}
+
+/// Calling snapshot hold/pause while worker 0 is blocked on a full load queue drains cleanly without deadlocking.
+#[test]
+fn pause_while_kept_loads_full_drains_without_deadlocking() {
+    let _ = devices();
+    let mut list = cleared(2);
+    for seed in 0..10u32 {
+        list.extend(&textured(0x5252_0000 + seed, 1, false)[cleared(2).len()..]);
+    }
+    let at_once = {
+        let mut m = machine(2, true, 1);
+        hand_only(&mut m, &list, 0x0010_0000);
+        shadow(&mut m)
+    };
+    let mut m = drained(2, 3);
+    let released = let_behind_go_later(&m, 100);
+    hand_only(&mut m, &list, 0x0010_0000);
+    // Give worker 0 time to fill the 1024-slot kept-load queue before pausing for a snapshot.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let snapshot = m.save_state_vec(true).expect("snapshot during full load queue must not deadlock");
+    assert!(!snapshot.is_empty());
+    released.join().unwrap();
+    m.join_rdp();
+    assert_identical(&at_once, &shadow(&mut m), "after snapshot pause with full load queue");
+}
 }

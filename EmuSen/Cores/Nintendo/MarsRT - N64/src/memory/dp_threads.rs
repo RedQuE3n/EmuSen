@@ -1297,6 +1297,15 @@ impl Threads {
         if !ordered || from < 0 || to > self.shared.rdram_len as i64 {
             return false;
         }
+        if self.shared.workers.len() > 1 {
+            let bytes = self.color_bytes.max(1) as i64;
+            let most = 1024 * self.color_width as i64 + 1024 + 3;
+            let (color, depth) = (self.color_image as i64, self.depth_image as i64);
+            let check_from = from - 16;
+            if (check_from < color + most * bytes && to > color - 2 * bytes) || (check_from < depth + most * 2 && to > depth) {
+                return false;
+            }
+        }
         let first = (from >> 12) as usize;
         let last = ((to - 1) >> 12) as usize;
         let mut completed: Option<i64> = None;
@@ -1872,8 +1881,8 @@ unsafe fn step_behind(shared: &Shared, at: i64) -> bool {
                 let mut at_multiple = RdpMemory::scaled_shared((shared.scaled_rdram, shared.scaled_rdram_len), (shared.scaled_hidden, shared.scaled_hidden_len), (shared.rdram.cast_const(), shared.rdram_len)).with_gpu(shared.scaled_gpu);
                 let _ = (*scaled).gather(word);
                 (*scaled).execute_gathered(&mut at_multiple);
-                shared.scaled_completed.store(at + 1, Release);
                 state.store(LOAD_RECORDER_DONE, Release);
+                shared.scaled_completed.store(at + 1, Release);
                 return true;
             }
             if shared.workers[0].completed.load(Acquire) <= at {
@@ -1939,7 +1948,8 @@ fn run_recorder(shared: &Shared) {
             serve_device(shared, at);
         }
         let mut need_worker = false;
-        if shared.pause_request.load(Acquire) == 0 && !held_behind(shared) && at < shared.issued.load(Acquire) {
+        let may_step = shared.pause_request.load(Acquire) == 0 || at < shared.workers[0].completed.load(Acquire);
+        if may_step && !held_behind(shared) && at < shared.issued.load(Acquire) {
             // SAFETY: this is the device's thread, and `issued` was acquired past `at`.
             if unsafe { step_behind(shared, at) } {
                 at += 1;
@@ -1956,9 +1966,10 @@ fn run_recorder(shared: &Shared) {
 /// The device's thread's `sleep`: spinning for issued words, worker 0's load, or device work, then parked.
 fn rest(shared: &Shared, at: i64, need_worker: bool) {
     let wanted = |order| {
+        let may_step = shared.pause_request.load(order) == 0 || at < shared.workers[0].completed.load(order);
         shared.stopping.load(order)
             || device_due(shared, at, order)
-            || (shared.pause_request.load(order) == 0 && !held_behind(shared) && at < shared.issued.load(order) && (!need_worker || shared.workers[0].completed.load(order) > at))
+            || (may_step && !held_behind(shared) && at < shared.issued.load(order) && (!need_worker || shared.workers[0].completed.load(order) > at))
     };
     for _ in 0..400 {
         if wanted(Acquire) {
@@ -2033,6 +2044,26 @@ fn run_worker(shared: &Shared, index: usize) {
                     (*scaled).execute_gathered(at_multiple);
                 }
             };
+            let mut load_handled = false;
+            let finish_load = |kept: &mut bool| {
+                let state = &shared.ring_load_state[(completed as usize) & (RING - 1)];
+                match state.compare_exchange(LOAD_DIRECT, LOAD_WORKER_KEPT, AcqRel, Acquire) {
+                    Ok(_) | Err(LOAD_HAZARD) => {
+                        keep_load(shared, completed, &*processor);
+                        *kept = true;
+                    }
+                    Err(LOAD_RECORDER_READING) => {
+                        let mut spins = 0;
+                        while state.load(Acquire) == LOAD_RECORDER_READING {
+                            if shared.stopping.load(Acquire) || shared.faulted.load(Acquire) {
+                                break;
+                            }
+                            backoff(&mut spins);
+                        }
+                    }
+                    Err(_) => {}
+                }
+            };
             match step {
                 Step::More => {}
                 Step::Ready => execute(&mut memory, &mut at_multiple),
@@ -2059,6 +2090,10 @@ fn run_worker(shared: &Shared, index: usize) {
                         return;
                     }
                     execute(&mut memory, &mut at_multiple);
+                    if replayed {
+                        finish_load(&mut kept_load);
+                        load_handled = true;
+                    }
                     if !shared.barrier.arrive(shared, completed + 1) {
                         return;
                     }
@@ -2067,24 +2102,8 @@ fn run_worker(shared: &Shared, index: usize) {
             if !scaled.is_null() && (*scaled).drew() && !shared.scaled_drawn.load(Relaxed) {
                 shared.scaled_drawn.store(true, Relaxed);
             }
-            if replayed {
-                let state = &shared.ring_load_state[(completed as usize) & (RING - 1)];
-                match state.compare_exchange(LOAD_DIRECT, LOAD_WORKER_KEPT, AcqRel, Acquire) {
-                    Ok(_) | Err(LOAD_HAZARD) => {
-                        keep_load(shared, completed, &*processor);
-                        kept_load = true;
-                    }
-                    Err(LOAD_RECORDER_READING) => {
-                        let mut spins = 0;
-                        while state.load(Acquire) == LOAD_RECORDER_READING {
-                            if shared.stopping.load(Acquire) || shared.faulted.load(Acquire) {
-                                break;
-                            }
-                            backoff(&mut spins);
-                        }
-                    }
-                    Err(_) => {}
-                }
+            if replayed && !load_handled {
+                finish_load(&mut kept_load);
             }
         }
         completed += 1;

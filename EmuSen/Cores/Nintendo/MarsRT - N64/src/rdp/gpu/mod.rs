@@ -275,6 +275,7 @@ pub struct GpuRasteriser {
     width: u32,
     pixel_words: u32,
     depth_word: u32,
+    depth_ranges: Vec<(u32, u64, u64)>,
     serial: bool,
     serial_pixels: usize,
     last_shaded_row: Option<(usize, i32, i32, bool, bool, u32)>,
@@ -399,6 +400,7 @@ impl GpuRasteriser {
                 width: 0,
                 pixel_words: 0,
                 depth_word: 0,
+                depth_ranges: Vec::new(),
                 serial: false,
                 serial_pixels: 0,
                 last_shaded_row: None,
@@ -474,9 +476,28 @@ impl GpuRasteriser {
         self.pixel_words = words;
     }
 
-    /// `DepthImage`: recorded per primitive in `p[75]`, so changing it does not split the batch.
+    /// `DepthImage`: recorded per primitive in `p[75]`, so disjoint depth switches do not split the batch.
     pub fn depth_image(&mut self, address: u32) {
         self.depth_word = address >> 1;
+    }
+
+    /// Seals the open parallel pass when a shifted depth origin overlaps a prior depth range in this pass.
+    pub fn depth_range(&mut self, min_row: i32, max_row: i32) {
+        if self.serial || min_row > max_row || max_row < 0 || self.width == 0 {
+            return;
+        }
+        let w = self.width as u64;
+        let z_from = self.depth_word as u64 + min_row.max(0) as u64 * w;
+        let z_to = self.depth_word as u64 + (max_row as u64 + 1) * w;
+        if self.depth_ranges.iter().any(|&(dw, from, to)| dw != self.depth_word && z_from < to && from < z_to) {
+            self.finish_pass();
+        }
+        if let Some(entry) = self.depth_ranges.iter_mut().find(|(dw, _, _)| *dw == self.depth_word) {
+            entry.1 = entry.1.min(z_from);
+            entry.2 = entry.2.max(z_to);
+        } else {
+            self.depth_ranges.push((self.depth_word, z_from, z_to));
+        }
     }
 
     /// Switches between parallel tile shading and sequential carry shading, sealing any open pass first.
@@ -585,6 +606,7 @@ impl GpuRasteriser {
         self.texture_memory_count = 0;
         self.tile_count = 0;
         self.serial_pixels = 0;
+        self.depth_ranges.clear();
         self.last_shaded_row = None;
         self.batch_post_past_z = None;
         (self.min_x, self.min_y) = (i32::MAX, i32::MAX);

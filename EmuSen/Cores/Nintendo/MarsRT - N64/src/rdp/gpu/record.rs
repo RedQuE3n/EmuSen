@@ -40,6 +40,9 @@ impl Rdp {
 
         let serial = self.needs_serial(rows, cycle);
         gpu.set_serial(serial);
+        if !serial && cycle <= TWO_CYCLE && (self.modes.depth_compare || self.modes.depth_update) {
+            gpu.depth_range(rows.0, rows.1);
+        }
 
         if cycle == FILL_CYCLE {
             let (filled, fill) = gpu.primitive();

@@ -914,17 +914,19 @@ impl Threads {
     }
 
     /// `EndBatch`: the idle marks downgraded to the batch's count and appended as ranges, or one range of everything.
-    pub fn end_batch(&mut self, page_gen: *mut u32) {
+    pub(crate) fn end_batch(&mut self, page_gen: *mut u32, rdp_page_gen: *mut u32) {
         self.taking = false;
         let tail = self.issued;
         let count = self.shared.idle_count.load(Relaxed);
         let length = self.shared.rdram_len as i64;
         if count as usize > IDLE_RANGES {
             for page in 0..(self.shared.rdram_len >> 12) {
-                // SAFETY: `page_gen` points to `MemoryBus::page_gen` (`PAGES` entries) on the main thread.
+                // SAFETY: `page_gen` and `rdp_page_gen` point to `MemoryBus` tables (`PAGES` entries) on the main thread.
                 unsafe {
                     let p = page_gen.add(page);
-                    p.write(p.read().wrapping_add(1));
+                    let next = p.read().wrapping_add(1);
+                    p.write(next);
+                    rdp_page_gen.add(page).write(next);
                 }
             }
             self.append(0, length, self.batch_start, tail, true);
@@ -938,10 +940,12 @@ impl Threads {
                     let first = (clamped_from >> 12) as usize;
                     let last = ((clamped_to - 1) >> 12) as usize;
                     for page in first..=last {
-                        // SAFETY: `page <= last < PAGES` and `page_gen` is only touched on the main thread.
+                        // SAFETY: `page <= last < PAGES` and both generation tables are only touched on the main thread.
                         unsafe {
                             let p = page_gen.add(page);
-                            p.write(p.read().wrapping_add(1));
+                            let next = p.read().wrapping_add(1);
+                            p.write(next);
+                            rdp_page_gen.add(page).write(next);
                         }
                     }
                 }
@@ -1476,8 +1480,21 @@ impl Threads {
         self.check_fault();
     }
 
-    /// A scan's device work handed to the device's thread, to run once its count reaches the words handed over so far; the device is its from then on (Mars_Native.md §6.15).
-    pub fn hand_device(&mut self, work: DeviceWork) {
+    /// Target word for a device scan over `range`, falling back to `self.issued` when no range is given or the box ring wrapped.
+    fn device_goal(&self, range: Option<(u32, u32)>) -> i64 {
+        let Some((from, count)) = range else {
+            return self.issued;
+        };
+        if count == 0 {
+            return 0;
+        }
+        let done = if self.shared.apart { self.shared.scaled_completed.load(Acquire) } else { self.shared.completed() };
+        let holding = self.last_holding_range(from as i64, from as i64 + count as i64, done);
+        if holding == IDLE { self.issued } else { holding.min(self.issued) }
+    }
+
+    /// A scan's device work handed to the device's thread, to run once its count reaches the last word touching `range` (Mars_Native.md §6.15).
+    pub fn hand_device(&mut self, work: DeviceWork, range: Option<(u32, u32)>) {
         debug_assert!(!self.shared.scaled_gpu.is_null(), "device work for a drain with no device");
         let tail = self.device_asked;
         if tail - self.shared.device_head.load(Acquire) >= DEVICE_SLOTS as u64 {
@@ -1491,8 +1508,9 @@ impl Threads {
         if let Some(p) = &self.shared.pictures {
             p.ask();
         }
+        let goal = self.device_goal(range);
         // SAFETY: the slot is this thread's until the store below passes it, since the device's thread's Release of `device_head` past it was acquired above.
-        unsafe { *self.shared.device[tail as usize % DEVICE_SLOTS].0.get() = Some((self.issued, work)) };
+        unsafe { *self.shared.device[tail as usize % DEVICE_SLOTS].0.get() = Some((goal, work)) };
         self.device_asked = tail + 1;
         self.shared.device_tail.store(tail + 1, SeqCst);
         self.kick_surely();

@@ -10,7 +10,7 @@ mod walker;
 
 use std::sync::Arc;
 
-use crate::memory::bus::MemoryBus;
+use crate::memory::bus::{MemoryBus, RDRAM_PAGES};
 use crate::memory::dp::DpInterface;
 use crate::memory::dp_threads::site;
 use crate::rdp::gpu::{MAX_SPANS, Pictures, SCAN_DITHER, SCAN_DIVOT, SCAN_GAMMA, SCAN_RESAMPLE, SCAN_WIDE, ScanParameters};
@@ -24,6 +24,8 @@ use walker::Walker;
 pub const RASTER_WIDTH: usize = 640;
 pub const RASTER_HEIGHT: usize = 625;
 const RASTER_BYTES: usize = RASTER_WIDTH * RASTER_HEIGHT * 4;
+const RASTER_CELLS: usize = RASTER_WIDTH * RASTER_HEIGHT;
+const RASTER_LIT_WORDS: usize = RASTER_CELLS.div_ceil(64);
 
 const CONTROL: usize = 0;
 const ORIGIN: usize = 1;
@@ -83,6 +85,7 @@ pub struct Scanout {
     device_spans: Vec<u32>,
     device_clear: bool,
     device_raster: bool,
+    device_lit: DeviceLit,
     shown_from_device: bool,
     /// `_seedValid` inverted, so that the default is valid: the host raster at the multiple may seed the device's when the averaging moves there.
     seed_stale: bool,
@@ -270,6 +273,102 @@ impl Capture {
     }
 }
 
+/// Host bitset mirror of 1x cells that may be non-zero in the device's averaged raster.
+#[derive(Default)]
+struct DeviceLit {
+    words: Vec<u64>,
+    scale: i32,
+}
+
+impl DeviceLit {
+    fn reset_lit(&mut self, scale: i32) {
+        self.words.resize(RASTER_LIT_WORDS, !0u64);
+        self.words.fill(!0u64);
+        self.scale = scale;
+    }
+
+    fn clear_all(&mut self) {
+        self.words.fill(0);
+    }
+
+    fn bit_span(line: usize, from: usize, count: usize) -> Option<(usize, usize, u64, u64)> {
+        if line >= RASTER_HEIGHT || from >= RASTER_WIDTH || count == 0 {
+            return None;
+        }
+        let clamped = count.min(RASTER_WIDTH - from);
+        let start = line * RASTER_WIDTH + from;
+        let end = start + clamped;
+        let first_word = start >> 6;
+        let last_word = (end - 1) >> 6;
+        let first_mask = !0u64 << (start & 63);
+        let last_mask = !0u64 >> (63 - ((end - 1) & 63));
+        Some((first_word, last_word, first_mask, last_mask))
+    }
+
+    fn clear_range(&mut self, line: usize, from: usize, count: usize) -> bool {
+        let Some((first_word, last_word, first_mask, last_mask)) = Self::bit_span(line, from, count) else {
+            return false;
+        };
+        if self.words.len() < RASTER_LIT_WORDS {
+            return true;
+        }
+        if first_word == last_word {
+            let mask = first_mask & last_mask;
+            let prev = self.words[first_word];
+            self.words[first_word] = prev & !mask;
+            return (prev & mask) != 0;
+        }
+        let mut hit = (self.words[first_word] & first_mask) != 0;
+        self.words[first_word] &= !first_mask;
+        for word in &mut self.words[first_word + 1..last_word] {
+            hit |= *word != 0;
+            *word = 0;
+        }
+        hit |= (self.words[last_word] & last_mask) != 0;
+        self.words[last_word] &= !last_mask;
+        hit
+    }
+
+    fn mark_range(&mut self, line: usize, from: usize, count: usize) {
+        let Some((first_word, last_word, first_mask, last_mask)) = Self::bit_span(line, from, count) else {
+            return;
+        };
+        if self.words.len() < RASTER_LIT_WORDS {
+            return;
+        }
+        if first_word == last_word {
+            self.words[first_word] |= first_mask & last_mask;
+            return;
+        }
+        self.words[first_word] |= first_mask;
+        self.words[first_word + 1..last_word].fill(!0u64);
+        self.words[last_word] |= last_mask;
+    }
+
+    fn mark_picture(&mut self, job: &Job) {
+        if self.words.len() < RASTER_LIT_WORDS || job.scale <= 0 {
+            return;
+        }
+        let (p1, p, n) = (job.picture, job.scaled_picture, job.scale);
+        if p.rows <= 0 || p.columns <= 0 {
+            return;
+        }
+        let x0 = p1.left.clamp(0, RASTER_WIDTH as i32) as usize;
+        let x1 = (p1.left + p1.columns).clamp(0, RASTER_WIDTH as i32) as usize;
+        if x0 >= x1 {
+            return;
+        }
+        let step = (p1.stride / RASTER_WIDTH as i32).max(1);
+        let sy0 = p.top * step + i32::from(p.lower);
+        let sy1 = sy0 + (p.rows - 1) * step;
+        let y0 = (sy0 / n).clamp(0, RASTER_HEIGHT as i32) as usize;
+        let y1 = ((sy1 / n) + 1).clamp(0, RASTER_HEIGHT as i32) as usize;
+        for line in y0..y1 {
+            self.mark_range(line, x0, x1 - x0);
+        }
+    }
+}
+
 /// The rasters as a scan's borders edit them, noting whether any byte changed; while the device averages, the clears at the multiple go to it as spans.
 struct Canvas<'a> {
     rasters: &'a mut Rasters,
@@ -279,7 +378,16 @@ struct Canvas<'a> {
 
 struct DeviceEdits<'a> {
     spans: &'a mut Vec<u32>,
+    lit: &'a mut DeviceLit,
     scale: usize,
+}
+
+/// Bus-backed provenance inputs for `prepare` and `shown_scale`.
+struct Source<'a> {
+    dp: &'a mut DpInterface,
+    page_gen: &'a [u32; RDRAM_PAGES],
+    rdp_page_gen: &'a [u32; RDRAM_PAGES],
+    rdram_len: usize,
 }
 
 /// `Vi.Picture`: where the picture sits in the raster, its steps, and which columns carry signal.
@@ -349,13 +457,46 @@ impl Job {
     }
 }
 
-/// `job.Scale`: the shadow is read in place of the machine's memory once something has drawn into it (Mars_Video.md §2.9). Until it has,
-/// the drain is joined first, so the answer is the words handed over and not how far the workers have got (Mars_Native.md §6.4.4).
-fn shown_scale(dp: &mut DpInterface) -> i32 {
-    if dp.scale() > 1 && !dp.scaled_drawn() && dp.threads.is_some() {
-        dp.join();
+/// True when every 4 KiB page of the active VI framebuffer body was written by CPU or DMA strictly after the last RDP write to that page.
+fn cpu_wrote_framebuffer(r: &[u32; 14], page_gen: &[u32; RDRAM_PAGES], rdp_page_gen: &[u32; RDRAM_PAGES], rdram_len: usize) -> bool {
+    let origin = r[ORIGIN] & 0xFF_FFFF;
+    let kind = (r[CONTROL] & 3) as i32;
+    if origin == 0 || (kind & 2) == 0 || rdram_len == 0 {
+        return false;
     }
-    if dp.scaled_drawn() { dp.scale() } else { 1 }
+    let Some(picture) = measure(r) else { return false };
+    let width = (r[WIDTH] & 0xFFF) as i64;
+    if width <= 0 || picture.rows <= 0 || picture.columns <= 0 || picture.left >= RASTER_WIDTH as i32 {
+        return false;
+    }
+    let wide = (kind & 1) != 0;
+    let aligned_origin = if wide { origin & 0xFF_FFFC } else { origin & 0xFF_FFFE } as i64;
+    let bytes = if wide { 4i64 } else { 2i64 };
+    let first_line = (picture.start_y >> 10) as i64;
+    let last_line = (picture.start_y as i64 + (picture.rows - 1) as i64 * picture.step_y as i64) >> 10;
+    let limit = rdram_len as i64;
+    let start = (aligned_origin + first_line * width * bytes).clamp(0, limit) as usize;
+    let end = (aligned_origin + (last_line + 1) * width * bytes).clamp(start as i64, limit) as usize;
+    if start >= end {
+        return false;
+    }
+    let first_page = start >> 12;
+    let last_page = (end - 1) >> 12;
+    (first_page..=last_page).all(|p| page_gen[p] != rdp_page_gen[p])
+}
+
+/// `job.Scale`: uses the scaled shadow once RDP has drawn into it, unless CPU or DMA overwrote the entire active framebuffer body since.
+fn shown_scale(vi: &Vi, source: &mut Source<'_>) -> i32 {
+    if source.dp.scale() > 1 && !source.dp.scaled_drawn() && source.dp.threads.is_some() {
+        source.dp.join();
+    }
+    if !source.dp.scaled_drawn() {
+        return 1;
+    }
+    if cpu_wrote_framebuffer(&vi.registers, source.page_gen, source.rdp_page_gen, source.rdram_len) {
+        return 1;
+    }
+    source.dp.scale()
 }
 
 /// C#'s `Vi.Scan` then `MarsCore.Compose` over whole, unshared memory at one. True when a walk ran; the frame is composed either way, as `Present` composes it.
@@ -379,15 +520,15 @@ pub fn scan(vi: &mut Vi, rdram: &[u8], hidden: &[u8], out: &mut Scanout) -> bool
 pub fn present_now(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
     out.join();
     out.ensure_raster();
-    let (vi, dp) = (&mut bus.vi, &mut bus.dp);
-    let walked = match prepare(vi, Some(dp), out).0 {
+    let rdram_len = bus.rdram.len();
+    let walked = match prepare(&mut bus.vi, Some(Source { dp: &mut bus.dp, page_gen: &bus.page_gen, rdp_page_gen: &bus.rdp_page_gen, rdram_len }), out).0 {
         Some(job) => {
             let (from, count) = capture_range(bus, &job);
             out.capture.device_scanned = false;
             if job.scale > 1 && bus.dp.multiple.can_scan_out() {
                 // C#'s immediate scan is a job of its own: its picture replaces the device's, and the deferred capture's record must not say it is that capture's.
                 let deferred_scan_at = out.capture.device_scan_at;
-                device_scan(bus, out, &job);
+                device_scan(bus, out, &job, from, count);
                 out.capture.device_scan_at = deferred_scan_at;
             } else if job.scale > 1 {
                 let (scaled_from, scaled_count) = reach_scaled(&job, bus.dp.multiple.rdram.len() as u32);
@@ -412,8 +553,8 @@ pub fn present_now(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
 pub fn present_deferred(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
     let replaced = out.join();
     out.ensure_raster();
-    let (vi, dp) = (&mut bus.vi, &mut bus.dp);
-    let (job, edited) = prepare(vi, Some(dp), out);
+    let rdram_len = bus.rdram.len();
+    let (job, edited) = prepare(&mut bus.vi, Some(Source { dp: &mut bus.dp, page_gen: &bus.page_gen, rdp_page_gen: &bus.rdp_page_gen, rdram_len }), out);
     out.raster_edited |= edited;
     let (rows, serrate, repeat_rows) = (frame_height(&bus.vi.registers), serrate(&bus.vi.registers), out.repeat_rows);
 
@@ -431,7 +572,7 @@ pub fn present_deferred(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
                 if out.capture.device_scan_at == bus.dp.multiple.scan_outs && !(out.device_raster && out.raster_edits_pending()) {
                     out.capture.device_scanned = true;
                 } else {
-                    device_scan(bus, out, &job);
+                    device_scan(bus, out, &job, from, count);
                 }
             }
         } else {
@@ -439,7 +580,7 @@ pub fn present_deferred(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
             if job.scale > 1 {
                 if can_scan_out {
                     // The device walks its own memory here, where it is idle, so nothing of that memory needs copying (Mars_Gpu.md §13).
-                    device_scan(bus, out, &job);
+                    device_scan(bus, out, &job, from, count);
                 } else {
                     let (scaled_from, scaled_count) = reach_scaled(&job, bus.dp.multiple.rdram.len() as u32);
                     bus.dp.read_back_scaled(scaled_from, scaled_count);
@@ -643,12 +784,12 @@ fn write_device_and_compose_band(picture: &Picture, raster_chunk: &mut [u8], fra
 }
 
 /// `Vi.DeviceScan`: the walk's parameters for the device, which walks exactly what `Walk` would over the same memory (Mars_Gpu.md §13); into the raster when it averages there.
-fn device_scan(bus: &mut MemoryBus, out: &mut Scanout, job: &Job) {
+fn device_scan(bus: &mut MemoryBus, out: &mut Scanout, job: &Job, from: u32, count: u32) {
     if out.device_raster {
-        publish_raster(bus, out, Some(job));
+        publish_raster(bus, out, Some((job, from, count)));
         return;
     }
-    bus.dp.scan_out(&scan_parameters_of(job));
+    bus.dp.scan_out_range(&scan_parameters_of(job), Some((from, count)));
     out.capture.device_scanned = true;
     out.capture.device_scan_at = bus.dp.multiple.scan_outs;
 }
@@ -671,7 +812,7 @@ fn scan_parameters_of(job: &Job) -> ScanParameters {
 }
 
 /// `Vi.PublishRaster`: the clears, the walk if there is one, and the average, as one submission the deferred thread waits for (Mars_Gpu.md §15).
-fn publish_raster(bus: &mut MemoryBus, out: &mut Scanout, job: Option<&Job>) {
+fn publish_raster(bus: &mut MemoryBus, out: &mut Scanout, walked: Option<(&Job, u32, u32)>) {
     let n = bus.dp.scale() as usize;
     let (width, height) = (RASTER_WIDTH * n, RASTER_HEIGHT * n);
     // Entering, the host's raster seeds the device's, which takes it only when it holds no raster of this size; leaving, the host's is
@@ -679,19 +820,21 @@ fn publish_raster(bus: &mut MemoryBus, out: &mut Scanout, job: Option<&Job>) {
     let seeding = !out.seed_stale && out.rasters.scale as usize == n && out.rasters.scaled.len() == width * height * 4;
     out.seed_stale = true;
     let mut scan = ScanParameters::default();
-    if let Some(job) = job {
+    let range = walked.map(|(job, from, count)| {
         let p = job.scaled_picture;
         scan = scan_parameters_of(job);
         scan.line_base = (p.top * p.stride + p.left + if p.lower { width as i32 } else { 0 }) as u32;
         scan.stride = p.stride as u32;
         scan.first_column = p.first_column;
         scan.last_column = p.last_column;
-    }
+        (from, count)
+    });
     let seed: &[u8] = if seeding { &out.rasters.scaled } else { &[] };
-    bus.dp.scan_into_raster(width, height, out.average as usize, seed, out.device_clear, &out.device_spans, job.is_some(), &scan);
+    bus.dp.scan_into_raster(width, height, out.average as usize, seed, out.device_clear, &out.device_spans, walked.is_some(), &scan, range);
     out.device_spans.clear();
     out.device_clear = false;
-    if job.is_some() {
+    if let Some((job, _, _)) = walked {
+        out.device_lit.mark_picture(job);
         out.capture.device_scanned = true;
         out.capture.device_scan_at = bus.dp.multiple.scan_outs;
     }
@@ -774,9 +917,9 @@ fn frame_height(r: &[u32; 14]) -> usize {
 
 /// `Vi.Prepare`: the device followed, then the geometry, the blank rule and the borders; the job when a walk is due, and whether a raster changed.
 /// Without an interface (the scan-out's own tests) the scale is one and there is no device.
-fn prepare(vi: &mut Vi, mut dp: Option<&mut DpInterface>, out: &mut Scanout) -> (Option<Job>, bool) {
-    let (scale, drawn_scale, can_scan_out) = match dp.as_deref_mut() {
-        Some(dp) => (shown_scale(dp), dp.scale(), dp.multiple.can_scan_out()),
+fn prepare(vi: &mut Vi, mut source: Option<Source<'_>>, out: &mut Scanout) -> (Option<Job>, bool) {
+    let (scale, drawn_scale, can_scan_out) = match source.as_mut() {
+        Some(source) => (shown_scale(vi, source), source.dp.scale(), source.dp.multiple.can_scan_out()),
         None => (1, 1, false),
     };
 
@@ -788,19 +931,26 @@ fn prepare(vi: &mut Vi, mut dp: Option<&mut DpInterface>, out: &mut Scanout) -> 
         out.device_clear = false;
         out.shown_from_device = false;
         out.seed_stale = false;
+        out.device_lit.scale = 0;
+    } else if device && (!out.device_raster || out.device_lit.scale != drawn_scale) {
+        out.device_lit.reset_lit(drawn_scale);
     }
     out.device_raster = device;
 
-    let mut canvas = Canvas { rasters: &mut out.rasters, edited: false, device: device.then_some(DeviceEdits { spans: &mut out.device_spans, scale: drawn_scale as usize }) };
+    let mut canvas = Canvas {
+        rasters: &mut out.rasters,
+        edited: false,
+        device: device.then_some(DeviceEdits { spans: &mut out.device_spans, lit: &mut out.device_lit, scale: drawn_scale as usize }),
+    };
     let (job, signal) = prepare_on(vi, &mut canvas, scale, &mut out.device_clear);
     let edited = canvas.edited;
 
-    if let Some(dp) = dp
+    if let Some(source) = source
         && out.device_raster
     {
         // Nothing is walked, but what was darkened must still reach the raster the device averages; and a list too long for one submission goes early.
         if (job.is_none() && !signal && out.raster_edits_pending()) || out.device_spans.len() / 2 >= MAX_SPANS - drawn_scale as usize {
-            publish_raster_on(dp, out, None);
+            publish_raster_on(source.dp, out, None);
         }
     }
     (job, edited)
@@ -814,7 +964,7 @@ fn publish_raster_on(dp: &mut DpInterface, out: &mut Scanout, job: Option<&Job>)
     out.seed_stale = true;
     let seed: &[u8] = if seeding { &out.rasters.scaled } else { &[] };
     let scan = ScanParameters::default();
-    dp.scan_into_raster(width, height, out.average as usize, seed, out.device_clear, &out.device_spans, job.is_some(), &scan);
+    dp.scan_into_raster(width, height, out.average as usize, seed, out.device_clear, &out.device_spans, job.is_some(), &scan, None);
     out.device_spans.clear();
     out.device_clear = false;
 }
@@ -845,6 +995,7 @@ fn prepare_on(vi: &mut Vi, raster: &mut Canvas, scale: i32, device_clear: &mut b
         if let Some(device) = raster.device.as_mut() {
             *device_clear = true;
             device.spans.clear();
+            device.lit.clear_all();
             raster.edited = true;
         } else if raster.rasters.scaled.iter().any(|&b| b != 0) {
             raster.rasters.scaled.fill(0);
@@ -1028,12 +1179,14 @@ fn darken(raster: &mut Canvas, line: i32, from: i32, count: i32) {
         raster.edited = true;
     }
     if let Some(device) = raster.device.as_mut() {
-        let (n, width) = (device.scale, RASTER_WIDTH * device.scale);
-        for i in 0..n {
-            device.spans.push(((line as usize * n + i) * width + from as usize * n) as u32);
-            device.spans.push((count as usize * n) as u32);
+        if device.lit.clear_range(line as usize, from as usize, count as usize) {
+            let (n, width) = (device.scale, RASTER_WIDTH * device.scale);
+            for i in 0..n {
+                device.spans.push(((line as usize * n + i) * width + from as usize * n) as u32);
+                device.spans.push((count as usize * n) as u32);
+            }
+            raster.edited = true;
         }
-        raster.edited = true;
         return;
     }
     let n = raster.rasters.scale;

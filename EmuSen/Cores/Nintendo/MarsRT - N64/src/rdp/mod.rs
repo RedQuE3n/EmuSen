@@ -543,18 +543,44 @@ pub struct RdpMemory<'a> {
     gpu: *mut gpu::GpuRasteriser,
     /// Optional per-4 KiB RDRAM page generation stamps updated on main-thread unthreaded RDP writes.
     page_gen: *mut u32,
+    /// Optional per-4 KiB RDP page generation table kept in lockstep with `page_gen` on RDP writes.
+    rdp_page_gen: *mut u32,
     check: Option<(&'a crate::memory::dp_threads::Shared, i64, &'a crate::memory::dp_threads::Checked)>,
     _memories: std::marker::PhantomData<&'a mut [u8]>,
 }
 
 impl<'a> RdpMemory<'a> {
     pub fn new(rdram: &'a mut [u8], hidden: &'a mut [u8]) -> Self {
-        RdpMemory { rdram: rdram.as_mut_ptr(), rdram_len: rdram.len(), hidden: hidden.as_mut_ptr(), hidden_len: hidden.len(), texture: rdram.as_ptr(), texture_len: rdram.len(), gpu: std::ptr::null_mut(), page_gen: std::ptr::null_mut(), check: None, _memories: std::marker::PhantomData }
+        RdpMemory {
+            rdram: rdram.as_mut_ptr(),
+            rdram_len: rdram.len(),
+            hidden: hidden.as_mut_ptr(),
+            hidden_len: hidden.len(),
+            texture: rdram.as_ptr(),
+            texture_len: rdram.len(),
+            gpu: std::ptr::null_mut(),
+            page_gen: std::ptr::null_mut(),
+            rdp_page_gen: std::ptr::null_mut(),
+            check: None,
+            _memories: std::marker::PhantomData,
+        }
     }
 
     /// A processor at a multiple's view: its own frame and hidden bits for every pixel, the machine's RDRAM for every load, and no verifier.
     pub fn scaled(frame: &'a mut [u8], hidden: &'a mut [u8], texture: &'a [u8]) -> Self {
-        RdpMemory { rdram: frame.as_mut_ptr(), rdram_len: frame.len(), hidden: hidden.as_mut_ptr(), hidden_len: hidden.len(), texture: texture.as_ptr(), texture_len: texture.len(), gpu: std::ptr::null_mut(), page_gen: std::ptr::null_mut(), check: None, _memories: std::marker::PhantomData }
+        RdpMemory {
+            rdram: frame.as_mut_ptr(),
+            rdram_len: frame.len(),
+            hidden: hidden.as_mut_ptr(),
+            hidden_len: hidden.len(),
+            texture: texture.as_ptr(),
+            texture_len: texture.len(),
+            gpu: std::ptr::null_mut(),
+            page_gen: std::ptr::null_mut(),
+            rdp_page_gen: std::ptr::null_mut(),
+            check: None,
+            _memories: std::marker::PhantomData,
+        }
     }
 
     /// `scaled` by raw pointer, for a worker's thread.
@@ -562,24 +588,61 @@ impl<'a> RdpMemory<'a> {
     /// # Safety
     /// As `shared`, for the frame; the texture memory is read only and must stay allocated for `'a`.
     pub(crate) unsafe fn scaled_shared(frame: (*mut u8, usize), hidden: (*mut u8, usize), texture: (*const u8, usize)) -> Self {
-        RdpMemory { rdram: frame.0, rdram_len: frame.1, hidden: hidden.0, hidden_len: hidden.1, texture: texture.0, texture_len: texture.1, gpu: std::ptr::null_mut(), page_gen: std::ptr::null_mut(), check: None, _memories: std::marker::PhantomData }
+        RdpMemory {
+            rdram: frame.0,
+            rdram_len: frame.1,
+            hidden: hidden.0,
+            hidden_len: hidden.1,
+            texture: texture.0,
+            texture_len: texture.1,
+            gpu: std::ptr::null_mut(),
+            page_gen: std::ptr::null_mut(),
+            rdp_page_gen: std::ptr::null_mut(),
+            check: None,
+            _memories: std::marker::PhantomData,
+        }
     }
 
     /// # Safety
     /// Both memories must stay allocated for `'a`, and no other thread may touch a byte this view touches unless ordered by the page marks.
     pub(crate) unsafe fn shared(rdram: (*mut u8, usize), hidden: (*mut u8, usize), check: Option<(&'a crate::memory::dp_threads::Shared, i64, &'a crate::memory::dp_threads::Checked)>) -> Self {
-        RdpMemory { rdram: rdram.0, rdram_len: rdram.1, hidden: hidden.0, hidden_len: hidden.1, texture: rdram.0, texture_len: rdram.1, gpu: std::ptr::null_mut(), page_gen: std::ptr::null_mut(), check, _memories: std::marker::PhantomData }
+        RdpMemory {
+            rdram: rdram.0,
+            rdram_len: rdram.1,
+            hidden: hidden.0,
+            hidden_len: hidden.1,
+            texture: rdram.0,
+            texture_len: rdram.1,
+            gpu: std::ptr::null_mut(),
+            page_gen: std::ptr::null_mut(),
+            rdp_page_gen: std::ptr::null_mut(),
+            check,
+            _memories: std::marker::PhantomData,
+        }
     }
 
     /// A view of no memory, where every read is past the end and reads zero.
     pub(crate) fn nothing() -> RdpMemory<'static> {
         let dangling = std::ptr::NonNull::<u8>::dangling().as_ptr();
-        RdpMemory { rdram: dangling, rdram_len: 0, hidden: dangling, hidden_len: 0, texture: dangling, texture_len: 0, gpu: std::ptr::null_mut(), page_gen: std::ptr::null_mut(), check: None, _memories: std::marker::PhantomData }
+        RdpMemory {
+            rdram: dangling,
+            rdram_len: 0,
+            hidden: dangling,
+            hidden_len: 0,
+            texture: dangling,
+            texture_len: 0,
+            gpu: std::ptr::null_mut(),
+            page_gen: std::ptr::null_mut(),
+            rdp_page_gen: std::ptr::null_mut(),
+            check: None,
+            _memories: std::marker::PhantomData,
+        }
     }
 
-    /// Attaches the bus's physical page generation array for main-thread unthreaded writes.
-    pub fn with_page_gen(mut self, page_gen: *mut u32) -> Self {
+    /// Attaches the bus's physical page generation tables for main-thread unthreaded writes.
+    pub fn with_page_gen(mut self, page_gen: *mut u32, rdp_page_gen: *mut u32) -> Self {
         self.page_gen = page_gen;
+        self.rdp_page_gen = rdp_page_gen;
         self
     }
 
@@ -614,10 +677,14 @@ impl<'a> RdpMemory<'a> {
         self.touch(at, true);
         if !self.page_gen.is_null() {
             let page = (at >> 12) & (crate::memory::bus::RDRAM_PAGES - 1);
-            // SAFETY: `page_gen` points to `MemoryBus::page_gen` on the main thread for `'a`.
+            // SAFETY: `page_gen` and `rdp_page_gen` point to `MemoryBus` tables on the main thread for `'a`.
             unsafe {
                 let g = self.page_gen.add(page);
-                *g = (*g).wrapping_add(1);
+                let next = (*g).wrapping_add(1);
+                *g = next;
+                if !self.rdp_page_gen.is_null() {
+                    self.rdp_page_gen.add(page).write(next);
+                }
             }
         }
         // SAFETY: in bounds; see `shared`.

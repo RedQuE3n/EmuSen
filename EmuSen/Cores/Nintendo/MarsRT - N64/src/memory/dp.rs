@@ -339,9 +339,13 @@ impl DpInterface {
         &self.multiple.gpu_report
     }
 
-    /// `ScanOut`: the VI's walk over the device's own memory, submitted without waiting (Mars_Gpu.md §14); with a drain, by its leader at the
-    /// word handed over last, so this thread does not join it (Mars_Native.md §6.15).
+    /// `ScanOut`: the VI's walk over the device's own memory, submitted without waiting (Mars_Gpu.md §14).
     pub fn scan_out(&mut self, scan: &ScanParameters) {
+        self.scan_out_range(scan, None);
+    }
+
+    /// `ScanOut` scoped to the 1x RDRAM byte range `[from, from + count)` it reads, when known.
+    pub fn scan_out_range(&mut self, scan: &ScanParameters, range: Option<(u32, u32)>) {
         let m = &mut self.multiple.0;
         if m.gpu.is_none() {
             return;
@@ -349,23 +353,23 @@ impl DpInterface {
         m.scan_outs += 1;
         // The device is not borrowed while a drain runs, since its leader may be using it.
         if let Some(t) = self.threads.as_mut() {
-            t.hand_device(DeviceWork::Scan(*scan));
+            t.hand_device(DeviceWork::Scan(*scan), range);
         } else if let Some(gpu) = m.gpu.as_mut() {
             gpu.scan_out(scan);
         }
     }
 
-    /// `ScanIntoRaster`: the VI's clears and walk into the raster the device keeps while it averages, submitted without waiting (Mars_Gpu.md §15);
-    /// with a drain, by its leader as `scan_out` is, the seed and the spans copied for it.
+    /// `ScanIntoRaster`: the VI's clears and walk into the device's averaged raster, scoped to `range` when `walk` is true (Mars_Gpu.md §15).
     #[allow(clippy::too_many_arguments)]
-    pub fn scan_into_raster(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters) {
+    pub fn scan_into_raster(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters, range: Option<(u32, u32)>) {
         let m = &mut self.multiple.0;
         if m.gpu.is_none() {
             return;
         }
         m.scan_outs += 1;
         if let Some(t) = self.threads.as_mut() {
-            t.hand_device(DeviceWork::Raster { width, height, side, seed: seed.to_vec(), clear, spans: spans.to_vec(), walk, scan: *scan });
+            let goal_range = if walk { range } else { Some((0, 0)) };
+            t.hand_device(DeviceWork::Raster { width, height, side, seed: seed.to_vec(), clear, spans: spans.to_vec(), walk, scan: *scan }, goal_range);
         } else if let Some(gpu) = m.gpu.as_mut() {
             gpu.scan_into_raster(width, height, side, seed, clear, spans, walk, scan);
         }
@@ -482,9 +486,9 @@ impl MemoryBus {
                 self.dp_full_sync();
             }
         }
-        let page_gen = self.page_gen_ptr();
+        let (page_gen, rdp_page_gen) = (self.page_gen_ptr(), self.rdp_page_gen_ptr());
         if let Some(t) = self.dp.threads.as_mut() {
-            t.end_batch(page_gen);
+            t.end_batch(page_gen, rdp_page_gen);
         }
     }
 
@@ -505,9 +509,9 @@ impl MemoryBus {
     #[inline]
     pub fn rdp_accept(&mut self, word: u64) -> bool {
         debug_assert!(self.dp.threads.is_none(), "the processor is the drain's while it runs");
-        let page_gen = self.page_gen_ptr();
+        let (page_gen, rdp_page_gen) = (self.page_gen_ptr(), self.rdp_page_gen_ptr());
         let sync = {
-            let mut memory = RdpMemory::new(&mut self.rdram, &mut self.rdram_hidden).with_page_gen(page_gen);
+            let mut memory = RdpMemory::new(&mut self.rdram, &mut self.rdram_hidden).with_page_gen(page_gen, rdp_page_gen);
             self.dp.processor.accept(word, &mut memory)
         };
         let scaled = &mut self.dp.multiple.0;

@@ -2,9 +2,9 @@
 
 use std::cell::UnsafeCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release, SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -71,6 +71,9 @@ const STOP: u32 = 3;
 /// The job's slot: the machine's thread owns it at `IDLE` and `DONE`, the presenter at `SUBMITTED`; each hands it over with a Release.
 struct Slot {
     state: AtomicU32,
+    waiting: AtomicBool,
+    done_lock: Mutex<()>,
+    done_cv: Condvar,
     work: UnsafeCell<Option<Box<Work>>>,
 }
 
@@ -88,7 +91,7 @@ pub(super) struct Presenter {
 
 impl Presenter {
     pub fn start() -> Presenter {
-        let slot = Arc::new(Slot { state: AtomicU32::new(IDLE), work: UnsafeCell::new(None) });
+        let slot = Arc::new(Slot { state: AtomicU32::new(IDLE), waiting: AtomicBool::new(false), done_lock: Mutex::new(()), done_cv: Condvar::new(), work: UnsafeCell::new(None) });
         let theirs = slot.clone();
         let thread = thread::Builder::new().name("MarsRT presenter".into()).spawn(move || serve(&theirs)).expect("the presenter thread could not start");
         Presenter { slot, thread: Some(thread), out: false, waits: 0, waited_nanos: 0 }
@@ -112,14 +115,19 @@ impl Presenter {
         }
         if self.slot.state.load(Acquire) != DONE {
             let started = Instant::now();
-            let mut spins = 0u32;
-            while self.slot.state.load(Acquire) != DONE {
-                if spins < 64 {
-                    std::hint::spin_loop();
-                } else {
-                    thread::yield_now();
+            for _ in 0..64 {
+                if self.slot.state.load(Acquire) == DONE {
+                    break;
                 }
-                spins = spins.saturating_add(1);
+                std::hint::spin_loop();
+            }
+            if self.slot.state.load(Acquire) != DONE {
+                let mut guard = self.slot.done_lock.lock().unwrap_or_else(|e| e.into_inner());
+                self.slot.waiting.store(true, SeqCst);
+                while self.slot.state.load(SeqCst) != DONE {
+                    guard = self.slot.done_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+                self.slot.waiting.store(false, Relaxed);
             }
             self.waits += 1;
             self.waited_nanos += started.elapsed().as_nanos() as i64;
@@ -162,7 +170,11 @@ fn serve(slot: &Slot) {
                 work.nanos = started.elapsed().as_nanos() as i64;
                 // SAFETY: still this thread's until the Release below.
                 unsafe { *slot.work.get() = Some(work) };
-                slot.state.store(DONE, Release);
+                slot.state.store(DONE, SeqCst);
+                if slot.waiting.load(SeqCst) {
+                    let _guard = slot.done_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.done_cv.notify_one();
+                }
             }
             STOP => return,
             _ => thread::park(),

@@ -914,16 +914,37 @@ impl Threads {
     }
 
     /// `EndBatch`: the idle marks downgraded to the batch's count and appended as ranges, or one range of everything.
-    pub fn end_batch(&mut self) {
+    pub fn end_batch(&mut self, page_gen: *mut u32) {
         self.taking = false;
         let tail = self.issued;
         let count = self.shared.idle_count.load(Relaxed);
+        let length = self.shared.rdram_len as i64;
         if count as usize > IDLE_RANGES {
-            self.append(0, self.shared.rdram_len as i64, self.batch_start, tail, true);
+            for page in 0..(self.shared.rdram_len >> 12) {
+                // SAFETY: `page_gen` points to `MemoryBus::page_gen` (`PAGES` entries) on the main thread.
+                unsafe {
+                    let p = page_gen.add(page);
+                    p.write(p.read().wrapping_add(1));
+                }
+            }
+            self.append(0, length, self.batch_start, tail, true);
         } else {
             for i in 0..count as usize {
                 let slot = &self.shared.idle[i];
                 let (from, to, start) = (slot.from.load(Relaxed), slot.to.load(Relaxed), slot.start.load(Relaxed));
+                let clamped_from = from.clamp(0, length);
+                let clamped_to = to.clamp(0, length);
+                if clamped_from < clamped_to {
+                    let first = (clamped_from >> 12) as usize;
+                    let last = ((clamped_to - 1) >> 12) as usize;
+                    for page in first..=last {
+                        // SAFETY: `page <= last < PAGES` and `page_gen` is only touched on the main thread.
+                        unsafe {
+                            let p = page_gen.add(page);
+                            p.write(p.read().wrapping_add(1));
+                        }
+                    }
+                }
                 self.mark(from, to - from, tail, true, true);
                 self.append(from, to, start, tail, true);
             }

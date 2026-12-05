@@ -15,6 +15,13 @@ const LONGEST: u32 = 64;
 const LENGTH: u32 = 0xFF;
 const EVENT: u32 = 1 << 8;
 const BRANCH: u32 = 1 << 9;
+/// Maximum deferred RSP steps tracked per IMEM word before an event or unknown target.
+const HORIZON_MAX: u8 = 255;
+const KIND_PURE: u8 = 0;
+const KIND_EVENT: u8 = 1;
+const KIND_DYNAMIC: u8 = 2;
+const KIND_JUMP: u8 = 3;
+const KIND_BRANCH: u8 = 4;
 
 /// One instruction's handler, given the instruction; it neither fetches nor moves the program counter.
 pub type Handler = unsafe fn(&mut Rsp<Lent<'_>>, u32);
@@ -33,6 +40,11 @@ pub struct Entry {
 pub struct Decoded {
     pub on: bool,
     entries: Box<[Entry; WORDS]>,
+    /// Minimum steps from each IMEM word until an event or unknown jump target.
+    horizon: Box<[u8; WORDS]>,
+    /// Instruction classification for each IMEM word used by delay-slot horizon queries.
+    horizon_kind: Box<[u8; WORDS]>,
+    horizon_dirty: bool,
     /// Entries decoded since the table was made, for measurement.
     pub decodes: u64,
 }
@@ -51,7 +63,14 @@ pub fn default_on() -> bool {
 
 impl Default for Decoded {
     fn default() -> Self {
-        let mut table = Decoded { on: default_on(), entries: Box::new([decode(0); WORDS]), decodes: 0 };
+        let mut table = Decoded {
+            on: default_on(),
+            entries: Box::new([decode(0); WORDS]),
+            horizon: Box::new([0; WORDS]),
+            horizon_kind: Box::new([KIND_PURE; WORDS]),
+            horizon_dirty: true,
+            decodes: 0,
+        };
         for index in (0..WORDS).rev() {
             table.entries[index].info = table.length_at(index);
         }
@@ -144,6 +163,85 @@ impl Decoded {
         k as u64
     }
 
+    /// Marks the event-horizon table stale after any IMEM mutation.
+    #[inline(always)]
+    pub fn invalidate_horizon(&mut self) {
+        self.horizon_dirty = true;
+    }
+
+    /// Provable lower bound on consecutive non-event RSP steps from `(pc, next_pc)`.
+    #[inline]
+    pub fn safe_steps(&mut self, pc: u32, next_pc: u32, imem: &[u8; 4096]) -> u8 {
+        if self.horizon_dirty {
+            self.recompute_horizon(imem);
+        }
+        let at = ((pc & PC_MASK) >> 2) as usize;
+        let next = ((next_pc & PC_MASK) >> 2) as usize;
+        if next == ((at + 1) & (WORDS - 1)) {
+            self.horizon[at]
+        } else {
+            match self.horizon_kind[at] {
+                KIND_EVENT => 0,
+                KIND_PURE => self.horizon[next].saturating_add(1),
+                _ => 1,
+            }
+        }
+    }
+
+    /// Computes exact shortest-path step distances to any event or dynamic jump across IMEM.
+    #[cold]
+    #[inline(never)]
+    fn recompute_horizon(&mut self, imem: &[u8; 4096]) {
+        let mut target = [0u16; WORDS];
+        for idx in 0..WORDS {
+            let word = u32::from_be(raw_at(imem, idx << 2));
+            let (kind, dest) = classify_horizon(word, idx);
+            self.horizon_kind[idx] = kind;
+            target[idx] = dest;
+            self.horizon[idx] = if kind == KIND_EVENT { 0 } else { HORIZON_MAX };
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for idx in (0..WORDS).rev() {
+                let kind = self.horizon_kind[idx];
+                if kind == KIND_EVENT {
+                    continue;
+                }
+                let slot = (idx + 1) & (WORDS - 1);
+                let slot_kind = self.horizon_kind[slot];
+                let bound = match kind {
+                    KIND_PURE => self.horizon[slot].saturating_add(1),
+                    KIND_DYNAMIC => if slot_kind == KIND_EVENT { 1 } else { 2 },
+                    KIND_JUMP => {
+                        if slot_kind == KIND_EVENT {
+                            1
+                        } else if slot_kind != KIND_PURE {
+                            2
+                        } else {
+                            self.horizon[target[idx] as usize].saturating_add(2)
+                        }
+                    }
+                    _ => {
+                        if slot_kind == KIND_EVENT {
+                            1
+                        } else if slot_kind != KIND_PURE {
+                            2
+                        } else {
+                            let fall = (idx + 2) & (WORDS - 1);
+                            self.horizon[target[idx] as usize].min(self.horizon[fall]).saturating_add(2)
+                        }
+                    }
+                };
+                if bound < self.horizon[idx] {
+                    self.horizon[idx] = bound;
+                    changed = true;
+                }
+            }
+        }
+        self.horizon_dirty = false;
+    }
+
     /// The entry for a word IMEM now holds, and the straight runs before it measured again.
     #[cold]
     #[inline(never)]
@@ -190,6 +288,28 @@ fn decode(raw: u32) -> Entry {
 fn branches(i: u32) -> bool {
     let op = i >> 26;
     (1..=7).contains(&op) || (op == 0 && matches!(i & 0x3F, 0x08 | 0x09))
+}
+
+/// Classifies an IMEM instruction for event-horizon propagation and computes any static target word index.
+fn classify_horizon(i: u32, idx: usize) -> (u8, u16) {
+    if Rsp::<Lent<'_>>::is_event(i) {
+        return (KIND_EVENT, 0);
+    }
+    let op = i >> 26;
+    match op {
+        0x00 if matches!(i & 0x3F, 0x08 | 0x09) => (KIND_DYNAMIC, 0),
+        0x02 | 0x03 => (KIND_JUMP, (i & 0x3FF) as u16),
+        0x04 if rs(i) == rt(i) => {
+            let dest = ((idx + 1) as u32).wrapping_add(i as i16 as i32 as u32) & 0x3FF;
+            (KIND_JUMP, dest as u16)
+        }
+        0x05 if rs(i) == rt(i) => (KIND_JUMP, ((idx + 2) & 0x3FF) as u16),
+        0x01 | 0x04..=0x07 => {
+            let dest = ((idx + 1) as u32).wrapping_add(i as i16 as i32 as u32) & 0x3FF;
+            (KIND_BRANCH, dest as u16)
+        }
+        _ => (KIND_PURE, 0),
+    }
 }
 
 /// The handler: the interpreter's arm for the opcode and function, with the instructions whose only effect is on `r0` doing nothing.

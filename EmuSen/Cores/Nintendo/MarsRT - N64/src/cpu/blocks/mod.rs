@@ -13,13 +13,14 @@ use crate::cpu::cop0::ENTRY_HI;
 use crate::cpu::interp::{KERNEL_DIRECT_BASE, KERNEL_DIRECT_SIZE};
 use crate::cpu::segments::{self, Mode, Segment};
 use crate::cpu::tlb::TlbResult;
-use crate::memory::bus::MemoryBus;
+use crate::memory::bus::{MemoryBus, RDRAM_PAGES};
 use crate::memory::dp_threads::site;
 use crate::memory::ram::Ram;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use cache::Cache;
 use decoded::Op;
+use emusen_jit::verify::Reference;
 use shape::MAX_WORDS;
 use verify::Shadow;
 
@@ -75,8 +76,10 @@ pub struct Block {
     pub start: u32,
     pub words: u32,
     pub refused: bool,
-    pub image: Box<[u8]>,
-    pub ops: Box<[Op]>,
+    pub first_page: u16,
+    pub last_page: u16,
+    pub gen0: u32,
+    pub gen1: u32,
     /// The most cycles its instructions tick, stalls included.
     pub max_cycles: i64,
     pub runs: u32,
@@ -84,6 +87,8 @@ pub struct Block {
     pub quiet: Compiled,
     /// The same for the variant that steps a running signal processor, compiled for blocks that meet one often.
     pub beside: Compiled,
+    pub image: Box<[u8]>,
+    pub ops: Box<[Op]>,
 }
 
 /// One compiled variant of a block: its entries counted, its slot once queued, its code once published.
@@ -124,26 +129,46 @@ impl Block {
         self.start + self.words * 4
     }
 
+    /// Fast entry check: true when neither covered 4 KiB physical page was written since last validation.
+    #[inline(always)]
+    fn gen_matches(&self, bus: &MemoryBus) -> bool {
+        bus.page_gen_at(self.first_page as usize) == self.gen0 && bus.page_gen_at(self.last_page as usize) == self.gen1
+    }
+
+    /// Refreshes stored page generations after confirming code bytes still match RDRAM.
+    #[inline(always)]
+    fn refresh_gen(&mut self, bus: &MemoryBus) {
+        self.gen0 = bus.page_gen_at(self.first_page as usize);
+        self.gen1 = bus.page_gen_at(self.last_page as usize);
+    }
+
     /// The comparison on entry: the words in memory are the words the block was made from (Mars_Recompiler.md §2.3).
     #[inline(always)]
     fn matches(&self, rdram: &Ram) -> bool {
         rdram[self.start as usize..self.end() as usize] == self.image[..]
     }
 
-    fn shaped(rdram: &Ram, start: u32, limit: u32) -> Block {
-        let word = |n: u32| rdram.be32(start + 4 * n);
+    fn shaped(bus: &MemoryBus, start: u32, limit: u32) -> Block {
+        let word = |n: u32| bus.rdram.be32(start + 4 * n);
         let s = shape::shape(word, limit);
         let ops: Box<[Op]> = (0..s.words).map(|n| Op { word: word(n), run: ops::handler(word(n)) }).collect();
+        let end = start + 4 * s.words;
+        let first_page = ((start >> 12) as usize) & (RDRAM_PAGES - 1);
+        let last_page = (((end - 1) >> 12) as usize) & (RDRAM_PAGES - 1);
         Block {
             start,
             words: s.words,
             refused: s.refused,
-            image: rdram[start as usize..(start + 4 * s.words) as usize].into(),
+            first_page: first_page as u16,
+            last_page: last_page as u16,
+            gen0: bus.page_gen_at(first_page),
+            gen1: bus.page_gen_at(last_page),
             max_cycles: ops.iter().map(|op| shape::cycles(op.word)).sum(),
-            ops,
             runs: 0,
             quiet: Compiled::default(),
             beside: Compiled::default(),
+            image: bus.rdram[start as usize..end as usize].into(),
+            ops,
         }
     }
 }
@@ -360,8 +385,9 @@ impl Blocks {
         let page_bytes = page_mask + 1;
         let limit = if direct { (size - physical) / 4 } else { (page_bytes - (physical & page_mask)).min(size - physical) / 4 };
         let reach = limit.min(MAX_WORDS) * 4;
-        if bus.dp.read_marked(physical) || bus.dp.read_marked(physical + reach - 1) {
-            bus.dp.wait_read_range(physical, reach, site::BLOCK);
+        let wait_reach = reach.max(self.cache.get(physical).map_or(0, |b| b.words * 4));
+        if bus.dp.read_marked(physical) || bus.dp.read_marked(physical + wait_reach - 1) {
+            bus.dp.wait_read_range(physical, wait_reach, site::BLOCK);
         }
 
         let tier = self.tier;
@@ -369,11 +395,18 @@ impl Blocks {
         let (threshold, synchronous, beside_variant) = (self.threshold, self.synchronous, self.beside_variant);
         let Blocks { cache, stats, shadow, jit: compiler, .. } = self;
         let block = match cache.get_mut(physical) {
-            Some(b) if b.matches(&bus.rdram) => b,
+            Some(b) if b.gen_matches(bus) => {
+                debug_assert!(b.matches(&bus.rdram), "page_gen missed RDRAM mutation at {:08X}..{:08X}", b.start, b.end());
+                b
+            }
+            Some(b) if b.matches(&bus.rdram) => {
+                b.refresh_gen(bus);
+                b
+            }
             found => {
                 stats.discarded += found.is_some() as u64;
                 stats.shaped += 1;
-                cache.place(Block::shaped(&bus.rdram, physical, limit))
+                cache.place(Block::shaped(bus, physical, limit))
             }
         };
         if block.refused || (!direct && (physical & page_mask) + block.words * 4 > page_bytes) {
@@ -399,23 +432,45 @@ impl Blocks {
         let before = cpu.instructions;
 
         if tier >= Tier::Compiled {
-            // The guard: every instruction short of the stop, so no step of the block's has an event or the timer to run; and the
-            // variant for the signal processor as it stands, the quiet one while it is halted.
             let stop = (*bus.next_event).min(cpu.run.timer_due).min(cap_at);
             let halted = bus.sp.processor.halted;
-            if !halted && !beside_variant {
-                // A block entered while the processor runs beside it is left decoded: compiling one measures worse (§5.8).
-                decoded::run(cpu, bus, block, pc, cap_at, fields, shadow.as_deref_mut());
-                stats.instructions += (cpu.instructions - before) as u64;
-                return;
-            }
-            let (variant, beside) = if halted { (&mut block.quiet, false) } else { (&mut block.beside, true) };
+            let (variant, beside, defer_sp, effective_stop) = if halted {
+                (&mut block.quiet, false, false, stop)
+            } else if beside_variant {
+                (&mut block.beside, true, false, stop)
+            } else {
+                let safe = if bus.sp.decoded.on && !bus.sp.single_step && bus.sp.trace.is_none() {
+                    bus.sp.decoded.safe_steps(bus.sp.processor.pc, bus.sp.processor.next_pc, &bus.sp_imem) as i64
+                } else {
+                    0
+                };
+                if safe < block.max_cycles {
+                    decoded::run(cpu, bus, block, pc, cap_at, fields, shadow.as_deref_mut());
+                    stats.instructions += (cpu.instructions - before) as u64;
+                    return;
+                }
+                (&mut block.quiet, false, true, stop.min(bus.cycles.saturating_add(safe + 1)))
+            };
             let code = variant.want(&block.ops, block.start, threshold, tier.options(verify, beside), synchronous, compiler);
             if let Some(code) = code {
-                if bus.cycles + block.max_cycles < stop {
-                    compiled(cpu, bus, code, pc, stop, shadow.as_deref_mut());
+                if bus.cycles + block.max_cycles < effective_stop {
+                    if defer_sp {
+                        *bus.sp_synced_cycle = bus.cycles;
+                        *bus.sp_deferred = true;
+                    }
+                    let block_shadow = if defer_sp { None } else { shadow.as_deref_mut() };
+                    let stepped = compiled(cpu, bus, code, pc, effective_stop, block_shadow);
+                    if defer_sp
+                        && let Some(s) = shadow.as_deref_mut()
+                    {
+                        for _ in 0..stepped {
+                            s.reference.step();
+                            s.steps += 1;
+                        }
+                        s.check((cpu, bus), "a compiled block with deferred RSP");
+                    }
                     stats.compiled_entries += 1;
-                    stats.compiled_beside += beside as u64;
+                    stats.compiled_beside += (!halted) as u64;
                     let ran = (cpu.instructions - before) as u64;
                     stats.compiled_instructions += ran;
                     stats.instructions += ran;
@@ -486,8 +541,17 @@ impl Blocks {
     }
 }
 
+struct DeferredSpGuard(*mut MemoryBus);
+
+impl Drop for DeferredSpGuard {
+    fn drop(&mut self) {
+        // SAFETY: `compiled` holds exclusive access to `bus` until the block call returns or unwinds.
+        unsafe { (*self.0).sp_flush_deferred() };
+    }
+}
+
 /// A compiled block's run, and what its exit leaves the dispatcher: the step's tail, as the interpreter would have run it.
-fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, stop: i64, shadow: Option<&mut Shadow>) {
+fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, stop: i64, shadow: Option<&mut Shadow>) -> u64 {
     let before = cpu.instructions;
     let marks = &bus.dp.marks;
     let mut x = jit::Context_ {
@@ -499,12 +563,17 @@ fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, sto
         write_marks: marks.marks.as_ptr().cast(),
         read_tlb: cpu.soft_tlb.read_ptr(),
         write_tlb: cpu.soft_tlb.write_ptr(),
+        page_gen: bus.page_gen_ptr(),
         at: 0,
         shadow: shadow.map_or(std::ptr::null_mut(), |s| s as *mut Shadow),
         written: *bus.written,
     };
-    // SAFETY: the code was compiled for this signature; it borrows the two halves and the context for the call alone.
-    let exit = unsafe { code(cpu, bus, &mut x) };
+    let exit = {
+        let bus_ptr = bus as *mut MemoryBus;
+        let _guard = DeferredSpGuard(bus_ptr);
+        // SAFETY: the code was compiled for this signature; it borrows the two halves and the context for the call alone.
+        unsafe { code(cpu, bus_ptr, &mut x) }
+    };
     // SAFETY: the shadow outlives the call, and nothing else holds it.
     let shadow = unsafe { x.shadow.as_mut() };
     match exit {
@@ -532,4 +601,5 @@ fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, sto
             }
         }
     }
+    (cpu.instructions - before) as u64 + u64::from(exit == jit::RAISED)
 }

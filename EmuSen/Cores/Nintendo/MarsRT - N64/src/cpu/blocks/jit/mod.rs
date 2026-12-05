@@ -37,6 +37,8 @@ pub struct Context_ {
     /// Direct-mapped 32 KiB Soft-TLB read and write tables.
     pub read_tlb: *const u64,
     pub write_tlb: *const u64,
+    /// Per-4 KiB physical RDRAM page write generation stamps bumped by inline stores.
+    pub page_gen: *mut u32,
     /// The instruction an exit names.
     pub at: u32,
     /// The verifier's interpreter, or null.

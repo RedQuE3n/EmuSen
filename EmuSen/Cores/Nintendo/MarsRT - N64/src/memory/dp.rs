@@ -482,8 +482,9 @@ impl MemoryBus {
                 self.dp_full_sync();
             }
         }
+        let page_gen = self.page_gen_ptr();
         if let Some(t) = self.dp.threads.as_mut() {
-            t.end_batch();
+            t.end_batch(page_gen);
         }
     }
 
@@ -504,8 +505,9 @@ impl MemoryBus {
     #[inline]
     pub fn rdp_accept(&mut self, word: u64) -> bool {
         debug_assert!(self.dp.threads.is_none(), "the processor is the drain's while it runs");
+        let page_gen = self.page_gen_ptr();
         let sync = {
-            let mut memory = RdpMemory::new(&mut self.rdram, &mut self.rdram_hidden);
+            let mut memory = RdpMemory::new(&mut self.rdram, &mut self.rdram_hidden).with_page_gen(page_gen);
             self.dp.processor.accept(word, &mut memory)
         };
         let scaled = &mut self.dp.multiple.0;
@@ -610,6 +612,7 @@ impl MemoryBus {
             self.dp.wait_write(address, 1, site::CHEAT);
         }
         self.rdram[address as usize] = value;
+        self.bump_page_gen(address);
         *self.written += 1;
     }
 }

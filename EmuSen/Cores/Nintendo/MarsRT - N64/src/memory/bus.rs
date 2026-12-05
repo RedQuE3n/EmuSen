@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::Skip;
-use crate::memory::ram::Ram;
+use crate::memory::ram::{Detached, Ram};
 use crate::rom::RomImage;
 
 use crate::memory::ai::AiInterface;
@@ -24,6 +24,8 @@ use crate::vi::Vi;
 pub const RDRAM_SIZE: usize = 0x0040_0000;
 /// `MemoryBus.RdramSizeExpanded`, with the Expansion Pak.
 pub const RDRAM_SIZE_EXPANDED: usize = 0x0080_0000;
+/// Number of 4 KiB physical pages in expanded 8 MiB RDRAM.
+pub const RDRAM_PAGES: usize = RDRAM_SIZE_EXPANDED >> 12;
 /// `MemoryMap.SpMemSize`.
 pub const SP_MEM_SIZE: usize = 0x1000;
 /// `MemoryMap.RiSelect`, which the C# constructor sets to 0x14.
@@ -65,6 +67,12 @@ pub struct MemoryBus {
     pub cart: Skip<Option<Arc<RomImage>>>,
     /// `RomPatcher`: the host's ROM patches, none when there are none (Mars_Native.md §6.6.1).
     pub rom_patches: Skip<Option<Arc<RomPatches>>>,
+    /// True while a compiled CPU block defers RSP stepping up to the proven event horizon.
+    pub sp_deferred: Skip<bool>,
+    /// Bus cycle up to which the deferred RSP has already stepped.
+    pub sp_synced_cycle: Skip<i64>,
+    /// Per-4 KiB physical RDRAM page write generation stamps for block validation.
+    pub page_gen: Skip<Detached<[u32; RDRAM_PAGES]>>,
 }
 
 impl MemoryBus {
@@ -91,6 +99,70 @@ impl MemoryBus {
             written: Skip(0),
             cart: Skip(None),
             rom_patches: Skip(None),
+            sp_deferred: Skip(false),
+            sp_synced_cycle: Skip(0),
+            page_gen: Skip(Detached::from_box(boxed(0))),
+        }
+    }
+
+    /// Raw pointer to the detached page-generation table, avoiding Unique retags across JIT call-outs.
+    #[inline(always)]
+    pub fn page_gen_ptr(&self) -> *mut u32 {
+        self.page_gen.as_ptr().cast()
+    }
+
+    /// Reads the current generation stamp for physical page `page`.
+    #[inline(always)]
+    pub fn page_gen_at(&self, page: usize) -> u32 {
+        debug_assert!(page < RDRAM_PAGES);
+        // SAFETY: `page < RDRAM_PAGES` and `page_gen` is only accessed on the main thread.
+        unsafe { self.page_gen_ptr().add(page).read() }
+    }
+
+    /// Bumps the write generation for the 4 KiB physical page containing `physical`.
+    #[inline(always)]
+    pub fn bump_page_gen(&mut self, physical: u32) {
+        let page = ((physical >> 12) as usize) & (RDRAM_PAGES - 1);
+        // SAFETY: `page < RDRAM_PAGES` and `page_gen` is only accessed on the main thread.
+        unsafe {
+            let p = self.page_gen_ptr().add(page);
+            p.write(p.read().wrapping_add(1));
+        }
+    }
+
+    /// Bumps the write generation for every 4 KiB physical RDRAM page overlapped by `[physical, physical + len)`.
+    #[inline(always)]
+    pub fn bump_page_gen_range(&mut self, physical: u32, len: u32) {
+        if len == 0 {
+            return;
+        }
+        let limit = self.rdram.len() as u64;
+        let start = (physical as u64).min(limit);
+        let end = (physical as u64 + len as u64).min(limit);
+        if start >= end {
+            return;
+        }
+        let first = (start >> 12) as usize;
+        let last = ((end - 1) >> 12) as usize;
+        let base = self.page_gen_ptr();
+        for page in first..=last {
+            // SAFETY: `page <= last < RDRAM_PAGES` and `page_gen` is only accessed on the main thread.
+            unsafe {
+                let p = base.add(page);
+                p.write(p.read().wrapping_add(1));
+            }
+        }
+    }
+
+    /// Bumps every physical page generation stamp, forcing cached blocks to recheck RDRAM bytes.
+    pub fn bump_all_page_gens(&mut self) {
+        let base = self.page_gen_ptr();
+        for page in 0..RDRAM_PAGES {
+            // SAFETY: `page < RDRAM_PAGES` and `page_gen` is only accessed on the main thread.
+            unsafe {
+                let p = base.add(page);
+                p.write(p.read().wrapping_add(1));
+            }
         }
     }
 
@@ -230,11 +302,13 @@ impl State for MemoryBus {
         r.class(&mut self.pi)?; // Pi
         r.bytes(&mut self.pif_ram[..])?; // PifRam
         r.bytes(&mut self.rdram)?; // Rdram
+        self.bump_all_page_gens();
         r.bytes(&mut self.rdram_hidden)?; // RdramHidden
         r.class(&mut self.si)?; // Si
         r.class(&mut self.sp)?; // Sp
         r.bytes(&mut self.sp_dmem[..])?; // SpDmem
         r.bytes(&mut self.sp_imem[..])?; // SpImem
+        self.sp.decoded.invalidate_horizon();
         r.class(&mut self.vi)?; // Vi
         self.count_bias = r.i64()?; // _countBias
         Ok(())

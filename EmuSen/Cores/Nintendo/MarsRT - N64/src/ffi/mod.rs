@@ -220,6 +220,11 @@ impl Core {
                 let Some((space, offset)) = self.physical(address.wrapping_add(i as u32)).and_then(|physical| self.window(physical)) else { continue };
                 if let Some(bytes) = self.memory_mut(space) {
                     bytes[offset] = value;
+                    if space == space::RDRAM {
+                        self.machine.bus.bump_page_gen(offset as u32);
+                    } else if space == space::IMEM {
+                        self.machine.bus.sp.decoded.invalidate_horizon();
+                    }
                     landed += 1;
                 }
             }
@@ -232,6 +237,13 @@ impl Core {
             if start < bytes.len() {
                 landed = data.len().min(bytes.len() - start);
                 bytes[start..start + landed].copy_from_slice(&data[..landed]);
+                if landed > 0 {
+                    if space == space::RDRAM {
+                        self.machine.bus.bump_page_gen_range(address, landed as u32);
+                    } else if space == space::IMEM {
+                        self.machine.bus.sp.decoded.invalidate_horizon();
+                    }
+                }
             }
         }
         if landed > 0 {

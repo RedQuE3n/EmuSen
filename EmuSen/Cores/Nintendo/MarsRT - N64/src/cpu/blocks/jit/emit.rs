@@ -40,6 +40,7 @@ const X_READ_MARKS: i32 = offset_of!(Context_, read_marks) as i32;
 const X_WRITE_MARKS: i32 = offset_of!(Context_, write_marks) as i32;
 const X_READ_TLB: i32 = offset_of!(Context_, read_tlb) as i32;
 const X_WRITE_TLB: i32 = offset_of!(Context_, write_tlb) as i32;
+const X_PAGE_GEN: i32 = offset_of!(Context_, page_gen) as i32;
 const X_AT: i32 = offset_of!(Context_, at) as i32;
 const X_WRITTEN: i32 = offset_of!(Context_, written) as i32;
 
@@ -183,6 +184,7 @@ struct Emitter<'a, 'b> {
     len: Option<Value>,
     read_marks: Option<Value>,
     write_marks: Option<Value>,
+    page_gen: Option<Value>,
     c0: Variable,
     i0: Variable,
     consumed: i64,
@@ -677,6 +679,13 @@ impl Emitter<'_, '_> {
             let swapped = self.b.ins().bswap(narrow);
             self.b.ins().store(trusted(), swapped, at, 0);
         }
+        let page = self.b.ins().ushr_imm_s(physical, 12);
+        let page = self.b.ins().band_imm_s(page, PAGE_MASK);
+        let gen_off = self.b.ins().ishl_imm_s(page, 2);
+        let gen_at = self.b.ins().iadd(self.page_gen.unwrap(), gen_off);
+        let stamp = self.load(I32, gen_at, 0);
+        let next_gen = self.b.ins().iadd_imm_s(stamp, 1);
+        self.store(next_gen, gen_at, 0);
         self.b.ins().jump(joined, &[ir::BlockArg::Value(physical)]);
 
         self.b.switch_to_block(slow);
@@ -977,6 +986,7 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
         let len = (has_inline_load || has_inline_store).then(|| b.ins().load(I64, trusted(), x, X_LEN));
         let read_marks = has_inline_load.then(|| b.ins().load(ptr, trusted(), x, X_READ_MARKS));
         let write_marks = has_inline_store.then(|| b.ins().load(ptr, trusted(), x, X_WRITE_MARKS));
+        let page_gen = has_inline_store.then(|| b.ins().load(ptr, trusted(), x, X_PAGE_GEN));
         let c0 = b.declare_var(I64);
         let i0 = b.declare_var(I64);
         let cycles = b.ins().load(I64, trusted(), bus, CYCLES);
@@ -1020,6 +1030,7 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
             len,
             read_marks,
             write_marks,
+            page_gen,
             c0,
             i0,
             consumed: 0,

@@ -180,6 +180,8 @@ impl Machine {
         machine.options = self.options;
         machine.blocks = std::mem::take(&mut self.blocks);
         machine.blocks.invalidate_fetch();
+        std::mem::swap(&mut machine.bus.page_gen, &mut self.bus.page_gen);
+        machine.bus.bump_all_page_gens();
         machine.cpu.run.tlb_generation = self.cpu.run.tlb_generation.wrapping_add(1);
         machine.cpu.hooks = std::mem::take(&mut self.cpu.hooks);
         machine.cpu.hooks.last_raster_hit = None;
@@ -189,6 +191,7 @@ impl Machine {
         }
         machine.bus.sp.trace = std::mem::take(&mut self.bus.sp.trace);
         machine.bus.sp.decoded = std::mem::take(&mut self.bus.sp.decoded);
+        machine.bus.sp.decoded.invalidate_horizon();
         machine.bus.sp.processor.simd = self.bus.sp.processor.simd;
         machine.bus.ai.limit = self.bus.ai.limit;
         if machine.rdram_bytes() != self.rdram_bytes() {
@@ -224,9 +227,11 @@ pub fn hand_off(bus: &mut MemoryBus, cpu: &mut Cpu, rom: Arc<RomImage>) {
     for (i, word) in boot::IPL2_HEAD.iter().enumerate() {
         bus.sp_imem[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
     }
+    bus.sp.decoded.invalidate_horizon();
     let size_at = if rom.cic == Cic::Nus6105 { boot::MEMORY_SIZE_AT_6105 } else { boot::MEMORY_SIZE_AT } as usize;
     let size = bus.rdram.len() as u32;
     bus.rdram[size_at..size_at + 4].copy_from_slice(&size.to_be_bytes());
+    bus.bump_page_gen(size_at as u32);
 
     cpu.pc = boot::ENTRY_POINT;
     cpu.next_pc = boot::ENTRY_POINT + 4;

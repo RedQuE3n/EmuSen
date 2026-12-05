@@ -198,7 +198,7 @@ pub(crate) fn compare(folder: &str, rom: &str, state: Option<&str>, frames: u64,
     let mut scratch = Machine::new(reference.machine.rdram_bytes()).unwrap();
     let mut previous = reference.picture();
     assert!(previous == subject.picture(), "{rom}: the pictures after the load differ");
-    let (mut shown_at_the_multiple, mut parted_after_a_decline) = (0u64, 0u64);
+    let mut shown_at_the_multiple = 0u64;
     for n in 1..=frames {
         reference.frame(n);
         subject.frame(n);
@@ -222,13 +222,9 @@ pub(crate) fn compare(folder: &str, rom: &str, state: Option<&str>, frames: u64,
         let shown = subject.picture();
         let expected = if mode.deferred { &previous } else { &picture };
         assert!(expected.0 == shown.0 && expected.1 == shown.1 && expected.2 == shown.2, "{rom}: frame {n} shows {:?} not {:?}", (shown.0, shown.1, shown.2), (expected.0, expected.1, expected.2));
-        // The device draws nothing of a primitive it declines, as C#'s does (Mars_Native.md §6.4.3); only then may its picture part from the processor's.
         let declined = subject.machine.bus.dp.multiple.gpu.as_ref().map_or(0, |g| g.counters.primitives_not_shaded);
-        if mode.gpu && !on_device && declined > 0 && expected.3 != shown.3 {
-            parted_after_a_decline += 1;
-        } else {
-            assert!(expected.3 == shown.3, "{rom} {mode:?}: the picture after frame {n} differs from byte {}", first_difference(&expected.3, &shown.3));
-        }
+        assert_eq!(declined, 0, "{rom} {mode:?}: GPU declined {declined} primitives by frame {n}");
+        assert!(expected.3 == shown.3, "{rom} {mode:?}: the picture after frame {n} differs from byte {}", first_difference(&expected.3, &shown.3));
         previous = picture;
 
         let (a, b) = (reference.machine.bus.ai.drain(1 << 20), subject.machine.bus.ai.drain(1 << 20));
@@ -257,7 +253,7 @@ pub(crate) fn compare(folder: &str, rom: &str, state: Option<&str>, frames: u64,
     }
     if mode.scale > 1 {
         if let Some(gpu) = subject.machine.bus.dp.multiple.gpu.as_ref() {
-            eprintln!("  on the device: {:?}; pictures parted from the processor's after a decline: {parted_after_a_decline}", gpu.counters);
+            eprintln!("  on the device: {:?}", gpu.counters);
         }
         eprintln!("  frames shown at the multiple: {shown_at_the_multiple} of {frames}");
         assert!(state.is_none() || shown_at_the_multiple > frames / 2, "{rom}: the multiple was shown in {shown_at_the_multiple} frames of {frames}");

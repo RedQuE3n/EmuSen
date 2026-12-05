@@ -336,13 +336,17 @@ fn textured(seed: u32, mode: i32, two_cycle: bool) -> Vec<u64> {
 
 /// `Copied`: copy-mode rectangles over every tile format, some flipped, some reaching texel rows far past the tile.
 fn copied(seed: u32) -> Vec<u64> {
+    copied_into(seed, 2, WIDTH, WIDTH * 4)
+}
+
+fn copied_into(seed: u32, image_size: u64, width: u32, scissor_right: u32) -> Vec<u64> {
     let mut s = seed;
     let mut list = vec![
         FILL_CYCLE,
-        color_image(FRAMEBUFFER, 2, WIDTH),
-        scissor(0, 0, WIDTH * 4, ROWS * 4),
+        color_image(FRAMEBUFFER, image_size, width),
+        scissor(0, 0, scissor_right, ROWS * 4),
         fill_color(0x2109_8421),
-        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        fill_rectangle(0, 0, width * 4 - 4, ROWS * 4 - 4),
         (0x3D << 56) | (2 << 51) | (63 << 32) | TEXTURE_SOURCE as u64,
         (0x35 << 56) | (2 << 51) | (0x100 << 32) | (7 << 24),
         (0x30 << 56) | (7 << 24) | (((255u64) << 2) << 12),
@@ -371,13 +375,13 @@ fn copied(seed: u32) -> Vec<u64> {
                 | (next(&mut s) % 16) as u64,
         );
         list.push((0x34 << 56) | (tile << 24) | ((31 << 2) << 12) | (31 << 2));
-        let mut modes = (0x2F << 56) | (2 << 52) | (next(&mut s) & 1) as u64;
+        let mut modes = (0x2F << 56) | (2 << 52) | (next(&mut s) & 3) as u64;
         for bit in [47u32, 46, 51, 48, 50, 49] {
             modes |= ((next(&mut s) & 1) as u64) << bit;
         }
         list.push(modes);
         list.push((0x3A << 56) | (((next(&mut s) & 0xFF_FFFF) as u64) << 32) | ((next(&mut s) as u64) << 8) | (next(&mut s) & 0xFF) as u64);
-        let (left, top) = ((next(&mut s) % (WIDTH * 4 - 200)) as u64, (next(&mut s) % (ROWS * 4 - 120)) as u64);
+        let (left, top) = ((next(&mut s) % (scissor_right - 160)) as u64, (next(&mut s) % (ROWS * 4 - 120)) as u64);
         let (right, bottom) = (left + 16 + (next(&mut s) % 180) as u64, top + 8 + (next(&mut s) % 110) as u64);
         let id: u64 = if i & 1 == 0 { 0x24 } else { 0x25 };
         list.push((id << 56) | (right << 44) | (bottom << 32) | (tile << 24) | (left << 12) | top);
@@ -408,6 +412,176 @@ fn fills(seed: u32, scissor_right: u32) -> Vec<u64> {
             list.push(fill_rectangle(left, top, (left + next(&mut s) % 600).min(0xFFF), (top + next(&mut s) % 400).min(0xFFF)));
         }
     }
+    list
+}
+
+/// Overlapping 8-bit (and 4-bit) fills, copies, and shaded 1/2-cycle triangles, including odd-aligned/odd-width targets.
+fn eight_bit_scene(seed: u32, address: u32, size: u64, width: u32) -> Vec<u64> {
+    let mut s = seed;
+    let mut list = vec![
+        FILL_CYCLE,
+        (0x3E << 56) | DEPTH_BUFFER as u64,
+        color_image(DEPTH_BUFFER, 2, width),
+        scissor(0, 0, width * 4, ROWS * 4),
+        fill_color(0xFFFC_FFFC),
+        fill_rectangle(0, 0, width * 4 - 4, ROWS * 4 - 4),
+        color_image(address, size, width),
+        fill_color(0x1357_2469),
+        fill_rectangle(0, 0, width * 4 - 4, ROWS * 4 - 4),
+    ];
+    for _ in 0..48 {
+        let (left, top) = (next(&mut s) % (width * 4), next(&mut s) % (ROWS * 4));
+        list.push(fill_color(next(&mut s).wrapping_mul(2).wrapping_add(next(&mut s) & 1)));
+        list.push(fill_rectangle(left, top, (left + next(&mut s) % 240).min(width * 4 - 1), (top + next(&mut s) % 160).min(ROWS * 4 - 1)));
+    }
+    for two_cycle in [false, true] {
+        for _ in 0..36 {
+            list.push(one_cycle_modes(&mut s, two_cycle));
+            list.push(if two_cycle { two_cycle_combine(&mut s) } else { combine(&mut s) });
+            colors(&mut list, &mut s);
+            let mut corner = |extent: u32| (next(&mut s) % (extent + 40)) as i32 as f64 - 20.0 + (next(&mut s) & 3) as f64 / 4.0;
+            list.extend(triangle([(corner(width), corner(ROWS)), (corner(width), corner(ROWS)), (corner(width), corner(ROWS))], &mut s));
+        }
+    }
+    list
+}
+
+/// Two-cycle textured triangles with convert_one enabled (intra-pixel parallel path).
+fn convert_one_scene(seed: u32) -> Vec<u64> {
+    let mut list = textured(seed, 1, true);
+    for word in &mut list {
+        if (*word >> 56) == 0x2F && ((*word >> 52) & 3) == 1 {
+            *word |= 1 << 41;
+        }
+    }
+    list
+}
+
+/// Textured two-cycle triangles with COMBINED carry in cycle 1 and first_blend second_alpha == 1 (exercises beyond-span next_row LOD).
+fn textured_carry_scene(seed: u32) -> Vec<u64> {
+    let mut s = seed;
+    let mut list = textured(seed, 1, true);
+    for word in &mut list {
+        match *word >> 56 {
+            0x2F if ((*word >> 52) & 3) == 1 => {
+                if next(&mut s).is_multiple_of(2) {
+                    *word = (*word & !(3 << 18)) | (1 << 18);
+                }
+            }
+            0x3C => {
+                let (a1, b1) = (pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]), pick(&mut s, &[0, 1, 2, 3, 4, 5, 7]));
+                let (c1, d1) = (pick(&mut s, &[0, 1, 2, 3, 4, 5, 7, 8, 9, 13, 14, 15]), pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]));
+                let (aa1, ab1) = (pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]), pick(&mut s, &[0, 1, 2, 3, 4, 5, 7]));
+                let (ac1, ad1) = (pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]), pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]));
+                let second = [
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 7]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 7, 8, 9, 13, 14, 15]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 7]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]),
+                    pick(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]),
+                ];
+                *word = combine_words(a1, b1, c1, d1, aa1, ab1, ac1, ad1, second);
+            }
+            _ => {}
+        }
+    }
+    list
+}
+
+/// Carry-dependent one-cycle and two-cycle triangles (COMBINED carry, first_blend second_alpha == 1, and color==depth overlap) interleaved with parallel draws.
+fn carry_scene(seed: u32, size: u64) -> Vec<u64> {
+    let mut s = seed;
+    let mut list = cleared(size);
+    for i in 0..64 {
+        let two_cycle = i % 2 == 1;
+        let carry = i % 3 != 0;
+        let mut modes = one_cycle_modes(&mut s, two_cycle);
+        if two_cycle && carry && i % 4 == 1 {
+            modes = (modes & !(3 << 18)) | (1 << 18);
+        }
+        if carry && i % 7 == 0 {
+            list.push((0x3E << 56) | FRAMEBUFFER as u64);
+        } else {
+            list.push((0x3E << 56) | DEPTH_BUFFER as u64);
+        }
+        list.push(modes);
+        if carry {
+            let sel = |s: &mut u32| pick(s, &[0, 3, 4, 5, 6, 7]);
+            let c_sel = |s: &mut u32| pick(s, &[0, 3, 4, 5, 7, 10, 11, 12, 14, 15]);
+            let a_sel = |s: &mut u32| pick(s, &[0, 3, 4, 5, 6, 7]);
+            let (a1, b1, c1, d1) = (sel(&mut s), sel(&mut s), c_sel(&mut s), sel(&mut s));
+            let (aa1, ab1, ac1, ad1) = (a_sel(&mut s), a_sel(&mut s), pick(&mut s, &[3, 4, 5, 6, 7]), a_sel(&mut s));
+            let second = if two_cycle { [sel(&mut s), sel(&mut s), c_sel(&mut s), sel(&mut s), a_sel(&mut s), a_sel(&mut s), pick(&mut s, &[3, 4, 5, 6, 7]), a_sel(&mut s)] } else { [a1, b1, c1, d1, aa1, ab1, ac1, ad1] };
+            list.push(combine_words(a1, b1, c1, d1, aa1, ab1, ac1, ad1, second));
+        } else {
+            list.push(if two_cycle { two_cycle_combine(&mut s) } else { combine(&mut s) });
+        }
+        colors(&mut list, &mut s);
+        let mut corner = |extent: u32| (next(&mut s) % (extent + 60)) as i32 as f64 - 30.0 + (next(&mut s) & 3) as f64 / 4.0;
+        list.extend(triangle([(corner(WIDTH), corner(ROWS)), (corner(WIDTH), corner(ROWS)), (corner(WIDTH), corner(ROWS))], &mut s));
+    }
+    list
+}
+
+/// Parallel shaded draw clipped at right == width, followed by a DEPTH_BUFFER clear, then a 2-cycle first_blend.second_alpha == 1 carry draw.
+fn past_z_across_depth_clear_scene(seed: u32) -> Vec<u64> {
+    let mut s = seed;
+    let mut list = vec![
+        FILL_CYCLE,
+        (0x3E << 56) | DEPTH_BUFFER as u64,
+        color_image(DEPTH_BUFFER, 2, WIDTH),
+        scissor(0, 0, WIDTH * 4, ROWS * 4),
+        fill_color(0x4000_4000),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(FRAMEBUFFER, 2, WIDTH),
+        fill_color(0x2109_8421),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+    ];
+    // Parallel 1-cycle depth-compared draw with major_on_left touching right == WIDTH (reads depth at x == WIDTH, stored_encoded == 0).
+    list.push((0x2F << 56) | (1 << 4) | (1 << 6) | (1 << 14));
+    list.push(combine(&mut s));
+    colors(&mut list, &mut s);
+    list.extend(triangle([(WIDTH as f64 - 40.0, 10.0), (WIDTH as f64 + 20.0, 40.0), (WIDTH as f64 - 20.0, 90.0)], &mut s));
+    // Overwrite DEPTH_BUFFER with 0xFFFF_FFFF (stored_encoded == 0xF) before the carry draw.
+    list.extend([
+        FILL_CYCLE,
+        color_image(DEPTH_BUFFER, 2, WIDTH),
+        fill_color(0xFFFF_FFFF),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(FRAMEBUFFER, 2, WIDTH),
+    ]);
+    // Two-cycle draw with first_blend.second_alpha == 1, depth_compare, image_read, and force_blend reading carried past_stored_encoded.
+    let two_cycle_carry = (0x2F << 56) | (1 << 52) | (1 << 18) | (1 << 14) | (1 << 6) | (1 << 4) | (1 << 3);
+    list.push(two_cycle_carry);
+    list.push(two_cycle_combine(&mut s));
+    colors(&mut list, &mut s);
+    list.extend(triangle([(20.0, 20.0), (140.0, 40.0), (50.0, 120.0)], &mut s));
+    // Off-screen right-edge shaded triangle (left == WIDTH, right == WIDTH, row_count == 0) -> DEPTH_BUFFER clear -> carry draw.
+    list.extend([
+        FILL_CYCLE,
+        color_image(DEPTH_BUFFER, 2, WIDTH),
+        fill_color(0x1002_1002),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(FRAMEBUFFER, 2, WIDTH),
+    ]);
+    list.push((0x2F << 56) | (1 << 4) | (1 << 6) | (1 << 14));
+    list.push(combine(&mut s));
+    colors(&mut list, &mut s);
+    list.extend(triangle([(WIDTH as f64 + 1.0, 10.0), (WIDTH as f64 + 20.0, 40.0), (WIDTH as f64 + 5.0, 80.0)], &mut s));
+    list.extend([
+        FILL_CYCLE,
+        color_image(DEPTH_BUFFER, 2, WIDTH),
+        fill_color(0xFFFC_FFFC),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(FRAMEBUFFER, 2, WIDTH),
+    ]);
+    list.push(two_cycle_carry);
+    list.push(two_cycle_combine(&mut s));
+    colors(&mut list, &mut s);
+    list.extend(triangle([(150.0, 30.0), (260.0, 60.0), (180.0, 140.0)], &mut s));
     list
 }
 
@@ -622,13 +796,79 @@ mod vulkan_gpu {
         }
     }
 
-    /// `A_scissor_wider_than_the_image_is_clipped_on_the_device_and_counted`: the CPU path lets a span run into the next row's bytes; the device clips it and says how much.
+    /// A scissor wider than the image wraps into the next row identically to the CPU via SERIAL_CARRY.
     #[test]
-    fn a_scissor_wider_than_the_image_is_clipped_on_the_device_and_counted() {
-        let name = devices().into_iter().next().expect("Vulkan hardware device required");
-        let mut gpu = rasteriser(&name, 2);
-        on_the_device(&mut gpu, &fills(4, (WIDTH + 16) * 4), 2);
-        assert!(gpu.counters.columns_past_the_width > 0);
+    fn a_scissor_wider_than_the_image_wraps_identically_to_the_processor() {
+        for name in devices() {
+            for scale in [2usize, 3] {
+                let mut gpu = rasteriser(&name, scale);
+                let fill_list = fills(4, (WIDTH + 16) * 4);
+                let copy_list = copied_into(0xC0B1_0009, 2, WIDTH, (WIDTH + 16) * 4);
+                let mut shade_list = shaded(0x5151_ABCD, 2, false, false);
+                shade_list[3] = scissor(0, 0, (WIDTH + 16) * 4, ROWS * 4);
+                for (label, list) in [("fills", fill_list), ("copy", copy_list), ("shaded", shade_list)] {
+                    gpu.clear();
+                    let cpu = on_the_cpu(&list, scale);
+                    assert_identical(&cpu, &on_the_device(&mut gpu, &list, scale), &format!("past_width {label} at {scale}x on {name}"));
+                }
+                assert_eq!(gpu.counters.primitives_not_shaded, 0);
+                assert_eq!(gpu.counters.columns_past_the_width, 0);
+                assert!(gpu.counters.serial_flushes > 0);
+            }
+        }
+    }
+
+    /// Eight-bit and four-bit color images (fill, copy, 1-cycle, 2-cycle, even and odd widths/addresses) match the CPU byte for byte.
+    #[test]
+    fn eight_bit_images_on_the_device_are_the_processor_s_byte_for_byte() {
+        for name in devices() {
+            for scale in [2usize, 3, 4] {
+                let mut gpu = rasteriser(&name, scale);
+                for (label, list) in [
+                    ("8-bit aligned", eight_bit_scene(0x8B17_0001, FRAMEBUFFER, 1, WIDTH)),
+                    ("8-bit copy", copied_into(0x8B17_C0B1, 1, WIDTH, WIDTH * 4)),
+                    ("8-bit odd width+addr", eight_bit_scene(0x8B17_0DD3, FRAMEBUFFER + 1, 1, 319)),
+                    ("4-bit image", eight_bit_scene(0x4B17_0002, FRAMEBUFFER, 0, WIDTH)),
+                    ("4-bit copy", copied_into(0x4B17_C0B1, 0, WIDTH, WIDTH * 4)),
+                ] {
+                    gpu.clear();
+                    let cpu = on_the_cpu(&list, scale);
+                    assert_identical(&cpu, &on_the_device(&mut gpu, &list, scale), &format!("{label} at {scale}x on {name}"));
+                }
+                assert_eq!(gpu.counters.primitives_not_shaded, 0);
+                assert_eq!(gpu.counters.columns_past_the_width, 0);
+            }
+        }
+    }
+
+    /// Intra-pixel T_CONVERT_ONE runs in parallel and cross-pixel COMBINED/past-Z carries run in SERIAL_CARRY, matching the CPU byte for byte.
+    #[test]
+    fn convert_one_and_serial_carry_on_the_device_are_the_processor_s_byte_for_byte() {
+        for name in devices() {
+            for scale in [2usize, 3, 4] {
+                let mut gpu = rasteriser(&name, scale);
+                let convert_list = convert_one_scene(0xC047_0001);
+                let cpu_convert = on_the_cpu(&convert_list, scale);
+                assert_identical(&cpu_convert, &on_the_device(&mut gpu, &convert_list, scale), &format!("convert_one at {scale}x on {name}"));
+                assert_eq!(gpu.counters.primitives_not_shaded, 0);
+                assert_eq!(gpu.counters.serial_flushes, 0, "convert_one must stay on the parallel path");
+
+                for (seed, size) in [(0xCA11_0001u32, 2u64), (0xCA11_0002, 3), (0xCA11_0003, 1)] {
+                    gpu.clear();
+                    let list = carry_scene(seed, size);
+                    let cpu = on_the_cpu(&list, scale);
+                    assert_identical(&cpu, &on_the_device(&mut gpu, &list, scale), &format!("carry seed {seed:08X} size {size} at {scale}x on {name}"));
+                }
+                gpu.clear();
+                let tex_carry = textured_carry_scene(0xCA11_7E57);
+                assert_identical(&on_the_cpu(&tex_carry, scale), &on_the_device(&mut gpu, &tex_carry, scale), &format!("textured carry at {scale}x on {name}"));
+                gpu.clear();
+                let past_z_clear = past_z_across_depth_clear_scene(0x9A57_2C1E);
+                assert_identical(&on_the_cpu(&past_z_clear, scale), &on_the_device(&mut gpu, &past_z_clear, scale), &format!("past_z across depth clear at {scale}x on {name}"));
+                assert_eq!(gpu.counters.primitives_not_shaded, 0);
+                assert!(gpu.counters.serial_flushes > 0);
+            }
+        }
     }
 
     /// `The_interface_draws_the_multiple_on_the_device_as_it_does_on_the_cpu`: the same lists through the interface with the device on and off leave the same shadow, threaded or not.

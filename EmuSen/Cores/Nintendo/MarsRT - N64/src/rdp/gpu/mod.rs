@@ -24,6 +24,20 @@ pub mod shaders {
 
 pub const TILE_WIDTH: usize = 64;
 pub const TILE_HEIGHT: usize = 1;
+/// Maximum serial pixels per single-invocation dispatch so no batch approaches GPU watchdog timeouts.
+const SERIAL_BATCH_PIXELS: usize = 65_536;
+const PAST_Z_ZERO: u32 = u32::MAX - 2;
+const PAST_Z_FIFTEEN: u32 = u32::MAX - 1;
+const PAST_Z_STORED: u32 = u32::MAX;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PendingPastZ {
+    #[default]
+    Stored,
+    Copy(u32),
+    Zero,
+    Fifteen,
+}
 pub const PRIMITIVE_WORDS: usize = 80;
 pub const ROW_WORDS: usize = 32;
 /// A snapshot of the processor's four kilobytes, in sixteen-bit words, and the eight tile descriptors packed into four words each (Mars_Gpu.md §7).
@@ -51,6 +65,9 @@ struct Push {
     tiles_wide: u32,
     tiles_high: u32,
     depth_word: u32,
+    image_odd: u32,
+    row_count: u32,
+    past_z_word: u32,
 }
 
 /// What the VI's walk needs to know about one scan, as `scan.comp` reads it (Mars_Gpu.md §13), and where it lands in the raster at the
@@ -93,27 +110,15 @@ struct AveragePush {
     rows: u32,
 }
 
-/// Why a primitive was not shaded (Mars_Gpu.md §9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Declined {
-    Carry,
-    TwoCycle,
-    Copy,
-    Image,
-}
-
-/// What the batch asked that the device does not shade, and columns past the image's width, which the CPU path wraps into the next row (Mars_Gpu.md §5).
+/// Batch, serial-carry, and scan counters for the GPU rasteriser.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
     pub flushes: i64,
+    pub serial_flushes: i64,
     pub rows_shaded: i64,
+    pub serial_rows_shaded: i64,
     pub primitives_not_shaded: i64,
     pub columns_past_the_width: i64,
-    pub rows_of_unsupported_images: i64,
-    pub not_shaded_carry: i64,
-    pub not_shaded_two_cycle: i64,
-    pub not_shaded_copy: i64,
-    pub not_shaded_image: i64,
     pub scans: i64,
 }
 
@@ -236,6 +241,7 @@ impl DeviceWork {
 pub struct GpuRasteriser {
     device: GpuDevice,
     shade: GpuProgram,
+    shade_serial: GpuProgram,
     scan: GpuProgram,
     clear: GpuProgram,
     average: GpuProgram,
@@ -256,9 +262,15 @@ pub struct GpuRasteriser {
     tile_count: usize,
 
     image_word: u32,
+    image_odd: u32,
     width: u32,
     pixel_words: u32,
     depth_word: u32,
+    serial: bool,
+    serial_pixels: usize,
+    last_shaded_row: Option<(usize, i32, i32, bool, bool)>,
+    batch_post_past_z: Option<PendingPastZ>,
+    pending_past_z: PendingPastZ,
     min_x: i32,
     min_y: i32,
     max_x: i32,
@@ -312,7 +324,7 @@ impl GpuRasteriser {
     /// The multiple's memory bound whole: None, with the reason, when it is more than the device will bind, which is the CPU path's case.
     #[allow(clippy::result_large_err)]
     pub fn try_create(device: GpuDevice, scaled_rdram_bytes: usize) -> Result<GpuRasteriser, (GpuDevice, String)> {
-        let bytes = scaled_rdram_bytes as u64 / 2 * 4;
+        let bytes = (scaled_rdram_bytes as u64 / 2 + 1) * 4;
         if bytes > device.max_buffer_bytes() {
             let report = format!("{} binds {} MB at most and the memory at this multiple is {} MB", device.name(), device.max_buffer_bytes() >> 20, bytes >> 20);
             return Err((device, report));
@@ -328,8 +340,9 @@ impl GpuRasteriser {
 
     #[allow(clippy::type_complexity)]
     fn new(device: &GpuDevice, memory_words: u32) -> Result<Box<dyn FnOnce(GpuDevice) -> GpuRasteriser>, String> {
-        let memory = device.create_buffer(memory_words as u64 * 4, Where::Device)?;
-        let shade = device.create_program_with_sets(shaders::SHADE, 8, 36, AHEAD)?;
+        let memory = device.create_buffer((memory_words as u64 + 1) * 4, Where::Device)?;
+        let shade = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 0), (1, TILE_WIDTH as u32)])?;
+        let shade_serial = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 1), (1, 1)])?;
         let scan = device.create_program(shaders::SCAN, 2, 68)?;
         let clear = device.create_program(shaders::CLEAR, 2, 8)?;
         let average = device.create_program(shaders::AVERAGE, 2, 16)?;
@@ -347,6 +360,7 @@ impl GpuRasteriser {
             let mut made = GpuRasteriser {
                 device,
                 shade,
+                shade_serial,
                 scan,
                 clear,
                 average,
@@ -365,9 +379,15 @@ impl GpuRasteriser {
                 texture_memory_count: 0,
                 tile_count: 0,
                 image_word: 0,
+                image_odd: 0,
                 width: 0,
                 pixel_words: 0,
                 depth_word: 0,
+                serial: false,
+                serial_pixels: 0,
+                last_shaded_row: None,
+                batch_post_past_z: None,
+                pending_past_z: PendingPastZ::Stored,
                 min_x: i32::MAX,
                 min_y: i32::MAX,
                 max_x: i32::MIN,
@@ -409,17 +429,21 @@ impl GpuRasteriser {
     /// `Clear`: the memory emptied, as the shadow is when a state is read.
     pub fn clear(&mut self) {
         self.reset_batch();
+        self.pending_past_z = PendingPastZ::Stored;
         self.device.submit(|c| c.fill(&self.memory, 0));
     }
 
     /// `Image`: the image the rows that follow are drawn into; a change of image ends the batch (Mars_Gpu.md §5).
     pub fn image(&mut self, address: u32, width: i32, pixel_bytes: i32) {
-        let (word, words) = (address >> 1, (pixel_bytes / 2) as u32);
-        if word == self.image_word && width as u32 == self.width && words == self.pixel_words {
+        let words = (pixel_bytes / 2) as u32;
+        let word = address >> 1;
+        let odd = if words == 0 { address & 1 } else { 0 };
+        if word == self.image_word && odd == self.image_odd && width as u32 == self.width && words == self.pixel_words {
             return;
         }
         self.flush();
         self.image_word = word;
+        self.image_odd = odd;
         self.width = width as u32;
         self.pixel_words = words;
     }
@@ -433,9 +457,12 @@ impl GpuRasteriser {
         self.depth_word = address >> 1;
     }
 
-    /// False for an image this cannot shade: an eight-bit one shares a word between two pixels, which two invocations cannot both write.
-    pub fn shades(&self) -> bool {
-        self.pixel_words != 0
+    /// Switches between parallel tile shading and sequential carry shading, flushing any open batch first.
+    pub fn set_serial(&mut self, serial: bool) {
+        if self.serial != serial || (serial && self.serial_pixels >= SERIAL_BATCH_PIXELS) {
+            self.flush();
+            self.serial = serial;
+        }
     }
 
     /// `Primitive`: a primitive's record, zeroed, for the caller to fill; its index is what its rows name.
@@ -450,27 +477,50 @@ impl GpuRasteriser {
         (index, record)
     }
 
-    /// `Row`: a row's record with its first four words set; the span keeps its true ends, which the values at its first pixel are measured from.
-    /// The caller says how many columns past the width the CPU path would have written, which is what the counter is for (Mars_Gpu.md §5.4).
-    pub fn row(&mut self, primitive: usize, y: i32, left: i32, right: i32, written_past_the_width: i32) -> Option<&mut [u32]> {
-        if !self.shades() {
-            self.counters.rows_of_unsupported_images += 1;
+    /// `Row`: a row's record with its first four words set; serial batches keep full spans past the image width.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row(&mut self, primitive: usize, y: i32, left: i32, right: i32, shaded: bool, major_on_left: bool, depth_compare: bool) -> Option<&mut [u32]> {
+        if y < 0 || right < left {
             return None;
         }
-        self.counters.columns_past_the_width += written_past_the_width as i64;
-        let (shown_left, shown_right) = (left.max(0), right.min(self.width as i32 - 1));
-        if shown_right < shown_left || y < 0 {
-            return None;
+        if !self.serial {
+            let (shown_left, shown_right) = (left.max(0), right.min(self.width as i32 - 1));
+            if shown_right < shown_left {
+                if shaded {
+                    let last_x = if major_on_left { right } else { left };
+                    let next = if depth_compare {
+                        let z = self.depth_word.wrapping_add(y.wrapping_mul(self.width as i32).wrapping_add(last_x) as u32);
+                        if z < self.memory_words { PendingPastZ::Copy(z) } else { PendingPastZ::Zero }
+                    } else {
+                        PendingPastZ::Fifteen
+                    };
+                    self.last_shaded_row = None;
+                    if self.row_count > 0 {
+                        self.batch_post_past_z = Some(next);
+                    } else {
+                        self.pending_past_z = next;
+                    }
+                }
+                return None;
+            }
+            self.min_x = self.min_x.min(shown_left);
+            self.max_x = self.max_x.max(shown_right);
+            self.min_y = self.min_y.min(y);
+            self.max_y = self.max_y.max(y);
         }
         if (self.row_count + 1) * ROW_WORDS > self.rows.len() {
             self.rows.resize(self.rows.len() * 2, 0);
         }
         let index = self.row_count;
         self.row_count += 1;
-        self.min_x = self.min_x.min(shown_left);
-        self.max_x = self.max_x.max(shown_right);
-        self.min_y = self.min_y.min(y);
-        self.max_y = self.max_y.max(y);
+        if self.serial {
+            self.serial_pixels += (right - left + 1) as usize;
+        } else if shaded {
+            let last_x = if major_on_left { right } else { left };
+            self.last_shaded_row = Some((index, y, last_x, major_on_left, depth_compare));
+            self.batch_post_past_z = None;
+            self.pending_past_z = PendingPastZ::Stored;
+        }
         let record = &mut self.rows[index * ROW_WORDS..(index + 1) * ROW_WORDS];
         record.fill(0);
         record[0] = primitive as u32;
@@ -478,16 +528,6 @@ impl GpuRasteriser {
         record[2] = left as u32;
         record[3] = right as u32;
         Some(record)
-    }
-
-    pub fn not_shaded(&mut self, why: Declined) {
-        self.counters.primitives_not_shaded += 1;
-        match why {
-            Declined::Carry => self.counters.not_shaded_carry += 1,
-            Declined::TwoCycle => self.counters.not_shaded_two_cycle += 1,
-            Declined::Copy => self.counters.not_shaded_copy += 1,
-            Declined::Image => self.counters.not_shaded_image += 1,
-        }
     }
 
     /// `TextureMemory`: the snapshot the primitives that follow sample, pushed only when the processor's own has changed since the last (Mars_Gpu.md §7.1).
@@ -524,11 +564,14 @@ impl GpuRasteriser {
         self.row_count = 0;
         self.texture_memory_count = 0;
         self.tile_count = 0;
+        self.serial_pixels = 0;
+        self.last_shaded_row = None;
+        self.batch_post_past_z = None;
         (self.min_x, self.min_y) = (i32::MAX, i32::MAX);
         (self.max_x, self.max_y) = (i32::MIN, i32::MIN);
     }
 
-    /// `Bin`: rows into the tiles they touch, in the order they were drawn: counted, summed, then placed (Mars_Gpu.md §5).
+    /// `Bin`: rows into the tiles they touch, in draw order; 8-bit images bin by word pair (128 pixels per tile).
     fn bin(&mut self, tile_x0: i32, tile_y0: i32, tiles_wide: i32, tiles_high: i32) -> usize {
         let tiles = (tiles_wide * tiles_high) as usize;
         if self.tile_offsets.len() < tiles + 1 {
@@ -536,7 +579,8 @@ impl GpuRasteriser {
         }
         self.tile_offsets[..tiles + 1].fill(0);
         let width = self.width as i32;
-        let (tw, th) = (TILE_WIDTH as i32, TILE_HEIGHT as i32);
+        let tw = if self.pixel_words == 0 { TILE_WIDTH as i32 * 2 } else { TILE_WIDTH as i32 };
+        let th = TILE_HEIGHT as i32;
 
         for r in 0..self.row_count {
             let at = r * ROW_WORDS;
@@ -645,17 +689,61 @@ impl GpuRasteriser {
             assert!(self.device.finished(reader), "slot {slot} staged while {reader:?}, which reads it, is still out");
         }
 
-        let (tile_x0, tile_y0) = (self.min_x / TILE_WIDTH as i32, self.min_y / TILE_HEIGHT as i32);
-        let (tiles_wide, tiles_high) = (self.max_x / TILE_WIDTH as i32 - tile_x0 + 1, self.max_y / TILE_HEIGHT as i32 - tile_y0 + 1);
-        let listed = self.bin(tile_x0, tile_y0, tiles_wide, tiles_high);
-        let counts = [
-            self.primitive_count * PRIMITIVE_WORDS,
-            self.row_count * ROW_WORDS,
-            (tiles_wide * tiles_high) as usize + 1,
-            listed,
-            self.texture_memory_count * TEXTURE_MEMORY_WORDS,
-            self.tile_count * TILE_WORDS,
-        ];
+        let serial = self.serial;
+        let pre_copy_past_z = match self.pending_past_z {
+            PendingPastZ::Copy(z) => {
+                self.pending_past_z = PendingPastZ::Stored;
+                Some(z)
+            }
+            _ => None,
+        };
+        let (tile_x0, tile_y0, tiles_wide, tiles_high, counts, past_z_word, post_copy_past_z) = if serial {
+            let counts = [self.primitive_count * PRIMITIVE_WORDS, self.row_count * ROW_WORDS, 0, 0, self.texture_memory_count * TEXTURE_MEMORY_WORDS, self.tile_count * TILE_WORDS];
+            let past_z_word = match self.pending_past_z {
+                PendingPastZ::Zero => PAST_Z_ZERO,
+                PendingPastZ::Fifteen => PAST_Z_FIFTEEN,
+                _ => PAST_Z_STORED,
+            };
+            self.pending_past_z = PendingPastZ::Stored;
+            (0i32, 0i32, 1i32, 1i32, counts, past_z_word, None)
+        } else {
+            let mut post_copy_past_z = None;
+            if let Some(post) = self.batch_post_past_z.take() {
+                match post {
+                    PendingPastZ::Copy(z) => {
+                        post_copy_past_z = Some(z);
+                        self.pending_past_z = PendingPastZ::Stored;
+                    }
+                    other => self.pending_past_z = other,
+                }
+            } else if let Some((row_idx, y, last_x, major_on_left, depth_compare)) = self.last_shaded_row {
+                if last_x >= self.width as i32 && major_on_left && depth_compare {
+                    let z = self.depth_word.wrapping_add(y.wrapping_mul(self.width as i32).wrapping_add(last_x) as u32);
+                    if z < self.memory_words {
+                        post_copy_past_z = Some(z);
+                        self.pending_past_z = PendingPastZ::Stored;
+                    } else {
+                        self.pending_past_z = PendingPastZ::Zero;
+                    }
+                } else {
+                    self.rows[row_idx * ROW_WORDS + 24] |= 1 << 5;
+                    self.pending_past_z = PendingPastZ::Stored;
+                }
+            }
+            let tw = if self.pixel_words == 0 { TILE_WIDTH as i32 * 2 } else { TILE_WIDTH as i32 };
+            let (tile_x0, tile_y0) = (self.min_x / tw, self.min_y / TILE_HEIGHT as i32);
+            let (tiles_wide, tiles_high) = (self.max_x / tw - tile_x0 + 1, self.max_y / TILE_HEIGHT as i32 - tile_y0 + 1);
+            let listed = self.bin(tile_x0, tile_y0, tiles_wide, tiles_high);
+            let counts = [
+                self.primitive_count * PRIMITIVE_WORDS,
+                self.row_count * ROW_WORDS,
+                (tiles_wide * tiles_high) as usize + 1,
+                listed,
+                self.texture_memory_count * TEXTURE_MEMORY_WORDS,
+                self.tile_count * TILE_WORDS,
+            ];
+            (tile_x0, tile_y0, tiles_wide, tiles_high, counts, PAST_Z_STORED, post_copy_past_z)
+        };
         for (i, &count) in counts.iter().enumerate() {
             self.upload(slot, i, count);
         }
@@ -669,14 +757,21 @@ impl GpuRasteriser {
             tiles_wide: tiles_wide as u32,
             tiles_high: tiles_high as u32,
             depth_word: self.depth_word,
+            image_odd: self.image_odd,
+            row_count: self.row_count as u32,
+            past_z_word,
         };
         self.counters.flushes += 1;
         self.counters.rows_shaded += self.row_count as i64;
+        if serial {
+            self.counters.serial_flushes += 1;
+            self.counters.serial_rows_shaded += self.row_count as i64;
+        }
         self.reset_batch();
-        Some(Shading { counts, push, slot })
+        Some(Shading { counts, push, slot, serial, pre_copy_past_z, post_copy_past_z })
     }
 
-    /// The staged batch's commands: six copies, then one dispatch over its tiles.
+    /// The staged batch's commands: six copies, optional pre/post past-Z snapshots, and one shading dispatch.
     fn record_shading(&self, c: &mut Commands, shading: &Shading) {
         #[cfg(test)]
         {
@@ -688,7 +783,14 @@ impl GpuRasteriser {
             c.copy(staged.host.as_ref().expect("staged"), staged.device.as_ref().expect("staged"), count.max(1) as u64 * 4, 0, 0);
         }
         let d = |i: usize| inputs[i].device.as_ref().expect("staged");
-        c.dispatch_in(&self.shade, shading.slot, &[&self.memory, d(0), d(1), d(2), d(3), d(4), d(5), &self.divide], &shading.push, shading.push.tiles_wide, shading.push.tiles_high, 1);
+        if let Some(z) = shading.pre_copy_past_z {
+            c.copy(&self.memory, &self.memory, 4, z as u64 * 4, self.memory_words as u64 * 4);
+        }
+        let (program, gx, gy) = if shading.serial { (&self.shade_serial, 1, 1) } else { (&self.shade, shading.push.tiles_wide, shading.push.tiles_high) };
+        c.dispatch_in(program, shading.slot, &[&self.memory, d(0), d(1), d(2), d(3), d(4), d(5), &self.divide], &shading.push, gx, gy, 1);
+        if let Some(z) = shading.post_copy_past_z {
+            c.copy(&self.memory, &self.memory, 4, z as u64 * 4, self.memory_words as u64 * 4);
+        }
     }
 
     /// `Read`: the device's words from one byte address for so many bytes, laid into the shadow's two arrays as the CPU path would have left them.
@@ -856,11 +958,14 @@ impl GpuRasteriser {
     }
 }
 
-/// A staged batch: what its commands copy and dispatch, and the slot it was staged in.
+/// A staged batch: what its commands copy and dispatch, the slot it was staged in, and whether it runs serially.
 struct Shading {
     counts: [usize; 6],
     push: Push,
     slot: usize,
+    serial: bool,
+    pre_copy_past_z: Option<u32>,
+    post_copy_past_z: Option<u32>,
 }
 
 impl Drop for GpuRasteriser {
@@ -884,9 +989,11 @@ impl Drop for GpuRasteriser {
         }
         // SAFETY: the programs and the two buffers are destroyed once, here, before the device that made them.
         unsafe {
-            let (shade, scan, clear, average) = (std::ptr::read(&self.shade), std::ptr::read(&self.scan), std::ptr::read(&self.clear), std::ptr::read(&self.average));
+            let (shade, shade_serial) = (std::ptr::read(&self.shade), std::ptr::read(&self.shade_serial));
+            let (scan, clear, average) = (std::ptr::read(&self.scan), std::ptr::read(&self.clear), std::ptr::read(&self.average));
             let (memory, divide) = (std::ptr::read(&self.memory), std::ptr::read(&self.divide));
             self.device.destroy_program(shade);
+            self.device.destroy_program(shade_serial);
             self.device.destroy_program(scan);
             self.device.destroy_program(clear);
             self.device.destroy_program(average);

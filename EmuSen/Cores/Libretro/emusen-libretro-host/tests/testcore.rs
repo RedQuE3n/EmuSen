@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::library::Library;
 use emusen_core_host::machine::{Create, Machine};
 use emusen_libretro_testcore::layout::*;
@@ -22,14 +23,14 @@ fn suffix() -> &'static str {
 /// The entry folder with copies of the libretro host and the test core, as Cores lays it out, and the library loaded.
 fn library() -> (&'static Library, PathBuf) {
     let (lib, root) = LIB.get_or_init(|| {
-        let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let exe = std::env::current_exe().unwrap();
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("libretro-{}", std::process::id()));
         let entry = root.join("libretro").join(STEM);
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&entry).unwrap();
         let host = entry.join(format!("emusen-libretro-host.{}", suffix()));
-        std::fs::copy(deps.join(format!("libemusen_libretro_host.{}", suffix())), &host).unwrap();
-        std::fs::copy(deps.join(format!("libemusen_libretro_testcore.{}", suffix())), entry.join(format!("{STEM}_libretro.{}", suffix()))).unwrap();
+        std::fs::copy(find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("emusen_libretro_host")), &host).unwrap();
+        std::fs::copy(find_cdylib(&exe, "emusen-libretro-testcore", &cdylib_filename("emusen_libretro_testcore")), entry.join(format!("{STEM}_libretro.{}", suffix()))).unwrap();
         std::fs::write(entry.join(format!("{STEM}_libretro.info")), "display_name = \"EmuSen - Test Core\"\ncorename = \"TestCore\"\nlicense = \"GPLv3\"\nauthors = \"EmuSen\"\nsystemid = \"\"\ndatabase = \"\"\n").unwrap();
         let lib = Library::load(&host).unwrap_or_else(|e| panic!("{e:?}"));
         (lib, root.join("libretro"))

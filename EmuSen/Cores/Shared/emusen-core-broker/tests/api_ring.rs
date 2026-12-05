@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::entry::Entry;
 use emusen_core_host::trust::MANIFEST;
 use emusen_crystal::abi::{self, emusen_crystal_config, emusen_crystal_frame_info, emusen_crystal_open_params, emusen_crystal_runtime};
@@ -24,8 +25,9 @@ fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn deps() -> PathBuf {
-    std::env::current_exe().unwrap().parent().unwrap().to_path_buf()
+fn built(pkg: &str, stem: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    find_cdylib(&exe, pkg, &cdylib_filename(stem))
 }
 
 fn hash(path: &Path) -> String {
@@ -130,13 +132,13 @@ impl Rt {
         let _ = std::fs::remove_dir_all(&root);
         let (installation, cores) = (root.join("lib"), root.join("Cores"));
         std::fs::create_dir_all(&installation).unwrap();
-        let (proxy, host) = (deps().join(format!("libemusen_libretro_proxy.{SUFFIX}")), deps().join(format!("libemusen_libretro_host.{SUFFIX}")));
+        let (proxy, host) = (built("emusen-libretro-proxy", "emusen_libretro_proxy"), built("emusen-libretro-host", "emusen_libretro_host"));
         std::fs::write(installation.join(MANIFEST), format!("{}  libemusen_libretro_proxy.{SUFFIX}\n{}  libemusen_libretro_host.{SUFFIX}\n", hash(&proxy), hash(&host))).unwrap();
         let entry = Entry::new(&cores, "testcore").unwrap();
         std::fs::create_dir_all(&entry.folder).unwrap();
         std::fs::copy(&proxy, entry.broker_path()).unwrap();
         std::fs::copy(&host, entry.adapter_path()).unwrap();
-        std::fs::copy(deps().join(format!("libemusen_libretro_testcore.{SUFFIX}")), entry.core_path()).unwrap();
+        std::fs::copy(built("emusen-libretro-testcore", "emusen_libretro_testcore"), entry.core_path()).unwrap();
         std::fs::write(entry.info_path(), "display_name = \"EmuSen - Test Core\"\ncorename = \"TestCore\"\nlicense = \"GPLv3\"\nsystemid = \"\"\n").unwrap();
         {
             let mut t = tree_mut();

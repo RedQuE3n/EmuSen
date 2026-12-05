@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use emusen_core_host::cargo_out::{cdylib_filename, find_cdylib};
 use emusen_core_host::library::Library;
 use emusen_core_host::machine::{Create, Machine};
 use emusen_native::core::sys::{DeviceLend, RingImage, RingLend, event, status};
@@ -21,14 +22,14 @@ const GAME: &[u8] = b"TCG1 a test game";
 fn library() -> &'static Library {
     LIB.get_or_init(|| {
         let suffix = emusen_core_entry::library_suffix();
-        let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let exe = std::env::current_exe().unwrap();
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("libretro-ring-{}", std::process::id()));
         let entry = root.join("libretro").join(STEM);
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&entry).unwrap();
         let host = entry.join(format!("emusen-libretro-host.{suffix}"));
-        std::fs::copy(deps.join(format!("libemusen_libretro_host.{suffix}")), &host).unwrap();
-        std::fs::copy(deps.join(format!("libemusen_libretro_testcore.{suffix}")), entry.join(format!("{STEM}_libretro.{suffix}"))).unwrap();
+        std::fs::copy(find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("emusen_libretro_host")), &host).unwrap();
+        std::fs::copy(find_cdylib(&exe, "emusen-libretro-testcore", &cdylib_filename("emusen_libretro_testcore")), entry.join(format!("{STEM}_libretro.{suffix}"))).unwrap();
         std::fs::write(entry.join(format!("{STEM}_libretro.info")), "display_name = \"EmuSen - Test Core\"\ncorename = \"TestCore\"\nlicense = \"GPLv3\"\nsystemid = \"\"\ndatabase = \"\"\n").unwrap();
         Library::load(&host).unwrap_or_else(|e| panic!("{e:?}"))
     })
@@ -259,9 +260,8 @@ fn a_picture_larger_than_the_ring_is_held_and_copied_into_the_next_ring_that_hol
 /// emusen-native's test core painting the libretro test core's picture on a lent device (`cargo build --example device_test_core`).
 fn device_core() -> &'static Library {
     DEVICE_CORE.get_or_init(|| {
-        let suffix = emusen_core_entry::library_suffix();
-        let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-        let path = deps.parent().unwrap().join("examples").join(format!("libdevice_test_core.{suffix}"));
+        let exe = std::env::current_exe().unwrap();
+        let path = find_cdylib(&exe, "emusen-libretro-host", &cdylib_filename("device_test_core"));
         Library::load(&path).unwrap_or_else(|e| panic!("{e:?}: build the example device_test_core first"))
     })
 }

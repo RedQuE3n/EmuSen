@@ -11,8 +11,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn example(name: &str) -> PathBuf {
-    let profile = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-    profile.join("examples").join(format!("lib{name}.so"))
+    let exe = std::env::current_exe().unwrap();
+    emusen_core_host::cargo_out::find_cdylib(&exe, "emusen-crystal", &emusen_core_host::cargo_out::cdylib_filename(name))
 }
 
 fn scratch(name: &str) -> PathBuf {

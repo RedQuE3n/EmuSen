@@ -18,14 +18,14 @@ fn target_root() -> PathBuf {
         PathBuf::from(dir)
     } else {
         let exe = std::env::current_exe().expect("test executable path");
-        exe.parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf()
+        emusen_core_host::cargo_out::profile_dir(&exe).parent().unwrap().to_path_buf()
     };
     base.join("conform-artifacts")
 }
 
 fn active_profile_name() -> String {
     let exe = std::env::current_exe().expect("test executable path");
-    exe.parent().unwrap().parent().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    emusen_core_host::cargo_out::profile_dir(&exe).file_name().unwrap().to_string_lossy().into_owned()
 }
 
 fn build_artifact(rel_crate: &str, cargo_args: &[&str], subdir: Option<&str>, file_name: &str) -> PathBuf {

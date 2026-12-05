@@ -1725,4 +1725,61 @@ fn gpu_scanout_falls_back_on_cpu_framebuffer_and_resumes_on_rdp_draw() {
         assert_same_frame(&first, &resumed, &format!("average={average}: resumed GPU frame must match initial RDP frame"));
     }
 }
+
+/// Switching depth images mid-frame does not flush the batch and matches the CPU byte for byte.
+#[test]
+fn depth_image_change_stays_in_one_batch_and_matches_processor() {
+    let mut s = 0xD3B7_0001u32;
+    let mut list = vec![
+        FILL_CYCLE,
+        color_image(DEPTH_BUFFER, 2, WIDTH),
+        scissor(0, 0, WIDTH * 4, ROWS * 4),
+        fill_color(0xFFFC_FFFC),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(SECOND, 2, WIDTH),
+        fill_color(0x8000_8000),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+        color_image(FRAMEBUFFER, 2, WIDTH),
+        fill_color(0x2109_8421),
+        fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4),
+    ];
+    for i in 0..24 {
+        let depth = if i % 2 == 0 { DEPTH_BUFFER } else { SECOND };
+        list.push((0x3E << 56) | depth as u64);
+        list.push((0x2F << 56) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 14));
+        list.push(combine(&mut s));
+        colors(&mut list, &mut s);
+        let mut corner = |extent: u32| (next(&mut s) % extent) as f64 + (next(&mut s) & 3) as f64 / 4.0;
+        list.extend(triangle([(corner(WIDTH), corner(ROWS)), (corner(WIDTH), corner(ROWS)), (corner(WIDTH), corner(ROWS))], &mut s));
+    }
+    for name in devices() {
+        let mut gpu = rasteriser(&name, 2);
+        let cpu = on_the_cpu(&list, 2);
+        let device = on_the_device(&mut gpu, &list, 2);
+        assert_identical(&cpu, &device, &format!("mid-batch depth_image switch on {name}"));
+        assert_eq!(gpu.counters.flushes, 3, "only the three color images should seal passes, not 24 depth_image changes");
+    }
+}
+
+/// Decoupled recorder handles direct loads, partial palette loads, and render-to-texture hazard loads bit-identically.
+#[test]
+fn decoupled_recorder_handles_direct_and_hazard_loads_with_partial_tmem() {
+    let _ = devices();
+    let mut list = textured(0xA1B2_C3D4, 1, false);
+    // Small 16-entry palette load into upper TMEM followed by a render-to-texture overwrite and reload.
+    list.push((0x35 << 56) | (2 << 51) | (0x100 << 32) | (7 << 24));
+    list.push((0x30 << 56) | (7 << 24) | ((15u64 << 2) << 12));
+    list.extend([FILL_CYCLE, color_image(TEXTURE_SOURCE, 2, 64), scissor(0, 0, 64 * 4, 32 * 4), fill_color(0x55AA_33CC), fill_rectangle(0, 0, 63 * 4, 31 * 4)]);
+    list.extend(textured(0xE5F6_0718, 1, true));
+    let expected = {
+        let mut m = machine(2, true, 1);
+        hand(&mut m, &list, 0x0010_0000);
+        shadow(&mut m)
+    };
+    for workers in [1usize, 4] {
+        let mut m = drained(2, workers);
+        hand(&mut m, &list, 0x0010_0000);
+        assert_identical(&expected, &shadow(&mut m), &format!("decoupled recorder on {workers} workers"));
+    }
+}
 }

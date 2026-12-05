@@ -231,23 +231,30 @@ impl Rdp {
         matches!(super::command_id(self.command[0]), super::LOAD_TILE | super::LOAD_BLOCK | super::LOAD_PALETTE)
     }
 
-    /// Before a load a replay will copy: whether it writes texture memory is then its own flag.
+    /// Before a load a replay will copy: reset the dirty qword bounds for this load.
     #[inline(always)]
     pub fn begin_load(&mut self) {
         self.multiple.texture_memory_changed = false;
+        self.multiple.load_min_qword = 512;
+        self.multiple.load_max_qword = 0;
     }
 
-    /// The texture memory the load just run left, when it wrote any of it.
+    /// The dirty byte range written by the load just run, if it modified texture memory.
     #[inline(always)]
-    pub fn loaded(&self) -> Option<&[u8; 4096]> {
-        self.multiple.texture_memory_changed.then_some(&*self.texture_memory)
+    pub fn loaded(&self) -> Option<(usize, &[u8])> {
+        if !self.multiple.texture_memory_changed || self.multiple.load_min_qword >= self.multiple.load_max_qword {
+            return None;
+        }
+        let from = (self.multiple.load_min_qword as usize) * 8;
+        let to = (self.multiple.load_max_qword as usize) * 8;
+        Some((from, &self.texture_memory[from..to]))
     }
 
-    /// `Load` without RDRAM: the tile's size set as the load sets it, and the texture memory another processor's same load left (Mars_Performance.md §41).
-    pub fn replay_load(&mut self, loaded: Option<&[u8; 4096]>) {
+    /// `Load` without RDRAM: set tile size and copy only the dirty bytes written by the leader's load.
+    pub fn replay_load(&mut self, loaded: Option<(usize, &[u8])>) {
         self.set_tile_size(self.command[0]);
-        if let Some(memory) = loaded {
-            self.texture_memory.copy_from_slice(memory);
+        if let Some((from, bytes)) = loaded {
+            self.texture_memory[from..from + bytes.len()].copy_from_slice(bytes);
             self.multiple.texture_memory_changed = true;
         }
     }
@@ -255,6 +262,13 @@ impl Rdp {
     #[inline(always)]
     fn write_texture_word(&mut self, index: i32, value: i32) {
         self.multiple.texture_memory_changed = true;
+        let qword = (index as usize >> 2) as u16;
+        if qword < self.multiple.load_min_qword {
+            self.multiple.load_min_qword = qword;
+        }
+        if qword + 1 > self.multiple.load_max_qword {
+            self.multiple.load_max_qword = qword + 1;
+        }
         let at = index as usize * 2;
         self.texture_memory[at] = (value >> 8) as u8;
         self.texture_memory[at + 1] = value as u8;

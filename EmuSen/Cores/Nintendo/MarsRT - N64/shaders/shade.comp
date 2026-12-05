@@ -24,15 +24,20 @@ layout(push_constant) uniform Push
     uint tileY0;
     uint tilesWide;
     uint tilesHigh;
-    uint depthWord;
     uint imageOdd;
     uint rowCount;
     uint pastZWord;
+    uint primBase;
+    uint rowBase;
+    uint tileOffBase;
+    uint tileRowBase;
+    uint tmemBase;
+    uint tileBase;
 } push;
 
 const uint PRIMITIVE_WORDS = 80;
-const uint ROW_WORDS = 32;
-const uint TMEM_WORDS = 2048u;
+const uint ROW_WORDS = 25;
+const uint TMEM_WORDS = 1024u;
 const uint TILE_WORDS = 32u;
 const uint KIND_ONE_CYCLE = 0;
 const uint KIND_TWO_CYCLE = 1;
@@ -45,7 +50,7 @@ const uint P_K4 = 33, P_K5 = 34, P_PRIMITIVE_LOD = 35, P_PRIMITIVE_Z = 36, P_DEL
 const uint P_TEXTURE = 39;
 const uint P_STEPS = 40, P_SHADE_DX = 48, P_SHADE_DY = 52, P_DEPTH_DX = 56, P_DEPTH_DY = 57;
 const uint P_TMEM = 58, P_TILES = 59, P_TILE = 60, P_MAXLEVEL = 61, P_MINLEVEL = 62, P_K0 = 64;
-const uint P_COMBINE1 = 68, P_BLEND2 = 69, P_TEXEL_LEVEL = 70, P_DOWNSTEP = 72;
+const uint P_COMBINE1 = 68, P_BLEND2 = 69, P_TEXEL_LEVEL = 70, P_DOWNSTEP = 72, P_DEPTH_WORD = 75;
 
 const uint T_TEXEL0 = 1u << 0, T_TEXEL1 = 1u << 1, T_PERSPECTIVE = 1u << 2, T_SAMPLE_FOUR = 1u << 3, T_PALETTE = 1u << 4;
 const uint T_PALETTE_IA = 1u << 5, T_MID_TEXEL = 1u << 6, T_BILINEAR = 1u << 7, T_DETAIL = 1u << 8, T_SHARPEN = 1u << 9;
@@ -198,9 +203,9 @@ int ditherValues(int x, int y, out int ditherColor)
     return alphaMode == 0 ? pattern : alphaMode == 1 ? ~pattern & 7 : 0;
 }
 
-// Rdp.TextureMemory as sixteen-bit words.
-int tmemByte(int at) { uint w = tmem[tmemBase + uint((at >> 1) & 0x7FF)]; return (at & 1) == 0 ? int(w >> 8) & 0xFF : int(w) & 0xFF; }
-int tmemWord(int at) { return int(tmem[tmemBase + uint(at & 0x7FF)]); }
+// Rdp.TextureMemory packed as two sixteen-bit words per uint.
+int tmemWord(int at) { uint idx = uint(at & 0x7FF); return int((tmem[tmemBase + (idx >> 1)] >> ((idx & 1u) * 16u)) & 0xFFFFu); }
+int tmemByte(int at) { int w = tmemWord(at >> 1); return (at & 1) == 0 ? (w >> 8) & 0xFF : w & 0xFF; }
 
 // Rdp.TextureTile, packed four words to a tile.
 int tileWord(int tile, uint w) { return int(tiles[tileBase + uint(tile) * 4u + w]); }
@@ -1228,8 +1233,8 @@ void shadeCopyPixel(int x, int left, int right, uint word, bool odd, inout uint 
 
     int n = flag(F_MAJOR_ON_LEFT) ? x - left : right - x;
     texture_ = primitives[pb + P_TEXTURE];
-    tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
-    tileBase = primitives[pb + P_TILES] * TILE_WORDS;
+    tmemBase = push.tmemBase + primitives[pb + P_TMEM] * TMEM_WORDS;
+    tileBase = push.tileBase + primitives[pb + P_TILES] * TILE_WORDS;
 
     int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
     int vt = int(rows[rb + R_VALUES + ATTRIBUTE_T]) + pint(P_STEPS + ATTRIBUTE_T) * n;
@@ -1290,8 +1295,8 @@ void shadeOneCyclePixel(int x, int y, int left, int right, uint word, bool odd, 
     texture_ = primitives[pb + P_TEXTURE];
     if (tflag(T_TEXEL0 | T_TEXEL1 | T_LOD_FRACTION))
     {
-        tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
-        tileBase = primitives[pb + P_TILES] * TILE_WORDS;
+        tmemBase = push.tmemBase + primitives[pb + P_TMEM] * TMEM_WORDS;
+        tileBase = push.tileBase + primitives[pb + P_TILES] * TILE_WORDS;
         int tile = pint(P_TILE), maxLevel = pint(P_MAXLEVEL);
 
         int vs = int(rows[rb + R_VALUES + ATTRIBUTE_S]) + pint(P_STEPS + ATTRIBUTE_S) * n;
@@ -1357,7 +1362,7 @@ void shadeOneCyclePixel(int x, int y, int left, int right, uint word, bool odd, 
 void pixelAddress(int x, int y, out uint word, out bool odd, out uint depthAt)
 {
     uint offset = uint(y * int(push.width) + x);
-    depthAt = push.depthWord + offset;
+    depthAt = primitives[pb + P_DEPTH_WORD] + offset;
     if (push.pixelWords == 0u)
     {
         uint byteAddr = (push.imageWord * 2u + push.imageOdd) + offset;
@@ -1377,9 +1382,12 @@ void main()
     uint uy = 0u;
     int baseX = 0;
     int subCount = 1;
+    uint parPixelOffset = 0u;
     uint parWord = 0u, parDepthAt0 = 0u, parDepthAt1 = 0u;
     uint parFirst = 0u, parSecond = 0u, parDepth0 = 0u, parDepth1 = 0u;
     bool parTouched = false, parDepth0Touched = false, parDepth1Touched = false;
+    bool depthLoaded = false;
+    uint curDepthWord = 0u;
     int pastStoredEncoded = 0;
     uint lastPrimitive = 0xFFFFFFFFu;
 
@@ -1407,8 +1415,8 @@ void main()
         uint ux = (push.tileX0 + tile.x) * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
         uy = (push.tileY0 + tile.y) * gl_WorkGroupSize.y + gl_LocalInvocationID.y;
         uint slot = tile.y * push.tilesWide + tile.x;
-        begin = tileOffsets[slot];
-        end = tileOffsets[slot + 1u];
+        begin = tileOffsets[push.tileOffBase + slot];
+        end = tileOffsets[push.tileOffBase + slot + 1u];
         if (begin == end) return;
 
         if (push.pixelWords == 0u)
@@ -1417,30 +1425,25 @@ void main()
             if (x0u >= push.width) return;
             baseX = int(x0u);
             subCount = 2;
+            parPixelOffset = uy * push.width + x0u;
             parWord = push.imageWord + uy * (push.width >> 1) + ux;
-            parDepthAt0 = push.depthWord + uy * push.width + x0u;
-            parDepthAt1 = parDepthAt0 + 1u;
             parFirst = parWord < push.memoryWords ? memory[parWord] : 0u;
-            parDepth0 = parDepthAt0 < push.memoryWords ? memory[parDepthAt0] : 0u;
-            parDepth1 = parDepthAt1 < push.memoryWords ? memory[parDepthAt1] : 0u;
         }
         else
         {
             if (ux >= push.width) return;
             baseX = int(ux);
             subCount = 1;
-            uint offset = uy * push.width + ux;
-            parWord = push.imageWord + offset * push.pixelWords;
-            parDepthAt0 = push.depthWord + offset;
+            parPixelOffset = uy * push.width + ux;
+            parWord = push.imageWord + parPixelOffset * push.pixelWords;
             parFirst = parWord < push.memoryWords ? memory[parWord] : 0u;
             parSecond = push.pixelWords == 2u && parWord + 1u < push.memoryWords ? memory[parWord + 1u] : 0u;
-            parDepth0 = parDepthAt0 < push.memoryWords ? memory[parDepthAt0] : 0u;
         }
     }
 
     for (uint i = begin; i < end; i++)
     {
-        rb = (SERIAL_CARRY ? i : tileRows[i]) * ROW_WORDS;
+        rb = push.rowBase + (SERIAL_CARRY ? i : tileRows[push.tileRowBase + i]) * ROW_WORDS;
         uint primIdx = rows[rb + R_PRIMITIVE];
         if (SERIAL_CARRY && primIdx != lastPrimitive)
         {
@@ -1458,15 +1461,39 @@ void main()
             if (uint(y) != uy || baseX + subCount - 1 < left || baseX > right) continue;
         }
 
-        pb = primIdx * PRIMITIVE_WORDS;
+        pb = push.primBase + primIdx * PRIMITIVE_WORDS;
         uint kind = primitives[pb + P_KIND];
         flags = kind == KIND_FILL ? 0u : primitives[pb + P_FLAGS];
+
+        if (!SERIAL_CARRY && kind <= KIND_TWO_CYCLE && flag(F_DEPTH_COMPARE | F_DEPTH_UPDATE))
+        {
+            uint primDepthWord = primitives[pb + P_DEPTH_WORD];
+            if (!depthLoaded || primDepthWord != curDepthWord)
+            {
+                if (depthLoaded)
+                {
+                    if (parDepth0Touched && parDepthAt0 < push.memoryWords) memory[parDepthAt0] = parDepth0;
+                    if (parDepth1Touched && parDepthAt1 < push.memoryWords) memory[parDepthAt1] = parDepth1;
+                    parDepth0Touched = false;
+                    parDepth1Touched = false;
+                }
+                curDepthWord = primDepthWord;
+                depthLoaded = true;
+                parDepthAt0 = curDepthWord + parPixelOffset;
+                parDepth0 = parDepthAt0 < push.memoryWords ? memory[parDepthAt0] : 0u;
+                if (push.pixelWords == 0u)
+                {
+                    parDepthAt1 = parDepthAt0 + 1u;
+                    parDepth1 = parDepthAt1 < push.memoryWords ? memory[parDepthAt1] : 0u;
+                }
+            }
+        }
 
         if (kind == KIND_TWO_CYCLE)
         {
             texture_ = primitives[pb + P_TEXTURE];
-            tmemBase = primitives[pb + P_TMEM] * TMEM_WORDS;
-            tileBase = primitives[pb + P_TILES] * TILE_WORDS;
+            tmemBase = push.tmemBase + primitives[pb + P_TMEM] * TMEM_WORDS;
+            tileBase = push.tileBase + primitives[pb + P_TILES] * TILE_WORDS;
             int tile = pint(P_TILE), maxLevel = pint(P_MAXLEVEL);
             uint span = rows[rb + R_SPAN];
             bool nextRowDrawn = (span & S_NEXT_ROW_DRAWN) != 0u;
@@ -1623,7 +1650,7 @@ void main()
                 pixelAddress(x, y, word, odd, depthAt);
                 first = word < push.memoryWords ? memory[word] : 0u;
                 second = push.pixelWords == 2u && word + 1u < push.memoryWords ? memory[word + 1u] : 0u;
-                depth = depthAt < push.memoryWords ? memory[depthAt] : 0u;
+                depth = (kind == KIND_ONE_CYCLE && depthAt < push.memoryWords) ? memory[depthAt] : 0u;
             }
 
             if (kind == KIND_FILL)

@@ -42,11 +42,13 @@ pub struct Multiple {
     pub device: bool,
     pub texture_memory_changed: bool,
     pub tiles_changed: bool,
+    pub load_min_qword: u16,
+    pub load_max_qword: u16,
 }
 
 impl Default for Multiple {
     fn default() -> Self {
-        Multiple { scale: 1, scaled: false, drew: false, device: false, texture_memory_changed: true, tiles_changed: true }
+        Multiple { scale: 1, scaled: false, drew: false, device: false, texture_memory_changed: true, tiles_changed: true, load_min_qword: 512, load_max_qword: 0 }
     }
 }
 
@@ -866,7 +868,12 @@ impl Rdp {
             LOAD_TILE => self.load(word, LoadKind::Tile, memory),
             LOAD_BLOCK => self.load(word, LoadKind::Block, memory),
             LOAD_PALETTE => self.load(word, LoadKind::Palette, memory),
-            SYNC_FULL => return true,
+            SYNC_FULL => {
+                if let Some(gpu) = memory.gpu() {
+                    gpu.flush();
+                }
+                return true;
+            }
             SET_SCISSOR => self.set_scissor(word),
             SET_OTHER_MODES => {
                 self.other_modes = word;

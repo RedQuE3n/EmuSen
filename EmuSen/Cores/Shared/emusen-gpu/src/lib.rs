@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use ash::vk;
 
 /// How many shading submissions may be in flight while the host records the next (Mars_Performance.md §42).
-pub const AHEAD: usize = 2;
+pub const AHEAD: usize = 4;
 
 /// How many descriptor sets one recording keeps track of for `Commands::dispatch_again` (EmuSen_Gpu.md §3.1).
 pub const WRITTEN_SETS: usize = 16;
@@ -175,6 +175,7 @@ pub struct GpuDevice {
     name: String,
     software: bool,
     max_buffer_bytes: u64,
+    min_storage_buffer_offset_alignment: u64,
     /// Whether shaders may use 64-bit integers: enabled on a device made here when offered; unknown, so off, on a lent one.
     int64: bool,
     /// Whether shaders may set round-towards-zero and flush denormals for 32-bit floats (VK_KHR_shader_float_controls
@@ -340,6 +341,11 @@ impl GpuDevice {
         self.max_buffer_bytes
     }
 
+    /// Required byte alignment for storage buffer sub-range offsets.
+    pub fn min_storage_buffer_offset_alignment(&self) -> u64 {
+        self.min_storage_buffer_offset_alignment
+    }
+
     /// `"{name}, Vulkan {major}.{minor}"`, the report of a device that opened.
     pub fn report(&self) -> String {
         let api = unsafe { self.instance.get_physical_device_properties(self.physical_of()) }.api_version;
@@ -412,6 +418,7 @@ impl GpuDevice {
             name: pick.name.clone(),
             software: pick.software,
             max_buffer_bytes: properties.limits.max_storage_buffer_range as u64,
+            min_storage_buffer_offset_alignment: properties.limits.min_storage_buffer_offset_alignment.max(4),
             int64,
             float_controls,
             live: Tally::default(),
@@ -473,6 +480,7 @@ impl GpuDevice {
             name,
             software: properties.device_type == vk::PhysicalDeviceType::CPU,
             max_buffer_bytes: properties.limits.max_storage_buffer_range as u64,
+            min_storage_buffer_offset_alignment: properties.limits.min_storage_buffer_offset_alignment.max(4),
             int64: lent.int64,
             float_controls: lent.float_controls,
             live: Tally::default(),
@@ -720,7 +728,9 @@ impl GpuDevice {
         };
         let mut commands = Commands { device: &self.device, commands: buffer, submission, written: [vk::DescriptorSet::null(); WRITTEN_SETS], count: 0, wait: None, signal: None };
         record(&mut commands);
-        commands.barrier_to_host();
+        if !matches!(submission, Submission::Ahead(_)) {
+            commands.barrier_to_host();
+        }
         let (wait, signal) = (commands.wait, commands.signal);
         unsafe {
             self.device.end_command_buffer(buffer).expect("vkEndCommandBuffer");
@@ -900,10 +910,15 @@ impl Commands<'_> {
         self.barrier();
     }
 
-    /// `bytes` zero copies the shorter of the two.
-    pub fn copy(&mut self, from: &GpuBuffer, to: &GpuBuffer, bytes: u64, from_offset: u64, to_offset: u64) {
+    /// Copies bytes between buffers without emitting a trailing pipeline barrier.
+    pub fn copy_raw(&mut self, from: &GpuBuffer, to: &GpuBuffer, bytes: u64, from_offset: u64, to_offset: u64) {
         let region = [vk::BufferCopy::default().src_offset(from_offset).dst_offset(to_offset).size(if bytes == 0 { from.bytes.min(to.bytes) } else { bytes })];
         unsafe { self.device.cmd_copy_buffer(self.commands, from.handle, to.handle, &region) };
+    }
+
+    /// `bytes` zero copies the shorter of the two.
+    pub fn copy(&mut self, from: &GpuBuffer, to: &GpuBuffer, bytes: u64, from_offset: u64, to_offset: u64) {
+        self.copy_raw(from, to, bytes, from_offset, to_offset);
         self.barrier();
     }
 
@@ -979,7 +994,7 @@ impl Commands<'_> {
     }
 
     /// Everything after waits for everything before, in this submission and the ones that follow it.
-    fn barrier(&mut self) {
+    pub fn barrier(&mut self) {
         let barrier = [vk::MemoryBarrier::default()
             .src_access_mask(vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::TRANSFER_WRITE)
             .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE)];
@@ -988,7 +1003,7 @@ impl Commands<'_> {
     }
 
     /// A fence makes only the device's own accesses complete; a host read of mapped memory needs this as well.
-    fn barrier_to_host(&mut self) {
+    pub fn barrier_to_host(&mut self) {
         let barrier = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ)];
         unsafe {
             self.device.cmd_pipeline_barrier(

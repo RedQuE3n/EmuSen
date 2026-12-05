@@ -105,7 +105,7 @@ impl Machine {
         Some(Machine {
             total_frames: 0,
             last_frame_cycles: CYCLE_CAP,
-            cpu: Cpu::default(),
+            cpu: Cpu { soft_tlb: Skip(crate::cpu::tlb::SoftTlb::with_rdram_len(rdram_bytes as u32)), ..Cpu::default() },
             bus: MemoryBus::new(rdram_bytes),
             loaded_version: 0,
             options: Skip(Options::default()),
@@ -179,6 +179,8 @@ impl Machine {
         machine.loaded_version = version;
         machine.options = self.options;
         machine.blocks = std::mem::take(&mut self.blocks);
+        machine.blocks.invalidate_fetch();
+        machine.cpu.run.tlb_generation = self.cpu.run.tlb_generation.wrapping_add(1);
         machine.cpu.hooks = std::mem::take(&mut self.cpu.hooks);
         machine.cpu.hooks.last_raster_hit = None;
         let new_rdram = machine.rdram_bytes();

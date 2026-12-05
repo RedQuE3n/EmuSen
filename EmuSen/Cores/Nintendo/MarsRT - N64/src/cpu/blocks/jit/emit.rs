@@ -38,6 +38,8 @@ const X_RDRAM: i32 = offset_of!(Context_, rdram) as i32;
 const X_LEN: i32 = offset_of!(Context_, rdram_len) as i32;
 const X_READ_MARKS: i32 = offset_of!(Context_, read_marks) as i32;
 const X_WRITE_MARKS: i32 = offset_of!(Context_, write_marks) as i32;
+const X_READ_TLB: i32 = offset_of!(Context_, read_tlb) as i32;
+const X_WRITE_TLB: i32 = offset_of!(Context_, write_tlb) as i32;
 const X_AT: i32 = offset_of!(Context_, at) as i32;
 const X_WRITTEN: i32 = offset_of!(Context_, written) as i32;
 
@@ -177,10 +179,10 @@ struct Emitter<'a, 'b> {
     x: Value,
     entry: Value,
     stop: Value,
-    ram: Value,
-    len: Value,
-    read_marks: Value,
-    write_marks: Value,
+    ram: Option<Value>,
+    len: Option<Value>,
+    read_marks: Option<Value>,
+    write_marks: Option<Value>,
     c0: Variable,
     i0: Variable,
     consumed: i64,
@@ -529,13 +531,51 @@ impl Emitter<'_, '_> {
         self.set_gpr(rt(i), value);
     }
 
-    /// The direct kernel address `address`'s physical address, and whether an access of `size` there may skip the handler.
-    fn direct(&mut self, address: Value, size: u32, marks: Value) -> (Value, Value) {
+    fn mark_clear(&mut self, marks: Value, page: Value) -> Value {
+        let mark_off = self.b.ins().ishl_imm_s(page, 3);
+        let mark_at = self.b.ins().iadd(marks, mark_off);
+        let mark = self.load(I64, mark_at, 0);
+        self.b.ins().icmp_imm_s(IntCC::Equal, mark, 0)
+    }
+
+    fn and_not_repeating(&mut self, ok: Value) -> Value {
+        let bus = self.bus;
+        let repeating = self.b.ins().uload8(I32, trusted(), bus, REPEATING);
+        let quiet = self.b.ins().icmp_imm_s(IntCC::Equal, repeating, 0);
+        self.b.ins().band(ok, quiet)
+    }
+
+    /// Direct-mapped 32 KiB Soft-TLB and `PageMarks` check for mapped RDRAM accesses.
+    fn soft_tlb_lookup(&mut self, address: Value, size: u32, table: Value, marks: Value) -> (Value, Value) {
+        let vpn = self.b.ins().ushr_imm_s(address, 12);
+        let mix = self.b.ins().ushr_imm_s(vpn, 4);
+        let idx = self.b.ins().bxor(vpn, mix);
+        let idx = self.b.ins().band_imm_s(idx, 0xFFF);
+        let off = self.b.ins().ishl_imm_s(idx, 3);
+        let slot = self.b.ins().iadd(table, off);
+        let entry = self.load(I64, slot, 0);
+        let addr_mask = !0xFFF_i64 | (size as i64 - 1);
+        let expected = self.b.ins().band_imm_s(address, addr_mask);
+        let tag = self.b.ins().band_imm_s(entry, !0x7FF_i64);
+        let hit = self.b.ins().icmp(IntCC::Equal, tag, expected);
+        let page = self.b.ins().band_imm_s(entry, 0x7FF);
+        let clear = self.mark_clear(marks, page);
+        let ok = self.b.ins().band(hit, clear);
+        (page, ok)
+    }
+
+    /// Resolves `address` via zero-load KSEG0/1 direct check or out-of-line Soft-TLB, branching to `fast(physical)` or `slow`.
+    fn resolve_inline(&mut self, address: Value, size: u32, tlb_offset: i32, marks: Value, check_repeating: bool, fast: ir::Block, slow: ir::Block) {
         let offset = self.b.ins().iadd_imm_s(address, -KERNEL_DIRECT_BASE);
-        let direct = self.b.ins().icmp_imm_s(IntCC::UnsignedLessThan, offset, 0x4000_0000);
+        let is_direct = self.b.ins().icmp_imm_s(IntCC::UnsignedLessThan, offset, 0x4000_0000);
+        let direct_blk = self.b.create_block();
+        let mapped_blk = self.b.create_block();
+        self.b.set_cold_block(mapped_blk);
+        self.b.ins().brif(is_direct, direct_blk, &[], mapped_blk, &[]);
+
+        self.b.switch_to_block(direct_blk);
         let physical = self.b.ins().band_imm_s(address, 0x1FFF_FFFF);
-        let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, physical, self.len);
-        let mut ok = self.b.ins().band(direct, inside);
+        let mut ok = self.b.ins().icmp(IntCC::UnsignedLessThan, physical, self.len.unwrap());
         if size > 1 {
             let low = self.b.ins().band_imm_s(address, size as i64 - 1);
             let aligned = self.b.ins().icmp_imm_s(IntCC::Equal, low, 0);
@@ -543,28 +583,39 @@ impl Emitter<'_, '_> {
         }
         let page = self.b.ins().ushr_imm_s(physical, 12);
         let page = self.b.ins().band_imm_s(page, PAGE_MASK);
-        let at = self.b.ins().ishl_imm_s(page, 3);
-        let at = self.b.ins().iadd(marks, at);
-        let mark = self.load(I64, at, 0);
-        let clear = self.b.ins().icmp_imm_s(IntCC::Equal, mark, 0);
+        let clear = self.mark_clear(marks, page);
         ok = self.b.ins().band(ok, clear);
-        (physical, ok)
+        if check_repeating {
+            ok = self.and_not_repeating(ok);
+        }
+        self.b.ins().brif(ok, fast, &[ir::BlockArg::Value(physical)], slow, &[]);
+
+        self.b.switch_to_block(mapped_blk);
+        let table = self.load(self.ptr, self.x, tlb_offset);
+        let (tlb_page, mut tlb_ok) = self.soft_tlb_lookup(address, size, table, marks);
+        if check_repeating {
+            tlb_ok = self.and_not_repeating(tlb_ok);
+        }
+        let phys_base = self.b.ins().ishl_imm_s(tlb_page, 12);
+        let page_off = self.b.ins().band_imm_s(address, 0xFFF);
+        let mapped_phys = self.b.ins().bor(phys_base, page_off);
+        self.b.ins().brif(tlb_ok, fast, &[ir::BlockArg::Value(mapped_phys)], slow, &[]);
     }
 
     fn load_inline(&mut self, k: usize, i: u32, size: u32, signed: bool, slot: bool) {
         let base = self.gpr(rs(i));
         let address = self.b.ins().iadd_imm_s(base, simm(i));
-        let marks = self.read_marks;
-        let (physical, ok) = self.direct(address, size, marks);
+        let marks = self.read_marks.unwrap();
         let fast = self.b.create_block();
+        let physical = self.b.append_block_param(fast, I64);
         let slow = self.b.create_block();
         let joined = self.b.create_block();
         self.b.set_cold_block(slow);
-        self.b.ins().brif(ok, fast, &[], slow, &[]);
+        self.resolve_inline(address, size, X_READ_TLB, marks, false, fast, slow);
 
         let dirty = self.regs.dirty;
         self.b.switch_to_block(fast);
-        let at = self.b.ins().iadd(self.ram, physical);
+        let at = self.b.ins().iadd(self.ram.unwrap(), physical);
         // RDRAM is big-endian: a host load, swapped, then extended as the instruction says.
         let value = match size {
             1 if signed => self.b.ins().sload8(I64, trusted(), at, 0),
@@ -601,23 +652,19 @@ impl Emitter<'_, '_> {
     fn store_inline(&mut self, k: usize, i: u32, size: u32, slot: bool) {
         let base = self.gpr(rs(i));
         let address = self.b.ins().iadd_imm_s(base, simm(i));
-        let marks = self.write_marks;
-        let (physical, ok) = self.direct(address, size, marks);
-        let bus = self.bus;
-        let repeating = self.b.ins().uload8(I32, trusted(), bus, REPEATING);
-        let quiet = self.b.ins().icmp_imm_s(IntCC::Equal, repeating, 0);
-        let ok = self.b.ins().band(ok, quiet);
+        let marks = self.write_marks.unwrap();
         let fast = self.b.create_block();
+        let physical = self.b.append_block_param(fast, I64);
         let slow = self.b.create_block();
         let joined = self.b.create_block();
         let landed = self.b.append_block_param(joined, I64);
         self.b.set_cold_block(slow);
-        self.b.ins().brif(ok, fast, &[], slow, &[]);
+        self.resolve_inline(address, size, X_WRITE_TLB, marks, true, fast, slow);
 
         let dirty = self.regs.dirty;
         self.b.switch_to_block(fast);
         let value = self.gpr(rt(i));
-        let at = self.b.ins().iadd(self.ram, physical);
+        let at = self.b.ins().iadd(self.ram.unwrap(), physical);
         if size == 1 {
             self.b.ins().istore8(trusted(), value, at, 0);
         } else {
@@ -915,12 +962,21 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
         let handler = b.import_signature(handler);
         let hook = b.import_signature(hook);
         let step = b.import_signature(step);
+        let mut has_inline_load = false;
+        let mut has_inline_store = false;
+        for &w in words {
+            match plan(w, options) {
+                Plan::Load { .. } => has_inline_load = true,
+                Plan::Store { size } if size > 0 => has_inline_store = true,
+                _ => {}
+            }
+        }
         let entry = b.ins().load(I64, trusted(), x, X_ENTRY);
         let stop = b.ins().load(I64, trusted(), x, X_STOP);
-        let ram = b.ins().load(ptr, trusted(), x, X_RDRAM);
-        let len = b.ins().load(I64, trusted(), x, X_LEN);
-        let read_marks = b.ins().load(ptr, trusted(), x, X_READ_MARKS);
-        let write_marks = b.ins().load(ptr, trusted(), x, X_WRITE_MARKS);
+        let ram = (has_inline_load || has_inline_store).then(|| b.ins().load(ptr, trusted(), x, X_RDRAM));
+        let len = (has_inline_load || has_inline_store).then(|| b.ins().load(I64, trusted(), x, X_LEN));
+        let read_marks = has_inline_load.then(|| b.ins().load(ptr, trusted(), x, X_READ_MARKS));
+        let write_marks = has_inline_store.then(|| b.ins().load(ptr, trusted(), x, X_WRITE_MARKS));
         let c0 = b.declare_var(I64);
         let i0 = b.declare_var(I64);
         let cycles = b.ins().load(I64, trusted(), bus, CYCLES);

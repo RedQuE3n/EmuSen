@@ -70,6 +70,7 @@ impl Cpu {
     /// `new Cpu(bus)`: the program counter at IPL's entry, the mode derived, the timer scheduled.
     pub fn power_on(bus: &MemoryBus) -> Cpu {
         let mut cpu = Cpu { pc: 0xFFFF_FFFF_A400_0040, next_pc: 0xFFFF_FFFF_A400_0044, ..Cpu::default() };
+        cpu.soft_tlb.set_rdram_len(bus.rdram.len() as u32);
         cpu.refresh_mode();
         cpu.schedule_timer(bus);
         cpu
@@ -236,6 +237,11 @@ impl Cpu {
         if access.wrapping_sub(KERNEL_DIRECT_BASE) < KERNEL_DIRECT_SIZE && self.run.mode == Mode::Kernel {
             return Ok((access as u32) & 0x1FFF_FFFF);
         }
+        if !self.reverse_endian()
+            && let Some(physical) = self.soft_tlb.lookup(access, store)
+        {
+            return Ok(physical);
+        }
         self.translate_slow(access, fault, store)
     }
 
@@ -243,12 +249,22 @@ impl Cpu {
     fn translate_slow(&mut self, access: u64, fault: u64, store: bool) -> Exec<u32> {
         match segments::decode(access, self.run.mode, self.wide_addressing()) {
             Segment::Illegal => Err(self.raise(if store { code::ADDRESS_ERROR_STORE } else { code::ADDRESS_ERROR_LOAD }, fault)),
-            Segment::Direct(physical) => Ok(physical),
-            Segment::Mapped => match self.tlb.try_translate(access, self.cop0[ENTRY_HI], store) {
-                TlbResult::Mapped(physical) => Ok(physical),
-                TlbResult::NotWritable => Err(self.raise(code::TLB_MODIFICATION, fault)),
-                TlbResult::Invalid => Err(self.raise(if store { code::TLB_STORE } else { code::TLB_LOAD }, fault)),
-                TlbResult::Missing => Err(self.raise_with(if store { code::TLB_STORE } else { code::TLB_LOAD }, fault, true, 0)),
+            Segment::Direct(physical) => {
+                if !self.reverse_endian() {
+                    self.soft_tlb.insert(access, physical, true);
+                }
+                Ok(physical)
+            }
+            Segment::Mapped => match self.tlb.try_translate_detail(access, self.cop0[ENTRY_HI], store) {
+                (TlbResult::Mapped(physical), dirty) => {
+                    if !self.reverse_endian() {
+                        self.soft_tlb.insert(access, physical, dirty);
+                    }
+                    Ok(physical)
+                }
+                (TlbResult::NotWritable, _) => Err(self.raise(code::TLB_MODIFICATION, fault)),
+                (TlbResult::Invalid, _) => Err(self.raise(if store { code::TLB_STORE } else { code::TLB_LOAD }, fault)),
+                (TlbResult::Missing, _) => Err(self.raise_with(if store { code::TLB_STORE } else { code::TLB_LOAD }, fault, true, 0)),
             },
         }
     }

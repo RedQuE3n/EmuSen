@@ -789,3 +789,146 @@ fn dropping_every_block_at_the_codes_bound_changes_nothing() {
     }
     assert!(subject.blocks.jit.flushes > 2, "the bound dropped the blocks {} times", subject.blocks.jit.flushes);
 }
+
+#[test]
+fn huge_page_mapped_blocks_and_kuseg_inline_memory_match_interpreter() {
+    let mut m = machine_with(0x0020_0000, &[]);
+    // 4 MiB linear RDRAM map at 0x7000_0000 and 64 KiB code map at 0x7F00_0000.
+    let data = &mut m.cpu.tlb.entries[0];
+    data.page_mask = 0x007F_E000;
+    data.entry_hi = 0x7000_0000;
+    data.entry_lo0 = 0x1F;
+    data.entry_lo1 = ((0x0040_0000u64 >> 12) << 6) | 0x1F;
+    let code = &mut m.cpu.tlb.entries[1];
+    code.page_mask = 0x0001_E000;
+    code.entry_hi = 0x7F00_0000;
+    code.entry_lo0 = ((0x0020_0000u64 >> 12) << 6) | 0x1F;
+    code.entry_lo1 = ((0x0021_0000u64 >> 12) << 6) | 0x1F;
+
+    // Loop crosses the 4 KiB boundary at 0x7F00_1000 while reading/writing KUSEG and KSEG0.
+    let program = [
+        lui(4, 0x7010),
+        lui(5, 0x8010),
+        addiu(8, 8, 1),
+        i_type(0x28, 4, 8, 3),
+        i_type(0x20, 4, 9, 3),
+        i_type(0x29, 4, 8, 4),
+        i_type(0x25, 4, 10, 4),
+        sw(8, 4, 8),
+        lw(11, 5, 8),
+        i_type(0x3F, 4, 8, 16),
+        i_type(0x37, 4, 12, 16),
+        addu(13, 13, 9),
+        addu(13, 13, 10),
+        addu(13, 13, 11),
+        addu(13, 13, 12),
+        bne(8, 14, -14),
+        NOP,
+    ];
+    for (i, &word) in program.iter().enumerate() {
+        put(&mut m, 0x0020_0FF0 + 4 * i as u32, word);
+    }
+    m.cpu.gpr[14] = 500;
+    m.cpu.pc = 0x7F00_0FF0;
+    m.cpu.next_pc = 0x7F00_0FF4;
+    m.cpu.cop0_written(&m.bus);
+
+    let subject = lockstep(&m, 15_000, 199, "huge-page kuseg loop");
+    assert!(subject.blocks.stats.mapped > 100);
+    assert!(subjects_compile() || subject.blocks.stats.compiled_instructions > 5_000, "{:?}", subject.blocks.stats);
+
+    // Also run under the shadow verifier on both Compiled and Cached tiers.
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.verify = true;
+        verified.run_steps(4_000);
+    }
+}
+
+#[test]
+fn compiled_kuseg_fast_path_enforces_tlbmod_alignment_and_narrowed_page_bounds() {
+    let mut m = machine_with(0x0020_0000, &[]);
+    with_handler(&mut m);
+    // Read-only 64 KiB page at 0x7100_0000 (D=0) and writable 64 KiB code page at 0x7F00_0000.
+    let ro = &mut m.cpu.tlb.entries[0];
+    ro.page_mask = 0x0001_E000;
+    ro.entry_hi = 0x7100_0000;
+    ro.entry_lo0 = ((0x0010_0000u64 >> 12) << 6) | 0x1B;
+    ro.entry_lo1 = ((0x0011_0000u64 >> 12) << 6) | 0x1B;
+    let code = &mut m.cpu.tlb.entries[1];
+    code.page_mask = 0x0001_E000;
+    code.entry_hi = 0x7F00_0000;
+    code.entry_lo0 = ((0x0020_0000u64 >> 12) << 6) | 0x1F;
+    code.entry_lo1 = ((0x0021_0000u64 >> 12) << 6) | 0x1F;
+
+    // Load warms read_tlb on D=0 page, then SW faults TLBMod and misaligned LW faults AdEL.
+    let program = [
+        lui(4, 0x7100),
+        lw(5, 4, 0),
+        sw(5, 4, 0),
+        lw(6, 4, 2),
+        addiu(8, 8, 1),
+        beq(0, 0, -5),
+        NOP,
+    ];
+    for (i, &word) in program.iter().enumerate() {
+        put(&mut m, 0x0020_0000 + 4 * i as u32, word);
+    }
+    put(&mut m, 0x0010_0000, 0xCAFE_BABE);
+    m.cpu.pc = 0x7F00_0000;
+    m.cpu.next_pc = 0x7F00_0004;
+    m.cpu.cop0_written(&m.bus);
+
+    let subject = lockstep(&m, 10_000, 173, "kuseg tlbmod and alignment");
+    assert!(subject.cpu.gpr[27] > 100, "expected TLBMod and AdEL faults, got {}", subject.cpu.gpr[27]);
+    assert_eq!(subject.bus.rdram.be32(0x0010_0000), 0xCAFE_BABE);
+}
+
+#[test]
+fn restoring_same_rdram_state_invalidates_mapped_fetch_cache_at_same_tlb_generation() {
+    let make_mapped_state = |frame: u32, delta: i32| {
+        let mut m = machine_with(frame, &[]);
+        let entry = &mut m.cpu.tlb.entries[0];
+        entry.page_mask = 0x0001_E000;
+        entry.entry_hi = 0x7F00_0000;
+        entry.entry_lo0 = ((frame as u64 >> 12) << 6) | 0x1F;
+        entry.entry_lo1 = (((frame + 0x10000) as u64 >> 12) << 6) | 0x1F;
+        let program = [addiu(10, 10, delta), beq(0, 0, -2), NOP];
+        for (i, &word) in program.iter().enumerate() {
+            put(&mut m, frame + 4 * i as u32, word);
+        }
+        m.cpu.pc = 0x7F00_0000;
+        m.cpu.next_pc = 0x7F00_0004;
+        m.cpu.run.tlb_generation = 0;
+        m.cpu.cop0_written(&m.bus);
+        assert_eq!(m.cpu.run.tlb_generation, 1);
+        m
+    };
+
+    let state_a_machine = make_mapped_state(0x0020_0000, 1);
+    let state_b_machine = make_mapped_state(0x0030_0000, 7);
+    let state_b = state_b_machine.save_state_vec(false).unwrap();
+
+    // Run compiled mapped blocks in State A so fetch and fetch_pages hold generation 1.
+    let mut subject = recompiled(&state_a_machine, Tier::Compiled);
+    subject.run_steps(400);
+    assert!(subject.cpu.gpr[10] > 50 && subject.blocks.stats.mapped > 0);
+    assert_eq!(subject.cpu.run.tlb_generation, 1);
+
+    // restore_state to State B (same RDRAM size) must execute State B's frame (+7), not State A's (+1).
+    let mut reference = state_b_machine.clone();
+    subject.restore_state(&state_b).unwrap();
+    subject.run_steps(400);
+    reference.run_steps(400);
+    assert_eq!(subject.cpu.gpr[10], reference.cpu.gpr[10]);
+    assert!(subject.cpu.gpr[10] > 300 && subject.cpu.gpr[10] % 7 == 0, "ran stale frame: r10={}", subject.cpu.gpr[10]);
+
+    // Direct load_state must also invalidate fetch and fetch_pages cleanly.
+    let mut direct_load = recompiled(&state_a_machine, Tier::Compiled);
+    direct_load.run_steps(400);
+    direct_load.load_state(&state_b).unwrap();
+    direct_load.cpu.refresh_mode();
+    direct_load.cpu.schedule_timer(&direct_load.bus);
+    direct_load.run_steps(400);
+    assert_eq!(direct_load.cpu.gpr[10], reference.cpu.gpr[10]);
+}

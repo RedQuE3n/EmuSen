@@ -34,6 +34,9 @@ pub struct Context_ {
     /// `DpInterface`'s read marks, one word a page.
     pub read_marks: *const i64,
     pub write_marks: *const i64,
+    /// Direct-mapped 32 KiB Soft-TLB read and write tables.
+    pub read_tlb: *const u64,
+    pub write_tlb: *const u64,
     /// The instruction an exit names.
     pub at: u32,
     /// The verifier's interpreter, or null.

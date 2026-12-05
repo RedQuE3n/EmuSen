@@ -14,7 +14,7 @@ pub mod tlb;
 use crate::Skip;
 use crate::cpu::segments::Mode;
 use crate::state::{State, StateReader, StateResult, StateWriter};
-use crate::cpu::tlb::Tlb;
+use crate::cpu::tlb::{SoftTlb, Tlb};
 
 /// `ExceptionCode`, the Cause register's codes.
 pub mod code {
@@ -114,6 +114,8 @@ pub struct Cpu {
     pub random_start: i64,
     /// The debugger's tables and logs, none of it in the state, boxed so the machine's layout keeps its shape (Mars_Native.md §6.5).
     pub hooks: Skip<Box<hooks::Hooks>>,
+    /// Direct-mapped Soft-TLB read and write caches, rebuilt on demand and omitted from save states.
+    pub soft_tlb: Skip<SoftTlb>,
 }
 
 impl State for Cpu {

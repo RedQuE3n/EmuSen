@@ -174,9 +174,13 @@ pub struct Stats {
 struct Fetch {
     generation: u32,
     page: u64,
+    mask: u32,
     frame: u32,
     valid: bool,
 }
+
+const FETCH_CACHE_SIZE: usize = 64;
+const FETCH_CACHE_MASK: usize = FETCH_CACHE_SIZE - 1;
 
 /// How many values `Blocks::counters` gives.
 pub const COUNTERS: usize = 13;
@@ -191,6 +195,7 @@ pub struct Blocks {
     pub verify: bool,
     cache: Cache,
     fetch: Fetch,
+    fetch_pages: Box<[Fetch; FETCH_CACHE_SIZE]>,
     shadow: Option<Box<Shadow>>,
     pub stats: Stats,
     /// Entries before a block is compiled, and whether the dispatcher waits for its code, as the tests need.
@@ -211,6 +216,7 @@ impl Default for Blocks {
             verify: Blocks::verify_by_default(),
             cache: Cache::default(),
             fetch: Fetch::default(),
+            fetch_pages: Box::new([Fetch::default(); FETCH_CACHE_SIZE]),
             shadow: None,
             stats: Stats::default(),
             threshold: std::env::var("EMUSEN_MARSRT_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(THRESHOLD),
@@ -275,10 +281,16 @@ impl Blocks {
         ]
     }
 
+    /// Drops cached mapped fetch translations without discarding compiled blocks.
+    pub fn invalidate_fetch(&mut self) {
+        self.fetch.valid = false;
+        self.fetch_pages.fill(Fetch::default());
+    }
+
     /// Every block forgotten, as a machine of another RDRAM size needs.
     pub fn clear(&mut self) {
         self.cache.clear();
-        self.fetch.valid = false;
+        self.invalidate_fetch();
     }
 
     /// The tier and the verifier set; code compiled under others is dropped with its blocks, which are shaped again.
@@ -295,22 +307,30 @@ impl Blocks {
         self.cache.live
     }
 
-    /// Kernel mode's view of a mapped program counter, through the page last translated when nothing has moved since.
-    fn mapped(&mut self, cpu: &Cpu, pc: u64) -> Option<u32> {
+    /// Kernel mode's view of a mapped program counter, returning `(physical, page_mask)` through the cached page when valid.
+    fn mapped(&mut self, cpu: &Cpu, pc: u64) -> Option<(u32, u32)> {
         if !self.mapped || cpu.wide_addressing() {
             return None;
         }
-        let page = pc & !0xFFF;
+        let tlb_gen = cpu.run.tlb_generation;
         let f = self.fetch;
-        if f.valid && f.page == page && f.generation == cpu.run.tlb_generation {
-            return Some(f.frame | (pc as u32 & 0xFFF));
+        if f.valid && ((pc ^ f.page) & !(f.mask as u64)) == 0 && f.generation == tlb_gen {
+            return Some((f.frame | (pc as u32 & f.mask), f.mask));
+        }
+        let slot = ((pc >> 12) as usize) & FETCH_CACHE_MASK;
+        let cached = self.fetch_pages[slot];
+        if cached.valid && ((pc ^ cached.page) & !(cached.mask as u64)) == 0 && cached.generation == tlb_gen {
+            self.fetch = cached;
+            return Some((cached.frame | (pc as u32 & cached.mask), cached.mask));
         }
         if segments::decode(pc, Mode::Kernel, false) != Segment::Mapped {
             return None;
         }
-        let TlbResult::Mapped(physical) = cpu.tlb.try_translate(pc, cpu.cop0[ENTRY_HI], false) else { return None };
-        self.fetch = Fetch { generation: cpu.run.tlb_generation, page, frame: physical & !0xFFF, valid: true };
-        Some(physical)
+        let (TlbResult::Mapped(physical), mask) = cpu.tlb.try_translate_sized(pc, cpu.cop0[ENTRY_HI], false) else { return None };
+        let entry = Fetch { generation: tlb_gen, page: pc & !(mask as u64), mask, frame: physical & !mask, valid: true };
+        self.fetch = entry;
+        self.fetch_pages[slot] = entry;
+        Some((physical, mask))
     }
 
     /// One block where one can run, or one interpreter step where none can (Mars_Recompiler.md §3.1).
@@ -320,11 +340,11 @@ impl Blocks {
             return self.interpret(cpu, bus);
         }
         let direct = pc.wrapping_sub(KERNEL_DIRECT_BASE) < KERNEL_DIRECT_SIZE;
-        let physical = if direct {
-            (pc as u32) & 0x1FFF_FFFF
+        let (physical, page_mask) = if direct {
+            ((pc as u32) & 0x1FFF_FFFF, 0)
         } else {
             match self.mapped(cpu, pc) {
-                Some(p) => p,
+                Some(found) => found,
                 None => return self.interpret(cpu, bus),
             }
         };
@@ -332,9 +352,13 @@ impl Blocks {
         if physical >= size {
             return self.interpret(cpu, bus);
         }
+        if cpu.soft_tlb.rdram_len() != size {
+            cpu.soft_tlb.set_rdram_len(size);
+        }
 
-        // A mapped block keeps to its page, since the next virtual page may be any frame (Mars_Recompiler.md §17).
-        let limit = if direct { (size - physical) / 4 } else { (0x1000 - (physical & 0xFFF)) / 4 };
+        // A mapped block keeps to its TLB page, since the next virtual page may be any frame (Mars_Recompiler.md §17).
+        let page_bytes = page_mask + 1;
+        let limit = if direct { (size - physical) / 4 } else { (page_bytes - (physical & page_mask)).min(size - physical) / 4 };
         let reach = limit.min(MAX_WORDS) * 4;
         if bus.dp.read_marked(physical) || bus.dp.read_marked(physical + reach - 1) {
             bus.dp.wait_read_range(physical, reach, site::BLOCK);
@@ -352,7 +376,7 @@ impl Blocks {
                 cache.place(Block::shaped(&bus.rdram, physical, limit))
             }
         };
-        if block.refused || (!direct && (physical & 0xFFF) + block.words * 4 > 0x1000) {
+        if block.refused || (!direct && (physical & page_mask) + block.words * 4 > page_bytes) {
             return self.interpret(cpu, bus);
         }
         block.runs = block.runs.saturating_add(1);
@@ -473,6 +497,8 @@ fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, sto
         rdram_len: bus.rdram.len() as u64,
         read_marks: marks.write_marks.as_ptr().cast(),
         write_marks: marks.marks.as_ptr().cast(),
+        read_tlb: cpu.soft_tlb.read_ptr(),
+        write_tlb: cpu.soft_tlb.write_ptr(),
         at: 0,
         shadow: shadow.map_or(std::ptr::null_mut(), |s| s as *mut Shadow),
         written: *bus.written,

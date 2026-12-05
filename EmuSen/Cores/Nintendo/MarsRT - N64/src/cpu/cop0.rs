@@ -100,11 +100,24 @@ impl Cpu {
         self.cop0[STATUS] & bit != 0
     }
 
+    #[inline(always)]
+    fn translation_context(&self) -> (Mode, bool, bool) {
+        (self.run.mode, self.wide_addressing(), self.reverse_endian())
+    }
+
+    /// Advances `tlb_generation` and drops cached Soft-TLB translations.
+    #[inline]
+    pub fn invalidate_tlb(&mut self) {
+        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
+        self.soft_tlb.invalidate();
+    }
+
     /// `Cop0Written`: for a caller that wrote COP0 or loaded the processor outside an instruction.
     pub fn cop0_written(&mut self, bus: &MemoryBus) {
         self.run.recheck = true;
-        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
         self.refresh_mode();
+        self.soft_tlb.set_rdram_len(bus.rdram.len() as u32);
+        self.invalidate_tlb();
         self.schedule_timer(bus);
     }
 
@@ -174,7 +187,6 @@ impl Cpu {
 
     fn write_cop0(&mut self, bus: &mut MemoryBus, register: usize, value: u64) {
         self.cop0_latch = value;
-        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
         if is_unused(register) {
             return;
         }
@@ -185,9 +197,16 @@ impl Cpu {
             self.schedule_timer(bus);
             return;
         }
+        let old = self.cop0[register];
+        let old_ctx = if register == STATUS { Some(self.translation_context()) } else { None };
         self.cop0[register] = self.mask_cop0_write(register, value);
-        if register == STATUS {
+        if let Some(prev) = old_ctx {
             self.refresh_mode();
+            if self.translation_context() != prev {
+                self.invalidate_tlb();
+            }
+        } else if register == ENTRY_HI && ((old ^ self.cop0[ENTRY_HI]) & 0xFF) != 0 {
+            self.invalidate_tlb();
         }
         if register == WIRED {
             self.random_start = self.instructions;
@@ -301,7 +320,7 @@ impl Cpu {
         if raised.code == code::INTERRUPT && self.hooks.interrupts {
             self.hooks.interrupt_taken = true;
         }
-        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
+        let old_ctx = self.translation_context();
         let already_handling = self.cop0[STATUS] & STATUS_EXCEPTION_LEVEL != 0;
         let extended = self.wide_addressing();
         if !already_handling {
@@ -319,6 +338,9 @@ impl Cpu {
         }
         self.cop0[STATUS] |= STATUS_EXCEPTION_LEVEL;
         self.refresh_mode();
+        if self.translation_context() != old_ctx {
+            self.invalidate_tlb();
+        }
         self.linked_flag = false;
         self.run.recheck = true;
         self.pc = self.vector_for(raised.refill, already_handling, extended);
@@ -328,6 +350,7 @@ impl Cpu {
     }
 
     fn return_from_exception(&mut self) {
+        let old_ctx = self.translation_context();
         if self.cop0[STATUS] & STATUS_ERROR_LEVEL != 0 {
             self.pc = self.cop0[ERROR_EXCEPTION_PC];
             self.cop0[STATUS] &= !STATUS_ERROR_LEVEL;
@@ -337,6 +360,9 @@ impl Cpu {
         }
         self.linked_flag = false;
         self.refresh_mode();
+        if self.translation_context() != old_ctx {
+            self.invalidate_tlb();
+        }
         self.run.recheck = true;
         self.next_pc = self.pc.wrapping_add(4);
         self.branch_pending = false;
@@ -355,24 +381,36 @@ impl Cpu {
     }
 
     fn read_tlb_entry(&mut self) {
-        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
+        let old_asid = self.cop0[ENTRY_HI] & 0xFF;
         let entry = self.tlb.entries[(self.cop0[INDEX] & 0x1F) as usize];
         self.cop0[PAGE_MASK] = entry.page_mask;
         self.cop0[ENTRY_HI] = entry.entry_hi;
         self.cop0[ENTRY_LO0] = entry.entry_lo0;
         self.cop0[ENTRY_LO1] = entry.entry_lo1;
+        if (self.cop0[ENTRY_HI] & 0xFF) != old_asid {
+            self.invalidate_tlb();
+        }
     }
 
     /// `WriteTlbEntry`: an entry keeps less than the registers hold, and one global flag for both halves.
     fn write_tlb_entry(&mut self, index: usize) {
-        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
+        let slot = index & 0x1F;
+        let old = self.tlb.entries[slot];
         let page_mask = Tlb::paired_page_mask(self.cop0[PAGE_MASK]);
         let global = self.cop0[ENTRY_LO0] & self.cop0[ENTRY_LO1] & ENTRY_LO_GLOBAL;
-        let entry = &mut self.tlb.entries[index & 0x1F];
+        let new_hi = self.cop0[ENTRY_HI] & ENTRY_HI_WRITABLE & !page_mask;
+        let entry = &mut self.tlb.entries[slot];
         entry.page_mask = page_mask;
-        entry.entry_hi = self.cop0[ENTRY_HI] & ENTRY_HI_WRITABLE & !page_mask;
+        entry.entry_hi = new_hi;
         entry.entry_lo0 = (self.cop0[ENTRY_LO0] & ENTRY_LO_KEPT) | global;
         entry.entry_lo1 = (self.cop0[ENTRY_LO1] & ENTRY_LO_KEPT) | global;
+        self.run.tlb_generation = self.run.tlb_generation.wrapping_add(1);
+        if !self.wide_addressing() && old.page_mask <= 0x0001_E000 && page_mask <= 0x0001_E000 {
+            self.soft_tlb.invalidate_narrow_pair(old.entry_hi, old.page_mask);
+            self.soft_tlb.invalidate_narrow_pair(new_hi, page_mask);
+        } else {
+            self.soft_tlb.invalidate();
+        }
     }
 
     fn probe_tlb(&mut self) {

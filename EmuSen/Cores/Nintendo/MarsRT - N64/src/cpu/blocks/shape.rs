@@ -50,6 +50,12 @@ pub fn class(i: u32) -> Class {
     }
 }
 
+/// True when the word is a COP1 opcode whose execution depends on `STATUS.CU1` / `STATUS.FR`.
+#[inline(always)]
+pub fn is_cop1(i: u32) -> bool {
+    matches!(i >> 26, 0x11 | 0x31 | 0x35 | 0x39 | 0x3D)
+}
+
 /// The cycles an instruction ticks: one, and the vendor's stall for the multiplies and divides.
 pub fn cycles(i: u32) -> i64 {
     if i >> 26 != 0 {

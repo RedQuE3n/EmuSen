@@ -1140,3 +1140,262 @@ fn cross_page_cached_block_probed_via_4k_tlb_waits_for_threaded_rdp_second_page(
     assert_eq!(m.cpu.gpr[10], 12, "KSEG0 ran stale compiled code after 4 KiB probe");
     assert!(m.blocks.stats.discarded > 0);
 }
+
+fn cop1_xfer(rs: u32, rt: u32, rd: u32) -> u32 {
+    0x4400_0000 | rs << 21 | rt << 16 | rd << 11
+}
+
+fn cop1_fmt(fmt: u32, ft: u32, fs: u32, fd: u32, funct: u32) -> u32 {
+    0x4400_0000 | fmt << 21 | ft << 16 | fs << 11 | fd << 6 | funct
+}
+
+fn bc1(selector: u32, offset: i32) -> u32 {
+    0x4500_0000 | selector << 16 | (offset as u32 & 0xFFFF)
+}
+
+#[test]
+fn inline_cop1_transfers_and_loads_stores_match_interpreter_in_both_fr_modes() {
+    let program = [
+        lui(4, 0x8010),
+        i_type(0x31, 4, 2, 0),
+        i_type(0x31, 4, 3, 4),
+        i_type(0x35, 4, 4, 8),
+        i_type(0x35, 4, 5, 16),
+        cop1_xfer(0x00, 8, 2),
+        cop1_xfer(0x00, 9, 3),
+        cop1_xfer(0x01, 10, 4),
+        cop1_xfer(0x01, 11, 5),
+        cop1_xfer(0x02, 12, 0),
+        cop1_xfer(0x02, 13, 31),
+        cop1_xfer(0x02, 14, 7),
+        cop1_xfer(0x04, 8, 6),
+        cop1_xfer(0x04, 9, 7),
+        cop1_xfer(0x05, 10, 8),
+        cop1_xfer(0x05, 11, 9),
+        cop1_fmt(0x10, 0, 3, 10, 0x06),
+        cop1_fmt(0x11, 0, 5, 11, 0x06),
+        i_type(0x39, 4, 6, 32),
+        i_type(0x39, 4, 7, 36),
+        i_type(0x3D, 4, 8, 40),
+        i_type(0x3D, 4, 9, 48),
+        addiu(15, 15, 1),
+        bne(15, 16, -24),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    for fr in [false, true] {
+        let mut m = machine_with(0x1000, &program);
+        m.cpu.cop0[STATUS] = 0x3000_0000 | if fr { 1 << 26 } else { 0 };
+        m.cpu.fcsr = 0x0080_0004;
+        m.cpu.gpr[16] = 60;
+        for i in 0..32 {
+            m.cpu.fpr[i] = 0xDEAD_BEEF_0000_0000 | (i as u64 * 0x0101_0101);
+        }
+        put(&mut m, 0x0010_0000, 0x8000_1234);
+        put(&mut m, 0x0010_0004, 0x7F00_5678);
+        put(&mut m, 0x0010_0008, 0x1122_3344);
+        put(&mut m, 0x0010_000C, 0x5566_7788);
+        put(&mut m, 0x0010_0010, 0x99AA_BBCC);
+        put(&mut m, 0x0010_0014, 0xDDEE_FF00);
+        m.cpu.cop0_written(&m.bus);
+
+        let subject = lockstep(&m, 2_500, 41, if fr { "cop1 xfer FR=1" } else { "cop1 xfer FR=0" });
+        assert!(subjects_compile() || subject.blocks.stats.compiled_instructions > 1_000);
+        for tier in [Tier::Compiled, Tier::Cached] {
+            let mut verified = recompiled(&m, tier);
+            verified.blocks.verify = true;
+            verified.run_steps(2_500);
+        }
+    }
+}
+
+#[test]
+fn inline_bc1_branches_and_likely_loops_match_interpreter() {
+    let program = [
+        addiu(8, 8, 1),
+        cop1_fmt(0x10, 4, 2, 2, 0x00),
+        cop1_fmt(0x10, 6, 2, 0, 0x3C),
+        bc1(1, -4),
+        addiu(9, 9, 1),
+        cop1_fmt(0x10, 6, 2, 0, 0x32),
+        bc1(0, 2),
+        addiu(10, 10, 1),
+        addiu(11, 11, 1),
+        cop1_fmt(0x10, 6, 2, 0, 0x3C),
+        bc1(3, 2),
+        addiu(12, 12, 1),
+        addiu(13, 13, 1),
+        bc1(2, 2),
+        addiu(14, 14, 1),
+        addiu(15, 15, 1),
+        cop1_fmt(0x10, 0, 0, 2, 0x06),
+        addiu(16, 16, 1),
+        bne(16, 17, -19),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &program);
+    m.cpu.fpr[0] = 0x0000_0000;
+    m.cpu.fpr[2] = 0x0000_0000;
+    m.cpu.fpr[4] = 0x3F80_0000;
+    m.cpu.fpr[6] = 0x40A0_0000;
+    m.cpu.gpr[17] = 30;
+    let subject = lockstep(&m, 5_000, 37, "bc1 branches and likely");
+    assert!(subject.cpu.gpr[9] >= 150 && subject.cpu.gpr[12] == 0 && subject.cpu.gpr[14] >= 30);
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.verify = true;
+        verified.run_steps(5_000);
+    }
+}
+
+#[test]
+fn inline_cop1_single_arith_and_compare_edge_cases_match_interpreter() {
+    let pairs: [(u32, u32); 16] = [
+        (0x3F80_0000, 0x4000_0000),
+        (0x3F80_0000, 0x3EAA_AAAB),
+        (0x0000_0000, 0x3F80_0000),
+        (0x8000_0000, 0x3F80_0000),
+        (0x3F80_0000, 0x0000_0000),
+        (0x3F80_0000, 0x8000_0000),
+        (0x0000_0000, 0x8000_0000),
+        (0x8000_0000, 0x8000_0000),
+        (0x3F80_0000, 0x3F80_0000),
+        (0x4F00_0000, 0x3F80_0000),
+        (0x7F7F_FFFF, 0x7F7F_FFFF),
+        (0x0080_0000, 0x0080_0000),
+        (0x0000_0001, 0x3F80_0000),
+        (0x7F80_0000, 0x3F80_0000),
+        (0x7FC0_0000, 0x3F80_0000),
+        (0x7FA0_0001, 0x3F80_0000),
+    ];
+    let program = [
+        lui(4, 0x8010),
+        addu(5, 4, 8),
+        i_type(0x31, 5, 2, 0),
+        i_type(0x31, 5, 4, 4),
+        cop1_fmt(0x10, 4, 2, 6, 0x00),
+        cop1_fmt(0x10, 4, 2, 8, 0x01),
+        cop1_fmt(0x10, 4, 2, 10, 0x02),
+        cop1_fmt(0x10, 4, 2, 0, 0x32),
+        cop1_fmt(0x10, 4, 2, 0, 0x3C),
+        cop1_fmt(0x10, 4, 2, 0, 0x3E),
+        cop1_fmt(0x10, 4, 2, 0, 0x30),
+        cop1_xfer(0x02, 10, 31),
+        addiu(8, 8, 8),
+        andi_(8, 8, 0x7F),
+        addiu(9, 9, 1),
+        bne(9, 11, -15),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    for fcsr in [0u32, 1, 2, 3, 1 << 7, 1 << 11, FCSR_FLUSH_TO_ZERO] {
+        let mut m = machine_with(0x1000, &program);
+        with_handler(&mut m);
+        m.cpu.fcsr = fcsr;
+        m.cpu.gpr[11] = 80;
+        for (idx, &(a, b)) in pairs.iter().enumerate() {
+            put(&mut m, 0x0010_0000 + (idx as u32) * 8, a);
+            put(&mut m, 0x0010_0004 + (idx as u32) * 8, b);
+        }
+        m.cpu.cop0_written(&m.bus);
+        lockstep(&m, 4_000, 29, &format!("cop1 arith/cmp fcsr={fcsr:08X}"));
+        for tier in [Tier::Compiled, Tier::Cached] {
+            let mut verified = recompiled(&m, tier);
+            verified.blocks.verify = true;
+            verified.run_steps(4_000);
+        }
+    }
+}
+
+#[test]
+fn cop1_compare_double_and_cu1_fr_flips_match_interpreter() {
+    let program = [
+        // Execute COP1 under current STATUS, then toggle CU1 and FR and repeat on the same block.
+        cop1_fmt(0x11, 4, 2, 0, 0x3C),
+        bc1(1, 2),
+        addiu(10, 10, 1),
+        addiu(11, 11, 1),
+        cop1_xfer(0x00, 12, 3),
+        i_type(0x31, 4, 3, 0),
+        addiu(8, 8, 1),
+        andi_(9, 8, 3),
+        bne(9, 0, -9),
+        NOP,
+        mfc0(6, STATUS as u32),
+        lui(7, 0x2400),
+        r_type(6, 7, 6, 0, 0x26),
+        mtc0(6, STATUS as u32),
+        addiu(13, 13, 1),
+        bne(13, 14, -16),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &program);
+    with_handler(&mut m);
+    m.cpu.gpr[4] = 0xFFFF_FFFF_8010_0000;
+    m.cpu.gpr[14] = 16;
+    m.cpu.fpr[2] = 0xBFF0_0000_0000_0000;
+    m.cpu.fpr[3] = 0x1111_2222_3333_4444;
+    m.cpu.fpr[4] = 0x3FF0_0000_0000_0000;
+    put(&mut m, 0x0010_0000, 0xAABB_CCDD);
+    let gen_before = m.cpu.run.tlb_generation;
+    m.cpu.cop0[STATUS] = 0x3400_0000;
+    m.cpu.cop0_written(&m.bus);
+    assert!(m.cpu.run.tlb_generation > gen_before);
+
+    let subject = lockstep(&m, 4_000, 31, "cop1 compare double and CU1/FR flips");
+    assert!(subject.cpu.gpr[27] > 0, "expected COP1 unusable traps when CU1=0");
+    assert!(subject.cpu.run.tlb_generation > gen_before + 4, "STATUS CU1/FR flips must bump tlb_generation");
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.verify = true;
+        verified.run_steps(4_000);
+    }
+}
+
+#[test]
+fn cop1_fr_only_flip_and_odd_register_arith_match_interpreter() {
+    let program = [
+        // Odd fs/ft/fd exercise FR=0 source-masking vs FR=1 full indexing on the same compiled block.
+        cop1_fmt(0x10, 5, 3, 7, 0x00),
+        cop1_fmt(0x10, 5, 3, 9, 0x01),
+        cop1_fmt(0x10, 5, 3, 11, 0x02),
+        cop1_fmt(0x10, 5, 3, 0, 0x3C),
+        cop1_xfer(0x00, 10, 7),
+        cop1_xfer(0x00, 11, 9),
+        addiu(8, 8, 1),
+        andi_(9, 8, 7),
+        bne(9, 0, -9),
+        NOP,
+        mfc0(6, STATUS as u32),
+        lui(7, 0x0400),
+        r_type(6, 7, 6, 0, 0x26),
+        mtc0(6, STATUS as u32),
+        addiu(12, 12, 1),
+        bne(12, 13, -16),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &program);
+    m.cpu.gpr[13] = 8;
+    m.cpu.fpr[2] = 0x1111_2222_3F80_0000;
+    m.cpu.fpr[3] = 0x3333_4444_4000_0000;
+    m.cpu.fpr[5] = 0x5555_6666_4040_0000;
+    m.cpu.fpr[7] = 0xAAAA_BBBB_CCCC_DDDD;
+    m.cpu.fpr[9] = 0xEEEE_FFFF_1234_5678;
+    m.cpu.cop0[STATUS] = 0x3000_0000;
+    m.cpu.cop0_written(&m.bus);
+    let subject = lockstep(&m, 3_000, 29, "cop1 FR-only flip and odd registers");
+    assert!(subjects_compile() || subject.blocks.stats.compiled_instructions > 1_000);
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.verify = true;
+        verified.run_steps(3_000);
+    }
+}

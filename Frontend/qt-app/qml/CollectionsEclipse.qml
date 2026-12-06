@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Shapes
 import EmuSen.Kit as Kit
 import EmuSen.Models
 import EmuSen.App
@@ -47,7 +46,7 @@ Kit.NormalizedCanvas {
     }
     signal focusActive()
     onFocusActive: {
-        if (collectionsModel.typingOpen) collectionKeyboard.forceActiveFocus()
+        if (collectionsModel.typingOpen) typingOverlay.keyboard.forceActiveFocus()
         else if (collectionsModel.pickerOpen) pickerOverlay.forceActiveFocus()
         else if (!collectionsModel.dialogOpen && !canvas.sheetOpen) mainFocus.forceActiveFocus()
     }
@@ -60,7 +59,7 @@ Kit.NormalizedCanvas {
         onTypingOpenChanged: {
             if (collectionsModel.typingOpen) {
                 nameTypist.setText(collectionsModel.typingInitial, collectionsModel.typingInitial.length)
-                if (!canvas.splashShown) collectionKeyboard.forceActiveFocus()
+                if (!canvas.splashShown) typingOverlay.keyboard.forceActiveFocus()
             } else if (canvas.visible && !canvas.splashShown && !collectionsModel.dialogOpen && !collectionsModel.pickerOpen) {
                 mainFocus.forceActiveFocus()
             }
@@ -524,292 +523,15 @@ Kit.NormalizedCanvas {
                     }
                 }
 
-                // Right set2-aside inspector for the focused collection.
-                Rectangle {
+                CollectionsEclipseAside {
                     id: asidePanel
-                    objectName: "collectionsAside"
+                    host: canvas
+                    collectionsModel: collectionsModel
                     visible: Boolean(canvas.selectedCol)
                     x: 96 * canvas.boardUnit + canvas.gridAreaWidth + canvas.colGap
                     y: 202 * canvas.boardUnit
                     width: canvas.asideWidth
                     height: canvas.height - 304 * canvas.boardUnit
-                    radius: 24 * canvas.boardUnit
-                    color: ThemeInk.glassStrong
-                    border.width: 1 * canvas.boardUnit
-                    border.color: ThemeInk.hairline
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 26 * canvas.boardUnit
-                        spacing: 14 * canvas.boardUnit
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Rectangle {
-                                Layout.preferredWidth: asideKindTxt.width + 22 * canvas.boardUnit
-                                Layout.preferredHeight: 28 * canvas.boardUnit
-                                radius: 14 * canvas.boardUnit
-                                color: (canvas.selectedCol?.mutable === true) ? ThemeInk.attentionFill : ThemeInk.glassPill
-                                border.width: 1 * canvas.boardUnit
-                                border.color: (canvas.selectedCol?.mutable === true) ? ThemeInk.coronaSoft : ThemeInk.hairline
-                                CardLine {
-                                    id: asideKindTxt
-                                    anchors.centerIn: parent
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.selectedCol?.kindBadge ?? ""
-                                    size: 12
-                                    weight: Font.Bold
-                                    color: (canvas.selectedCol?.mutable === true) ? Kit.Tokens.coronaColor : Kit.Tokens.muted
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                            CardLine {
-                                objectName: "collectionsAsideCount"
-                                unit: canvas.boardUnit
-                                boardLine: true
-                                text: canvas.selectedCol?.countUpper ?? ""
-                                size: 14
-                                family: Kit.Tokens.faceCode
-                                color: ThemeInk.dim
-                            }
-                        }
-
-                        CardLine {
-                            objectName: "collectionsAsideTitle"
-                            Layout.fillWidth: true
-                            unit: canvas.boardUnit
-                            boardLine: true
-                            text: canvas.selectedCol?.name ?? ""
-                            size: 32
-                            weight: Font.Bold
-                            color: Kit.Tokens.text
-                            elide: Text.ElideRight
-                        }
-
-                        CardLine {
-                            objectName: "collectionsAsideDesc"
-                            Layout.fillWidth: true
-                            unit: canvas.boardUnit
-                            boardLine: true
-                            text: canvas.selectedCol?.desc ?? ""
-                            size: 16
-                            color: Kit.Tokens.muted
-                            wrapMode: Text.WordWrap
-                        }
-
-                        // Up to 4 sample game mini-cards from the focused collection.
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 10 * canvas.boardUnit
-
-                            Repeater {
-                                model: canvas.selectedCol?.sampleGames ?? []
-                                Rectangle {
-                                    id: sampleCard
-                                    required property int index
-                                    required property var modelData
-                                    objectName: "collectionsSampleGame." + sampleCard.index
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 68 * canvas.boardUnit
-                                    radius: 14 * canvas.boardUnit
-                                    color: ThemeInk.surfaceRaised
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.hairline
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: 10 * canvas.boardUnit
-                                        spacing: 12 * canvas.boardUnit
-
-                                        EclipseArtPlate {
-                                            Layout.preferredWidth: 40 * canvas.boardUnit
-                                            Layout.preferredHeight: 50 * canvas.boardUnit
-                                            radius: 6
-                                            unit: canvas.boardUnit
-                                            pixelScale: canvas.unit
-                                            cover: sampleCard.modelData.cover ?? ""
-                                            slot: sampleCard.index
-                                            swatch: sampleCard.modelData.swatch ?? null
-                                        }
-
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 3 * canvas.boardUnit
-                                            CardLine {
-                                                Layout.fillWidth: true
-                                                unit: canvas.boardUnit
-                                                boardLine: true
-                                                text: sampleCard.modelData.title ?? ""
-                                                size: 16
-                                                weight: Font.DemiBold
-                                                color: Kit.Tokens.text
-                                                elide: Text.ElideRight
-                                            }
-                                            CardLine {
-                                                Layout.fillWidth: true
-                                                unit: canvas.boardUnit
-                                                boardLine: true
-                                                text: sampleCard.modelData.meta ?? ""
-                                                size: 13
-                                                color: ThemeInk.dim
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                    }
-
-                                    TapHandler {
-                                        onTapped: collectionsModel.openSampleGame(sampleCard.modelData.path ?? "")
-                                    }
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-
-                        // Primary Open CTA + Pin / Edit Games / Rename / Delete action buttons.
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 10 * canvas.boardUnit
-
-                            Rectangle {
-                                objectName: "collectionsOpenBtn"
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 50 * canvas.boardUnit
-                                radius: 25 * canvas.boardUnit
-                                color: Kit.Tokens.accent
-
-                                Row {
-                                    anchors.centerIn: parent
-                                    spacing: 10 * canvas.boardUnit
-                                    CardGlyph {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        unit: canvas.boardUnit
-                                        button: Kit.Pad.Accept
-                                        family: canvas.padFamily
-                                        lead: false
-                                        side: 24
-                                        letterSize: 13
-                                        ink: Kit.Tokens.overAccent
-                                        ring: Kit.Tokens.overAccent
-                                    }
-                                    CardLine {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: canvas.selectedCol?.openLabel ?? ""
-                                        size: 17
-                                        weight: Font.Bold
-                                        color: Kit.Tokens.overAccent
-                                    }
-                                }
-
-                                TapHandler {
-                                    onTapped: collectionsModel.openSlot(collectionsModel.focused)
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8 * canvas.boardUnit
-
-                                Rectangle {
-                                    objectName: "collectionsPinBtn"
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 42 * canvas.boardUnit
-                                    radius: 21 * canvas.boardUnit
-                                    color: ThemeInk.glassPill
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.hairline
-                                    CardLine {
-                                        anchors.centerIn: parent
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: canvas.selectedCol?.pinLabel ?? ""
-                                        size: 14
-                                        weight: Font.DemiBold
-                                        color: Kit.Tokens.text
-                                    }
-                                    TapHandler {
-                                        onTapped: collectionsModel.togglePin()
-                                    }
-                                }
-
-                                Rectangle {
-                                    objectName: "collectionsEditGamesBtn"
-                                    visible: canvas.selectedCol?.mutable === true
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 42 * canvas.boardUnit
-                                    radius: 21 * canvas.boardUnit
-                                    color: ThemeInk.glassPill
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.hairline
-                                    CardLine {
-                                        anchors.centerIn: parent
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: canvas.view.editGamesLabel ?? ""
-                                        size: 14
-                                        weight: Font.DemiBold
-                                        color: Kit.Tokens.text
-                                    }
-                                    TapHandler {
-                                        onTapped: collectionsModel.openEditGames()
-                                    }
-                                }
-                            }
-
-                            RowLayout {
-                                visible: canvas.selectedCol?.mutable === true
-                                Layout.fillWidth: true
-                                spacing: 8 * canvas.boardUnit
-
-                                Rectangle {
-                                    objectName: "collectionsRenameBtn"
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 40 * canvas.boardUnit
-                                    radius: 20 * canvas.boardUnit
-                                    color: ThemeInk.glassPill
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.hairline
-                                    CardLine {
-                                        anchors.centerIn: parent
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: canvas.view.renameLabel ?? ""
-                                        size: 14
-                                        weight: Font.DemiBold
-                                        color: Kit.Tokens.text
-                                    }
-                                    TapHandler {
-                                        onTapped: collectionsModel.startRename()
-                                    }
-                                }
-
-                                Rectangle {
-                                    objectName: "collectionsDeleteBtn"
-                                    Layout.preferredWidth: 116 * canvas.boardUnit
-                                    Layout.preferredHeight: 40 * canvas.boardUnit
-                                    radius: 20 * canvas.boardUnit
-                                    color: ThemeInk.errorFill
-                                    border.width: 1 * canvas.boardUnit
-                                    border.color: ThemeInk.error
-                                    CardLine {
-                                        anchors.centerIn: parent
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: canvas.view.deleteLabel ?? ""
-                                        size: 14
-                                        weight: Font.Bold
-                                        color: ThemeInk.error
-                                    }
-                                    TapHandler {
-                                        onTapped: collectionsModel.startDelete()
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -845,273 +567,26 @@ Kit.NormalizedCanvas {
                 }
             }
 
-            // Multi-game Edit Games picker modal overlay.
-            FocusScope {
+            CollectionsEclipsePickerOverlay {
                 id: pickerOverlay
-                objectName: "collectionEditGamesOverlay"
+                host: canvas
+                collectionsModel: collectionsModel
+                pickerModel: pickerModel
                 anchors.fill: parent
                 visible: collectionsModel.pickerOpen
                 focus: collectionsModel.pickerOpen
                 z: 18
-                Keys.onEscapePressed: collectionsModel.finishPicker(false)
-
-                Rectangle {
-                    anchors.fill: parent
-                    color: ThemeInk.glassStrong
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: collectionsModel.finishPicker(false)
-                    }
-                }
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(canvas.stageWidth - 80 * canvas.boardUnit, 960 * canvas.boardUnit)
-                    height: canvas.height - 220 * canvas.boardUnit
-                    radius: 26 * canvas.boardUnit
-                    color: Kit.Tokens.surface
-                    border.width: 1.5 * canvas.boardUnit
-                    border.color: ThemeInk.coronaSoft
-
-                    MouseArea { anchors.fill: parent }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 28 * canvas.boardUnit
-                        spacing: 16 * canvas.boardUnit
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            CardLine {
-                                objectName: "pickerModalTitle"
-                                Layout.fillWidth: true
-                                unit: canvas.boardUnit
-                                boardLine: true
-                                text: collectionsModel.pickerTitle
-                                size: 28
-                                weight: Font.Bold
-                                color: Kit.Tokens.text
-                            }
-                            CardLine {
-                                objectName: "pickerSelectedBadge"
-                                unit: canvas.boardUnit
-                                boardLine: true
-                                text: collectionsModel.pickerSelectedCount + (canvas.view.selectedSuffix ?? "")
-                                size: 16
-                                family: Kit.Tokens.faceCode
-                                color: Kit.Tokens.coronaColor
-                            }
-                        }
-
-                        ListView {
-                            objectName: "pickerGamesList"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            spacing: 8 * canvas.boardUnit
-                            model: pickerModel
-                            delegate: Rectangle {
-                                id: pickRow
-                                required property int index
-                                required property var model
-                                readonly property var itemData: pickRow.model.item
-                                readonly property bool checked: pickRow.itemData.selected === true
-                                objectName: pickRow.itemData.objectName ?? ""
-                                width: ListView.view.width
-                                height: 62 * canvas.boardUnit
-                                radius: 14 * canvas.boardUnit
-                                color: pickRow.checked ? ThemeInk.attentionFill : ThemeInk.surfaceRaised
-                                border.width: 1 * canvas.boardUnit
-                                border.color: pickRow.checked ? Kit.Tokens.coronaColor : ThemeInk.hairline
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 12 * canvas.boardUnit
-                                    spacing: 14 * canvas.boardUnit
-
-                                    Rectangle {
-                                        Layout.preferredWidth: 26 * canvas.boardUnit
-                                        Layout.preferredHeight: 26 * canvas.boardUnit
-                                        radius: 7 * canvas.boardUnit
-                                        color: pickRow.checked ? Kit.Tokens.accent : "transparent"
-                                        border.width: 2 * canvas.boardUnit
-                                        border.color: pickRow.checked ? Kit.Tokens.accent : ThemeInk.pillBorder
-                                        CardLine {
-                                            visible: pickRow.checked
-                                            anchors.centerIn: parent
-                                            unit: canvas.boardUnit
-                                            boardLine: true
-                                            text: canvas.view.checkMark ?? ""
-                                            size: 16
-                                            weight: Font.Bold
-                                            color: Kit.Tokens.overAccent
-                                        }
-                                    }
-
-                                    CardLine {
-                                        Layout.fillWidth: true
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: pickRow.itemData.title ?? ""
-                                        size: 18
-                                        weight: Font.DemiBold
-                                        color: Kit.Tokens.text
-                                        elide: Text.ElideRight
-                                    }
-
-                                    CardLine {
-                                        unit: canvas.boardUnit
-                                        boardLine: true
-                                        text: pickRow.itemData.console ?? ""
-                                        size: 14
-                                        family: Kit.Tokens.faceCode
-                                        color: Kit.Tokens.muted
-                                    }
-                                }
-
-                                TapHandler {
-                                    onTapped: collectionsModel.togglePickerGame(pickRow.itemData.index ?? pickRow.index)
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 12 * canvas.boardUnit
-                            Item { Layout.fillWidth: true }
-                            Rectangle {
-                                objectName: "pickerCancelBtn"
-                                Layout.preferredWidth: 140 * canvas.boardUnit
-                                Layout.preferredHeight: 46 * canvas.boardUnit
-                                radius: 23 * canvas.boardUnit
-                                color: ThemeInk.glassPill
-                                border.width: 1 * canvas.boardUnit
-                                border.color: ThemeInk.hairline
-                                CardLine {
-                                    anchors.centerIn: parent
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.view.cancelLabel ?? ""
-                                    size: 16
-                                    color: Kit.Tokens.text
-                                }
-                                TapHandler {
-                                    onTapped: collectionsModel.finishPicker(false)
-                                }
-                            }
-                            Rectangle {
-                                objectName: "pickerSaveBtn"
-                                Layout.preferredWidth: 180 * canvas.boardUnit
-                                Layout.preferredHeight: 46 * canvas.boardUnit
-                                radius: 23 * canvas.boardUnit
-                                color: Kit.Tokens.accent
-                                CardLine {
-                                    anchors.centerIn: parent
-                                    unit: canvas.boardUnit
-                                    boardLine: true
-                                    text: canvas.view.saveChangesLabel ?? ""
-                                    size: 16
-                                    weight: Font.Bold
-                                    color: Kit.Tokens.overAccent
-                                }
-                                TapHandler {
-                                    onTapped: collectionsModel.finishPicker(true)
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
-            // Create / Rename collection keyboard overlay.
-            FocusScope {
+            CollectionsEclipseTypingOverlay {
                 id: typingOverlay
+                host: canvas
+                collectionsModel: collectionsModel
+                nameTypist: nameTypist
                 anchors.fill: parent
                 visible: collectionsModel.typingOpen
                 focus: collectionsModel.typingOpen
                 z: 20
-
-                Rectangle {
-                    anchors.fill: parent
-                    color: ThemeInk.glassStrong
-                    MouseArea { anchors.fill: parent }
-                }
-
-                Column {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: 120 * canvas.boardUnit
-                    width: 1446 * canvas.boardUnit
-                    spacing: 24 * canvas.boardUnit
-
-                    CardLine {
-                        objectName: "collectionTypingTitle"
-                        unit: canvas.boardUnit
-                        boardLine: true
-                        text: collectionsModel.typingTitle
-                        size: 40
-                        weight: Font.DemiBold
-                        color: Kit.Tokens.text
-                    }
-
-                    CardLine {
-                        unit: canvas.boardUnit
-                        boardLine: true
-                        text: collectionsModel.typingPrompt
-                        size: 22
-                        weight: Font.Normal
-                        color: Kit.Tokens.muted
-                    }
-
-                    Item {
-                        width: parent.width
-                        height: 104 * canvas.boardUnit
-
-                        Kit.FocusRing {
-                            anchors.fill: parent
-                            radius: 52 * canvas.boardUnit
-                            gap: 3 * canvas.boardUnit
-                            thickness: 3 * canvas.boardUnit
-                            glowColor: ThemeInk.glowRing
-                            glowBlur: 46 * canvas.boardUnit
-                            glowSpread: 8 * canvas.boardUnit
-                            pixelScale: canvas.unit
-                        }
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 52 * canvas.boardUnit
-                            color: Kit.Tokens.inputSurface
-                        }
-
-                        CardLine {
-                            objectName: "collectionTyped"
-                            x: 36 * canvas.boardUnit
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 72 * canvas.boardUnit
-                            unit: canvas.boardUnit
-                            boardLine: true
-                            text: nameTypist.text
-                            size: 40
-                            weight: Font.DemiBold
-                            color: Kit.Tokens.text
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    EclipseKeyboard {
-                        id: collectionKeyboard
-                        unit: canvas.boardUnit
-                        pixelScale: canvas.unit
-                        typist: nameTypist
-                        focus: collectionsModel.typingOpen
-                        activeFocusOnKeys: collectionsModel.typingOpen && !canvas.splashShown
-                        eraseIcon: canvas.view.eraseIcon ?? ""
-                        keyPrefix: canvas.view.keyPrefix ?? ""
-                        keyRingPrefix: canvas.view.keyRingPrefix ?? ""
-                        keyBgPrefix: canvas.view.keyBgPrefix ?? ""
-                        keyTextPrefix: canvas.view.keyTextPrefix ?? ""
-                    }
-                }
             }
         }
     }

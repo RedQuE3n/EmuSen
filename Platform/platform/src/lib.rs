@@ -294,6 +294,9 @@ mod tests {
         exported.extend(exports_in(include_str!("galaxia_sysinfo.rs")));
         exported.extend(exports_in(include_str!("endymion.rs")));
         exported.extend(exports_in(include_str!("endymion_devices.rs")));
+        exported.extend(exports_in(include_str!("endymion_devices/sim.rs")));
+        exported.extend(exports_in(include_str!("endymion_devices/pads.rs")));
+        exported.extend(exports_in(include_str!("endymion_devices/audio.rs")));
         exported.extend(exports_in(include_str!("endymion_bindings.rs")));
         exported.extend(exports_in(include_str!("serenity.rs")));
         exported.extend(exports_in(include_str!("serenity_device.rs")));

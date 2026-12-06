@@ -458,8 +458,8 @@ impl Emitter<'_, '_> {
     /// Forces this block to exit instead of chaining or looping after a side-effecting cold call.
     fn break_chain(&mut self) {
         self.may_break_chain = true;
-        let zero = self.b.ins().iconst(I64, 0);
-        self.b.def_var(self.stop_var, zero);
+        let sentinel = self.b.ins().iconst(I64, i64::MIN);
+        self.b.def_var(self.stop_var, sentinel);
     }
 
     /// Hands off to the native chaining trampoline unless chaining is disabled or broken on this path.
@@ -471,7 +471,8 @@ impl Emitter<'_, '_> {
         }
         if self.may_break_chain {
             let stop = self.b.use_var(self.stop_var);
-            let ok = self.b.ins().icmp_imm_s(IntCC::NotEqual, stop, 0);
+            let sentinel = self.b.ins().iconst(I64, i64::MIN);
+            let ok = self.b.ins().icmp(IntCC::NotEqual, stop, sentinel);
             let chain_blk = self.b.create_block();
             let broken_blk = self.b.create_block();
             self.b.set_cold_block(broken_blk);
@@ -533,10 +534,10 @@ impl Emitter<'_, '_> {
         let bus = self.bus;
         let call = self.b.ins().call_indirect(self.handler, f, &[cpu, bus, w]);
         let answer = self.b.inst_results(call)[0];
-        self.reload(writes);
         let raised = self.b.ins().icmp_imm_s(IntCC::Equal, answer, ops::RAISED as i64);
         let (consumed, done) = (self.consumed, self.done);
         self.exit_if(raised, |e| e.exit(RAISED, k, consumed, done));
+        self.reload(writes);
         answer
     }
 

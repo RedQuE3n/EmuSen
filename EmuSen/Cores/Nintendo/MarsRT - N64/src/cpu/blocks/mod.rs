@@ -634,7 +634,7 @@ fn compiled(
     let exit = {
         let bus_ptr = bus as *mut MemoryBus;
         let _guard = DeferredSpGuard(bus_ptr);
-        // SAFETY: the code was compiled for this `CallConv::Tail` signature; it borrows the two halves and context for the call alone.
+        // SAFETY: the code was compiled for the trampoline's host C-ABI block signature and borrows cpu, bus, and x for the call alone.
         unsafe { jit::enter(code, cpu, bus_ptr, &mut x, entry, entry_cycles, before) }
     };
     // SAFETY: the shadow outlives the call, and nothing else holds it.

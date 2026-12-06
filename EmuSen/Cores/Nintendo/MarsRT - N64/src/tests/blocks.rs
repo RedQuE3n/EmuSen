@@ -1646,3 +1646,47 @@ fn clear_reset_and_over_budget_clear_jump_cache() {
     }
     assert!(subject.blocks.jit.flushes >= 2);
 }
+
+#[test]
+fn trapping_call_after_inline_write_preserves_dirty_cached_gpr() {
+    // Inline write to r8 followed by trapping ADDI, trapping ADD, and CU1=0 MFC1 targeting r8.
+    let program = [
+        addiu(8, 0, 0x42),
+        i_type(0x08, 9, 8, 1),
+        addiu(8, 0, 0x43),
+        r_type(9, 10, 8, 0, 0x20),
+        addiu(8, 0, 0x44),
+        cop1_xfer(0x00, 8, 2),
+        addiu(11, 11, 1),
+        bne(11, 12, -8),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &program);
+    // Handler accumulates r8 into r20 before stepping over the trapping instruction.
+    for (i, &word) in [addu(20, 20, 8), addiu(27, 27, 1), 0x401A_7000, 0x275A_0004, 0x409A_7000, ERET].iter().enumerate() {
+        put(&mut m, 0x180 + 4 * i as u32, word);
+    }
+    m.cpu.cop0[STATUS] = 0x1000_0000;
+    m.cpu.gpr[8] = 0x1111_2222;
+    m.cpu.gpr[9] = 0x7FFF_FFFF;
+    m.cpu.gpr[10] = 1;
+    m.cpu.gpr[11] = 0;
+    m.cpu.gpr[12] = 40;
+    m.cpu.gpr[20] = 0;
+    m.cpu.gpr[27] = 0;
+    m.cpu.cop0_written(&m.bus);
+
+    let subject = lockstep(&m, 4_000, 31, "trapping call after dirty inline write");
+    assert_eq!(subject.cpu.gpr[27], 120);
+    assert_eq!(subject.cpu.gpr[20], 40 * (0x42 + 0x43 + 0x44));
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.threshold = 1;
+        verified.blocks.synchronous = true;
+        verified.blocks.configure(tier, true);
+        verified.run_steps(4_000);
+        assert_eq!(verified.cpu.gpr[20], 40 * (0x42 + 0x43 + 0x44));
+    }
+}

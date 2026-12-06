@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::Skip;
+use crate::face::{Byte, Cycle, ExecutionFace, Face};
 use crate::memory::bus::{MemoryBus, RDRAM_SIZE, RDRAM_SIZE_EXPANDED};
 use crate::memory::controller::ControllerPak;
 use crate::cpu::cop0::{COMPARE, CONFIG, CONFIG_AT_RESET, PROCESSOR_ID, PROCESSOR_ID_REGISTER, STATUS};
@@ -60,12 +61,61 @@ pub struct Options {
     pub scale: i32,
     /// `DpInterface.Gpu`: the multiple shaded on a compute device when one exists; the machine's picture is never the device's.
     pub gpu: bool,
+    /// Execution face controlling CPU/RSP scheduling (`Cycle` oracle or `Byte` fast face).
+    pub face: ExecutionFace,
 }
 
 impl Default for Options {
     fn default() -> Self {
         let verify = cfg!(debug_assertions) || std::env::var("EMUSEN_MARSRT_VERIFY_RDP").is_ok_and(|v| v == "1");
-        Options { idle_skip: true, rsp_whole: true, threaded_rdp: false, rdp_workers: 1, deferred: false, verify_rdp: verify, scale: 1, gpu: false }
+        Options { idle_skip: true, rsp_whole: true, threaded_rdp: false, rdp_workers: 1, deferred: false, verify_rdp: verify, scale: 1, gpu: false, face: ExecutionFace::default() }
+    }
+}
+
+/// RAII guard that arms `Byte` face RSP batching and flushes any open round on exit.
+struct ByteModeGuard {
+    bus: *mut MemoryBus,
+    flush_on_drop: bool,
+}
+
+impl ByteModeGuard {
+    fn enter(bus: &mut MemoryBus, resume_open: bool) -> Self {
+        if !resume_open {
+            if *bus.sp_byte_mode {
+                bus.sp_flush_byte();
+            }
+            *bus.sp_byte_mode = true;
+            *bus.sp_synced_cycle = bus.cycles;
+            *bus.sp_deferred = !bus.sp.processor.halted;
+        } else {
+            *bus.sp_byte_mode = true;
+        }
+        ByteModeGuard { bus: bus as *mut MemoryBus, flush_on_drop: true }
+    }
+}
+
+/// Flushes and disarms any open Byte-face round before entering a Cycle-face loop.
+#[inline(always)]
+fn disarm_byte_mode(bus: &mut MemoryBus) {
+    if *bus.sp_byte_mode {
+        bus.sp_flush_byte();
+        *bus.sp_deferred = false;
+        *bus.sp_byte_mode = false;
+    }
+}
+
+impl Drop for ByteModeGuard {
+    fn drop(&mut self) {
+        if !self.flush_on_drop {
+            return;
+        }
+        // SAFETY: the guard holds exclusive access to `bus` for the duration of the Byte execution scope.
+        unsafe {
+            let bus = &mut *self.bus;
+            bus.sp_flush_byte();
+            *bus.sp_deferred = false;
+            *bus.sp_byte_mode = false;
+        }
     }
 }
 
@@ -229,6 +279,7 @@ pub fn hand_off(bus: &mut MemoryBus, cpu: &mut Cpu, rom: Arc<RomImage>) {
         bus.sp_imem[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
     }
     bus.sp.decoded.invalidate_horizon();
+    bus.sp_clear_poll();
     let size_at = if rom.cic == Cic::Nus6105 { boot::MEMORY_SIZE_AT_6105 } else { boot::MEMORY_SIZE_AT } as usize;
     let size = bus.rdram.len() as u32;
     bus.rdram[size_at..size_at + 4].copy_from_slice(&size.to_be_bytes());
@@ -284,27 +335,53 @@ impl Machine {
 
     /// `Settle`, which a C# save runs before it writes.
     pub fn settle(&mut self) {
+        if self.options.face == ExecutionFace::Byte || *self.bus.sp_byte_mode {
+            self.bus.sp_flush_byte();
+            *self.bus.sp_deferred = false;
+            *self.bus.sp_byte_mode = false;
+        }
         self.bus.settle();
+    }
+
+    /// Switches execution face at a quiet boundary, settling any open round first.
+    pub fn set_face(&mut self, face: ExecutionFace) {
+        if self.options.face != face {
+            self.settle();
+            self.options.face = face;
+        }
     }
 
     /// `RunFrame` without rendering or the debugger: to the VI's next field, or the cap; `RunQuietly` with the idle loop.
     pub fn run_frame(&mut self) {
+        match self.options.face {
+            ExecutionFace::Cycle => self.run_frame_in::<Cycle>(),
+            ExecutionFace::Byte => self.run_frame_in::<Byte>(),
+        }
+    }
+
+    /// Monomorphized frame loop for execution face `F`.
+    pub fn run_frame_in<F: Face>(&mut self) {
         self.apply_threads();
         let start = self.bus.cycles;
         let fields = self.bus.vi.fields;
         let cap_at = start + CYCLE_CAP;
         let Options { idle_skip, rsp_whole, .. } = *self.options;
         let (cpu, bus) = (&mut self.cpu, &mut self.bus);
+        if !F::BYTE {
+            disarm_byte_mode(bus);
+        }
+        let _byte_guard = F::BYTE.then(|| ByteModeGuard::enter(bus, false));
         if self.blocks.on {
-            self.blocks.run_frame(cpu, bus, cap_at, idle_skip, rsp_whole);
+            self.blocks.run_frame_in::<F>(cpu, bus, cap_at, idle_skip, rsp_whole);
         } else {
             while bus.vi.fields == fields && bus.cycles < cap_at {
-                if idle_skip && cpu.pc == cpu.run.idle_at && cpu.try_idle(bus, cap_at, rsp_whole) {
+                if idle_skip && cpu.pc == cpu.run.idle_at && cpu.try_idle_in::<F>(bus, cap_at, rsp_whole) {
                     continue;
                 }
-                cpu.step(bus);
+                cpu.step_in::<F, false>(bus);
             }
         }
+        drop(_byte_guard);
         self.last_frame_cycles = self.bus.cycles - start;
         self.total_frames += 1;
     }
@@ -316,14 +393,28 @@ impl Machine {
     /// begins the frame's clock again at the next call, as C#'s `RunFrame` does. Exact: it computes what `run_frame` computes
     /// (Mars_Native.md §6.5).
     pub fn run_frame_debug(&mut self, unchecked: bool, continuing: bool) -> u32 {
+        match self.options.face {
+            ExecutionFace::Cycle => self.run_frame_debug_in::<Cycle>(unchecked, continuing),
+            ExecutionFace::Byte => self.run_frame_debug_in::<Byte>(unchecked, continuing),
+        }
+    }
+
+    /// Monomorphized observed debugger frame loop for execution face `F`.
+    pub fn run_frame_debug_in<F: Face>(&mut self, unchecked: bool, continuing: bool) -> u32 {
         self.apply_threads();
         let (cpu, bus) = (&mut self.cpu, &mut self.bus);
         cpu.hooks.stop_detail = 0;
-        if !(continuing && cpu.hooks.frame_open) {
+        let frame_continuing = continuing && cpu.hooks.frame_open;
+        if !frame_continuing {
             cpu.hooks.frame_open = true;
             cpu.hooks.frame_start = bus.cycles;
             cpu.hooks.frame_fields = bus.vi.fields;
         }
+        let resume_open = frame_continuing && *bus.sp_byte_mode;
+        if !F::BYTE {
+            disarm_byte_mode(bus);
+        }
+        let mut byte_guard = F::BYTE.then(|| ByteModeGuard::enter(bus, resume_open));
         let (start, fields) = (cpu.hooks.frame_start, cpu.hooks.frame_fields);
         let cap_at = start + CYCLE_CAP;
         let mut unchecked = unchecked;
@@ -336,6 +427,11 @@ impl Machine {
                     why |= stop::READ;
                 }
                 if why != stop::FRAME {
+                    if why == stop::RING
+                        && let Some(guard) = byte_guard.as_mut()
+                    {
+                        guard.flush_on_drop = false;
+                    }
                     cpu.hooks.flush();
                     return why;
                 }
@@ -348,7 +444,7 @@ impl Machine {
                 None
             };
             cpu.hooks.record(pc);
-            cpu.step_hooked(bus);
+            cpu.step_in::<F, true>(bus);
             if let Some(prev) = prev_raster {
                 let cur_frame = self.total_frames as u64 + u64::from(bus.vi.fields != fields);
                 let cur = bus.vi.raster_pos(bus.cycles, cur_frame, cart_pal);
@@ -371,6 +467,7 @@ impl Machine {
                 }
             }
         }
+        drop(byte_guard);
         if cpu.hooks.cdl_armed[crate::ffi::space::RDRAM as usize] && (self.bus.vi.registers[0] & 3) >= 2 {
             let bpp = if (self.bus.vi.registers[0] & 3) == 3 { 4usize } else { 2usize };
             let origin = (self.bus.vi.registers[1] & 0x00FF_FFFF) as usize;
@@ -405,17 +502,30 @@ impl Machine {
     /// The signal processor through its decoded table or the interpreter; exact either way, and it survives a state load (Mars_Native.md §6.12).
     pub fn set_rsp_blocks(&mut self, on: bool) {
         self.bus.sp.decoded.on = on;
+        self.bus.sp_clear_poll();
     }
 
     /// The interpreter alone, as the corpus runs it: `Cpu.Step`, the given number of times; through the blocks when they are on.
     pub fn run_steps(&mut self, steps: u64) {
+        match self.options.face {
+            ExecutionFace::Cycle => self.run_steps_in::<Cycle>(steps),
+            ExecutionFace::Byte => self.run_steps_in::<Byte>(steps),
+        }
+    }
+
+    /// Monomorphized exact-step loop for execution face `F`.
+    pub fn run_steps_in<F: Face>(&mut self, steps: u64) {
         self.apply_threads();
         let (cpu, bus) = (&mut self.cpu, &mut self.bus);
+        if !F::BYTE {
+            disarm_byte_mode(bus);
+        }
+        let _byte_guard = F::BYTE.then(|| ByteModeGuard::enter(bus, false));
         if self.blocks.on {
-            return self.blocks.run_steps(cpu, bus, steps);
+            return self.blocks.run_steps_in::<F>(cpu, bus, steps);
         }
         for _ in 0..steps {
-            cpu.step(bus);
+            cpu.step_in::<F, false>(bus);
         }
     }
 

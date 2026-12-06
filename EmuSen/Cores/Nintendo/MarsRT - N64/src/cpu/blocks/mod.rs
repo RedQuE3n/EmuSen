@@ -13,6 +13,7 @@ use crate::cpu::cop0::ENTRY_HI;
 use crate::cpu::interp::{KERNEL_DIRECT_BASE, KERNEL_DIRECT_SIZE};
 use crate::cpu::segments::{self, Mode, Segment};
 use crate::cpu::tlb::TlbResult;
+use crate::face::{Cycle, Face, round_end};
 use crate::memory::bus::{MemoryBus, RDRAM_PAGES};
 use crate::memory::dp_threads::site;
 use crate::memory::ram::Ram;
@@ -389,9 +390,14 @@ impl Blocks {
 
     /// One block where one can run, or one interpreter step where none can (Mars_Recompiler.md §3.1).
     pub fn step(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, cap_at: i64, fields: i64, idle_skip: bool) {
+        self.step_in::<Cycle>(cpu, bus, cap_at, fields, idle_skip);
+    }
+
+    /// Face-parameterized block dispatch: 1-cycle safe_steps on `Cycle`, 64-cycle rounds on `Byte`.
+    pub fn step_in<F: Face>(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, cap_at: i64, fields: i64, idle_skip: bool) {
         let pc = cpu.pc;
         if cpu.branch_pending || cpu.run.mode != Mode::Kernel || pc & 3 != 0 || cpu.extra_cycles != 0 {
-            return self.interpret(cpu, bus);
+            return self.interpret_in::<F>(cpu, bus);
         }
         let direct = pc.wrapping_sub(KERNEL_DIRECT_BASE) < KERNEL_DIRECT_SIZE;
         let (physical, page_mask) = if direct {
@@ -399,12 +405,12 @@ impl Blocks {
         } else {
             match self.mapped(cpu, pc) {
                 Some(found) => found,
-                None => return self.interpret(cpu, bus),
+                None => return self.interpret_in::<F>(cpu, bus),
             }
         };
         let size = bus.rdram.len() as u32;
         if physical >= size {
-            return self.interpret(cpu, bus);
+            return self.interpret_in::<F>(cpu, bus);
         }
         if cpu.soft_tlb.rdram_len() != size {
             cpu.soft_tlb.set_rdram_len(size);
@@ -442,7 +448,7 @@ impl Blocks {
             }
         };
         if block.refused || (!direct && (physical & page_mask) + block.words * 4 > page_bytes) {
-            return self.interpret(cpu, bus);
+            return self.interpret_in::<F>(cpu, bus);
         }
         block.runs = block.runs.saturating_add(1);
 
@@ -452,7 +458,7 @@ impl Blocks {
         let asserted = bus.mi.asserted();
         if (cpu.run.recheck || asserted != cpu.run.asserted_seen) && cpu.check_interrupts(asserted).is_err() {
             cpu.enter_exception();
-            bus.tick(1);
+            bus.tick_in::<F>(1);
             if let Some(s) = shadow.as_deref_mut() {
                 s.follow((cpu, bus), "an interrupt at a block's entry");
             }
@@ -466,7 +472,14 @@ impl Blocks {
         if tier >= Tier::Compiled {
             let stop = (*bus.next_event).min(cpu.run.timer_due).min(cap_at);
             let halted = bus.sp.processor.halted;
-            let (variant, beside, defer_sp, effective_stop) = if halted {
+            let (variant, beside, defer_sp, effective_stop) = if F::BYTE {
+                let byte_stop = if halted || (bus.sp_poll_active() && !verify) {
+                    stop
+                } else {
+                    stop.min(round_end(*bus.sp_synced_cycle))
+                };
+                (&mut block.quiet, false, false, byte_stop)
+            } else if halted {
                 (&mut block.quiet, false, false, stop)
             } else if beside_variant {
                 (&mut block.beside, true, false, stop)
@@ -477,7 +490,7 @@ impl Blocks {
                     0
                 };
                 if safe < block.max_cycles {
-                    decoded::run(cpu, bus, block, pc, cap_at, fields, shadow.as_deref_mut());
+                    decoded::run_in::<F>(cpu, bus, block, pc, cap_at, fields, shadow.as_deref_mut());
                     stats.instructions += (cpu.instructions - before) as u64;
                     return;
                 }
@@ -506,7 +519,7 @@ impl Blocks {
                     }
                     let block_shadow = if defer_sp { None } else { shadow.as_deref_mut() };
                     let idle_at = if idle_skip { cpu.run.idle_at } else { u64::MAX };
-                    let stepped = compiled(cpu, bus, code, pc, effective_stop, jump_cache.as_ptr(), idle_at, block_shadow);
+                    let stepped = compiled_in::<F>(cpu, bus, code, pc, effective_stop, jump_cache.as_ptr(), idle_at, block_shadow);
                     if defer_sp
                         && let Some(s) = shadow.as_deref_mut()
                     {
@@ -526,7 +539,7 @@ impl Blocks {
                 stats.refused_near_stop += 1;
             }
         }
-        decoded::run(cpu, bus, block, pc, cap_at, fields, shadow.as_deref_mut());
+        decoded::run_in::<F>(cpu, bus, block, pc, cap_at, fields, shadow.as_deref_mut());
         stats.instructions += (cpu.instructions - before) as u64;
     }
 
@@ -536,9 +549,9 @@ impl Blocks {
     }
 
     #[inline(always)]
-    fn interpret(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus) {
+    fn interpret_in<F: Face>(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus) {
         self.stats.stepped += 1;
-        cpu.step(bus);
+        cpu.step_in::<F, false>(bus);
         if let Some(s) = self.shadow.as_deref_mut() {
             s.follow((cpu, bus), "an interpreter step");
         }
@@ -546,35 +559,45 @@ impl Blocks {
 
     /// The frame's loop, `RunQuietly` with the idle skip, through the blocks; with the verifier on, an interpreter beside it.
     pub fn run_frame(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, cap_at: i64, idle_skip: bool, rsp_whole: bool) {
+        self.run_frame_in::<Cycle>(cpu, bus, cap_at, idle_skip, rsp_whole);
+    }
+
+    /// Face-parameterized frame loop through blocks.
+    pub fn run_frame_in<F: Face>(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, cap_at: i64, idle_skip: bool, rsp_whole: bool) {
         let fields = bus.vi.fields;
-        self.begin(cpu, bus);
+        self.begin_in::<F>(cpu, bus);
         while bus.vi.fields == fields && bus.cycles < cap_at {
-            if idle_skip && cpu.pc == cpu.run.idle_at && cpu.try_idle(bus, cap_at, rsp_whole) {
+            if idle_skip && cpu.pc == cpu.run.idle_at && cpu.try_idle_in::<F>(bus, cap_at, rsp_whole) {
                 if let Some(s) = self.shadow.as_deref_mut() {
                     assert!(s.reference.idle(cap_at, rsp_whole), "the interpreter's machine was not at the idle loop the blocks' was");
                     s.check((cpu, bus), "the idle loop");
                 }
                 continue;
             }
-            self.step(cpu, bus, cap_at, fields, idle_skip);
+            self.step_in::<F>(cpu, bus, cap_at, fields, idle_skip);
         }
         self.end(cpu, bus);
     }
 
     /// Exactly `steps` of the interpreter's steps, a raise counting as one: a block may run only as many cycles as steps remain, and each costs one at least (Mars_Recompiler.md §6).
     pub fn run_steps(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, steps: u64) {
-        self.begin(cpu, bus);
+        self.run_steps_in::<Cycle>(cpu, bus, steps);
+    }
+
+    /// Face-parameterized exact-step loop through blocks.
+    pub fn run_steps_in<F: Face>(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, steps: u64) {
+        self.begin_in::<F>(cpu, bus);
         let taken = |c: &Cpu| (c.instructions + c.run.exceptions) as u64;
         let end = taken(cpu) + steps;
         while taken(cpu) < end {
             let cap_at = bus.cycles + (end - taken(cpu)) as i64;
-            self.step(cpu, bus, cap_at, bus.vi.fields, false);
+            self.step_in::<F>(cpu, bus, cap_at, bus.vi.fields, false);
         }
         self.end(cpu, bus);
     }
 
-    fn begin(&mut self, cpu: &Cpu, bus: &MemoryBus) {
-        self.shadow = (self.verify && bus.dp.threads.is_none()).then(|| verify::of(cpu, bus));
+    fn begin_in<F: Face>(&mut self, cpu: &Cpu, bus: &MemoryBus) {
+        self.shadow = (self.verify && bus.dp.threads.is_none()).then(|| verify::of(cpu, bus, F::KIND));
         // Code is never freed one block at a time; past the bound the compiler's memory goes whole, and every block with it.
         if self.jit.over_budget() {
             self.clear();
@@ -592,14 +615,14 @@ struct DeferredSpGuard(*mut MemoryBus);
 
 impl Drop for DeferredSpGuard {
     fn drop(&mut self) {
-        // SAFETY: `compiled` holds exclusive access to `bus` until the block call returns or unwinds.
+        // SAFETY: `compiled_in` holds exclusive access to `bus` until the block call returns or unwinds.
         unsafe { (*self.0).sp_flush_deferred() };
     }
 }
 
 /// A compiled block's run, and what its exit leaves the dispatcher: the step's tail, as the interpreter would have run it.
 #[allow(clippy::too_many_arguments)]
-fn compiled(
+fn compiled_in<F: Face>(
     cpu: &mut Cpu,
     bus: &mut MemoryBus,
     code: jit::Code,
@@ -633,7 +656,7 @@ fn compiled(
     };
     let exit = {
         let bus_ptr = bus as *mut MemoryBus;
-        let _guard = DeferredSpGuard(bus_ptr);
+        let _guard = (!F::BYTE).then(|| DeferredSpGuard(bus_ptr));
         // SAFETY: the code was compiled for the trampoline's host C-ABI block signature and borrows cpu, bus, and x for the call alone.
         unsafe { jit::enter(code, cpu, bus_ptr, &mut x, entry, entry_cycles, before) }
     };
@@ -646,13 +669,13 @@ fn compiled(
                 cpu.last_count = bus.count();
             }
             cpu.enter_exception();
-            bus.tick(1);
+            bus.tick_in::<F>(1);
             if let Some(s) = shadow {
                 s.follow((cpu, bus), "a raise in compiled code");
             }
         }
         _ => {
-            bus.tick(1 + cpu.extra_cycles as i64);
+            bus.tick_in::<F>(1 + cpu.extra_cycles as i64);
             cpu.extra_cycles = 0;
             cpu.instructions += 1;
             if bus.cycles >= cpu.run.timer_due {

@@ -104,6 +104,14 @@ pub struct SpInterface {
     pub trace: Skip<Option<Box<Trace>>>,
     /// IMEM decoded a word at a time, each entry checked against IMEM before it runs; in no state (Mars_Native.md §6.12).
     pub decoded: Skip<Decoded>,
+    /// True when RSP is latched in a proven idempotent poll-safe loop under Byte face.
+    pub poll_latched: Skip<bool>,
+    /// Instruction length of the latched poll-safe loop.
+    pub poll_loop_len: Skip<u8>,
+    /// IMEM generation at which `poll_latched` was verified.
+    pub poll_imem_gen: Skip<u64>,
+    /// Last poll-safe target PC that failed fixed-point check, skipped until next MMIO change.
+    pub poll_skip_pc: Skip<Option<u32>>,
 }
 
 impl State for SpInterface {
@@ -126,6 +134,9 @@ impl State for SpInterface {
         self.semaphore = r.bool()?; // _semaphore
         self.signals = r.u32()?; // _signals
         self.single_step = r.bool()?; // _singleStep
+        *self.poll_latched = false;
+        *self.poll_loop_len = 0;
+        *self.poll_skip_pc = None;
         Ok(())
     }
 }
@@ -343,7 +354,120 @@ impl MemoryBus {
         if sp.decoded.on { sp.decoded.run(&mut core, budget) } else { core.run(budget) }
     }
 
+    /// Clears Byte-face poll-latch and probe-skip state after any external RSP/DP mutation.
+    #[inline(always)]
+    pub fn sp_clear_poll(&mut self) {
+        *self.sp.poll_latched = false;
+        *self.sp.poll_skip_pc = None;
+    }
+
+    /// Catches up any deferred RSP ticks and clears poll state before an external/debugger write.
+    #[inline(always)]
+    pub fn sp_prepare_external_write(&mut self) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
+        self.sp_clear_poll();
+    }
+
+    /// Re-syncs Byte-face deferred tracking after an external write changes `sp.processor.halted`.
+    #[inline(always)]
+    pub fn sp_sync_halted(&mut self, was_halted: bool) {
+        if was_halted != self.sp.processor.halted {
+            *self.sp_synced_cycle = self.cycles;
+            if *self.sp_byte_mode {
+                *self.sp_deferred = !self.sp.processor.halted;
+            }
+        }
+    }
+
+    /// Returns true when RSP is actively latched in a valid Byte-face poll loop.
+    #[inline(always)]
+    pub fn sp_poll_active(&self) -> bool {
+        *self.sp.poll_latched
+            && *self.sp.poll_loop_len > 0
+            && self.sp.decoded.on
+            && !self.sp.single_step
+            && self.sp.trace.is_none()
+            && *self.sp.poll_imem_gen == self.sp.decoded.imem_gen()
+    }
+
+    /// Runs pure RSP steps up to `budget` under Byte face without executing an event, for idle bursting.
+    #[inline]
+    pub(crate) fn rsp_run_pure_byte(&mut self, budget: u64) -> (u64, Option<(u32, u8)>) {
+        let skip_pc = self.sp.poll_skip_pc.unwrap_or(u32::MAX);
+        let was = *self.sp_deferred;
+        *self.sp_deferred = false;
+        let res = self.rsp_run_core_poll(budget, skip_pc);
+        *self.sp_deferred = was && !self.sp.processor.halted;
+        res
+    }
+
+    /// Probes one iteration of a candidate poll-safe loop; returns true if latched and finished `left`.
+    fn sp_probe_poll(&mut self, target_pc: u32, len: u8, left: &mut u64) -> bool {
+        let len_u64 = len as u64;
+        let gpr_snap = self.sp.processor.gpr;
+        let imem_before = self.sp.decoded.imem_gen();
+        self.sp_step_exact(len_u64);
+        *left -= len_u64;
+        let p = &self.sp.processor;
+        let fixed_point = !p.halted
+            && !self.sp.single_step
+            && self.sp.decoded.imem_gen() == imem_before
+            && p.pc == target_pc
+            && p.next_pc == ((target_pc + 4) & PC_MASK)
+            && p.gpr == gpr_snap;
+        if fixed_point {
+            *self.sp.poll_latched = true;
+            *self.sp.poll_loop_len = len;
+            *self.sp.poll_imem_gen = imem_before;
+            *left %= len_u64;
+            if *left > 0 {
+                self.sp_step_exact(*left);
+                if self.sp.processor.halted || self.sp.single_step {
+                    self.sp_clear_poll();
+                }
+            }
+            return true;
+        }
+        *self.sp.poll_skip_pc = Some(target_pc);
+        false
+    }
+
+    /// Finishes the remaining RSP steps of a Byte round after `rsp_run_pure_byte` stopped at an event or poll hit.
+    #[inline]
+    pub(crate) fn sp_finish_byte_round(&mut self, rem: i64, hit: Option<(u32, u8)>) {
+        if rem <= 0 || self.sp.processor.halted {
+            return;
+        }
+        let was = *self.sp_deferred;
+        *self.sp_deferred = false;
+        let mut left = rem as u64;
+        if let Some((target_pc, len)) = hit
+            && left >= len as u64
+            && self.sp_probe_poll(target_pc, len, &mut left)
+        {
+            *self.sp_deferred = was && !self.sp.processor.halted;
+            return;
+        }
+        if left > 0 && !self.sp.processor.halted {
+            self.sp_step_byte(left as i64);
+        }
+        *self.sp_deferred = was && !self.sp.processor.halted;
+    }
+
+    /// `Rsp::run` with Byte-face poll-loop detection through the decoded table.
+    #[inline(always)]
+    fn rsp_run_core_poll(&mut self, budget: u64, skip_pc: u32) -> (u64, Option<(u32, u8)>) {
+        let (sp, imem, dmem) = (&mut self.sp, &self.sp_imem, &mut self.sp_dmem);
+        let mut core = rsp::Rsp::over(Lent { p: &mut sp.processor, imem, dmem });
+        sp.decoded.run_poll(&mut core, budget, skip_pc)
+    }
+
     pub fn sp_read32(&mut self, offset: u32) -> u32 {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
         match offset & 0x1C {
             0x00 => self.sp.mem_address,
             0x04 => self.sp.dram_address,
@@ -351,6 +475,7 @@ impl MemoryBus {
             0x10 => self.sp.status_word(),
             0x14 | 0x18 => 0,
             _ => {
+                self.sp_clear_poll();
                 let held = self.sp.semaphore as u32;
                 self.sp.semaphore = true;
                 held
@@ -359,6 +484,10 @@ impl MemoryBus {
     }
 
     pub fn sp_write32(&mut self, offset: u32, value: u32) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
+        self.sp_clear_poll();
         match offset & 0x1C {
             0x00 => self.sp.mem_address = value & 0x1FF8,
             0x04 => self.sp.dram_address = value & 0x00FF_FFF8,
@@ -372,12 +501,18 @@ impl MemoryBus {
 
     /// `Pc`'s setter: the program counter is a register of its own, a page away.
     pub fn sp_set_pc(&mut self, value: u32) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
+        self.sp_clear_poll();
         let p = &mut self.sp.processor;
         p.pc = value & PC_MASK;
         p.next_pc = (p.pc + 4) & PC_MASK;
     }
 
     fn sp_write_status(&mut self, value: u32) {
+        let was_halted = self.sp.processor.halted;
+        self.sp_clear_poll();
         if asks(value, 0, false) {
             let pc = self.sp.processor.pc;
             self.sp.processor.start(pc);
@@ -414,12 +549,27 @@ impl MemoryBus {
                 self.sp.signals |= 1u32 << signal;
             }
         }
+        if was_halted && !self.sp.processor.halted {
+            *self.sp_synced_cycle = self.cycles;
+            if *self.sp_byte_mode {
+                *self.sp_deferred = true;
+            }
+        } else if self.sp.processor.halted {
+            *self.sp_synced_cycle = self.cycles;
+            if *self.sp_byte_mode {
+                *self.sp_deferred = false;
+            }
+        }
     }
 
-    /// Catches up deferred RSP cycles before any SP or DP MMIO observation mid-block.
+    /// Catches up deferred RSP cycles before any SP, DP, or MI MMIO observation mid-block.
     #[cold]
     #[inline(never)]
     pub fn sp_catch_up_deferred(&mut self) {
+        if *self.sp_byte_mode {
+            self.sp_flush_byte();
+            return;
+        }
         let delta = self.cycles - *self.sp_synced_cycle;
         if delta > 0 {
             *self.sp_synced_cycle = self.cycles;
@@ -430,10 +580,122 @@ impl MemoryBus {
         }
     }
 
+    /// Flushes Byte-face deferred RSP ticks at 2:3 RCP rate with idempotent poll-loop skipping.
+    #[inline(never)]
+    pub fn sp_flush_byte(&mut self) {
+        if self.sp.processor.halted {
+            *self.sp_synced_cycle = self.cycles;
+            *self.sp_deferred = false;
+            *self.sp.poll_latched = false;
+            return;
+        }
+        let from = *self.sp_synced_cycle;
+        let to = self.cycles;
+        if to <= from {
+            return;
+        }
+        *self.sp_synced_cycle = to;
+        let steps = crate::face::rsp_ticks_2_3(from, to);
+        if steps <= 0 {
+            return;
+        }
+        let was = *self.sp_deferred;
+        *self.sp_deferred = false;
+        self.sp_step_byte(steps);
+        *self.sp_deferred = was && !self.sp.processor.halted;
+    }
+
+    /// Runs `steps` RSP ticks under Byte face, detecting and fast-forwarding proven poll loops.
+    #[inline(never)]
+    pub(crate) fn sp_step_byte(&mut self, steps: i64) {
+        if self.sp.processor.halted || steps <= 0 {
+            return;
+        }
+        if self.sp.trace.is_some() {
+            *self.sp.poll_latched = false;
+            self.sp_step_traced(steps);
+            return;
+        }
+        if self.sp.single_step {
+            *self.sp.poll_latched = false;
+            self.rsp_step_one();
+            self.sp.processor.halted = true;
+            return;
+        }
+        if !self.sp.decoded.on {
+            *self.sp.poll_latched = false;
+            self.sp_step_exact(steps as u64);
+            return;
+        }
+        let mut left = steps as u64;
+        if *self.sp.poll_latched {
+            let len = *self.sp.poll_loop_len as u64;
+            if len > 0 && *self.sp.poll_imem_gen == self.sp.decoded.imem_gen() {
+                left %= len;
+                if left == 0 {
+                    return;
+                }
+                self.sp_step_exact(left);
+                if self.sp.processor.halted || self.sp.single_step {
+                    *self.sp.poll_latched = false;
+                }
+                return;
+            }
+            *self.sp.poll_latched = false;
+        }
+        let mut skip_pc = self.sp.poll_skip_pc.unwrap_or(u32::MAX);
+        loop {
+            let (ran, hit) = self.rsp_run_core_poll(left, skip_pc);
+            left -= ran;
+            if let Some((target_pc, len)) = hit {
+                if self.sp_probe_poll(target_pc, len, &mut left) {
+                    return;
+                }
+                skip_pc = target_pc;
+                if left == 0 || self.sp.processor.halted {
+                    return;
+                }
+                continue;
+            }
+            if left == 0 {
+                return;
+            }
+            self.rsp_event();
+            if self.sp.single_step {
+                self.sp.processor.halted = true;
+                return;
+            }
+            left -= 1;
+            if left == 0 || self.sp.processor.halted {
+                return;
+            }
+        }
+    }
+
+    fn sp_step_exact(&mut self, mut left: u64) {
+        while left > 0 && !self.sp.processor.halted {
+            let ran = self.rsp_run_core(left);
+            left -= ran;
+            if left == 0 {
+                return;
+            }
+            self.rsp_event();
+            if self.sp.single_step {
+                self.sp.processor.halted = true;
+                return;
+            }
+            left -= 1;
+        }
+    }
+
     /// Flushes remaining deferred RSP cycles at block exit or unwind and clears the deferred flag.
     #[inline(always)]
     pub fn sp_flush_deferred(&mut self) {
         if *self.sp_deferred {
+            if *self.sp_byte_mode {
+                self.sp_flush_byte();
+                return;
+            }
             let delta = self.cycles - *self.sp_synced_cycle;
             *self.sp_deferred = false;
             if delta > 0 {

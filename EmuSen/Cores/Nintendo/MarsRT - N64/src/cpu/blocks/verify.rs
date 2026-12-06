@@ -4,25 +4,30 @@
 use emusen_jit::verify::{Reference, Verifier};
 
 use crate::cpu::Cpu;
+use crate::face::{Byte, Cycle, ExecutionFace};
 use crate::memory::bus::MemoryBus;
 
 /// The interpreter's machine, a step behind or level with the one the blocks run.
 pub struct Interpreter {
     pub cpu: Cpu,
     pub bus: MemoryBus,
+    pub face: ExecutionFace,
 }
 
 /// The interpreter beside the blocks, and the steps it has taken.
 pub type Shadow = Verifier<Interpreter>;
 
-pub fn of(cpu: &Cpu, bus: &MemoryBus) -> Box<Shadow> {
-    Box::new(Verifier::new(Interpreter { cpu: cpu.clone(), bus: bus.clone() }))
+pub fn of(cpu: &Cpu, bus: &MemoryBus, face: ExecutionFace) -> Box<Shadow> {
+    Box::new(Verifier::new(Interpreter { cpu: cpu.clone(), bus: bus.clone(), face }))
 }
 
 impl Interpreter {
     /// The idle loop, which both run by the same code, from the same state.
     pub fn idle(&mut self, cap_at: i64, rsp_whole: bool) -> bool {
-        self.cpu.try_idle(&mut self.bus, cap_at, rsp_whole)
+        match self.face {
+            ExecutionFace::Cycle => self.cpu.try_idle_in::<Cycle>(&mut self.bus, cap_at, rsp_whole),
+            ExecutionFace::Byte => self.cpu.try_idle_in::<Byte>(&mut self.bus, cap_at, rsp_whole),
+        }
     }
 }
 
@@ -30,7 +35,10 @@ impl Reference for Interpreter {
     type Subject<'a> = (&'a Cpu, &'a MemoryBus);
 
     fn step(&mut self) {
-        self.cpu.step(&mut self.bus);
+        match self.face {
+            ExecutionFace::Cycle => self.cpu.step_in::<Cycle, false>(&mut self.bus),
+            ExecutionFace::Byte => self.cpu.step_in::<Byte, false>(&mut self.bus),
+        }
     }
 
     /// Everything a step can change but RDRAM, which `differs_whole` compares.
@@ -49,8 +57,43 @@ impl Reference for Interpreter {
             && self.bus.vi == bus.vi
             && self.bus.ai == bus.ai;
         (!same).then(|| {
+            let mut parts = Vec::new();
+            if a != b {
+                parts.push("cpu");
+            }
+            if run(a) != run(b) {
+                parts.push("run");
+            }
+            if self.bus.cycles != bus.cycles {
+                parts.push("cycles");
+            }
+            if self.bus.count_bias != bus.count_bias {
+                parts.push("count_bias");
+            }
+            if *self.bus.next_event != *bus.next_event {
+                parts.push("next_event");
+            }
+            if self.bus.mi != bus.mi {
+                parts.push("mi");
+            }
+            if self.bus.sp != bus.sp {
+                parts.push("sp");
+            }
+            if self.bus.si != bus.si {
+                parts.push("si");
+            }
+            if self.bus.pi != bus.pi {
+                parts.push("pi");
+            }
+            if self.bus.vi != bus.vi {
+                parts.push("vi");
+            }
+            if self.bus.ai != bus.ai {
+                parts.push("ai");
+            }
             format!(
-                "interpreter pc {:X} current {:X} next {:X} pending {} slot {} instructions {} cycles {} last_count {}; blocks pc {:X} current {:X} next {:X} pending {} slot {} instructions {} cycles {} last_count {}; registers {}; run {:?} vs {:?}",
+                "diff {:?}; interpreter pc {:X} current {:X} next {:X} pending {} slot {} instructions {} cycles {} last_count {}; blocks pc {:X} current {:X} next {:X} pending {} slot {} instructions {} cycles {} last_count {}; registers {}; run {:?} vs {:?}",
+                parts,
                 a.pc,
                 a.current_pc,
                 a.next_pc,

@@ -11,6 +11,7 @@ use emusen_native::debug::{Hooks, cdl_cfg, cdl_write, disasm, hw_event, hw_event
 use emusen_native::ffi::{StateMachine, Status};
 
 use super::{Core, PHASES, STATUS_NOT_A_ROM, space};
+use crate::face::ExecutionFace;
 use crate::machine::{Machine, SNAPSHOT_VERSION, STATE_VERSION};
 use crate::memory::bus::StateShape;
 use crate::rom::RomImage;
@@ -69,6 +70,7 @@ fn pak_port(which: u32) -> Option<usize> {
 /// The run-scope settings as one value, so a group is applied only when it changed (Mars_Native.md §6.4.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Values {
+    pub face: ExecutionFace,
     pub idle_skip: bool,
     pub rsp_whole: bool,
     pub threaded: bool,
@@ -89,6 +91,9 @@ impl Values {
     fn with(mut self, s: &Settings) -> Values {
         let switch = |key: &str, was: bool| s.get(key).map_or(was, |v| v == "true");
         let count = |key: &str, was: i64| s.get(key).and_then(|v| v.parse::<i64>().ok()).unwrap_or(was);
+        if let Some(v) = s.get(EXECUTION_FACE).and_then(ExecutionFace::parse) {
+            self.face = v;
+        }
         self.idle_skip = switch(IDLE_SKIP, self.idle_skip);
         self.rsp_whole = switch(RSP_WHOLE, self.rsp_whole);
         self.threaded = switch(THREADED_RDP, self.threaded);
@@ -108,6 +113,7 @@ impl Values {
     }
 }
 
+pub const EXECUTION_FACE: &str = "execution_face";
 pub const EXPANSION_PAK: &str = "ExpansionPak";
 pub const BOOT: &str = "Boot";
 pub const THREADED_RDP: &str = "ThreadedRdp";
@@ -148,6 +154,33 @@ fn choices(values: &[(&str, &str)]) -> SettingKind {
 pub fn schema() -> Vec<Setting> {
     let exact = || Effect::Exact;
     let mut list = vec![
+        Setting {
+            key: EXECUTION_FACE.into(),
+            label: "Execution face".into(),
+            help: "Chooses how MarsRT schedules the VR4300 and RSP. Both faces share the exact same CPU, FPU, TLB, RDP, VI, AI, and SI semantics, zero per-game hacks, and identical save states. Byte batches CPU/RSP sync into deterministic 64-cycle rounds (flushing immediately on any RCP register or memory access), clocks the RSP at the N64's hardware 62.5 MHz (2:3) RCP rate, and skips proven no-op RSP spin polls. Cycle runs the 1-cycle CPU/RSP lockstep reference oracle.".into(),
+            kind: SettingKind::Choice(vec![
+                Choice {
+                    value: "byte".into(),
+                    label: "Byte (Fast)".into(),
+                    help: Some("64-cycle deterministic CPU/RSP rounds, 62.5 MHz (2:3) RCP clock, and idempotent RSP spin-poll skipping.".into()),
+                },
+                Choice {
+                    value: "cycle".into(),
+                    label: "Cycle (Reference)".into(),
+                    help: Some("1-cycle CPU/RSP lockstep reference oracle.".into()),
+                },
+            ]),
+            default: "cycle".into(),
+            scope: Scope::Run,
+            category: None,
+            effect: Effect::Accuracy {
+                cost: "Cycle runs 1-cycle CPU/RSP lockstep and is slower in Rareware titles (GoldenEye 007, Donkey Kong 64, Perfect Dark); Byte keeps identical results while scheduling RSP at 64-cycle rounds and 62.5 MHz.".into(),
+                accurate: "cycle".into(),
+            },
+            advanced: false,
+            hidden: false,
+            restart: false,
+        },
         switch(THREADED_RDP, "Draw on a separate thread", "The display processor runs its lists on a thread of its own, behind marks on the memory it reaches. Exact: frame for frame the machine on one thread.", true, Scope::Run, exact()),
         Setting {
             key: RDP_WORKERS.into(),
@@ -226,6 +259,7 @@ impl Values {
 /// The run-scope values the schema's defaults give.
 fn defaults() -> Values {
     Values {
+        face: ExecutionFace::Cycle,
         idle_skip: true,
         rsp_whole: true,
         threaded: true,
@@ -278,6 +312,9 @@ impl Core {
     pub fn apply(&mut self, want: Values) {
         let fresh = self.applied.is_none();
         let was = self.applied.unwrap_or(want);
+        if fresh || want.face != was.face {
+            self.machine.set_face(want.face);
+        }
         if fresh || (want.idle_skip, want.rsp_whole) != (was.idle_skip, was.rsp_whole) {
             self.machine.options.idle_skip = want.idle_skip;
             self.machine.options.rsp_whole = want.rsp_whole;
@@ -297,22 +334,31 @@ impl Core {
     /// The signal processor's coverage armed as the hooks say, and what it recorded since the last drain moved into the hooks'
     /// bitmap for processor 1, which `debug_coverage` drains (Mars_Native.md §7.3).
     fn sync_rsp_coverage(&mut self) {
-        let hooks = &mut self.machine.cpu.hooks.shared;
-        let trace = &mut self.machine.bus.sp.trace;
-        if let Some(Some(c)) = hooks.coverage.get_mut(1) {
-            match trace.as_mut() {
-                Some(t) => {
-                    for (into, from) in c.bits.iter_mut().zip(t.bits.iter_mut()) {
-                        *into |= *from;
-                        *from = 0;
+        let mut armed = false;
+        {
+            let hooks = &mut self.machine.cpu.hooks.shared;
+            let trace = &mut self.machine.bus.sp.trace;
+            if let Some(Some(c)) = hooks.coverage.get_mut(1) {
+                match trace.as_mut() {
+                    Some(t) => {
+                        for (into, from) in c.bits.iter_mut().zip(t.bits.iter_mut()) {
+                            *into |= *from;
+                            *from = 0;
+                        }
+                        c.covered += t.recorded;
+                        t.recorded = 0;
                     }
-                    c.covered += t.recorded;
-                    t.recorded = 0;
+                    None => {
+                        **trace = Some(Box::default());
+                        armed = true;
+                    }
                 }
-                None => **trace = Some(Box::default()),
+            } else if trace.is_some() {
+                **trace = None;
             }
-        } else if trace.is_some() {
-            **trace = None;
+        }
+        if armed {
+            self.machine.bus.sp_clear_poll();
         }
     }
 
@@ -1027,9 +1073,16 @@ mod tests {
 
     #[test]
     fn every_setting_passes_its_own_checks_and_none_is_dropped() {
-        assert_eq!(schema().len(), 15);
+        let list = schema();
+        assert_eq!(list.len(), 16);
+        let face = list.iter().find(|s| s.key == EXECUTION_FACE).expect("execution_face setting");
+        assert!(!face.advanced && !face.hidden && !face.restart);
+        assert_eq!(face.scope, Scope::Run);
+        assert_eq!(face.default, "cycle");
+        assert!(matches!(face.effect, Effect::Accuracy { ref accurate, .. } if accurate == "cycle"));
         let defaults = defaults();
-        let from_schema = Values { workers: 0, ..defaults }.with(&Settings::parse(schema().iter().map(|s| format!("{}={}\n", s.key, s.default)).collect::<String>().as_bytes()).unwrap());
+        let from_schema = Values { face: ExecutionFace::Byte, workers: 0, ..defaults }
+            .with(&Settings::parse(list.iter().map(|s| format!("{}={}\n", s.key, s.default)).collect::<String>().as_bytes()).unwrap());
         assert_eq!(from_schema, defaults);
     }
 

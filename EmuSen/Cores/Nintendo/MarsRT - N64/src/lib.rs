@@ -1,6 +1,7 @@
 //! MarsRT, the N64 core in Rust, on the core ABI v1, and the C# Mars's native components, called through a C ABI. See Mars_Native.md.
 
 pub mod cpu;
+pub mod face;
 pub mod ffi;
 pub mod machine;
 pub mod memory;

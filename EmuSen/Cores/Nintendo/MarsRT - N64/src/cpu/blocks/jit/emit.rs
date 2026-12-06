@@ -538,6 +538,16 @@ impl Emitter<'_, '_> {
         let (consumed, done) = (self.consumed, self.done);
         self.exit_if(raised, |e| e.exit(RAISED, k, consumed, done));
         self.reload(writes);
+        if !sets_pc {
+            let finish_flag = self.b.ins().band_imm_s(answer, ops::FINISH_BIT as i64);
+            let flushed = self.b.ins().icmp_imm_s(IntCC::NotEqual, finish_flag, 0);
+            self.exit_if(flushed, |e| {
+                if !slot {
+                    e.fields_after(k, After::Plain);
+                }
+                e.exit(FINISH, k, consumed, done);
+            });
+        }
         answer
     }
 

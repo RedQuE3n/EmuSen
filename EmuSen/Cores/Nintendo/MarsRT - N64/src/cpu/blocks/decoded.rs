@@ -2,9 +2,10 @@
 
 use crate::cpu::Cpu;
 use crate::cpu::blocks::Block;
-use crate::cpu::blocks::ops::{Handler, RAISED};
+use crate::cpu::blocks::ops::{FINISH_BIT, Handler, RAISED};
 use crate::cpu::blocks::verify::Shadow;
 use crate::cpu::interp::{NOT_STORED, THROUGH_BUS};
+use crate::face::{Cycle, Face};
 use crate::memory::bus::MemoryBus;
 
 /// One instruction: its word and its handler.
@@ -23,7 +24,12 @@ pub fn rewrote(block: &Block, landed: u32) -> bool {
 /// Runs the block's instructions as `Cpu::step` runs them, less the fetch and the interrupt check, from a step boundary the
 /// dispatcher has opened at its first; returns at the first boundary where the interpreter would look at something this loop
 /// does not: the interrupt check's inputs, a write that could have changed the code, the frame's end, or the straight line left.
-pub fn run(cpu: &mut Cpu, bus: &mut MemoryBus, block: &Block, entry: u64, cap_at: i64, fields: i64, mut shadow: Option<&mut Shadow>) {
+pub fn run(cpu: &mut Cpu, bus: &mut MemoryBus, block: &Block, entry: u64, cap_at: i64, fields: i64, shadow: Option<&mut Shadow>) {
+    run_in::<Cycle>(cpu, bus, block, entry, cap_at, fields, shadow);
+}
+
+/// Face-parameterized decoded block runner.
+pub fn run_in<F: Face>(cpu: &mut Cpu, bus: &mut MemoryBus, block: &Block, entry: u64, cap_at: i64, fields: i64, mut shadow: Option<&mut Shadow>) {
     let mut written = *bus.written;
     for (k, op) in block.ops.iter().enumerate() {
         if k != 0 {
@@ -47,18 +53,19 @@ pub fn run(cpu: &mut Cpu, bus: &mut MemoryBus, block: &Block, entry: u64, cap_at
         let answer = unsafe { (op.run)(cpu, bus, op.word) };
         if answer == RAISED {
             cpu.enter_exception();
-            bus.tick(1);
+            bus.tick_in::<F>(1);
             if let Some(s) = shadow.as_deref_mut() {
                 s.follow((cpu, bus), "a raise in a decoded block");
             }
             return;
         }
+        let flushed = answer & FINISH_BIT != 0;
         let landed = answer as u32;
-        let rewrote = rewrote(block, landed);
+        let rewrote = flushed || rewrote(block, landed);
         if landed != NOT_STORED && !rewrote {
             written = *bus.written;
         }
-        bus.tick(1 + cpu.extra_cycles as i64);
+        bus.tick_in::<F>(1 + cpu.extra_cycles as i64);
         cpu.extra_cycles = 0;
         cpu.instructions += 1;
         if bus.cycles >= cpu.run.timer_due {

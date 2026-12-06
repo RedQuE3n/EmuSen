@@ -2147,7 +2147,7 @@ fn core_with_settings(settings: &str, device: Option<emusen_native::core::Device
     core
 }
 
-/// Lent-device create, live scale switches, and teardown leave zero leaked Vulkan objects and keep the lender alive.
+/// Lent-device create, live scale/GPU round-trips, paused readback, and teardown leave zero leaked Vulkan objects.
 #[test]
 fn lent_device_create_resize_and_drop_has_zero_leaks() {
     use emusen_native::core::Core as V1Core;
@@ -2165,11 +2165,13 @@ fn lent_device_create_resize_and_drop_has_zero_leaks() {
         let df2 = core.frame_device().unwrap().expect("2x device frame");
         assert_eq!((df2.width, df2.height), (1280, 480));
         let px2 = lender.read(&df2, true);
-        assert_eq!(px2, core.frame());
 
+        // Switching scale while paused syncs the prior device frame into `frame()` before the next `present()`.
         let s3 = emusen_native::core::Settings::parse(b"RenderScale=3\n").unwrap();
         core.set_settings(&s3).unwrap();
         assert!(core.machine.bus.dp.multiple.on_device());
+        assert!(core.frame_device().unwrap().is_none(), "paused after resize must not return stale device frame");
+        assert_eq!(core.frame(), px2.as_slice(), "paused frame() after resize must match prior 2x frame");
         hand(&mut core.machine, &list, 0x0010_0000);
         core.present();
         let df3 = core.frame_device().unwrap().expect("3x device frame");
@@ -2177,29 +2179,80 @@ fn lent_device_create_resize_and_drop_has_zero_leaks() {
         assert_eq!((df3.width, df3.height), (1920, 720));
         let px3 = lender.read(&df3, true);
         assert_eq!(px3, core.frame());
+
+        // 2x/3x -> 1x -> 2x parks PictureOut so timeline values stay strictly monotonic.
+        let s1 = emusen_native::core::Settings::parse(b"RenderScale=1\n").unwrap();
+        core.set_settings(&s1).unwrap();
+        assert!(!core.machine.bus.dp.multiple.on_device());
+        assert!(core.machine.bus.dp.multiple.parked_lent.is_some());
+        assert!(core.frame_device().unwrap().is_none());
+        let s2 = emusen_native::core::Settings::parse(b"RenderScale=2\n").unwrap();
+        core.set_settings(&s2).unwrap();
+        assert!(core.machine.bus.dp.multiple.on_device());
+        assert!(core.machine.bus.dp.multiple.parked_lent.is_none());
+        hand(&mut core.machine, &list, 0x0010_0000);
+        core.present();
+        let df_back = core.frame_device().unwrap().expect("2x after 1x device frame");
+        assert!(df_back.value > df3.value, "timeline value must stay monotonic across 3x -> 1x -> 2x");
+        assert_eq!((df_back.width, df_back.height), (1280, 480));
+        let px_back = lender.read(&df_back, true);
+        assert_eq!(px_back, core.frame());
+
+        // Gpu=true -> false -> true parks PictureOut so timeline values stay strictly monotonic.
+        let gpu_off = emusen_native::core::Settings::parse(b"Gpu=false\n").unwrap();
+        core.set_settings(&gpu_off).unwrap();
+        assert!(!core.machine.bus.dp.multiple.on_device());
+        assert!(core.machine.bus.dp.multiple.parked_lent.is_some());
+        assert!(core.frame_device().unwrap().is_none());
+        let gpu_on = emusen_native::core::Settings::parse(b"Gpu=true\n").unwrap();
+        core.set_settings(&gpu_on).unwrap();
+        assert!(core.machine.bus.dp.multiple.on_device());
+        assert!(core.machine.bus.dp.multiple.parked_lent.is_none());
+        hand(&mut core.machine, &list, 0x0010_0000);
+        core.present();
+        let df_gpu_back = core.frame_device().unwrap().expect("2x after Gpu=false device frame");
+        assert!(df_gpu_back.value > df_back.value, "timeline value must stay monotonic across Gpu=true -> false -> true");
+        let px_gpu_back = lender.read(&df_gpu_back, true);
+
+        // `load_state` under `OPTION_SKIP_RENDERING` syncs the prior device frame before forgetting `device_picture`.
+        let mut state = vec![0u8; emusen_native::core::StateMachine::state_size(&core)];
+        let state_len = emusen_native::core::StateMachine::save_state(&core, &mut state).unwrap();
+        core.set_options(emusen_native::core::flags::OPTION_SKIP_RENDERING);
+        emusen_native::core::StateMachine::load_state(&mut core, &state[..state_len]).unwrap();
+        assert!(core.frame_device().unwrap().is_none());
+        assert_eq!(core.frame(), px_gpu_back.as_slice(), "skip_rendering load_state must preserve prior frame()");
         tally
     };
     assert_eq!(tally.count(), 0, "lent GpuRasteriser leaked Vulkan objects on drop");
     lender.signal_done(1000);
-    let core2 = core_with_settings("RenderScale=2\nGpu=true\nThreadedRdp=false\nDeferredPresentation=false", Some(lender.lend()));
-    assert!(core2.machine.bus.dp.multiple.on_device());
-    drop(core2);
+    let tally2 = {
+        let mut core2 = core_with_settings("RenderScale=2\nGpu=true\nThreadedRdp=false\nDeferredPresentation=false", Some(lender.lend()));
+        assert!(core2.machine.bus.dp.multiple.on_device());
+        let tally2 = core2.machine.bus.dp.multiple.gpu.as_ref().unwrap().tally();
+        let gpu_off = emusen_native::core::Settings::parse(b"Gpu=false\n").unwrap();
+        core2.set_settings(&gpu_off).unwrap();
+        assert!(core2.machine.bus.dp.multiple.parked_lent.is_some());
+        tally2
+    };
+    assert_eq!(tally2.count(), 0, "parked lent PictureOut leaked Vulkan objects on drop");
 }
 
-/// Lent `frame_device` buffer pixels match CPU readback and CPU scaled reference bit-for-bit at 2x, 3x, and 2x+2xAA.
+/// Lent `frame_device` buffer pixels match CPU readback and CPU scaled reference bit-for-bit across scales, AA, and `repeat_rows`.
 #[test]
 fn lent_device_frame_device_matches_frame_and_cpu_across_modes() {
     use emusen_native::core::Core as V1Core;
     let _ = devices();
     let list = shaded(0xD371_C300, 2, false, false);
     let regs = with(vi_registers(2, 0, WIDTH, 0x200, 0x400, 108, 640, 34, ROWS, 0, 0), DITHER_FILTER | DIVOT_ON, 525);
-    for &(scale, aa, expected_w) in &[(2, "Off", 1280), (3, "Off", 1920), (2, "2x", 1280)] {
+    for &(scale, aa, expected_w, repeat_rows) in &[(2, "Off", 1280, false), (3, "Off", 1920, false), (2, "2x", 1280, false), (2, "Off", 1280, true), (2, "2x", 1280, true)] {
         for threaded in [false, true] {
             let mut lender = TestLender::new();
             let cfg_cpu = format!("RenderScale={scale}\nAntialiasing={aa}\nGpu=false\nThreadedRdp=false\nDeferredPresentation=false");
             let cfg_gpu = format!("RenderScale={scale}\nAntialiasing={aa}\nGpu=true\nThreadedRdp={threaded}\nRdpWorkers=2\nDeferredPresentation=true");
             let mut reference = core_with_settings(&cfg_cpu, None);
             let mut lent = core_with_settings(&cfg_gpu, Some(lender.lend()));
+            reference.scanout.repeat_rows = repeat_rows;
+            lent.scanout.repeat_rows = repeat_rows;
             assert!(lent.machine.bus.dp.multiple.on_device());
 
             hand(&mut reference.machine, &list, 0x0010_0000);
@@ -2211,18 +2264,20 @@ fn lent_device_frame_device_matches_frame_and_cpu_across_modes() {
             program(&mut lent.machine, &regs);
             lent.present();
             let df = lent.frame_device().unwrap().expect("device frame");
-            assert_eq!((df.width, df.height, df.stride), (expected_w, 240 * (expected_w / 640), expected_w * 4));
+            let expected_h = 240 * (expected_w / 640) * if repeat_rows { 2 } else { 1 };
+            assert_eq!((df.width, df.height, df.stride), (expected_w, expected_h, expected_w * 4));
+            assert_eq!(lent.frame_info().row_repeat, if repeat_rows { 1 } else { 2 });
             let on_dev = lender.read(&df, true);
-            assert_same_frame(&expected, &on_dev, &format!("scale={scale} aa={aa} threaded={threaded} device vs cpu"));
-            assert_same_frame(&expected, lent.frame(), &format!("scale={scale} aa={aa} threaded={threaded} frame() vs cpu"));
+            assert_same_frame(&expected, &on_dev, &format!("scale={scale} aa={aa} repeat={repeat_rows} threaded={threaded} device vs cpu"));
+            assert_same_frame(&expected, lent.frame(), &format!("scale={scale} aa={aa} repeat={repeat_rows} threaded={threaded} frame() vs cpu"));
 
             // Repeat frame skips shader work while advancing timeline value monotonically with identical pixels.
             lent.present();
             let df_rep = lent.frame_device().unwrap().expect("repeat device frame");
             assert!(df_rep.value > df.value);
-            assert!(lent.scanout.repeated_scans >= 1, "scale={scale} aa={aa} threaded={threaded}: expected repeat skip");
+            assert!(lent.scanout.repeated_scans >= 1, "scale={scale} aa={aa} repeat={repeat_rows} threaded={threaded}: expected repeat skip");
             let on_dev_rep = lender.read(&df_rep, true);
-            assert_same_frame(&expected, &on_dev_rep, &format!("scale={scale} aa={aa} threaded={threaded} repeat"));
+            assert_same_frame(&expected, &on_dev_rep, &format!("scale={scale} aa={aa} repeat={repeat_rows} threaded={threaded} repeat"));
         }
     }
 }

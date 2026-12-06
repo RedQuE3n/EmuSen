@@ -18,9 +18,7 @@ impl Core {
         if self.machine.join_presentation(&mut self.scanout) {
             self.frame_serial += 1;
         }
-        if !gpu || render_scale * effective <= 1 {
-            self.sync_device_frame();
-        }
+        self.sync_device_frame();
         self.render_scale = render_scale;
         self.antialiasing = antialiasing;
         self.gpu = gpu;

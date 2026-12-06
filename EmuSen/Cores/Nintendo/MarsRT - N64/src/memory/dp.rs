@@ -5,7 +5,7 @@ use crate::memory::bus::{MemoryBus, SP_MEM_SIZE};
 use crate::memory::dp_threads::{PAGES, PageMarks, ScaledStart, Threads, site};
 use crate::memory::mi::interrupt;
 use crate::memory::ram::{Detached, Ram};
-use crate::rdp::gpu::{DeviceWork, GpuDevice, GpuRasteriser, Lent, Pictures, ScanParameters};
+use crate::rdp::gpu::{DeviceWork, GpuDevice, GpuRasteriser, Lent, ParkedLent, Pictures, ScanParameters};
 use crate::rdp::{Rdp, RdpMemory};
 use crate::state::{State, StateError, StateReader, StateResult, StateWriter};
 use std::sync::Arc;
@@ -28,6 +28,8 @@ pub struct ScaledDrawing {
     pub gpu_report: String,
     /// Host-lent Vulkan device handles and `done` timeline semaphore, when `Create.device` was provided.
     pub lend: Option<(Lent, u64)>,
+    /// Lent Vulkan device and `PictureOut` parked across `1x` or `Gpu=false` round-trips so timelines never reset.
+    pub parked_lent: Option<ParkedLent>,
     /// Counts the device's scans and its rebuilds, so a job can tell whether the picture the device holds is still its own (Mars_Gpu.md §14).
     pub scan_outs: u64,
     /// The device's pictures, kept here so the machine's thread reaches them without the device, which the drain's leader may hold (Mars_Native.md §6.15).
@@ -36,7 +38,7 @@ pub struct ScaledDrawing {
 
 impl Default for ScaledDrawing {
     fn default() -> Self {
-        ScaledDrawing { scale: 1, rdram: Ram::zeroed(0), hidden: Ram::zeroed(0), processor: None, wants_gpu: false, gpu: None, gpu_report: "off".into(), lend: None, scan_outs: 0, pictures: None }
+        ScaledDrawing { scale: 1, rdram: Ram::zeroed(0), hidden: Ram::zeroed(0), processor: None, wants_gpu: false, gpu: None, gpu_report: "off".into(), lend: None, parked_lent: None, scan_outs: 0, pictures: None }
     }
 }
 
@@ -48,7 +50,7 @@ impl ScaledDrawing {
 
     /// The device moved in from another machine's drawing, as a state read moves it; nothing may be recording for it.
     pub fn take_device_from(&mut self, old: &mut ScaledDrawing) {
-        (self.gpu, self.wants_gpu, self.lend, self.scan_outs) = (old.gpu.take(), old.wants_gpu, old.lend, old.scan_outs);
+        (self.gpu, self.parked_lent, self.wants_gpu, self.lend, self.scan_outs) = (old.gpu.take(), old.parked_lent.take(), old.wants_gpu, old.lend, old.scan_outs);
         self.gpu_report = std::mem::take(&mut old.gpu_report);
         self.pictures = old.pictures.take();
     }
@@ -59,11 +61,13 @@ impl ScaledDrawing {
         self.pictures = self.gpu.as_ref().map(|g| g.pictures());
     }
 
-    /// `RebuildGpu`: builds, resizes, or drops the GPU rasteriser to match `wants_gpu` and `scale`.
+    /// `RebuildGpu`: builds, resizes, or parks the GPU rasteriser to match `wants_gpu` and `scale`.
     fn remake_gpu(&mut self) {
         self.scan_outs += 1;
         if !self.wants_gpu || self.scale <= 1 {
-            self.gpu = None;
+            if let Some(parked) = self.gpu.take().and_then(|g| g.into_parked()) {
+                self.parked_lent = Some(parked);
+            }
             self.gpu_report = if self.wants_gpu { "off at one".into() } else { "off".into() };
             return;
         }
@@ -79,10 +83,26 @@ impl ScaledDrawing {
                     return;
                 }
                 Err(report) => {
+                    if let Some(parked) = gpu.into_parked() {
+                        self.parked_lent = Some(parked);
+                    }
                     self.gpu_report = report;
                     return;
                 }
             }
+        }
+        if let Some(parked) = self.parked_lent.take() {
+            match GpuRasteriser::try_create_from_parked(parked, self.rdram.len()) {
+                Ok(gpu) => {
+                    self.gpu_report = gpu.device_name().to_string();
+                    self.gpu = Some(Box::new(gpu));
+                }
+                Err((parked, report)) => {
+                    self.parked_lent = Some(parked);
+                    self.gpu_report = report;
+                }
+            }
+            return;
         }
         let opened = match self.lend {
             Some((lent, done)) => {

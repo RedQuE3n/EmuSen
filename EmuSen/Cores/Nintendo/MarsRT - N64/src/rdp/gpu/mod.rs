@@ -4,6 +4,7 @@
 
 mod record;
 
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::{Arc, Condvar, Mutex};
@@ -287,8 +288,26 @@ impl DeviceWork {
     }
 }
 
+/// A host-lent Vulkan device and its `PictureOut` parked across `1x` or `Gpu=false` round-trips so timelines never reset.
+pub struct ParkedLent {
+    device: Option<GpuDevice>,
+    picture_out: Option<PictureOut>,
+    picture_slot: usize,
+    told: u64,
+}
+
+impl Drop for ParkedLent {
+    fn drop(&mut self) {
+        if let (Some(device), Some(out)) = (self.device.as_ref(), self.picture_out.take()) {
+            out.destroy(device);
+        }
+    }
+}
+
 pub struct GpuRasteriser {
-    device: GpuDevice,
+    device: ManuallyDrop<GpuDevice>,
+    released: bool,
+    device_taken: bool,
     shade: GpuProgram,
     shade_serial: GpuProgram,
     scan: GpuProgram,
@@ -393,38 +412,82 @@ impl GpuRasteriser {
             let report = format!("{} binds {} MB at most and the memory at this multiple is {} MB", device.name(), device.max_buffer_bytes() >> 20, bytes >> 20);
             return Err((device, report));
         }
-        match GpuRasteriser::new(&device, (scaled_rdram_bytes / 2) as u32, done) {
+        let picture_out = if device.is_lent() && done.is_some() {
+            match PictureOut::new(&device, MAX_DEVICE_PICTURE_BYTES, done) {
+                Ok(out) => Some(out),
+                Err(e) => {
+                    let report = format!("{}: {e}", device.name());
+                    return Err((device, report));
+                }
+            }
+        } else {
+            None
+        };
+        match GpuRasteriser::new(&device, (scaled_rdram_bytes / 2) as u32, picture_out, 0, 0) {
             Ok(make) => Ok(make(device)),
-            Err(e) => {
+            Err((picture_out, e)) => {
+                if let Some(out) = picture_out {
+                    out.destroy(&device);
+                }
                 let report = format!("{}: {e}", device.name());
                 Err((device, report))
             }
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn new(device: &GpuDevice, memory_words: u32, done: Option<u64>) -> Result<Box<dyn FnOnce(GpuDevice) -> GpuRasteriser>, String> {
-        let picture_out = if device.is_lent() && done.is_some() { Some(PictureOut::new(device, MAX_DEVICE_PICTURE_BYTES, done)?) } else { None };
-        let memory = device.create_buffer((memory_words as u64 + 1) * 4, Where::Device)?;
-        let shade = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 0), (1, TILE_WIDTH as u32)])?;
-        let shade_serial = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 1), (1, 1)])?;
-        let scan = device.create_program(shaders::SCAN, 2, 68)?;
-        let clear = device.create_program(shaders::CLEAR, 2, 8)?;
-        let average = device.create_program(shaders::AVERAGE, 2, size_of::<AveragePush>())?;
+    /// Re-opens a rasteriser on a previously parked lent device, preserving `PictureOut` and its timeline state.
+    #[allow(clippy::result_large_err)]
+    pub fn try_create_from_parked(mut parked: ParkedLent, scaled_rdram_bytes: usize) -> Result<GpuRasteriser, (ParkedLent, String)> {
+        let bytes = (scaled_rdram_bytes as u64 / 2 + 1) * 4;
+        let max_bytes = parked.device.as_ref().expect("parked device").max_buffer_bytes();
+        if bytes > max_bytes {
+            let report = format!("{} binds {} MB at most and the memory at this multiple is {} MB", parked.device.as_ref().expect("parked device").name(), max_bytes >> 20, bytes >> 20);
+            return Err((parked, report));
+        }
+        let device = parked.device.take().expect("parked device");
+        let picture_out = parked.picture_out.take();
+        let (picture_slot, told) = (parked.picture_slot, parked.told);
+        match GpuRasteriser::new(&device, (scaled_rdram_bytes / 2) as u32, picture_out, picture_slot, told) {
+            Ok(make) => Ok(make(device)),
+            Err((picture_out, e)) => {
+                let report = format!("{}: {e}", device.name());
+                Err((ParkedLent { device: Some(device), picture_out, picture_slot, told }, report))
+            }
+        }
+    }
 
-        // The reciprocals perspective division reads are a table of the host's, uploaded once: their construction rounds in floating point.
-        let table = build_divide_table();
-        let staged = device.create_buffer(table.len() as u64 * 4, Where::Host)?;
-        staged.slice_mut::<i32>()[..table.len()].copy_from_slice(&table);
-        let divide = device.create_buffer(table.len() as u64 * 4, Where::Device)?;
-        device.submit(|c| c.copy(&staged, &divide, 0, 0, 0));
-        device.destroy_buffer(staged);
-        let pictures = Arc::new(Pictures::new(device.pending()));
-        let arena_align_words = (device.min_storage_buffer_offset_alignment().max(4) / 4) as usize;
+    #[allow(clippy::type_complexity, clippy::result_large_err)]
+    fn new(device: &GpuDevice, memory_words: u32, picture_out: Option<PictureOut>, picture_slot: usize, told: u64) -> Result<Box<dyn FnOnce(GpuDevice) -> GpuRasteriser>, (Option<PictureOut>, String)> {
+        let build = || -> Result<_, String> {
+            let memory = device.create_buffer((memory_words as u64 + 1) * 4, Where::Device)?;
+            let shade = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 0), (1, TILE_WIDTH as u32)])?;
+            let shade_serial = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 1), (1, 1)])?;
+            let scan = device.create_program(shaders::SCAN, 2, 68)?;
+            let clear = device.create_program(shaders::CLEAR, 2, 8)?;
+            let average = device.create_program(shaders::AVERAGE, 2, size_of::<AveragePush>())?;
+
+            // The reciprocals perspective division reads are a table of the host's, uploaded once: their construction rounds in floating point.
+            let table = build_divide_table();
+            let staged = device.create_buffer(table.len() as u64 * 4, Where::Host)?;
+            staged.slice_mut::<i32>()[..table.len()].copy_from_slice(&table);
+            let divide = device.create_buffer(table.len() as u64 * 4, Where::Device)?;
+            device.submit(|c| c.copy(&staged, &divide, 0, 0, 0));
+            device.destroy_buffer(staged);
+            let pictures = Arc::new(Pictures::new(device.pending()));
+            pictures.tell(told);
+            let arena_align_words = (device.min_storage_buffer_offset_alignment().max(4) / 4) as usize;
+            Ok((memory, shade, shade_serial, scan, clear, average, divide, pictures, arena_align_words))
+        };
+        let (memory, shade, shade_serial, scan, clear, average, divide, pictures, arena_align_words) = match build() {
+            Ok(parts) => parts,
+            Err(e) => return Err((picture_out, e)),
+        };
 
         Ok(Box::new(move |device: GpuDevice| {
             let mut made = GpuRasteriser {
-                device,
+                device: ManuallyDrop::new(device),
+                released: false,
+                device_taken: false,
                 shade,
                 shade_serial,
                 scan,
@@ -479,7 +542,7 @@ impl GpuRasteriser {
                 raster_height: 0,
                 averaged_pixels: 0,
                 picture_out,
-                picture_slot: 0,
+                picture_slot,
                 pictures,
                 counters: Counters::default(),
             };
@@ -1283,6 +1346,57 @@ impl GpuRasteriser {
         let host = readback.buffer.as_ref().expect("readback");
         self.device.submit(|c| c.copy(out.slot(slot), host, copy_bytes, 0, 0));
     }
+    /// Tears down rasteriser buffers and programs while keeping a lent `GpuDevice` and `PictureOut` alive for reuse.
+    pub fn into_parked(mut self) -> Option<ParkedLent> {
+        if !self.on_device() {
+            return None;
+        }
+        self.release_resources();
+        let picture_out = self.picture_out.take();
+        let picture_slot = self.picture_slot;
+        let told = self.pictures.told.load(Acquire);
+        self.device_taken = true;
+        // SAFETY: `device` is taken once here and `Drop` skips dropping it when `device_taken` is true.
+        let device = unsafe { ManuallyDrop::take(&mut self.device) };
+        Some(ParkedLent { device: Some(device), picture_out, picture_slot, told })
+    }
+
+    fn release_resources(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        self.device.wait_for_pending();
+        for slot in 0..AHEAD {
+            self.device.wait_ahead(slot);
+        }
+        for buffer in [self.raster.take(), self.averaged.take(), self.spans.take(), self.readback.take()].into_iter().flatten() {
+            self.device.destroy_buffer(buffer);
+        }
+        for staged in &mut self.arenas {
+            for buffer in [staged.host.take(), staged.device.take()].into_iter().flatten() {
+                self.device.destroy_buffer(buffer);
+            }
+        }
+        for picture in [&self.pictures.scanned[0], &self.pictures.scanned[1], &self.pictures.averaged, &self.pictures.readback] {
+            if let Some(buffer) = picture.lock().unwrap_or_else(|e| e.into_inner()).buffer.take() {
+                self.device.destroy_buffer(buffer);
+            }
+        }
+        // SAFETY: each program and core buffer is destroyed once here, before `self.device` drops.
+        unsafe {
+            let (shade, shade_serial) = (std::ptr::read(&self.shade), std::ptr::read(&self.shade_serial));
+            let (scan, clear, average) = (std::ptr::read(&self.scan), std::ptr::read(&self.clear), std::ptr::read(&self.average));
+            let (memory, divide) = (std::ptr::read(&self.memory), std::ptr::read(&self.divide));
+            self.device.destroy_program(shade);
+            self.device.destroy_program(shade_serial);
+            self.device.destroy_program(scan);
+            self.device.destroy_program(clear);
+            self.device.destroy_program(average);
+            self.device.destroy_buffer(memory);
+            self.device.destroy_buffer(divide);
+        }
+    }
 }
 
 /// One sealed pass inside a batched submission: its push constants, serial flag, and optional past-Z copies.
@@ -1302,38 +1416,13 @@ struct StagedSubmission {
 
 impl Drop for GpuRasteriser {
     fn drop(&mut self) {
-        self.device.wait_for_pending();
-        for slot in 0..AHEAD {
-            self.device.wait_ahead(slot);
-        }
+        self.release_resources();
         if let Some(out) = self.picture_out.take() {
             out.destroy(&self.device);
         }
-        for buffer in [self.raster.take(), self.averaged.take(), self.spans.take(), self.readback.take()].into_iter().flatten() {
-            self.device.destroy_buffer(buffer);
-        }
-        for staged in &mut self.arenas {
-            for buffer in [staged.host.take(), staged.device.take()].into_iter().flatten() {
-                self.device.destroy_buffer(buffer);
-            }
-        }
-        for picture in [&self.pictures.scanned[0], &self.pictures.scanned[1], &self.pictures.averaged, &self.pictures.readback] {
-            if let Some(buffer) = picture.lock().unwrap_or_else(|e| e.into_inner()).buffer.take() {
-                self.device.destroy_buffer(buffer);
-            }
-        }
-        // SAFETY: the programs and the two buffers are destroyed once, here, before the device that made them.
-        unsafe {
-            let (shade, shade_serial) = (std::ptr::read(&self.shade), std::ptr::read(&self.shade_serial));
-            let (scan, clear, average) = (std::ptr::read(&self.scan), std::ptr::read(&self.clear), std::ptr::read(&self.average));
-            let (memory, divide) = (std::ptr::read(&self.memory), std::ptr::read(&self.divide));
-            self.device.destroy_program(shade);
-            self.device.destroy_program(shade_serial);
-            self.device.destroy_program(scan);
-            self.device.destroy_program(clear);
-            self.device.destroy_program(average);
-            self.device.destroy_buffer(memory);
-            self.device.destroy_buffer(divide);
+        if !self.device_taken {
+            // SAFETY: `device` was not moved into `ParkedLent` and all resources above are destroyed.
+            unsafe { ManuallyDrop::drop(&mut self.device) };
         }
     }
 }

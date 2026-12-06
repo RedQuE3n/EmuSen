@@ -366,6 +366,9 @@ impl StateMachine for Core {
         if self.machine.join_presentation(&mut self.scanout) {
             self.frame_serial += 1;
         }
+        if self.skip_rendering {
+            self.sync_device_frame();
+        }
         let kept = self.paks_apart.then(|| self.machine.bus.si.controllers.each_ref().map(|c| c.pak.clone()));
         self.machine.restore_state(data)?;
         let was = self.unsaved;

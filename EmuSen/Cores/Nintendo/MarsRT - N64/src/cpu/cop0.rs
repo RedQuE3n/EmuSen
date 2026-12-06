@@ -101,8 +101,14 @@ impl Cpu {
     }
 
     #[inline(always)]
-    fn translation_context(&self) -> (Mode, bool, bool) {
-        (self.run.mode, self.wide_addressing(), self.reverse_endian())
+    pub(crate) fn cu1_fr(&self) -> Option<bool> {
+        let status = self.cop0[STATUS];
+        (status & STATUS_COP1_USABLE != 0).then_some(status & STATUS_FPU_FULL_MODE != 0)
+    }
+
+    #[inline(always)]
+    fn translation_context(&self) -> (Mode, bool, bool, Option<bool>) {
+        (self.run.mode, self.wide_addressing(), self.reverse_endian(), self.cu1_fr())
     }
 
     /// Advances `tlb_generation` and drops cached Soft-TLB translations.

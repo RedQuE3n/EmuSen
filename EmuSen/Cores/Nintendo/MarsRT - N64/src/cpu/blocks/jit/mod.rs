@@ -58,6 +58,8 @@ pub struct Options {
     pub inline_stores: bool,
     /// The variant for a running signal processor, stepped after every instruction as the tick steps it.
     pub beside: bool,
+    /// `None` when COP1 is unusable (or unused by the block); `Some(fr)` when `CU1` is active with `STATUS.FR = fr`.
+    pub cu1_fr: Option<bool>,
 }
 
 /// The VR4300's lowering, `emit.rs`, for `emusen-jit`.

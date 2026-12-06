@@ -13,8 +13,8 @@ pub const FCSR_ENABLES: u32 = 0x0000_0F80;
 pub const FCSR_FLUSH_TO_ZERO: u32 = 1 << 24;
 pub const FCSR_CONDITION: u32 = 1 << 23;
 const UNDERFLOW_WATCHERS: u32 = (sf::UNDERFLOW | sf::INEXACT) << 7;
-const CAUSE_SHIFT: u32 = 12;
-const FLAG_SHIFT: u32 = 2;
+pub const CAUSE_SHIFT: u32 = 12;
+pub const FLAG_SHIFT: u32 = 2;
 
 #[inline(always)]
 fn ft(i: u32) -> usize {

@@ -60,8 +60,8 @@ impl Tier {
     }
 
     /// How a block is compiled at this tier, for a signal processor halted or running beside it.
-    fn options(self, verify: bool, beside: bool) -> jit::Options {
-        jit::Options { cached: self >= Tier::Cached, verify, inline_stores: self >= Tier::Cached, beside }
+    fn options(self, verify: bool, beside: bool, cu1_fr: Option<bool>) -> jit::Options {
+        jit::Options { cached: self >= Tier::Cached, verify, inline_stores: self >= Tier::Cached, beside, cu1_fr }
     }
 }
 
@@ -76,6 +76,7 @@ pub struct Block {
     pub start: u32,
     pub words: u32,
     pub refused: bool,
+    pub uses_cop1: bool,
     pub first_page: u16,
     pub last_page: u16,
     pub gen0: u32,
@@ -95,6 +96,7 @@ pub struct Block {
 #[derive(Default)]
 pub struct Compiled {
     pub runs: u32,
+    pub cu1_fr: Option<bool>,
     pub slot: Option<Arc<jit::Slot>>,
     pub code: Option<jit::Code>,
 }
@@ -102,6 +104,12 @@ pub struct Compiled {
 impl Compiled {
     /// The code, compiling it once the entries reach the threshold; the dispatcher waits for it when asked to.
     fn want(&mut self, words: &[Op], start: u32, threshold: u32, options: jit::Options, synchronous: bool, compiler: &mut jit::Jit) -> Option<jit::Code> {
+        if self.slot.is_some() && self.cu1_fr != options.cu1_fr {
+            if options.cu1_fr.is_none() {
+                return None;
+            }
+            *self = Compiled::default();
+        }
         if self.code.is_some() {
             return self.code;
         }
@@ -115,6 +123,7 @@ impl Compiled {
                     slot.wait();
                     self.code = jit::published(&slot);
                 }
+                self.cu1_fr = options.cu1_fr;
                 self.slot = Some(slot);
             }
             None => {}
@@ -159,6 +168,7 @@ impl Block {
             start,
             words: s.words,
             refused: s.refused,
+            uses_cop1: ops.iter().any(|op| shape::is_cop1(op.word)),
             first_page: first_page as u16,
             last_page: last_page as u16,
             gen0: bus.page_gen_at(first_page),
@@ -451,7 +461,8 @@ impl Blocks {
                 }
                 (&mut block.quiet, false, true, stop.min(bus.cycles.saturating_add(safe + 1)))
             };
-            let code = variant.want(&block.ops, block.start, threshold, tier.options(verify, beside), synchronous, compiler);
+            let cu1_fr = if block.uses_cop1 { cpu.cu1_fr() } else { None };
+            let code = variant.want(&block.ops, block.start, threshold, tier.options(verify, beside, cu1_fr), synchronous, compiler);
             if let Some(code) = code {
                 if bus.cycles + block.max_cycles < effective_stop {
                     if defer_sp {

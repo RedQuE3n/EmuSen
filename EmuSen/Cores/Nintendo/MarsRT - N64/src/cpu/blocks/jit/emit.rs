@@ -3,8 +3,8 @@
 
 use std::mem::offset_of;
 
-use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::types::{I8, I16, I32, I64};
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::types::{F32, F64, I8, I16, I32, I64};
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, MemFlagsData, Value};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
@@ -14,10 +14,15 @@ use super::{Context_, DONE, FINISH, Options, RAISED};
 use crate::cpu::Cpu;
 use crate::cpu::blocks::ops::{self, Handler};
 use crate::cpu::blocks::shape::{self, Class};
+use crate::cpu::cop1::{CAUSE_SHIFT, FCSR_CAUSE_UNIMPLEMENTED, FCSR_CONDITION, FCSR_MASKABLE_CAUSES, FLAG_SHIFT, FPU_IMPLEMENTATION};
 use crate::cpu::interp::THROUGH_BUS;
+use crate::cpu::softfloat as sf;
 use crate::memory::bus::MemoryBus;
 
+const _: () = assert!(cfg!(target_endian = "little"));
 const GPR: i32 = offset_of!(Cpu, gpr) as i32;
+const FPR: i32 = offset_of!(Cpu, fpr) as i32;
+const FCSR: i32 = offset_of!(Cpu, fcsr) as i32;
 const HI: i32 = offset_of!(Cpu, hi) as i32;
 const LO: i32 = offset_of!(Cpu, lo) as i32;
 const PC: i32 = offset_of!(Cpu, pc) as i32;
@@ -65,6 +70,30 @@ fn rd(i: u32) -> usize {
     ((i >> 11) & 0x1F) as usize
 }
 #[inline]
+fn ft(i: u32) -> usize {
+    ((i >> 16) & 0x1F) as usize
+}
+#[inline]
+fn fs(i: u32) -> usize {
+    ((i >> 11) & 0x1F) as usize
+}
+#[inline]
+fn fd(i: u32) -> usize {
+    ((i >> 6) & 0x1F) as usize
+}
+#[inline]
+fn fpr_word_off(index: usize, fr: bool) -> i32 {
+    if fr {
+        FPR + 8 * index as i32
+    } else {
+        FPR + 8 * (index & !1) as i32 + if index & 1 != 0 { 4 } else { 0 }
+    }
+}
+#[inline]
+fn fpr_wide_off(index: usize, fr: bool) -> i32 {
+    FPR + 8 * (if fr { index } else { index & !1 }) as i32
+}
+#[inline]
 fn sa(i: u32) -> i64 {
     ((i >> 6) & 0x1F) as i64
 }
@@ -94,7 +123,12 @@ fn effects(i: u32) -> (u32, u32) {
         },
         0x01 => (s, 0),
         0x08 | 0x18 => (s, t),
-        0x10..=0x12 => (t, t),
+        0x10 | 0x12 => (t, t),
+        0x11 => match rs(i) {
+            0x00..=0x02 => (0, t),
+            0x04..=0x06 => (t, 0),
+            _ => (0, 0),
+        },
         0x1A | 0x1B | 0x20..=0x27 | 0x30 | 0x34 | 0x37 => (s | t, t),
         0x28..=0x2E | 0x3F => (s | t, 0),
         0x38 | 0x3C => (s | t, t),
@@ -109,6 +143,11 @@ enum Plan {
     Pure,
     Load { size: u32, signed: bool },
     Store { size: u32 },
+    LoadFpu { wide: bool },
+    StoreFpu { wide: bool },
+    Cop1Pure,
+    Cop1SingleArith,
+    Cop1Compare { wide: bool },
     MultDiv(i64),
     Call,
     Branch,
@@ -135,14 +174,43 @@ fn plan(i: u32, options: Options) -> Plan {
         },
         0x02..=0x07 | 0x14..=0x17 => Plan::Branch,
         0x09..=0x0F | 0x19 => Plan::Pure,
-        0x11 if rs(i) == 0x08 => Plan::CallBranch,
+        0x11 => match options.cu1_fr {
+            Some(_) => match rs(i) {
+                0x00 | 0x01 | 0x02 | 0x04 | 0x05 => Plan::Cop1Pure,
+                0x08 if rt(i) <= 3 => Plan::Branch,
+                0x08 => Plan::CallBranch,
+                0x10 => match i & 0x3F {
+                    0x00..=0x02 => Plan::Cop1SingleArith,
+                    0x06 => Plan::Cop1Pure,
+                    0x30..=0x3F => Plan::Cop1Compare { wide: false },
+                    _ => Plan::Call,
+                },
+                0x11 => match i & 0x3F {
+                    0x06 => Plan::Cop1Pure,
+                    0x30..=0x3F => Plan::Cop1Compare { wide: true },
+                    _ => Plan::Call,
+                },
+                _ => Plan::Call,
+            },
+            None => {
+                if rs(i) == 0x08 {
+                    Plan::CallBranch
+                } else {
+                    Plan::Call
+                }
+            }
+        },
         0x20 => Plan::Load { size: 1, signed: true },
         0x21 => Plan::Load { size: 2, signed: true },
         0x23 => Plan::Load { size: 4, signed: true },
         0x24 => Plan::Load { size: 1, signed: false },
         0x25 => Plan::Load { size: 2, signed: false },
         0x27 => Plan::Load { size: 4, signed: false },
+        0x31 if options.cu1_fr.is_some() => Plan::LoadFpu { wide: false },
+        0x35 if options.cu1_fr.is_some() => Plan::LoadFpu { wide: true },
         0x37 => Plan::Load { size: 8, signed: false },
+        0x39 if options.cu1_fr.is_some() => Plan::StoreFpu { wide: false },
+        0x3D if options.cu1_fr.is_some() => Plan::StoreFpu { wide: true },
         0x28 if options.inline_stores => Plan::Store { size: 1 },
         0x29 if options.inline_stores => Plan::Store { size: 2 },
         0x2B if options.inline_stores => Plan::Store { size: 4 },
@@ -604,7 +672,7 @@ impl Emitter<'_, '_> {
         self.b.ins().brif(tlb_ok, fast, &[ir::BlockArg::Value(mapped_phys)], slow, &[]);
     }
 
-    fn load_inline(&mut self, k: usize, i: u32, size: u32, signed: bool, slot: bool) {
+    fn load_inline(&mut self, k: usize, i: u32, size: u32, signed: bool, fpu: bool, slot: bool) {
         let base = self.gpr(rs(i));
         let address = self.b.ins().iadd_imm_s(base, simm(i));
         let marks = self.read_marks.unwrap();
@@ -618,26 +686,35 @@ impl Emitter<'_, '_> {
         let dirty = self.regs.dirty;
         self.b.switch_to_block(fast);
         let at = self.b.ins().iadd(self.ram.unwrap(), physical);
-        // RDRAM is big-endian: a host load, swapped, then extended as the instruction says.
-        let value = match size {
-            1 if signed => self.b.ins().sload8(I64, trusted(), at, 0),
-            1 => self.b.ins().uload8(I64, trusted(), at, 0),
-            _ => {
-                let ty = match size {
-                    2 => I16,
-                    4 => I32,
-                    _ => I64,
-                };
-                let raw = self.b.ins().load(ty, trusted(), at, 0);
-                let swapped = self.b.ins().bswap(raw);
-                match (size, signed) {
-                    (8, _) => swapped,
-                    (_, true) => self.b.ins().sextend(I64, swapped),
-                    _ => self.b.ins().uextend(I64, swapped),
+        if fpu {
+            let fr = self.options.cu1_fr.unwrap();
+            let raw = self.b.ins().load(if size == 8 { I64 } else { I32 }, trusted(), at, 0);
+            let value = self.b.ins().bswap(raw);
+            let off = if size == 8 { fpr_wide_off(rt(i), fr) } else { fpr_word_off(rt(i), fr) };
+            let cpu = self.cpu;
+            self.store(value, cpu, off);
+        } else {
+            // RDRAM is big-endian: a host load, swapped, then extended as the instruction says.
+            let value = match size {
+                1 if signed => self.b.ins().sload8(I64, trusted(), at, 0),
+                1 => self.b.ins().uload8(I64, trusted(), at, 0),
+                _ => {
+                    let ty = match size {
+                        2 => I16,
+                        4 => I32,
+                        _ => I64,
+                    };
+                    let raw = self.b.ins().load(ty, trusted(), at, 0);
+                    let swapped = self.b.ins().bswap(raw);
+                    match (size, signed) {
+                        (8, _) => swapped,
+                        (_, true) => self.b.ins().sextend(I64, swapped),
+                        _ => self.b.ins().uextend(I64, swapped),
+                    }
                 }
-            }
-        };
-        self.set_gpr(rt(i), value);
+            };
+            self.set_gpr(rt(i), value);
+        }
         let fast_dirty = self.regs.dirty;
         self.b.ins().jump(joined, &[]);
 
@@ -651,7 +728,7 @@ impl Emitter<'_, '_> {
         self.regs.dirty = fast_dirty | slow_dirty;
     }
 
-    fn store_inline(&mut self, k: usize, i: u32, size: u32, slot: bool) {
+    fn store_inline(&mut self, k: usize, i: u32, size: u32, fpu: bool, slot: bool) {
         let base = self.gpr(rs(i));
         let address = self.b.ins().iadd_imm_s(base, simm(i));
         let marks = self.write_marks.unwrap();
@@ -665,19 +742,28 @@ impl Emitter<'_, '_> {
 
         let dirty = self.regs.dirty;
         self.b.switch_to_block(fast);
-        let value = self.gpr(rt(i));
         let at = self.b.ins().iadd(self.ram.unwrap(), physical);
-        if size == 1 {
-            self.b.ins().istore8(trusted(), value, at, 0);
-        } else {
-            let ty = match size {
-                2 => I16,
-                4 => I32,
-                _ => I64,
-            };
-            let narrow = if size == 8 { value } else { self.b.ins().ireduce(ty, value) };
-            let swapped = self.b.ins().bswap(narrow);
+        if fpu {
+            let fr = self.options.cu1_fr.unwrap();
+            let cpu = self.cpu;
+            let off = if size == 8 { fpr_wide_off(rt(i), fr) } else { fpr_word_off(rt(i), fr) };
+            let value = self.load(if size == 8 { I64 } else { I32 }, cpu, off);
+            let swapped = self.b.ins().bswap(value);
             self.b.ins().store(trusted(), swapped, at, 0);
+        } else {
+            let value = self.gpr(rt(i));
+            if size == 1 {
+                self.b.ins().istore8(trusted(), value, at, 0);
+            } else {
+                let ty = match size {
+                    2 => I16,
+                    4 => I32,
+                    _ => I64,
+                };
+                let narrow = if size == 8 { value } else { self.b.ins().ireduce(ty, value) };
+                let swapped = self.b.ins().bswap(narrow);
+                self.b.ins().store(trusted(), swapped, at, 0);
+            }
         }
         let page = self.b.ins().ushr_imm_s(physical, 12);
         let page = self.b.ins().band_imm_s(page, PAGE_MASK);
@@ -696,6 +782,215 @@ impl Emitter<'_, '_> {
         self.b.switch_to_block(joined);
         self.regs.dirty = dirty;
         self.landing(k, landed, slot);
+    }
+
+    fn finish_with_slow_call(&mut self, k: usize, i: u32, slot: bool, slow: ir::Block, joined: ir::Block) {
+        let dirty = self.regs.dirty;
+        self.b.switch_to_block(slow);
+        self.call(k, i, slot, false);
+        self.b.ins().jump(joined, &[]);
+        self.b.switch_to_block(joined);
+        self.regs.dirty = dirty;
+    }
+
+    fn cop1_pure(&mut self, i: u32) {
+        let fr = self.options.cu1_fr.unwrap();
+        let cpu = self.cpu;
+        match rs(i) {
+            0x00 => {
+                let word = self.load(I32, cpu, fpr_word_off(rd(i), fr));
+                let val = self.b.ins().sextend(I64, word);
+                self.set_gpr(rt(i), val);
+            }
+            0x01 => {
+                let val = self.load(I64, cpu, fpr_wide_off(rd(i), fr));
+                self.set_gpr(rt(i), val);
+            }
+            0x02 => {
+                let val = match rd(i) {
+                    0 => self.b.ins().iconst(I64, FPU_IMPLEMENTATION as i32 as i64),
+                    31 => {
+                        let word = self.load(I32, cpu, FCSR);
+                        self.b.ins().sextend(I64, word)
+                    }
+                    _ => self.b.ins().iconst(I64, 0),
+                };
+                self.set_gpr(rt(i), val);
+            }
+            0x04 => {
+                let v = self.gpr(rt(i));
+                let w = self.b.ins().ireduce(I32, v);
+                self.store(w, cpu, fpr_word_off(rd(i), fr));
+            }
+            0x05 => {
+                let v = self.gpr(rt(i));
+                self.store(v, cpu, fpr_wide_off(rd(i), fr));
+            }
+            0x10 | 0x11 => {
+                let val = self.load(I64, cpu, fpr_wide_off(fs(i), fr));
+                self.store(val, cpu, FPR + 8 * fd(i) as i32);
+            }
+            _ => unreachable!("not a pure cop1 instruction: {i:08X}"),
+        }
+    }
+
+    fn cop1_single_arith(&mut self, k: usize, i: u32, slot: bool) {
+        let fr = self.options.cu1_fr.unwrap();
+        let funct = i & 0x3F;
+        let cpu = self.cpu;
+        let fcsr = self.load(I32, cpu, FCSR);
+        let left = self.load(I32, cpu, fpr_wide_off(fs(i), fr));
+        let right = self.load(I32, cpu, FPR + 8 * ft(i) as i32);
+
+        let mode_or_trap = self.b.ins().band_imm_s(fcsr, (0x3 | (sf::INEXACT << 7)) as i64);
+        let fast_fcsr = self.b.ins().icmp_imm_s(IntCC::Equal, mode_or_trap, 0);
+
+        let exp_blk = self.b.create_block();
+        let normal_blk = self.b.create_block();
+        let zero_blk = self.b.create_block();
+        let zero_commit = self.b.create_block();
+        let compute_blk = self.b.create_block();
+        let demote_blk = self.b.create_block();
+        let commit_normal_blk = self.b.create_block();
+        let slow = self.b.create_block();
+        let joined = self.b.create_block();
+        self.b.set_cold_block(slow);
+
+        self.b.ins().brif(fast_fcsr, exp_blk, &[], slow, &[]);
+
+        self.b.switch_to_block(exp_blk);
+        let left_exp = self.b.ins().ushr_imm_s(left, 23);
+        let left_exp = self.b.ins().band_imm_s(left_exp, 0xFF);
+        let right_exp = self.b.ins().ushr_imm_s(right, 23);
+        let right_exp = self.b.ins().band_imm_s(right_exp, 0xFF);
+        let l_m1 = self.b.ins().iadd_imm_s(left_exp, -1);
+        let r_m1 = self.b.ins().iadd_imm_s(right_exp, -1);
+        let l_norm = self.b.ins().icmp_imm_s(IntCC::UnsignedLessThan, l_m1, 254);
+        let r_norm = self.b.ins().icmp_imm_s(IntCC::UnsignedLessThan, r_m1, 254);
+        let both_norm = self.b.ins().band(l_norm, r_norm);
+        self.b.ins().brif(both_norm, normal_blk, &[], zero_blk, &[]);
+
+        self.b.switch_to_block(zero_blk);
+        let l_mag = self.b.ins().band_imm_s(left, 0x7FFF_FFFF);
+        let r_mag = self.b.ins().band_imm_s(right, 0x7FFF_FFFF);
+        let l_zero = self.b.ins().icmp_imm_s(IntCC::Equal, l_mag, 0);
+        let r_zero = self.b.ins().icmp_imm_s(IntCC::Equal, r_mag, 0);
+        let l_ok = self.b.ins().bor(l_norm, l_zero);
+        let r_ok = self.b.ins().bor(r_norm, r_zero);
+        let zero_ok = self.b.ins().band(l_ok, r_ok);
+        self.b.ins().brif(zero_ok, zero_commit, &[], slow, &[]);
+
+        self.b.switch_to_block(zero_commit);
+        let zero_bits = if funct == 2 {
+            let xor = self.b.ins().bxor(left, right);
+            self.b.ins().band_imm_s(xor, 0x8000_0000u32 as i32 as i64)
+        } else {
+            let right_eff = if funct == 1 {
+                self.b.ins().bxor_imm_s(right, 0x8000_0000u32 as i32 as i64)
+            } else {
+                right
+            };
+            let both_zero = self.b.ins().band(l_zero, r_zero);
+            let zz = self.b.ins().band(left, right_eff);
+            let one_zero = self.b.ins().select(l_zero, right_eff, left);
+            self.b.ins().select(both_zero, zz, one_zero)
+        };
+        let cleared = self.b.ins().band_imm_s(fcsr, !(FCSR_MASKABLE_CAUSES | FCSR_CAUSE_UNIMPLEMENTED) as i32 as i64);
+        self.store(cleared, cpu, FCSR);
+        let ext_zero = self.b.ins().uextend(I64, zero_bits);
+        self.store(ext_zero, cpu, FPR + 8 * fd(i) as i32);
+        self.b.ins().jump(joined, &[]);
+
+        self.b.switch_to_block(normal_blk);
+        if funct != 2 {
+            let diff = self.b.ins().isub(left_exp, right_exp);
+            let shifted = self.b.ins().iadd_imm_s(diff, 28);
+            let near = self.b.ins().icmp_imm_s(IntCC::UnsignedLessThanOrEqual, shifted, 56);
+            self.b.ins().brif(near, compute_blk, &[], slow, &[]);
+        } else {
+            self.b.ins().jump(compute_blk, &[]);
+        }
+
+        self.b.switch_to_block(compute_blk);
+        let a_f32 = self.b.ins().bitcast(F32, MemFlagsData::new(), left);
+        let b_f32 = self.b.ins().bitcast(F32, MemFlagsData::new(), right);
+        let a = self.b.ins().fpromote(F64, a_f32);
+        let b = self.b.ins().fpromote(F64, b_f32);
+        let exact = match funct {
+            0 => self.b.ins().fadd(a, b),
+            1 => self.b.ins().fsub(a, b),
+            _ => self.b.ins().fmul(a, b),
+        };
+        let size = self.b.ins().fabs(exact);
+        let min_normal = self.b.ins().f64const(f32::MIN_POSITIVE as f64);
+        let ge_min = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, size, min_normal);
+        self.b.ins().brif(ge_min, demote_blk, &[], slow, &[]);
+
+        self.b.switch_to_block(demote_blk);
+        let rounded = self.b.ins().fdemote(F32, exact);
+        let rounded_bits = self.b.ins().bitcast(I32, MemFlagsData::new(), rounded);
+        let rounded_exp = self.b.ins().band_imm_s(rounded_bits, 0x7F80_0000);
+        let overflowed = self.b.ins().icmp_imm_s(IntCC::Equal, rounded_exp, 0x7F80_0000);
+        self.b.ins().brif(overflowed, slow, &[], commit_normal_blk, &[]);
+
+        self.b.switch_to_block(commit_normal_blk);
+        let back = self.b.ins().fpromote(F64, rounded);
+        let inexact = self.b.ins().fcmp(FloatCC::NotEqual, back, exact);
+        let cleared = self.b.ins().band_imm_s(fcsr, !(FCSR_MASKABLE_CAUSES | FCSR_CAUSE_UNIMPLEMENTED) as i32 as i64);
+        let with_inexact = self.b.ins().bor_imm_s(cleared, ((sf::INEXACT << CAUSE_SHIFT) | (sf::INEXACT << FLAG_SHIFT)) as i64);
+        let new_fcsr = self.b.ins().select(inexact, with_inexact, cleared);
+        self.store(new_fcsr, cpu, FCSR);
+        let extended = self.b.ins().uextend(I64, rounded_bits);
+        self.store(extended, cpu, FPR + 8 * fd(i) as i32);
+        self.b.ins().jump(joined, &[]);
+        self.finish_with_slow_call(k, i, slot, slow, joined);
+    }
+
+    fn cop1_compare(&mut self, k: usize, i: u32, wide: bool, slot: bool) {
+        let fr = self.options.cu1_fr.unwrap();
+        let cpu = self.cpu;
+        let (ty, fty, exp_mask) = if wide {
+            (I64, F64, 0x7FF0_0000_0000_0000u64 as i64)
+        } else {
+            (I32, F32, 0x7F80_0000u32 as i32 as i64)
+        };
+        let left = self.load(ty, cpu, fpr_wide_off(fs(i), fr));
+        let right = self.load(ty, cpu, FPR + 8 * ft(i) as i32);
+        let l_exp = self.b.ins().band_imm_s(left, exp_mask);
+        let r_exp = self.b.ins().band_imm_s(right, exp_mask);
+        let l_finite = self.b.ins().icmp_imm_s(IntCC::NotEqual, l_exp, exp_mask);
+        let r_finite = self.b.ins().icmp_imm_s(IntCC::NotEqual, r_exp, exp_mask);
+        let both_finite = self.b.ins().band(l_finite, r_finite);
+
+        let fast = self.b.create_block();
+        let slow = self.b.create_block();
+        let joined = self.b.create_block();
+        self.b.set_cold_block(slow);
+        self.b.ins().brif(both_finite, fast, &[], slow, &[]);
+
+        self.b.switch_to_block(fast);
+        let fcsr = self.load(I32, cpu, FCSR);
+        let cleared = self.b.ins().band_imm_s(fcsr, !(FCSR_MASKABLE_CAUSES | FCSR_CAUSE_UNIMPLEMENTED | FCSR_CONDITION) as i32 as i64);
+        let cond = i & 0xF;
+        let new_fcsr = match (cond & 4 != 0, cond & 2 != 0) {
+            (false, false) => cleared,
+            (want_lt, want_eq) => {
+                let a = self.b.ins().bitcast(fty, MemFlagsData::new(), left);
+                let b = self.b.ins().bitcast(fty, MemFlagsData::new(), right);
+                let cc = match (want_lt, want_eq) {
+                    (false, true) => FloatCC::Equal,
+                    (true, false) => FloatCC::LessThan,
+                    (true, true) => FloatCC::LessThanOrEqual,
+                    _ => unreachable!(),
+                };
+                let met = self.b.ins().fcmp(cc, a, b);
+                let set_cond = self.b.ins().bor_imm_s(cleared, FCSR_CONDITION as i64);
+                self.b.ins().select(met, set_cond, cleared)
+            }
+        };
+        self.store(new_fcsr, cpu, FCSR);
+        self.b.ins().jump(joined, &[]);
+        self.finish_with_slow_call(k, i, slot, slow, joined);
     }
 
     /// An inline branch at `k`: returns whether it was taken and the next counter it chose; a likely branch not taken leaves.
@@ -717,6 +1012,15 @@ impl Emitter<'_, '_> {
                 let high = self.b.ins().band_imm_s(slot_at, 0xFFFF_FFFF_F000_0000u64 as i64);
                 let target = self.b.ins().bor_imm_s(high, ((i & 0x03FF_FFFF) << 2) as i64);
                 (one, target, false, if op == 0x03 { 31 } else { 0 })
+            }
+            0x11 => {
+                let fcsr = self.load(I32, cpu, FCSR);
+                let cond_bit = self.b.ins().band_imm_s(fcsr, FCSR_CONDITION as i64);
+                let selector = rt(i) as u32;
+                let cc = if selector & 1 != 0 { IntCC::NotEqual } else { IntCC::Equal };
+                let condition = self.b.ins().icmp_imm_s(cc, cond_bit, 0);
+                let target = self.b.ins().iadd_imm_s(slot_at, simm(i) << 2);
+                (condition, target, selector & 2 != 0, 0)
             }
             _ => {
                 let s = self.gpr(rs(i));
@@ -876,7 +1180,8 @@ impl Emitter<'_, '_> {
         let mut cycles = 1;
         match plan(i, self.options) {
             Plan::Pure => self.pure(i),
-            Plan::Load { size, signed } => self.load_inline(k, i, size, signed, slot),
+            Plan::Load { size, signed } => self.load_inline(k, i, size, signed, false, slot),
+            Plan::LoadFpu { wide } => self.load_inline(k, i, if wide { 8 } else { 4 }, false, true, slot),
             Plan::Store { size: 0 } => {
                 let answer = self.call(k, i, slot, false);
                 let landed = self.b.ins().band_imm_s(answer, 0xFFFF_FFFF);
@@ -888,7 +1193,11 @@ impl Emitter<'_, '_> {
                     self.store(written, x, X_WRITTEN);
                 }
             }
-            Plan::Store { size } => self.store_inline(k, i, size, slot),
+            Plan::Store { size } => self.store_inline(k, i, size, false, slot),
+            Plan::StoreFpu { wide } => self.store_inline(k, i, if wide { 8 } else { 4 }, true, slot),
+            Plan::Cop1Pure => self.cop1_pure(i),
+            Plan::Cop1SingleArith => self.cop1_single_arith(k, i, slot),
+            Plan::Cop1Compare { wide } => self.cop1_compare(k, i, wide, slot),
             Plan::MultDiv(stall) => {
                 self.call(k, i, slot, false);
                 let cpu = self.cpu;
@@ -975,8 +1284,9 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
         let mut has_inline_store = false;
         for &w in words {
             match plan(w, options) {
-                Plan::Load { .. } => has_inline_load = true,
+                Plan::Load { .. } | Plan::LoadFpu { .. } => has_inline_load = true,
                 Plan::Store { size } if size > 0 => has_inline_store = true,
+                Plan::StoreFpu { .. } => has_inline_store = true,
                 _ => {}
             }
         }
@@ -1015,7 +1325,7 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
         b.ins().jump(top, &[]);
         b.switch_to_block(top);
 
-        let loops = loops_back(words);
+        let loops = loops_back(words, options);
         let mut e = Emitter {
             b: &mut b,
             words,
@@ -1090,13 +1400,15 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
 }
 
 /// Whether the block's branch returns to its own first word, which a pass loops on rather than leaving; the idle loop is the frame loop's.
-fn loops_back(words: &[u32]) -> bool {
+fn loops_back(words: &[u32], options: Options) -> bool {
     let n = words.len();
     if n < 2 || shape::class(words[n - 2]) != Class::Branch {
         return false;
     }
     let i = words[n - 2];
-    let relative = matches!(i >> 26, 0x04..=0x07 | 0x14..=0x17) || (i >> 26 == 0x01 && matches!(rt(i), 0x00..=0x03 | 0x10..=0x13));
+    let relative = matches!(i >> 26, 0x04..=0x07 | 0x14..=0x17)
+        || (i >> 26 == 0x01 && matches!(rt(i), 0x00..=0x03 | 0x10..=0x13))
+        || (options.cu1_fr.is_some() && i >> 26 == 0x11 && rs(i) == 0x08 && rt(i) <= 3);
     let idle = n == 2 && i == 0x1000_FFFF && words[1] == 0;
     relative && !idle && simm(i) == -((n - 1) as i64)
 }

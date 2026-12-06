@@ -32,6 +32,8 @@ const LOAD_RECORDER_DONE: u8 = 3;
 const LOAD_WORKER_KEPT: u8 = 4;
 /// Pages of the largest RDRAM, 8 MB in 4 KB.
 pub const PAGES: usize = 2048;
+/// Sub-pages of the largest RDRAM, 8 MB in 256 B.
+pub const SUBPAGES: usize = PAGES * 16;
 /// `Idle`: an image's mark while its batch is open, everything handed over so far.
 pub const IDLE: i64 = i64::MAX;
 /// `SnapshotWords`, as `dp::SNAPSHOT_WORDS`.
@@ -54,15 +56,20 @@ pub mod site {
     pub const COUNT: usize = 12;
 }
 
-/// `_marks` and `_writeMarks`: the count a writer of each page waits for, and the count a reader waits for; zero when nothing is due.
+/// `_marks`, `_writeMarks`, and 256 B sub-page write marks; zero when nothing is due.
 pub struct Marks {
     pub marks: [AtomicI64; PAGES],
     pub write_marks: [AtomicI64; PAGES],
+    pub write_submarks: Box<[AtomicI64; SUBPAGES]>,
+}
+
+fn zero_submarks() -> Box<[AtomicI64; SUBPAGES]> {
+    (0..SUBPAGES).map(|_| AtomicI64::new(0)).collect::<Vec<_>>().into_boxed_slice().try_into().unwrap_or_else(|_| unreachable!())
 }
 
 impl Marks {
     fn clear(&self) {
-        for m in self.marks.iter().chain(self.write_marks.iter()) {
+        for m in self.marks.iter().chain(self.write_marks.iter()).chain(self.write_submarks.iter()) {
             m.store(0, Relaxed);
         }
     }
@@ -73,7 +80,11 @@ pub struct PageMarks(pub Arc<Marks>);
 
 impl Default for PageMarks {
     fn default() -> Self {
-        PageMarks(Arc::new(Marks { marks: [const { AtomicI64::new(0) }; PAGES], write_marks: [const { AtomicI64::new(0) }; PAGES] }))
+        PageMarks(Arc::new(Marks {
+            marks: [const { AtomicI64::new(0) }; PAGES],
+            write_marks: [const { AtomicI64::new(0) }; PAGES],
+            write_submarks: zero_submarks(),
+        }))
     }
 }
 
@@ -406,6 +417,11 @@ impl Shared {
             }
         }
         if write {
+            let sub = at >> 8;
+            if self.marks.write_submarks[sub].load(Acquire) < word {
+                self.record_fault(format!("the display processor wrote {at:06X} in a sub-page its interface did not mark before word {word}"));
+                return;
+            }
             let draw = match checked.draw.get() {
                 Some(b) if b.end == word => Some(b),
                 _ => self.box_for(word),
@@ -555,6 +571,10 @@ fn reach(e: &Edges, from: i64, to: i64) -> (i64, i64) {
 
 /// `Row`: the columns a box's draw can reach on one row, a pixel of slack each way and the scissor's reach past the row kept.
 fn row(b: &DrawBox, row: i64) -> Option<(i64, i64)> {
+    row_with_edges(b, if b.kind == TRIANGLE { edges(b) } else { None }, row)
+}
+
+fn row_with_edges(b: &DrawBox, e: Option<Edges>, row: i64) -> Option<(i64, i64)> {
     if b.kind == EMPTY {
         return None;
     }
@@ -564,7 +584,7 @@ fn row(b: &DrawBox, row: i64) -> Option<(i64, i64)> {
         if row < first_row || row > last_row {
             return None;
         }
-        let Some(e) = edges(b) else { return whole };
+        let Some(e) = e else { return whole };
         let (low, high) = reach(&e, (row * 4).max(e.top), (row * 4 + 3).min(e.bottom));
         if low < 0 || high >= (1i64 << 27) {
             return whole;
@@ -1125,7 +1145,8 @@ impl Threads {
         } else {
             RECTANGLE
         };
-        self.append_box(kind, first, upper, lower, start);
+        let draw_box = self.append_box(kind, first, upper, lower, start);
+        self.stamp_draw_submarks(&draw_box);
 
         let (width, first_row, last_row) = (self.color_width as i64, (upper >> 2) as i64, ((lower - 1) >> 2) as i64);
         let from = (first_row * width - 2).max(0);
@@ -1138,74 +1159,191 @@ impl Threads {
     }
 
     /// `AppendBox`: written whole before its count moves.
-    fn append_box(&mut self, kind: i32, first: u64, upper: i32, lower: i32, end: i64) {
-        let depth = self.shadow_cycle < 2 && self.shadow_depth_update;
+    fn append_box(&mut self, kind: i32, first: u64, upper: i32, lower: i32, end: i64) -> DrawBox {
+        let depth_image = if self.shadow_cycle < 2 && self.shadow_depth_update { self.depth_image } else { u32::MAX };
         let appended = self.shared.boxes_appended.load(Relaxed);
         let slot = &self.shared.boxes[(appended as usize) & (BOX_COUNT - 1)];
         fence(Release);
         slot.end.store(end, Relaxed);
         slot.kind.store(kind, Relaxed);
         slot.color.store(self.color_image, Relaxed);
-        slot.depth.store(if depth { self.depth_image } else { u32::MAX }, Relaxed);
+        slot.depth.store(depth_image, Relaxed);
         slot.bytes.store(self.color_bytes, Relaxed);
         slot.width.store(self.color_width, Relaxed);
         slot.scissor_right.store(self.scissor_right, Relaxed);
         slot.first.store(first, Relaxed);
-        if kind == TRIANGLE {
+        let (low, high, middle, row_first, row_last) = if kind == TRIANGLE {
             let length = command_length(command_id(first)) as i64;
             let word = |k: i64| self.shared.ring[((end - length + k) as usize) & (RING - 1)].load(Relaxed);
-            slot.low.store(word(1), Relaxed);
-            slot.high.store(word(2), Relaxed);
-            slot.middle.store(word(3), Relaxed);
+            let (low, high, middle) = (word(1), word(2), word(3));
+            slot.low.store(low, Relaxed);
+            slot.high.store(high, Relaxed);
+            slot.middle.store(middle, Relaxed);
             slot.row_first.store(upper, Relaxed);
             slot.row_last.store(lower, Relaxed);
+            (low, high, middle, upper, lower)
         } else {
-            slot.row_first.store(upper >> 2, Relaxed);
-            slot.row_last.store((lower - 1) >> 2, Relaxed);
-        }
+            let (rf, rl) = (upper >> 2, (lower - 1) >> 2);
+            slot.row_first.store(rf, Relaxed);
+            slot.row_last.store(rl, Relaxed);
+            (0, 0, 0, rf, rl)
+        };
         self.shared.boxes_appended.store(appended + 1, Release);
+        DrawBox {
+            end,
+            color: self.color_image,
+            depth: depth_image,
+            bytes: self.color_bytes,
+            width: self.color_width,
+            scissor_right: self.scissor_right,
+            row_first,
+            row_last,
+            kind,
+            first,
+            low,
+            high,
+            middle,
+        }
     }
 
-    /// `LastHolding`: the last pending draw whose box holds the eight bytes about an address; zero when none, `IDLE` when the ring cannot say.
-    fn last_holding(&self, physical: i64, completed: i64) -> i64 {
+    /// Stamps `write_submarks` with exact ring word `b.end` over every sub-page reachable by `b`.
+    fn stamp_draw_submarks(&self, b: &DrawBox) {
+        if b.kind == EMPTY {
+            return;
+        }
+        let (first_row, last_row) = if b.kind == TRIANGLE {
+            ((b.row_first >> 2) as i64, ((b.row_last - 1) >> 2) as i64)
+        } else {
+            (b.row_first as i64, b.row_last as i64)
+        };
+        if first_row > last_row {
+            return;
+        }
+        let width = b.width.max(1) as i64;
+        let color_bytes = b.bytes.max(1) as i64;
+        let has_depth = b.depth != u32::MAX;
+        let e = if b.kind == TRIANGLE { edges(b) } else { None };
+
+        // Collapse constant-span full-width draws into one contiguous sub-page pass.
+        if b.kind != TRIANGLE || e.is_none() {
+            if let Some((left, right)) = row_with_edges(b, e, first_row)
+                && left <= right
+            {
+                if right - left + 1 >= width {
+                    let min_px = first_row * width + left;
+                    let max_px = last_row * width + right + 1;
+                    self.stamp_image_pixels(b.color, color_bytes, min_px, max_px, b.end);
+                    if has_depth {
+                        self.stamp_image_pixels(b.depth, 2, min_px, max_px, b.end);
+                    }
+                    return;
+                }
+                let mut r = first_row;
+                while r <= last_row {
+                    let base = r * width;
+                    self.stamp_image_pixels(b.color, color_bytes, base + left, base + right + 1, b.end);
+                    if has_depth {
+                        self.stamp_image_pixels(b.depth, 2, base + left, base + right + 1, b.end);
+                    }
+                    r += 1;
+                }
+            }
+            return;
+        }
+
+        let mut r = first_row;
+        while r <= last_row {
+            if let Some((left, right)) = row_with_edges(b, e, r)
+                && left <= right
+            {
+                let base = r * width;
+                self.stamp_image_pixels(b.color, color_bytes, base + left, base + right + 1, b.end);
+                if has_depth {
+                    self.stamp_image_pixels(b.depth, 2, base + left, base + right + 1, b.end);
+                }
+            }
+            r += 1;
+        }
+    }
+
+    #[inline(always)]
+    fn stamp_image_pixels(&self, image: u32, bytes: i64, pixel_from: i64, pixel_to: i64, end: i64) {
+        let align_mask = !(bytes as u32 - 1);
+        let min_addr = (image & align_mask) as i64;
+        let from = (min_addr + pixel_from * bytes).max(min_addr);
+        let to = image as i64 + pixel_to * bytes;
+        self.stamp_submarks_range(from, to, end);
+    }
+
+    #[inline(always)]
+    fn stamp_submarks_range(&self, from: i64, to: i64, end: i64) {
+        let length = self.shared.rdram_len as i64;
+        let clamped_from = from.clamp(0, length);
+        let clamped_to = to.clamp(0, length);
+        if clamped_from >= clamped_to {
+            return;
+        }
+        let submarks = &self.shared.marks.write_submarks;
+        let mut sub = (clamped_from >> 8) as usize;
+        let last = ((clamped_to - 1) >> 8) as usize;
+        while sub <= last {
+            let slot = &submarks[sub];
+            if slot.load(Relaxed) < end {
+                slot.store(end, Relaxed);
+            }
+            sub += 1;
+        }
+    }
+
+    /// Index of the newest recorded box with `end <= max_end`, or `None` if empty or wrapped past `max_end`.
+    fn box_upper_bound(&self, max_end: i64) -> Option<i64> {
+        let appended = self.shared.boxes_appended.load(Relaxed);
+        let oldest = (appended - BOX_COUNT as i64).max(0);
+        let (mut low, mut high) = (oldest, appended);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.shared.boxes[(mid as usize) & (BOX_COUNT - 1)].end.load(Relaxed) <= max_end {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        if low == oldest {
+            return (oldest == 0).then_some(-1);
+        }
+        Some(low - 1)
+    }
+
+    /// Scans recorded boxes backward from `max_end` down to `completed`, returning the newest matching box's `end`.
+    fn last_holding_matching(&self, completed: i64, max_end: i64, matches: impl Fn(&DrawBox) -> bool) -> i64 {
+        let appended = self.shared.boxes_appended.load(Relaxed);
+        let oldest = (appended - BOX_COUNT as i64).max(0);
+        let mut i = match if max_end == IDLE { Some(appended - 1) } else { self.box_upper_bound(max_end) } {
+            Some(idx) => idx,
+            None => return IDLE,
+        };
+        while i >= oldest {
+            let b = self.shared.boxes[(i as usize) & (BOX_COUNT - 1)].load();
+            if b.end <= completed {
+                return 0;
+            }
+            if matches(&b) {
+                return b.end;
+            }
+            i -= 1;
+        }
+        if oldest > 0 { IDLE } else { 0 }
+    }
+
+    /// `LastHolding`: the last pending draw up to `max_end` whose box holds the eight bytes about an address; zero when none, `IDLE` when the ring cannot say.
+    fn last_holding(&self, physical: i64, completed: i64, max_end: i64) -> i64 {
         let from = physical & !7;
-        let to = from + 8;
-        let appended = self.shared.boxes_appended.load(Relaxed);
-        let mut i = appended - 1;
-        while i >= 0 {
-            if appended - i > BOX_COUNT as i64 {
-                return IDLE;
-            }
-            let b = self.shared.boxes[(i as usize) & (BOX_COUNT - 1)].load();
-            if b.end <= completed {
-                return 0;
-            }
-            if holds(&b, from, to) {
-                return b.end;
-            }
-            i -= 1;
-        }
-        0
+        self.last_holding_matching(completed, max_end, |b| holds(b, from, from + 8))
     }
 
-    /// The last pending draw whose box can reach any byte of a range, by rows (`holds_range`); zero when none, `IDLE` when the ring cannot say.
-    fn last_holding_range(&self, from: i64, to: i64, completed: i64) -> i64 {
-        let appended = self.shared.boxes_appended.load(Relaxed);
-        let mut i = appended - 1;
-        while i >= 0 {
-            if appended - i > BOX_COUNT as i64 {
-                return IDLE;
-            }
-            let b = self.shared.boxes[(i as usize) & (BOX_COUNT - 1)].load();
-            if b.end <= completed {
-                return 0;
-            }
-            if holds_range(&b, from, to) {
-                return b.end;
-            }
-            i -= 1;
-        }
-        0
+    /// The last pending draw up to `max_end` whose box can reach any byte of a range, by rows (`holds_range`); zero when none, `IDLE` when the ring cannot say.
+    fn last_holding_range(&self, from: i64, to: i64, completed: i64, max_end: i64) -> i64 {
+        self.last_holding_matching(completed, max_end, |b| holds_range(b, from, to))
     }
 
     /// The open batch's ranges changed under the sequence the verifier reads them by.
@@ -1306,21 +1444,19 @@ impl Threads {
                 return false;
             }
         }
-        let first = (from >> 12) as usize;
-        let last = ((to - 1) >> 12) as usize;
+        let first = (from >> 8) as usize;
+        let last = ((to - 1) >> 8) as usize;
         let mut completed: Option<i64> = None;
-        for page in first..=last {
-            let mark = self.shared.marks.write_marks[page].load(Relaxed);
+        for sub in first..=last {
+            let mark = self.shared.marks.write_submarks[sub].load(Relaxed);
             if mark == 0 {
                 continue;
-            }
-            if mark == IDLE {
-                return false;
             }
             let done = *completed.get_or_insert_with(|| self.shared.completed());
             if mark > done {
                 return false;
             }
+            let _ = self.shared.marks.write_submarks[sub].compare_exchange(mark, 0, Relaxed, Relaxed);
         }
         true
     }
@@ -1358,6 +1494,9 @@ impl Threads {
                 m.store(if downgrade { after } else { m.load(Relaxed).max(after) }, Relaxed);
             }
             page += 1;
+        }
+        if write && !downgrade && after != IDLE {
+            self.stamp_submarks_range(from, from + count, after);
         }
     }
 
@@ -1405,12 +1544,170 @@ impl Threads {
 
     /// `WaitFor` and `WaitForRead` over the access's own bytes, where C# tests the first alone (Mars_Rdp.md §2.6.3's suspicion).
     pub fn wait_for(&mut self, physical: u32, bytes: u32, site: usize, write: bool) {
-        let page = (physical >> 12) as usize & (PAGES - 1);
-        let marks = if write { &self.shared.marks.marks } else { &self.shared.marks.write_marks };
-        let mark = marks[page].load(Relaxed);
-        if mark != 0 {
-            self.wait(physical as i64, physical as i64 + bytes as i64, page, mark, site, write);
+        if !write {
+            self.wait_for_read(physical, bytes, site);
+            return;
         }
+        let page = (physical >> 12) as usize & (PAGES - 1);
+        let mark = self.shared.marks.marks[page].load(Relaxed);
+        if mark != 0 {
+            self.wait(physical as i64, physical as i64 + bytes as i64, page, mark, site, true);
+        }
+    }
+
+    fn lazy_clear_submarks(&self, first_sub: usize, last_sub: usize, completed: i64) {
+        let submarks = &self.shared.marks.write_submarks;
+        let mut sub = first_sub;
+        while sub <= last_sub {
+            let observed = submarks[sub].load(Relaxed);
+            if observed != 0 && observed <= completed {
+                let _ = submarks[sub].compare_exchange(observed, 0, Relaxed, Relaxed);
+            }
+            sub += 1;
+        }
+    }
+
+    fn clear_done_write_pages(&self, first_page: usize, last_page: usize, completed: i64) {
+        let marks = &self.shared.marks;
+        let mut page = first_page;
+        while page <= last_page {
+            let mark = marks.write_marks[page].load(Relaxed);
+            if mark != 0 && mark != IDLE && completed >= mark {
+                self.clear(page, mark);
+            }
+            page += 1;
+        }
+    }
+
+    #[inline(always)]
+    fn max_submark(&self, first_sub: usize, last_sub: usize) -> i64 {
+        let submarks = &self.shared.marks.write_submarks;
+        let mut max = 0i64;
+        let mut sub = first_sub;
+        while sub <= last_sub {
+            max = max.max(submarks[sub].load(Relaxed));
+            sub += 1;
+        }
+        max
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_read_wait(&mut self, goal: i64, first_sub: usize, last_sub: usize, first_page: usize, last_page: usize, mut site: usize, is_range: bool) {
+        if self.taking && site == site::BUS_READ {
+            site = site::TAKE;
+        }
+        let started = Instant::now();
+        self.wait_until(goal);
+        self.lazy_clear_submarks(first_sub, last_sub, goal);
+        self.clear_done_write_pages(first_page, last_page, goal);
+        let took = started.elapsed().as_nanos() as i64;
+        self.counters.waits_per_site[site] += 1;
+        self.counters.nanos_per_site[site] += took;
+        if is_range {
+            self.counters.range_waits += 1;
+            self.counters.range_wait_nanos += took;
+        } else if self.waiting == 0 {
+            self.counters.page_waits += 1;
+            self.counters.page_wait_nanos += took;
+        }
+    }
+
+    /// Sub-page filtered read wait: O(1) bypass on zero or completed sub-marks, exact upper bound otherwise.
+    fn wait_for_read(&mut self, physical: u32, bytes: u32, site: usize) {
+        let from = physical as i64;
+        let to = from + bytes.max(1) as i64;
+        let length = self.shared.rdram_len as i64;
+        let clamped_from = from.clamp(0, length);
+        let clamped_to = to.clamp(0, length);
+        if clamped_from >= clamped_to {
+            return;
+        }
+        let first_sub = (clamped_from >> 8) as usize;
+        let last_sub = ((clamped_to - 1) >> 8) as usize;
+        let submark = self.max_submark(first_sub, last_sub);
+        let first_page = (clamped_from >> 12) as usize;
+        let last_page = ((clamped_to - 1) >> 12) as usize;
+        if submark == 0 {
+            let page_mark = self.shared.marks.write_marks[first_page].load(Relaxed);
+            if page_mark != 0 && page_mark != IDLE {
+                let done = self.shared.completed();
+                if done >= page_mark {
+                    self.clear_done_write_pages(first_page, last_page, done);
+                    return;
+                }
+            }
+            self.counters.bystanders += 1;
+            return;
+        }
+
+        let completed = self.shared.completed();
+        if submark <= completed {
+            self.lazy_clear_submarks(first_sub, last_sub, completed);
+            let page_mark = self.shared.marks.write_marks[first_page].load(Relaxed);
+            if page_mark != 0 && page_mark != IDLE && completed >= page_mark {
+                self.clear_done_write_pages(first_page, last_page, completed);
+            } else {
+                self.counters.reads_narrowed += 1;
+                self.counters.reads_freed += 1;
+            }
+            return;
+        }
+
+        let page_mark = self.shared.marks.write_marks[first_page].load(Relaxed);
+        let page_goal = if page_mark == IDLE { self.issued } else { page_mark };
+        let mut goal = submark;
+        let mut narrowed = page_goal > goal;
+        let holding = if (from & !7) + 8 >= to {
+            self.last_holding(from, completed, submark)
+        } else {
+            self.last_holding_range(from, to, completed, submark)
+        };
+        if holding != IDLE && holding < goal {
+            narrowed = true;
+            if holding <= completed {
+                self.counters.reads_narrowed += 1;
+                self.counters.reads_freed += 1;
+                return;
+            }
+            goal = holding;
+        }
+        if narrowed {
+            self.counters.reads_narrowed += 1;
+        }
+        self.finish_read_wait(goal, first_sub, last_sub, first_page, last_page, site, false);
+    }
+
+    fn wait_read_range_narrow(&mut self, from: i64, to: i64, site: usize) {
+        let first_sub = (from >> 8) as usize;
+        let last_sub = ((to - 1) >> 8) as usize;
+        let max_submark = self.max_submark(first_sub, last_sub);
+        if max_submark == 0 {
+            return;
+        }
+        let first_page = (from >> 12) as usize;
+        let last_page = ((to - 1) >> 12) as usize;
+        let completed = self.shared.completed();
+        if max_submark <= completed {
+            self.lazy_clear_submarks(first_sub, last_sub, completed);
+            self.clear_done_write_pages(first_page, last_page, completed);
+            return;
+        }
+
+        let mut goal = max_submark;
+        let holding = if (from & !7) + 8 >= to {
+            self.last_holding(from, completed, max_submark)
+        } else {
+            self.last_holding_range(from, to, completed, max_submark)
+        };
+        if holding != IDLE && holding < goal {
+            self.counters.reads_narrowed += 1;
+            if holding <= completed {
+                self.counters.reads_freed += 1;
+                return;
+            }
+            goal = holding;
+        }
+        self.finish_read_wait(goal, first_sub, last_sub, first_page, last_page, site, true);
     }
 
     /// `WaitForRange` and `WaitForReadRange`: every marked page of the range, each for its own bytes.
@@ -1425,8 +1722,17 @@ impl Threads {
 
     fn wait_range_as(&mut self, from: i64, count: i64, site: usize, write: bool, narrow: bool) {
         let length = self.shared.rdram_len as i64;
-        let first = from.clamp(0, length) >> 12;
-        let last = ((from + count).clamp(0, length) - 1) >> 12;
+        let clamped_from = from.clamp(0, length);
+        let clamped_to = (from + count).clamp(0, length);
+        if clamped_from >= clamped_to {
+            return;
+        }
+        if !write && narrow {
+            self.wait_read_range_narrow(clamped_from, clamped_to, site);
+            return;
+        }
+        let first = clamped_from >> 12;
+        let last = (clamped_to - 1) >> 12;
         let started = Instant::now();
         self.waiting += 1;
         let mut waited = false;
@@ -1465,10 +1771,10 @@ impl Threads {
         let mut goal = if mark == IDLE { self.issued } else { mark };
         if !write {
             let holding = match self.read_range {
-                _ if to - from <= 8 => self.last_holding(from, completed),
+                _ if to - from <= 8 => self.last_holding(from, completed, IDLE),
                 Some((_, _, Some(found))) => found,
                 Some((whole_from, whole_to, None)) => {
-                    let found = self.last_holding_range(whole_from, whole_to, completed);
+                    let found = self.last_holding_range(whole_from, whole_to, completed, IDLE);
                     self.read_range = Some((whole_from, whole_to, Some(found)));
                     found
                 }
@@ -1510,6 +1816,7 @@ impl Threads {
         }
         if marks.write_marks[page].load(Relaxed) <= mark {
             marks.write_marks[page].store(0, Relaxed);
+            self.lazy_clear_submarks(page * 16, page * 16 + 15, mark);
         }
     }
 
@@ -1549,7 +1856,7 @@ impl Threads {
             return 0;
         }
         let done = if self.shared.apart { self.shared.scaled_completed.load(Acquire) } else { self.shared.completed() };
-        let holding = self.last_holding_range(from as i64, from as i64 + count as i64, done);
+        let holding = self.last_holding_range(from as i64, from as i64 + count as i64, done, IDLE);
         if holding == IDLE { self.issued } else { holding.min(self.issued) }
     }
 
@@ -2180,5 +2487,207 @@ fn stand(shared: &Shared, index: usize, completed: i64) -> bool {
         me.standing_at.store(completed, Relaxed);
         me.standing.store(request, Release);
         backoff(&mut spins);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::Machine;
+    use crate::memory::bus::RDRAM_SIZE;
+    use crate::memory::bus_access::map::DP_COMMAND_BASE;
+
+    const START: u32 = DP_COMMAND_BASE;
+    const END: u32 = DP_COMMAND_BASE + 4;
+    const LIST: u32 = 0x0010_0000;
+    const FB: u32 = 0x0020_0000;
+    const DEPTH: u32 = 0x0028_0000;
+    const WIDTH: u32 = 320;
+    const SYNC_FULL: u64 = 0x29 << 56;
+    const FILL_CYCLE: u64 = (0x2F << 56) | (3 << 52);
+
+    fn threaded_machine() -> Machine {
+        let mut m = Machine::new(RDRAM_SIZE).unwrap();
+        m.set_verify_rdp(true);
+        m.set_threaded_rdp(true);
+        m
+    }
+
+    fn submit(m: &mut Machine, list: &[u64], at: u32) {
+        for (i, &w) in list.iter().enumerate() {
+            m.bus.write64(at + i as u32 * 8, w);
+        }
+        m.bus.write32(START, at);
+        m.bus.write32(END, at + list.len() as u32 * 8);
+    }
+
+    fn color_image(at: u32) -> u64 {
+        (0x3F << 56) | (2 << 51) | (((WIDTH - 1) as u64) << 32) | at as u64
+    }
+
+    fn scissor(left: u32, top: u32, right: u32, bottom: u32) -> u64 {
+        (0x2D << 56) | (((left << 2) as u64) << 44) | (((top << 2) as u64) << 32) | (((right << 2) as u64) << 12) | (bottom << 2) as u64
+    }
+
+    fn fill_rect(left: u32, top: u32, right: u32, bottom: u32) -> u64 {
+        (0x36 << 56) | (((right << 2) as u64) << 44) | (((bottom << 2) as u64) << 32) | (((left << 2) as u64) << 12) | (top << 2) as u64
+    }
+
+    fn submark(m: &Machine, at: u32) -> i64 {
+        m.bus.dp.marks.write_submarks[(at >> 8) as usize].load(Relaxed)
+    }
+
+    #[test]
+    fn submarks_stamp_exact_end_and_isolate_sibling_subpages() {
+        let mut m = threaded_machine();
+        m.bus.write32(FB + 0xA00, 0xDEAD_BEEF);
+        m.bus.dp.threads.as_deref().unwrap().hold();
+        let list = [FILL_CYCLE, color_image(FB), scissor(0, 0, WIDTH, 240), (0x37 << 56) | 0x1234_5678, fill_rect(0, 0, 31, 0), SYNC_FULL];
+        submit(&mut m, &list, LIST);
+
+        // Draw is the 5th word; its sub-page gets exact end (5), never IDLE, while a sibling sub-page in the same 4 KiB page stays 0.
+        assert_eq!(submark(&m, FB), 5);
+        assert_ne!(submark(&m, FB), IDLE);
+        assert!(m.bus.dp.read_submarked(FB));
+        assert_eq!(submark(&m, FB + 0xA00), 0);
+        assert!(!m.bus.dp.read_submarked(FB + 0xA00));
+        assert_eq!(m.bus.read32(FB + 0xA00), 0xDEAD_BEEF);
+
+        m.bus.dp.threads.as_deref().unwrap().resume();
+        m.join_rdp();
+        assert_eq!(submark(&m, FB), 0);
+    }
+
+    #[test]
+    fn depth_compare_only_skips_depth_submarks_while_depth_update_stamps_them() {
+        let mut m = threaded_machine();
+        m.bus.write32(DEPTH, 0xAABB_CCDD);
+        m.bus.dp.threads.as_deref().unwrap().hold();
+
+        // 1-cycle mode with Z_CMP (bit 4) enabled and Z_UPD (bit 5) disabled.
+        let z_cmp_only = (0x2F << 56) | (1 << 4);
+        let list_cmp = [z_cmp_only, color_image(FB), (0x3E << 56) | DEPTH as u64, scissor(0, 0, WIDTH, 240), fill_rect(0, 0, 31, 1), SYNC_FULL];
+        submit(&mut m, &list_cmp, LIST);
+
+        assert_eq!(submark(&m, FB), 5);
+        assert_ne!(m.bus.dp.marks.marks[(DEPTH >> 12) as usize].load(Relaxed), 0);
+        assert_eq!(submark(&m, DEPTH), 0);
+        assert_eq!(m.bus.read32(DEPTH), 0xAABB_CCDD);
+
+        m.bus.dp.threads.as_deref().unwrap().resume();
+        m.join_rdp();
+
+        // Now enable Z_UPD (bit 5) alongside Z_CMP (bit 4) and verify depth sub-marks stamp and block readers.
+        m.bus.dp.threads.as_deref().unwrap().hold();
+        let z_update = (0x2F << 56) | (1 << 4) | (1 << 5) | (1 << 3) | (1 << 6);
+        let list_upd = [z_update, color_image(FB), (0x3E << 56) | DEPTH as u64, scissor(0, 0, WIDTH, 240), fill_rect(0, 0, 31, 1), SYNC_FULL];
+        submit(&mut m, &list_upd, LIST + 0x100);
+
+        let expected_end = m.bus.dp.threads.as_deref().unwrap().issued() - 1;
+        assert_eq!(submark(&m, DEPTH), expected_end);
+        assert_ne!(submark(&m, DEPTH), IDLE);
+
+        let resume = m.bus.dp.threads.as_deref().unwrap().resumer();
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(120));
+            resume();
+        });
+        let started = Instant::now();
+        let _ = m.bus.read32(DEPTH);
+        let waited = started.elapsed();
+        releaser.join().unwrap();
+        assert!(waited >= Duration::from_millis(80), "depth read with Z_UPD bypassed pending draw ({waited:?})");
+        m.join_rdp();
+    }
+
+    #[test]
+    fn lazy_clear_preserves_newer_stamps_and_clears_completed_subpages() {
+        let mut m = threaded_machine();
+        let mut list = vec![FILL_CYCLE, color_image(FB), scissor(0, 0, WIDTH, 240), (0x37 << 56) | 0x1122_3344, fill_rect(0, 0, 31, 0)];
+        let first_end = list.len() as i64;
+        for i in 0..200u32 {
+            list.push((0x37 << 56) | (0x0101_0101 * (i & 0xFF)) as u64);
+            list.push(fill_rect(0, 5, 31, 5));
+        }
+        list.push(SYNC_FULL);
+        submit(&mut m, &list, LIST);
+        m.bus.dp.threads.as_deref().unwrap().wait_until(first_end);
+        m.bus.dp.threads.as_deref().unwrap().hold();
+
+        // Row 0 is completed while row 5 (same 4 KiB page) is still pending; reading row 0 lazy-clears only row 0's sub-page.
+        let row5_addr = FB + WIDTH * 2 * 5;
+        assert_eq!(submark(&m, FB), first_end);
+        let row5_before = submark(&m, row5_addr);
+        assert!(row5_before > first_end);
+        assert_eq!(m.bus.read32(FB), 0x1122_3344);
+        assert_eq!(submark(&m, FB), 0);
+        assert_eq!(submark(&m, row5_addr), row5_before);
+
+        // Directly verify lazy_clear_submarks never clears stamps newer than `completed` and preserves concurrent updates.
+        let t = m.bus.dp.threads.as_deref().unwrap();
+        let test_sub = (FB >> 8) as usize + 10;
+        t.shared().marks.write_submarks[test_sub].store(first_end + 50, Relaxed);
+        t.lazy_clear_submarks(test_sub, test_sub, first_end);
+        assert_eq!(t.shared().marks.write_submarks[test_sub].load(Relaxed), first_end + 50);
+        t.lazy_clear_submarks(test_sub, test_sub, first_end + 50);
+        assert_eq!(t.shared().marks.write_submarks[test_sub].load(Relaxed), 0);
+
+        // Verify compare_exchange prevents a stale clear from overwriting a concurrent newer stamp.
+        let slot = &t.shared().marks.write_submarks[test_sub];
+        slot.store(10, Relaxed);
+        let observed = slot.load(Relaxed);
+        slot.store(25, Relaxed);
+        assert!(slot.compare_exchange(observed, 0, Relaxed, Relaxed).is_err());
+        assert_eq!(slot.load(Relaxed), 25);
+        slot.store(0, Relaxed);
+
+        t.resume();
+        m.join_rdp();
+    }
+
+    #[test]
+    fn load_is_direct_checks_subpages_and_lazy_clears_completed() {
+        let mut m = threaded_machine();
+        m.bus.dp.threads.as_deref().unwrap().hold();
+        let list = [FILL_CYCLE, color_image(FB), scissor(0, 0, WIDTH, 240), (0x37 << 56) | 0x0F0F_0F0F, fill_rect(0, 0, 31, 0), SYNC_FULL];
+        submit(&mut m, &list, LIST);
+
+        let load_word = (0x34 << 56) | ((15u64 << 2) << 12) | (1u64 << 2);
+        {
+            let t = m.bus.dp.threads.as_deref_mut().unwrap();
+            t.texture_size = 2;
+            // Same 4 KiB page as active draw, different 256 B sub-page: direct load succeeds.
+            assert!(t.load_is_direct(load_word, false, (FB + 0x800) as i64, (FB + 0x880) as i64));
+            // Overlapping active draw's 256 B sub-page: direct load returns false.
+            assert!(!t.load_is_direct(load_word, false, FB as i64, (FB + 0x40) as i64));
+            t.resume();
+        }
+        m.bus.dp.threads.as_deref().unwrap().wait_until(list.len() as i64);
+        {
+            let t = m.bus.dp.threads.as_deref_mut().unwrap();
+            t.texture_size = 2;
+            assert_ne!(t.shared().marks.write_submarks[(FB >> 8) as usize].load(Relaxed), 0);
+            assert!(t.load_is_direct(load_word, false, FB as i64, (FB + 0x40) as i64));
+            assert_eq!(t.shared().marks.write_submarks[(FB >> 8) as usize].load(Relaxed), 0);
+        }
+        m.join_rdp();
+    }
+
+    #[test]
+    fn verifier_faults_write_into_unmarked_subpage() {
+        let mut m = threaded_machine();
+        m.bus.dp.threads.as_deref().unwrap().hold();
+        let list = [FILL_CYCLE, color_image(FB), scissor(0, 0, WIDTH, 240), (0x37 << 56) | 0x5555_5555, fill_rect(0, 0, 31, 0), SYNC_FULL];
+        submit(&mut m, &list, LIST);
+
+        // Byte on row 0 past x=31 lies in the page/range (from..to of row 0) but outside the stamped sub-page.
+        let unmarked = (FB + 0x200) as usize;
+        assert_eq!(submark(&m, unmarked as u32), 0);
+        let word = m.bus.dp.threads.as_deref().unwrap().issued() - 1;
+        m.bus.dp.threads.as_deref().unwrap().shared().verify(unmarked, word, true);
+        m.bus.dp.threads.as_deref().unwrap().resume();
+        let err = catch_unwind(AssertUnwindSafe(|| m.join_rdp())).expect_err("expected sub-page verifier fault");
+        let msg = err.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(msg.contains("sub-page"), "unexpected fault message: {msg}");
     }
 }

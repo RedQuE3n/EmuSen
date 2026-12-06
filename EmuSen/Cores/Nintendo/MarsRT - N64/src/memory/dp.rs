@@ -2,7 +2,7 @@
 
 use crate::Skip;
 use crate::memory::bus::{MemoryBus, SP_MEM_SIZE};
-use crate::memory::dp_threads::{PAGES, PageMarks, ScaledStart, Threads, site};
+use crate::memory::dp_threads::{PAGES, PageMarks, SUBPAGES, ScaledStart, Threads, site};
 use crate::memory::mi::interrupt;
 use crate::memory::ram::{Detached, Ram};
 use crate::rdp::gpu::{DeviceWork, GpuDevice, GpuRasteriser, Lent, ParkedLent, Pictures, ScanParameters};
@@ -303,6 +303,12 @@ impl DpInterface {
     #[inline(always)]
     pub fn read_marked(&self, physical: u32) -> bool {
         self.marks.write_marks[(physical >> 12) as usize & (PAGES - 1)].load(Relaxed) != 0
+    }
+
+    /// `write_submarks[subpage] != 0`: 256 B sub-page write mark check for fine-grained reader fast paths.
+    #[inline(always)]
+    pub fn read_submarked(&self, physical: u32) -> bool {
+        self.marks.write_submarks[(physical >> 8) as usize & (SUBPAGES - 1)].load(Relaxed) != 0
     }
 
     /// `_marks[page] != 0`: a writer of this byte may have to wait.
@@ -675,7 +681,7 @@ impl MemoryBus {
         if address as usize >= self.rdram.len() {
             return 0;
         }
-        if self.dp.read_marked(address) {
+        if self.dp.read_submarked(address) {
             self.dp.wait_read(address, 1, site::CHEAT);
         }
         self.rdram[address as usize]

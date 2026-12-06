@@ -585,7 +585,12 @@ fn a_mapped_loop_across_two_pages_leaves_the_interpreters_state() {
     m.cpu.next_pc = 0x0040_0FFC;
     m.cpu.cop0_written(&m.bus);
     let subject = lockstep(&m, 30_000, 239, "the mapped loop");
-    assert!(subject.blocks.stats.mapped > 1000, "{} mapped entries", subject.blocks.stats.mapped);
+    assert!(
+        subject.blocks.stats.mapped > 100 && subject.blocks.stats.instructions > 25_000,
+        "{} mapped entries, {} instructions",
+        subject.blocks.stats.mapped,
+        subject.blocks.stats.instructions
+    );
     assert_eq!(subject.cpu.gpr[12], 0);
 }
 
@@ -1397,5 +1402,291 @@ fn cop1_fr_only_flip_and_odd_register_arith_match_interpreter() {
         let mut verified = recompiled(&m, tier);
         verified.blocks.verify = true;
         verified.run_steps(3_000);
+    }
+}
+
+fn jal(target: u32) -> u32 {
+    0x0C00_0000 | ((target >> 2) & 0x03FF_FFFF)
+}
+
+#[test]
+fn multi_block_direct_chaining_with_jal_and_jr_ra_matches_interpreter() {
+    // Caller loops via branch and calls leaf at 0x1040 via JAL, which returns via JR $ra.
+    let caller = [
+        addiu(8, 8, 1),
+        jal(KSEG0 | 0x1040),
+        addiu(4, 8, 3),
+        addu(10, 10, 2),
+        bne(8, 9, -5),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let leaf = [
+        addu(2, 4, 4),
+        jr(31),
+        addiu(2, 2, 1),
+    ];
+    let mut m = machine_with(0x1000, &caller);
+    for (i, &word) in leaf.iter().enumerate() {
+        put(&mut m, 0x1040 + 4 * i as u32, word);
+    }
+    m.cpu.gpr[9] = 4_000;
+
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut reference = m.clone();
+        let mut subject = recompiled(&m, tier);
+        subject.blocks.configure(tier, false);
+        subject.blocks.threshold = 1;
+        subject.blocks.synchronous = true;
+        subject.run_steps(30_000);
+        reference.run_steps(30_000);
+        assert!(reference == subject, "{tier:?}: JAL/JR chain diverged");
+        assert!(subject.blocks.stats.compiled_instructions > 25_000, "{tier:?}: {:?}", subject.blocks.stats);
+        assert!(
+            subject.blocks.stats.compiled_entries < 200,
+            "{tier:?}: expected direct chaining to collapse entries, got {:?}",
+            subject.blocks.stats
+        );
+        assert!(subject.blocks.jump_cache_populated() >= 3);
+    }
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.verify = true;
+        verified.run_steps(8_000);
+    }
+}
+
+#[test]
+fn self_modifying_store_to_chained_target_breaks_chain_via_page_gen() {
+    // Block A at 0x1000 patches Block B at 0x2000 every 8th turn and immediately jumps into Block B.
+    let block_a = [
+        addiu(8, 8, 1),
+        andi_(9, 8, 7),
+        bne(9, 0, 4),
+        NOP,
+        lw(5, 4, 0),
+        addiu(5, 5, 1),
+        sw(5, 4, 0),
+        j(KSEG0 | 0x2000),
+        NOP,
+    ];
+    let block_b = [
+        addiu(10, 10, 1),
+        j(KSEG0 | 0x1000),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &block_a);
+    for (i, &word) in block_b.iter().enumerate() {
+        put(&mut m, 0x2000 + 4 * i as u32, word);
+    }
+    m.cpu.gpr[4] = (KSEG0 | 0x2000) as i32 as i64 as u64;
+    let subject = lockstep(&m, 12_000, 197, "smc across chained pages");
+    assert!(subject.blocks.stats.discarded > 10, "expected target page discards: {:?}", subject.blocks.stats);
+}
+
+#[test]
+fn mmio_store_breaks_chaining_so_sp_unhalt_and_vi_events_land_exact() {
+    // Block A writes SP_STATUS to unhalt RSP and VI_V_INTR, then immediately chains to Block B.
+    let block_a = [
+        addiu(8, 8, 1),
+        andi_(9, 8, 15),
+        bne(9, 0, 2),
+        NOP,
+        sw(6, 5, 0x10),
+        sw(7, 4, 0x0C),
+        j(KSEG0 | 0x1040),
+        NOP,
+    ];
+    let block_b = [
+        addiu(10, 10, 1),
+        j(KSEG0 | 0x1000),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &block_a);
+    for (i, &word) in block_b.iter().enumerate() {
+        put(&mut m, 0x1040 + 4 * i as u32, word);
+    }
+    with_devices(&mut m);
+    m.bus.write32(0x0400_1000, addiu(2, 2, 1));
+    m.bus.write32(0x0400_1004, 0x0000_000D);
+    m.bus.write32(0x0408_0000, 0);
+    m.cpu.gpr[4] = 0xFFFF_FFFF_A440_0000;
+    m.cpu.gpr[5] = 0xFFFF_FFFF_A404_0000;
+    m.cpu.gpr[6] = 0x0005;
+    m.cpu.gpr[7] = 0x0100;
+
+    let subject = lockstep(&m, 15_000, 311, "mmio store chain break");
+    assert!(subject.bus.sp.processor.gpr[2] > 0, "RSP never stepped after unhalt");
+}
+
+#[test]
+fn tlb_and_cu1_fr_generation_changes_break_jump_cache_chains() {
+    // Two chained blocks: loop at 0x0040_0000 calls helper at 0x8010_0000 which flips TLB frame and FR bit.
+    let mut m = machine_with(0x0010_0000, &[]);
+    with_handler(&mut m);
+    let mapped_body = |delta: i32| [
+        cop1_xfer(0x00, 12, 3),
+        addu(10, 10, 12),
+        addiu(10, 10, delta),
+        addiu(8, 8, 1),
+        andi_(9, 8, 7),
+        bne(9, 0, -6),
+        NOP,
+        j(KSEG0 | 0x0010_0000),
+        NOP,
+    ];
+    for (frame, delta) in [(0x0020_0000u32, 1), (0x0030_0000, 5)] {
+        for (i, &word) in mapped_body(delta).iter().enumerate() {
+            put(&mut m, frame + 4 * i as u32, word);
+        }
+    }
+    let switcher = [
+        mfc0(4, ENTRY_LO0 as u32),
+        ori(5, 0, (0x0020_0000u32 >> 12 << 6) ^ (0x0030_0000u32 >> 12 << 6)),
+        r_type(4, 5, 4, 0, 0x26),
+        mtc0(4, ENTRY_LO0 as u32),
+        mtc0(0, INDEX as u32),
+        0x4200_0002,
+        mfc0(6, STATUS as u32),
+        lui(7, 0x0400),
+        r_type(6, 7, 6, 0, 0x26),
+        mtc0(6, STATUS as u32),
+        lui(11, 0x0040),
+        jr(11),
+        NOP,
+    ];
+    for (i, &word) in switcher.iter().enumerate() {
+        put(&mut m, 0x0010_0000 + 4 * i as u32, word);
+    }
+    m.cpu.fpr[2] = 0xAAAA_BBBB_0000_0003;
+    m.cpu.fpr[3] = 0xCCCC_DDDD_0000_0007;
+    m.cpu.cop0[STATUS] = 0x3000_0000;
+    m.cpu.cop0[ENTRY_HI] = 0x0040_0000;
+    m.cpu.cop0[PAGE_MASK] = 0;
+    m.cpu.cop0[ENTRY_LO0] = (0x0020_0000 >> 12) << 6 | 0x1F;
+    m.cpu.cop0[ENTRY_LO1] = 0x1F;
+    let entry = &mut m.cpu.tlb.entries[0];
+    entry.entry_hi = 0x0040_0000;
+    entry.entry_lo0 = (0x0020_0000 >> 12) << 6 | 0x1F;
+    entry.entry_lo1 = 0x1F;
+    m.cpu.pc = 0x0040_0000;
+    m.cpu.next_pc = 0x0040_0004;
+    m.cpu.cop0_written(&m.bus);
+
+    let subject = lockstep(&m, 16_000, 257, "tlb and FR chain invalidation");
+    assert!(subject.cpu.gpr[10] > 1_000);
+}
+
+#[test]
+fn idle_at_breaks_chaining_so_frame_idle_skip_fires() {
+    // Entry block jumps straight into a classic idle loop (beq r0, r0, -1; nop).
+    let program = [
+        addiu(8, 8, 1),
+        j(KSEG0 | 0x1020),
+        NOP,
+    ];
+    let idle = [beq(0, 0, -1), NOP];
+    let mut m = machine_with(0x1000, &program);
+    for (i, &word) in idle.iter().enumerate() {
+        put(&mut m, 0x1020 + 4 * i as u32, word);
+    }
+    with_devices(&mut m);
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut reference = m.clone();
+        let mut subject = recompiled(&m, tier);
+        subject.blocks.configure(tier, false);
+        subject.blocks.threshold = 1;
+        subject.blocks.synchronous = true;
+        for _ in 0..4 {
+            reference.run_frame();
+            subject.run_frame();
+            assert!(reference == subject, "{tier:?}: idle frame diverged");
+        }
+        assert!(subject.cpu.run.idle_turns_passed > 100, "{tier:?}: idle skip did not fire");
+    }
+}
+
+#[test]
+fn clear_reset_and_over_budget_clear_jump_cache() {
+    let caller = [addiu(8, 8, 1), jal(KSEG0 | 0x1040), NOP, bne(8, 9, -4), NOP, beq(0, 0, -1), NOP];
+    let leaf = [addiu(10, 10, 1), jr(31), NOP];
+    let mut m = machine_with(0x1000, &caller);
+    for (i, &word) in leaf.iter().enumerate() {
+        put(&mut m, 0x1040 + 4 * i as u32, word);
+    }
+    m.cpu.gpr[9] = 100_000;
+
+    let mut reference = m.clone();
+    let mut subject = recompiled(&m, Tier::Cached);
+    subject.blocks.configure(Tier::Cached, false);
+    subject.blocks.threshold = 1;
+    subject.blocks.synchronous = true;
+    subject.run_steps(2_000);
+    reference.run_steps(2_000);
+    assert!(reference == subject);
+    assert!(subject.blocks.jump_cache_populated() >= 2);
+
+    subject.blocks.clear();
+    assert_eq!(subject.blocks.jump_cache_populated(), 0);
+
+    subject.run_steps(2_000);
+    reference.run_steps(2_000);
+    assert!(reference == subject);
+    assert!(subject.blocks.jump_cache_populated() >= 2);
+
+    subject.blocks.reset();
+    assert_eq!(subject.blocks.jump_cache_populated(), 0);
+
+    subject.blocks.jit.budget = 64;
+    for _ in 0..6 {
+        subject.run_steps(2_000);
+        reference.run_steps(2_000);
+        assert!(reference == subject);
+    }
+    assert!(subject.blocks.jit.flushes >= 2);
+}
+
+#[test]
+fn trapping_call_after_inline_write_preserves_dirty_cached_gpr() {
+    // Inline write to r8 followed by trapping ADDI, trapping ADD, and CU1=0 MFC1 targeting r8.
+    let program = [
+        addiu(8, 0, 0x42),
+        i_type(0x08, 9, 8, 1),
+        addiu(8, 0, 0x43),
+        r_type(9, 10, 8, 0, 0x20),
+        addiu(8, 0, 0x44),
+        cop1_xfer(0x00, 8, 2),
+        addiu(11, 11, 1),
+        bne(11, 12, -8),
+        NOP,
+        beq(0, 0, -1),
+        NOP,
+    ];
+    let mut m = machine_with(0x1000, &program);
+    // Handler accumulates r8 into r20 before stepping over the trapping instruction.
+    for (i, &word) in [addu(20, 20, 8), addiu(27, 27, 1), 0x401A_7000, 0x275A_0004, 0x409A_7000, ERET].iter().enumerate() {
+        put(&mut m, 0x180 + 4 * i as u32, word);
+    }
+    m.cpu.cop0[STATUS] = 0x1000_0000;
+    m.cpu.gpr[8] = 0x1111_2222;
+    m.cpu.gpr[9] = 0x7FFF_FFFF;
+    m.cpu.gpr[10] = 1;
+    m.cpu.gpr[11] = 0;
+    m.cpu.gpr[12] = 40;
+    m.cpu.gpr[20] = 0;
+    m.cpu.gpr[27] = 0;
+    m.cpu.cop0_written(&m.bus);
+
+    let subject = lockstep(&m, 4_000, 31, "trapping call after dirty inline write");
+    assert_eq!(subject.cpu.gpr[27], 120);
+    assert_eq!(subject.cpu.gpr[20], 40 * (0x42 + 0x43 + 0x44));
+    for tier in [Tier::Compiled, Tier::Cached] {
+        let mut verified = recompiled(&m, tier);
+        verified.blocks.threshold = 1;
+        verified.blocks.synchronous = true;
+        verified.blocks.configure(tier, true);
+        verified.run_steps(4_000);
+        assert_eq!(verified.cpu.gpr[20], 40 * (0x42 + 0x43 + 0x44));
     }
 }

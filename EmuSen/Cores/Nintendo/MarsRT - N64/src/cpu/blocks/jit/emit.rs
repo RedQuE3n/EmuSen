@@ -10,7 +10,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::Module;
 
-use super::{Context_, DONE, FINISH, Options, RAISED};
+use super::{CHAIN_MEM, CHAIN_NULLIFIED, CHAIN_PLAIN, Context_, DONE, FINISH, Options, RAISED};
 use crate::cpu::Cpu;
 use crate::cpu::blocks::ops::{self, Handler};
 use crate::cpu::blocks::shape::{self, Class};
@@ -18,6 +18,7 @@ use crate::cpu::cop1::{CAUSE_SHIFT, FCSR_CAUSE_UNIMPLEMENTED, FCSR_CONDITION, FC
 use crate::cpu::interp::THROUGH_BUS;
 use crate::cpu::softfloat as sf;
 use crate::memory::bus::MemoryBus;
+use crate::memory::dp_threads::SUBPAGES;
 
 const _: () = assert!(cfg!(target_endian = "little"));
 const GPR: i32 = offset_of!(Cpu, gpr) as i32;
@@ -38,6 +39,8 @@ const WRITTEN: i32 = offset_of!(MemoryBus, written.0) as i32;
 const HALTED: i32 = offset_of!(MemoryBus, sp.processor.halted) as i32;
 const REPEATING: i32 = offset_of!(MemoryBus, mi.repeating) as i32;
 const X_ENTRY: i32 = offset_of!(Context_, entry) as i32;
+const X_NEXT_CYCLES: i32 = offset_of!(Context_, next_cycles) as i32;
+const X_NEXT_INSNS: i32 = offset_of!(Context_, next_insns) as i32;
 const X_STOP: i32 = offset_of!(Context_, stop) as i32;
 const X_RDRAM: i32 = offset_of!(Context_, rdram) as i32;
 const X_LEN: i32 = offset_of!(Context_, rdram_len) as i32;
@@ -51,6 +54,7 @@ const X_WRITTEN: i32 = offset_of!(Context_, written) as i32;
 
 const KERNEL_DIRECT_BASE: i64 = 0xFFFF_FFFF_8000_0000u64 as i64;
 const PAGE_MASK: i64 = 2047;
+const SUBPAGE_MASK: i64 = (SUBPAGES - 1) as i64;
 
 fn trusted() -> MemFlagsData {
     MemFlagsData::trusted()
@@ -220,6 +224,41 @@ fn plan(i: u32, options: Options) -> Plan {
     }
 }
 
+/// Exact general-purpose register `(reads, writes)` masks accessed inline by one instruction.
+fn inline_reg_access(i: u32, options: Options) -> (u32, u32) {
+    match plan(i, options) {
+        Plan::Pure => match i >> 26 {
+            0x00 => match i & 0x3F {
+                0x0F => (0, 0),
+                0x10 | 0x12 => (0, bit(rd(i))),
+                0x11 | 0x13 => (bit(rs(i)), 0),
+                0x00 | 0x02 | 0x03 | 0x38 | 0x3A | 0x3B | 0x3C | 0x3E | 0x3F => (bit(rt(i)), bit(rd(i))),
+                _ => (bit(rs(i)) | bit(rt(i)), bit(rd(i))),
+            },
+            0x0F => (0, bit(rt(i))),
+            _ => (bit(rs(i)), bit(rt(i))),
+        },
+        Plan::Load { .. } => (bit(rs(i)), bit(rt(i))),
+        Plan::LoadFpu { .. } | Plan::StoreFpu { .. } => (bit(rs(i)), 0),
+        Plan::Store { size } if size > 0 => (bit(rs(i)) | bit(rt(i)), 0),
+        Plan::Cop1Pure => match rs(i) {
+            0x00 | 0x01 | 0x02 => (0, bit(rt(i))),
+            0x04 | 0x05 => (bit(rt(i)), 0),
+            _ => (0, 0),
+        },
+        Plan::Branch => match i >> 26 {
+            0x00 => (bit(rs(i)), if i & 0x3F == 0x09 { bit(rd(i)) } else { 0 }),
+            0x02 => (0, 0),
+            0x03 => (0, bit(31)),
+            0x11 => (0, 0),
+            0x01 => (bit(rs(i)), if rt(i) & 0x10 != 0 { bit(31) } else { 0 }),
+            0x04 | 0x05 | 0x14 | 0x15 => (bit(rs(i)) | bit(rt(i)), 0),
+            _ => (bit(rs(i)), 0),
+        },
+        _ => (0, 0),
+    }
+}
+
 /// How the step's fields stand after an instruction, for the exits and the verifier.
 #[derive(Clone, Copy)]
 enum After {
@@ -247,16 +286,19 @@ struct Emitter<'a, 'b> {
     bus: Value,
     x: Value,
     entry: Value,
-    stop: Value,
+    stop_var: Variable,
     ram: Option<Value>,
     len: Option<Value>,
     read_marks: Option<Value>,
     write_marks: Option<Value>,
+    read_tlb: Option<Value>,
+    write_tlb: Option<Value>,
     page_gen: Option<Value>,
     c0: Variable,
     i0: Variable,
     consumed: i64,
     done: i64,
+    may_break_chain: bool,
     regs: Regs,
     handler: ir::SigRef,
     hook: ir::SigRef,
@@ -413,6 +455,50 @@ impl Emitter<'_, '_> {
         self.b.ins().return_(&[c]);
     }
 
+    /// Forces this block to exit instead of chaining or looping after a side-effecting cold call.
+    fn break_chain(&mut self) {
+        self.may_break_chain = true;
+        let sentinel = self.b.ins().iconst(I64, i64::MIN);
+        self.b.def_var(self.stop_var, sentinel);
+    }
+
+    /// Hands off to the native chaining trampoline unless chaining is disabled or broken on this path.
+    fn try_chain(&mut self, chain_code: u32, next_pc: Value, k: usize, cycles: i64, instructions: i64, on_miss: impl FnOnce(&mut Self)) {
+        if self.options.verify || self.options.beside {
+            on_miss(self);
+            self.exit(DONE, k, cycles, instructions);
+            return;
+        }
+        if self.may_break_chain {
+            let stop = self.b.use_var(self.stop_var);
+            let sentinel = self.b.ins().iconst(I64, i64::MIN);
+            let ok = self.b.ins().icmp(IntCC::NotEqual, stop, sentinel);
+            let chain_blk = self.b.create_block();
+            let broken_blk = self.b.create_block();
+            self.b.set_cold_block(broken_blk);
+            self.b.ins().brif(ok, chain_blk, &[], broken_blk, &[]);
+
+            let dirty = self.regs.dirty;
+            self.b.switch_to_block(broken_blk);
+            on_miss(self);
+            self.exit(DONE, k, cycles, instructions);
+
+            self.b.switch_to_block(chain_blk);
+            self.regs.dirty = dirty;
+        }
+        let c0 = self.b.use_var(self.c0);
+        let new_cycles = self.b.ins().iadd_imm_s(c0, cycles);
+        let i0 = self.b.use_var(self.i0);
+        let new_insns = self.b.ins().iadd_imm_s(i0, instructions);
+        self.flush(!0, true);
+        let x = self.x;
+        self.store(next_pc, x, X_ENTRY);
+        self.store(new_cycles, x, X_NEXT_CYCLES);
+        self.store(new_insns, x, X_NEXT_INSNS);
+        let code = self.b.ins().iconst(I32, chain_code as i64);
+        self.b.ins().return_(&[code]);
+    }
+
     /// A cold block for an exit, entered when `condition` holds; emission goes on in the other branch.
     fn exit_if(&mut self, condition: Value, body: impl FnOnce(&mut Self)) {
         let out = self.b.create_block();
@@ -448,10 +534,10 @@ impl Emitter<'_, '_> {
         let bus = self.bus;
         let call = self.b.ins().call_indirect(self.handler, f, &[cpu, bus, w]);
         let answer = self.b.inst_results(call)[0];
-        self.reload(writes);
         let raised = self.b.ins().icmp_imm_s(IntCC::Equal, answer, ops::RAISED as i64);
         let (consumed, done) = (self.consumed, self.done);
         self.exit_if(raised, |e| e.exit(RAISED, k, consumed, done));
+        self.reload(writes);
         answer
     }
 
@@ -492,9 +578,8 @@ impl Emitter<'_, '_> {
                     self.store(v, cpu, if f == 0x11 { HI } else { LO });
                     return;
                 }
-                _ => {
+                0x00 | 0x02 | 0x03 | 0x38 | 0x3A | 0x3B | 0x3C | 0x3E | 0x3F => {
                     let t = self.gpr(rt(i));
-                    let s = self.gpr(rs(i));
                     let ins = self.b.ins();
                     match f {
                         0x00 => {
@@ -510,6 +595,20 @@ impl Emitter<'_, '_> {
                             let r = ins.sshr_imm_s(t, sa(i));
                             self.sext32(r)
                         }
+                        0x38 => ins.ishl_imm_s(t, sa(i)),
+                        0x3A => ins.ushr_imm_s(t, sa(i)),
+                        0x3B => ins.sshr_imm_s(t, sa(i)),
+                        0x3C => ins.ishl_imm_s(t, sa(i) + 32),
+                        0x3E => ins.ushr_imm_s(t, sa(i) + 32),
+                        0x3F => ins.sshr_imm_s(t, sa(i) + 32),
+                        _ => unreachable!(),
+                    }
+                }
+                _ => {
+                    let t = self.gpr(rt(i));
+                    let s = self.gpr(rs(i));
+                    let ins = self.b.ins();
+                    match f {
                         0x04 => {
                             let n = ins.band_imm_s(s, 0x1F);
                             let r = self.b.ins().ishl(t, n);
@@ -563,17 +662,16 @@ impl Emitter<'_, '_> {
                         }
                         0x2D => ins.iadd(s, t),
                         0x2F => ins.isub(s, t),
-                        0x38 => ins.ishl_imm_s(t, sa(i)),
-                        0x3A => ins.ushr_imm_s(t, sa(i)),
-                        0x3B => ins.sshr_imm_s(t, sa(i)),
-                        0x3C => ins.ishl_imm_s(t, sa(i) + 32),
-                        0x3E => ins.ushr_imm_s(t, sa(i) + 32),
-                        0x3F => ins.sshr_imm_s(t, sa(i) + 32),
                         _ => unreachable!("not a pure special function: {f:02X}"),
                     }
                 }
             };
             self.set_gpr(rd(i), value);
+            return;
+        }
+        if op == 0x0F {
+            let value = self.b.ins().iconst(I64, (imm(i) << 16) as i32 as i64);
+            self.set_gpr(rt(i), value);
             return;
         }
         let s = self.gpr(rs(i));
@@ -594,7 +692,6 @@ impl Emitter<'_, '_> {
             0x0C => ins.band_imm_s(s, imm(i)),
             0x0D => ins.bor_imm_s(s, imm(i)),
             0x0E => ins.bxor_imm_s(s, imm(i)),
-            0x0F => ins.iconst(I64, (imm(i) << 16) as i32 as i64),
             0x19 => ins.iadd_imm_s(s, simm(i)),
             _ => unreachable!("not a pure opcode: {op:02X}"),
         };
@@ -616,7 +713,7 @@ impl Emitter<'_, '_> {
     }
 
     /// Direct-mapped 32 KiB Soft-TLB and `PageMarks` check for mapped RDRAM accesses.
-    fn soft_tlb_lookup(&mut self, address: Value, size: u32, table: Value, marks: Value) -> (Value, Value) {
+    fn soft_tlb_lookup(&mut self, address: Value, size: u32, table: Value, marks: Value, is_write: bool) -> (Value, Value) {
         let vpn = self.b.ins().ushr_imm_s(address, 12);
         let mix = self.b.ins().ushr_imm_s(vpn, 4);
         let idx = self.b.ins().bxor(vpn, mix);
@@ -629,18 +726,25 @@ impl Emitter<'_, '_> {
         let tag = self.b.ins().band_imm_s(entry, !0x7FF_i64);
         let hit = self.b.ins().icmp(IntCC::Equal, tag, expected);
         let page = self.b.ins().band_imm_s(entry, 0x7FF);
-        let clear = self.mark_clear(marks, page);
+        let mark_idx = if is_write {
+            page
+        } else {
+            let sub_base = self.b.ins().ishl_imm_s(page, 4);
+            let sub_off = self.b.ins().ushr_imm_s(address, 8);
+            let sub_off = self.b.ins().band_imm_s(sub_off, 0xF);
+            self.b.ins().bor(sub_base, sub_off)
+        };
+        let clear = self.mark_clear(marks, mark_idx);
         let ok = self.b.ins().band(hit, clear);
         (page, ok)
     }
 
-    /// Resolves `address` via zero-load KSEG0/1 direct check or out-of-line Soft-TLB, branching to `fast(physical)` or `slow`.
-    fn resolve_inline(&mut self, address: Value, size: u32, tlb_offset: i32, marks: Value, check_repeating: bool, fast: ir::Block, slow: ir::Block) {
+    /// Resolves `address` via KSEG0/1 direct check or warm Soft-TLB lookup, branching to `fast(physical)` or `slow`.
+    fn resolve_inline(&mut self, address: Value, size: u32, table: Value, marks: Value, is_write: bool, fast: ir::Block, slow: ir::Block) {
         let offset = self.b.ins().iadd_imm_s(address, -KERNEL_DIRECT_BASE);
         let is_direct = self.b.ins().icmp_imm_s(IntCC::UnsignedLessThan, offset, 0x4000_0000);
         let direct_blk = self.b.create_block();
         let mapped_blk = self.b.create_block();
-        self.b.set_cold_block(mapped_blk);
         self.b.ins().brif(is_direct, direct_blk, &[], mapped_blk, &[]);
 
         self.b.switch_to_block(direct_blk);
@@ -651,19 +755,23 @@ impl Emitter<'_, '_> {
             let aligned = self.b.ins().icmp_imm_s(IntCC::Equal, low, 0);
             ok = self.b.ins().band(ok, aligned);
         }
-        let page = self.b.ins().ushr_imm_s(physical, 12);
-        let page = self.b.ins().band_imm_s(page, PAGE_MASK);
-        let clear = self.mark_clear(marks, page);
+        let mark_idx = if is_write {
+            let page = self.b.ins().ushr_imm_s(physical, 12);
+            self.b.ins().band_imm_s(page, PAGE_MASK)
+        } else {
+            let subpage = self.b.ins().ushr_imm_s(physical, 8);
+            self.b.ins().band_imm_s(subpage, SUBPAGE_MASK)
+        };
+        let clear = self.mark_clear(marks, mark_idx);
         ok = self.b.ins().band(ok, clear);
-        if check_repeating {
+        if is_write {
             ok = self.and_not_repeating(ok);
         }
         self.b.ins().brif(ok, fast, &[ir::BlockArg::Value(physical)], slow, &[]);
 
         self.b.switch_to_block(mapped_blk);
-        let table = self.load(self.ptr, self.x, tlb_offset);
-        let (tlb_page, mut tlb_ok) = self.soft_tlb_lookup(address, size, table, marks);
-        if check_repeating {
+        let (tlb_page, mut tlb_ok) = self.soft_tlb_lookup(address, size, table, marks, is_write);
+        if is_write {
             tlb_ok = self.and_not_repeating(tlb_ok);
         }
         let phys_base = self.b.ins().ishl_imm_s(tlb_page, 12);
@@ -676,12 +784,13 @@ impl Emitter<'_, '_> {
         let base = self.gpr(rs(i));
         let address = self.b.ins().iadd_imm_s(base, simm(i));
         let marks = self.read_marks.unwrap();
+        let table = self.read_tlb.unwrap();
         let fast = self.b.create_block();
         let physical = self.b.append_block_param(fast, I64);
         let slow = self.b.create_block();
         let joined = self.b.create_block();
         self.b.set_cold_block(slow);
-        self.resolve_inline(address, size, X_READ_TLB, marks, false, fast, slow);
+        self.resolve_inline(address, size, table, marks, false, fast, slow);
 
         let dirty = self.regs.dirty;
         self.b.switch_to_block(fast);
@@ -732,13 +841,14 @@ impl Emitter<'_, '_> {
         let base = self.gpr(rs(i));
         let address = self.b.ins().iadd_imm_s(base, simm(i));
         let marks = self.write_marks.unwrap();
+        let table = self.write_tlb.unwrap();
         let fast = self.b.create_block();
         let physical = self.b.append_block_param(fast, I64);
         let slow = self.b.create_block();
         let joined = self.b.create_block();
         let landed = self.b.append_block_param(joined, I64);
         self.b.set_cold_block(slow);
-        self.resolve_inline(address, size, X_WRITE_TLB, marks, true, fast, slow);
+        self.resolve_inline(address, size, table, marks, true, fast, slow);
 
         let dirty = self.regs.dirty;
         self.b.switch_to_block(fast);
@@ -776,6 +886,7 @@ impl Emitter<'_, '_> {
 
         self.b.switch_to_block(slow);
         let answer = self.call(k, i, slot, false);
+        self.break_chain();
         let reported = self.b.ins().band_imm_s(answer, 0xFFFF_FFFF);
         self.b.ins().jump(joined, &[ir::BlockArg::Value(reported)]);
 
@@ -1061,6 +1172,7 @@ impl Emitter<'_, '_> {
             self.b.switch_to_block(mark);
             let current = self.at(k);
             self.store(current, cpu, IDLE_AT);
+            self.break_chain();
             self.b.ins().jump(on, &[]);
             self.b.switch_to_block(on);
         } else if simm(i) == -1 {
@@ -1070,6 +1182,7 @@ impl Emitter<'_, '_> {
             self.b.ins().brif(taken, mark, &[], on, &[]);
             self.b.switch_to_block(mark);
             self.store(current, cpu, IDLE_AT);
+            self.break_chain();
             self.b.ins().jump(on, &[]);
             self.b.switch_to_block(on);
         }
@@ -1081,13 +1194,26 @@ impl Emitter<'_, '_> {
             self.b.ins().brif(taken, on, &[], nullified, &[]);
             self.b.switch_to_block(nullified);
             let dirty = self.regs.dirty;
-            let current = self.at(k);
-            self.store(current, cpu, CURRENT_PC);
-            let pc = self.at(k + 2);
-            self.store(pc, cpu, PC);
-            let next = self.at(k + 3);
-            self.store(next, cpu, NEXT_PC);
-            self.tick_and_leave(k, 1, After::Memory);
+            if !self.options.verify && !self.options.beside {
+                let target_pc = self.at(k + 2);
+                let (cycles, insns) = (self.consumed + 1, self.done + 1);
+                self.try_chain(CHAIN_NULLIFIED, target_pc, k, cycles, insns, |e| {
+                    let current = e.at(k);
+                    e.store(current, cpu, CURRENT_PC);
+                    let pc = e.at(k + 2);
+                    e.store(pc, cpu, PC);
+                    let next = e.at(k + 3);
+                    e.store(next, cpu, NEXT_PC);
+                });
+            } else {
+                let current = self.at(k);
+                self.store(current, cpu, CURRENT_PC);
+                let pc = self.at(k + 2);
+                self.store(pc, cpu, PC);
+                let next = self.at(k + 3);
+                self.store(next, cpu, NEXT_PC);
+                self.tick_and_leave(k, 1, After::Memory);
+            }
             self.regs.dirty = dirty;
             self.b.switch_to_block(on);
         }
@@ -1184,6 +1310,7 @@ impl Emitter<'_, '_> {
             Plan::LoadFpu { wide } => self.load_inline(k, i, if wide { 8 } else { 4 }, false, true, slot),
             Plan::Store { size: 0 } => {
                 let answer = self.call(k, i, slot, false);
+                self.break_chain();
                 let landed = self.b.ins().band_imm_s(answer, 0xFFFF_FFFF);
                 self.landing(k, landed, slot);
                 if self.options.beside {
@@ -1261,7 +1388,14 @@ unsafe extern "C" fn hook(cpu: *mut Cpu, bus: *mut MemoryBus, x: *mut Context_, 
 /// Emits one block into `func`, which `emusen-jit` has cleared and then declares and defines.
 pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut FunctionBuilderContext, words: &[u32], start: u32, options: Options) -> Result<(), String> {
     let ptr = module.target_config().pointer_type();
-    func.signature.params.extend([AbiParam::new(ptr), AbiParam::new(ptr), AbiParam::new(ptr)]);
+    func.signature.params.extend([
+        AbiParam::new(ptr),
+        AbiParam::new(ptr),
+        AbiParam::new(ptr),
+        AbiParam::new(I64),
+        AbiParam::new(I64),
+        AbiParam::new(I64),
+    ]);
     func.signature.returns.push(AbiParam::new(I32));
     let mut handler = module.make_signature();
     handler.params.extend([AbiParam::new(ptr), AbiParam::new(ptr), AbiParam::new(I32)]);
@@ -1276,7 +1410,8 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
         let head = b.create_block();
         b.append_block_params_for_function_params(head);
         b.switch_to_block(head);
-        let (cpu, bus, x) = (b.block_params(head)[0], b.block_params(head)[1], b.block_params(head)[2]);
+        let params = b.block_params(head);
+        let (cpu, bus, x, entry, cycles, instructions) = (params[0], params[1], params[2], params[3], params[4], params[5]);
         let handler = b.import_signature(handler);
         let hook = b.import_signature(hook);
         let step = b.import_signature(step);
@@ -1290,42 +1425,58 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
                 _ => {}
             }
         }
-        let entry = b.ins().load(I64, trusted(), x, X_ENTRY);
+        let stop_var = b.declare_var(I64);
         let stop = b.ins().load(I64, trusted(), x, X_STOP);
+        b.def_var(stop_var, stop);
         let ram = (has_inline_load || has_inline_store).then(|| b.ins().load(ptr, trusted(), x, X_RDRAM));
         let len = (has_inline_load || has_inline_store).then(|| b.ins().load(I64, trusted(), x, X_LEN));
         let read_marks = has_inline_load.then(|| b.ins().load(ptr, trusted(), x, X_READ_MARKS));
         let write_marks = has_inline_store.then(|| b.ins().load(ptr, trusted(), x, X_WRITE_MARKS));
+        let read_tlb = has_inline_load.then(|| b.ins().load(ptr, trusted(), x, X_READ_TLB));
+        let write_tlb = has_inline_store.then(|| b.ins().load(ptr, trusted(), x, X_WRITE_TLB));
         let page_gen = has_inline_store.then(|| b.ins().load(ptr, trusted(), x, X_PAGE_GEN));
         let c0 = b.declare_var(I64);
         let i0 = b.declare_var(I64);
-        let cycles = b.ins().load(I64, trusted(), bus, CYCLES);
         b.def_var(c0, cycles);
-        let instructions = b.ins().load(I64, trusted(), cpu, INSTRUCTIONS);
         b.def_var(i0, instructions);
 
-        // Every register the block names is loaded once when they are held; the block's writes are its dirty set at the loop's head.
+        let loops = loops_back(words, options);
         let mut vars = [None; 32];
         let mut written = 0u32;
         if options.cached {
+            let mut live_in = 0u32;
+            let mut defined = 0u32;
+            let mut exact_reads = 0u32;
+            let mut exact_writes = 0u32;
             for &w in words {
-                let (s, t, d) = (rs(w), rt(w), rd(w));
-                for r in [s, t, d, 31] {
-                    if r != 0 && vars[r].is_none() {
-                        let v = b.declare_var(I64);
-                        let value = b.ins().load(I64, trusted(), cpu, GPR + 8 * r as i32);
-                        b.def_var(v, value);
-                        vars[r] = Some(v);
-                    }
+                let (r, wr) = inline_reg_access(w, options);
+                live_in |= r & !defined;
+                exact_reads |= r;
+                exact_writes |= wr;
+                defined |= wr;
+            }
+            written = exact_writes;
+            let preload = if loops { exact_reads | exact_writes } else { live_in };
+            let write_only = (exact_reads | exact_writes) & !preload;
+            let zero = (write_only != 0).then(|| b.ins().iconst(I64, 0));
+            for r in 1..32 {
+                let bit_r = 1u32 << r;
+                if preload & bit_r != 0 {
+                    let v = b.declare_var(I64);
+                    let value = b.ins().load(I64, trusted(), cpu, GPR + 8 * r as i32);
+                    b.def_var(v, value);
+                    vars[r] = Some(v);
+                } else if write_only & bit_r != 0 {
+                    let v = b.declare_var(I64);
+                    b.def_var(v, zero.unwrap());
+                    vars[r] = Some(v);
                 }
-                written |= bit(d) | bit(t) | bit(31);
             }
         }
         let top = b.create_block();
         b.ins().jump(top, &[]);
         b.switch_to_block(top);
 
-        let loops = loops_back(words, options);
         let mut e = Emitter {
             b: &mut b,
             words,
@@ -1335,16 +1486,19 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
             bus,
             x,
             entry,
-            stop,
+            stop_var,
             ram,
             len,
             read_marks,
             write_marks,
+            read_tlb,
+            write_tlb,
             page_gen,
             c0,
             i0,
             consumed: 0,
             done: 0,
+            may_break_chain: false,
             regs: Regs { cached: options.cached, vars, dirty: if loops { written } else { 0 } },
             handler,
             hook,
@@ -1368,7 +1522,7 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
                         ended = true;
                         break;
                     }
-                    finish_after_slot(&mut e, k + 1, loops.then_some(taken).flatten(), top);
+                    finish_after_slot(&mut e, k + 1, Some(next), loops.then_some(taken).flatten(), top);
                     ended = true;
                     break;
                 }
@@ -1378,7 +1532,7 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
                         ended = true;
                         break;
                     }
-                    finish_after_slot(&mut e, k + 1, None, top);
+                    finish_after_slot(&mut e, k + 1, None, None, top);
                     ended = true;
                     break;
                 }
@@ -1388,9 +1542,9 @@ pub fn lower(module: &JITModule, func: &mut ir::Function, functions: &mut Functi
         if !ended {
             // Ended by the cap or the page: the last word's successor is next.
             let last = n - 1;
-            e.fields_after(last, After::Plain);
+            let next_pc = e.at(n);
             let (consumed, done) = (e.consumed, e.done);
-            e.exit(DONE, last, consumed, done);
+            e.try_chain(CHAIN_PLAIN, next_pc, last, consumed, done, |e| e.fields_after(last, After::Plain));
         }
         b.seal_all_blocks();
         b.finalize(module.target_config());
@@ -1413,8 +1567,8 @@ fn loops_back(words: &[u32], options: Options) -> bool {
     relative && !idle && simm(i) == -((n - 1) as i64)
 }
 
-/// After the slot: back to the head while the guard holds and the branch was taken, else out at a step boundary.
-fn finish_after_slot(e: &mut Emitter, slot: usize, taken: Option<Value>, top: ir::Block) {
+/// After the slot: back to the head while the guard holds and the branch was taken, else chain or exit at a step boundary.
+fn finish_after_slot(e: &mut Emitter, slot: usize, next: Option<Value>, taken: Option<Value>, top: ir::Block) {
     let (consumed, done) = (e.consumed, e.done);
     if let Some(taken) = taken {
         let back = e.b.create_block();
@@ -1428,7 +1582,8 @@ fn finish_after_slot(e: &mut Emitter, slot: usize, taken: Option<Value>, top: ir
         let instructions = e.b.ins().iadd_imm_s(i0, done);
         let max: i64 = e.words.iter().map(|&w| shape::cycles(w)).sum();
         let reach = e.b.ins().iadd_imm_s(cycles, max);
-        let fits = e.b.ins().icmp(IntCC::SignedLessThan, reach, e.stop);
+        let stop = e.b.use_var(e.stop_var);
+        let fits = e.b.ins().icmp(IntCC::SignedLessThan, reach, stop);
         let again = e.b.create_block();
         let stay_out = e.b.create_block();
         e.b.ins().brif(fits, again, &[], stay_out, &[]);
@@ -1445,5 +1600,9 @@ fn finish_after_slot(e: &mut Emitter, slot: usize, taken: Option<Value>, top: ir
 
         e.b.switch_to_block(out);
     }
-    e.exit(DONE, slot, consumed, done);
+    let next_pc = next.unwrap_or_else(|| {
+        let cpu = e.cpu;
+        e.load(I64, cpu, PC)
+    });
+    e.try_chain(CHAIN_MEM, next_pc, slot, consumed, done, |_| {});
 }

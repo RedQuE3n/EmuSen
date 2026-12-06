@@ -361,6 +361,37 @@ impl MemoryBus {
         *self.sp.poll_skip_pc = None;
     }
 
+    /// Catches up any deferred RSP ticks and clears poll state before an external/debugger write.
+    #[inline(always)]
+    pub fn sp_prepare_external_write(&mut self) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
+        self.sp_clear_poll();
+    }
+
+    /// Re-syncs Byte-face deferred tracking after an external write changes `sp.processor.halted`.
+    #[inline(always)]
+    pub fn sp_sync_halted(&mut self, was_halted: bool) {
+        if was_halted != self.sp.processor.halted {
+            *self.sp_synced_cycle = self.cycles;
+            if *self.sp_byte_mode {
+                *self.sp_deferred = !self.sp.processor.halted;
+            }
+        }
+    }
+
+    /// Returns true when RSP is actively latched in a valid Byte-face poll loop.
+    #[inline(always)]
+    pub fn sp_poll_active(&self) -> bool {
+        *self.sp.poll_latched
+            && *self.sp.poll_loop_len > 0
+            && self.sp.decoded.on
+            && !self.sp.single_step
+            && self.sp.trace.is_none()
+            && *self.sp.poll_imem_gen == self.sp.decoded.imem_gen()
+    }
+
     /// Runs pure RSP steps up to `budget` under Byte face without executing an event, for idle bursting.
     #[inline]
     pub(crate) fn rsp_run_pure_byte(&mut self, budget: u64) -> (u64, Option<(u32, u8)>) {
@@ -434,6 +465,9 @@ impl MemoryBus {
     }
 
     pub fn sp_read32(&mut self, offset: u32) -> u32 {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
         match offset & 0x1C {
             0x00 => self.sp.mem_address,
             0x04 => self.sp.dram_address,
@@ -450,6 +484,9 @@ impl MemoryBus {
     }
 
     pub fn sp_write32(&mut self, offset: u32, value: u32) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
         self.sp_clear_poll();
         match offset & 0x1C {
             0x00 => self.sp.mem_address = value & 0x1FF8,
@@ -464,6 +501,9 @@ impl MemoryBus {
 
     /// `Pc`'s setter: the program counter is a register of its own, a page away.
     pub fn sp_set_pc(&mut self, value: u32) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
         self.sp_clear_poll();
         let p = &mut self.sp.processor;
         p.pc = value & PC_MASK;

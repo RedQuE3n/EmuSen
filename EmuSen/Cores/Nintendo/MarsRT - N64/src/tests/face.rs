@@ -10,9 +10,10 @@ use super::support::build_rom;
 use crate::cpu::blocks::Tier;
 use crate::cpu::cop0::STATUS;
 use crate::cpu::hooks::stop;
-use crate::face::{ExecutionFace, round_end, rsp_ticks_2_3};
-use crate::ffi::Core;
+use crate::face::{Byte, Cycle, ExecutionFace, round_end, rsp_ticks_2_3};
+use crate::ffi::host::{RDP_UNIT, RSP_UNIT};
 use crate::ffi::v1::{EXECUTION_FACE, schema};
+use crate::ffi::{Core, space};
 use crate::machine::{Machine, STATE_VERSION};
 use crate::memory::bus::RDRAM_SIZE;
 use crate::rom::RomImage;
@@ -343,4 +344,170 @@ fn cross_face_save_load_and_v1_setting_switch_work_cleanly() {
     assert_eq!(*core.machine.bus.sp_synced_cycle, core.machine.bus.cycles);
     assert!(!*core.machine.bus.sp_deferred && !*core.machine.bus.sp_byte_mode);
     core.advance();
+}
+
+#[test]
+fn debugger_writes_and_sp_poll_active_unlatch_cleanly() {
+    let rom = Arc::new(RomImage::from_image(&build_rom()).unwrap());
+    let mut core = Core::new(Machine::boot(rom, false));
+    core.machine.set_face(ExecutionFace::Byte);
+    core.machine.set_rsp_blocks(true);
+
+    // 2-instruction DMEM poll loop (beq with lw in delay slot, len=2 so 42 % 2 == 0) followed by BREAK.
+    let loop_code: [u32; 4] = [0x1020_FFFF, 0x8C01_0000, 0x0000_000D, 0x0000_0000];
+    let arm_latched = |c: &mut Core| {
+        for (i, &w) in loop_code.iter().enumerate() {
+            c.machine.bus.write32(IMEM + i as u32 * 4, w);
+        }
+        c.machine.bus.write32(DMEM, 0);
+        c.machine.bus.sp.processor.gpr[1] = 0;
+        c.machine.bus.sp.processor.start(0);
+        *c.machine.bus.sp_synced_cycle = c.machine.bus.cycles;
+        *c.machine.bus.sp_byte_mode = true;
+        *c.machine.bus.sp_deferred = true;
+        c.machine.bus.cycles += 64;
+        c.machine.bus.sp_flush_byte();
+        assert!(*c.machine.bus.sp.poll_latched && *c.machine.bus.sp.poll_loop_len == 2);
+        assert!(c.machine.bus.sp_poll_active());
+    };
+
+    // Poking DMEM via Core::write_memory(space::DMEM) must unlatch and let RSP exit to BREAK.
+    arm_latched(&mut core);
+    assert_eq!(core.write_memory(space::DMEM, 0, &1u32.to_be_bytes()).unwrap(), 4);
+    assert!(!*core.machine.bus.sp.poll_latched && !core.machine.bus.sp_poll_active());
+    core.machine.bus.cycles += 64;
+    core.machine.bus.sp_flush_byte();
+    assert!(core.machine.bus.sp.processor.halted && core.machine.bus.sp.processor.broke);
+
+    // CPU-space DMEM/IMEM writes and direct IMEM writes must unlatch immediately.
+    arm_latched(&mut core);
+    assert_eq!(core.write_memory(space::CPU, 0xA400_0000, &1u32.to_be_bytes()).unwrap(), 4);
+    assert!(!*core.machine.bus.sp.poll_latched);
+    arm_latched(&mut core);
+    assert_eq!(core.write_memory(space::IMEM, 0x20, &0u32.to_be_bytes()).unwrap(), 4);
+    assert!(!*core.machine.bus.sp.poll_latched);
+
+    // Debugger set_register on RSP (processor 1), RDP_UNIT, and RSP_UNIT must unlatch and sync halted.
+    arm_latched(&mut core);
+    core.set_register(1, 0, 0x10).unwrap();
+    assert!(!*core.machine.bus.sp.poll_latched);
+    arm_latched(&mut core);
+    core.set_register(1, 3, 99).unwrap();
+    assert!(!*core.machine.bus.sp.poll_latched);
+    arm_latched(&mut core);
+    core.set_register(1, 1, 1).unwrap();
+    assert!(!*core.machine.bus.sp.poll_latched && core.machine.bus.sp.processor.halted && !*core.machine.bus.sp_deferred);
+    core.set_register(1, 1, 0).unwrap();
+    assert!(!core.machine.bus.sp.processor.halted && *core.machine.bus.sp_deferred);
+    arm_latched(&mut core);
+    core.set_register(RDP_UNIT, 0, 0x100).unwrap();
+    assert!(!*core.machine.bus.sp.poll_latched);
+    arm_latched(&mut core);
+    core.set_register(RSP_UNIT, 2, crate::memory::sp::STATUS_HALT as u64).unwrap();
+    assert!(!*core.machine.bus.sp.poll_latched && core.machine.bus.sp.processor.halted && !*core.machine.bus.sp_deferred);
+
+    // sp_poll_active must return false when decoded.on, single_step, trace, or imem_gen invalidates.
+    arm_latched(&mut core);
+    core.machine.set_rsp_blocks(false);
+    assert!(!core.machine.bus.sp_poll_active());
+    core.machine.set_rsp_blocks(true);
+    arm_latched(&mut core);
+    core.machine.bus.sp.single_step = true;
+    assert!(!core.machine.bus.sp_poll_active());
+    core.machine.bus.sp.single_step = false;
+    arm_latched(&mut core);
+    *core.machine.bus.sp.trace = Some(Box::default());
+    assert!(!core.machine.bus.sp_poll_active());
+    *core.machine.bus.sp.trace = None;
+    arm_latched(&mut core);
+    core.machine.bus.sp.decoded.invalidate_horizon();
+    assert!(!core.machine.bus.sp_poll_active());
+}
+
+#[test]
+fn stop_ring_transition_flushes_open_round_and_never_leaks_byte_mode() {
+    let mut m = interactive_cpu_rsp_machine();
+    m.set_face(ExecutionFace::Byte);
+    // Replace RSP IMEM with a pure 1-step-per-cycle counter: addiu r1, r1, 1; j 0; nop (2 steps per +1? use unrolled addiu).
+    for i in 0..64u32 {
+        m.bus.write32(IMEM + i * 4, 0x2421_0001); // addiu r1, r1, 1
+    }
+    m.bus.sp.processor.gpr[1] = 0;
+    m.bus.sp.processor.start(0);
+    // Arm step trace ring so run_frame_debug_in::<Byte> returns stop::RING mid-round after 12 instructions.
+    m.cpu.hooks.trace_mask = 1;
+    m.cpu.hooks.shared.capacity = 12;
+
+    let why = m.run_frame_debug_in::<Byte>(false, false);
+    assert_eq!(why, stop::RING);
+    let open_from = *m.bus.sp_synced_cycle;
+    let open_at = m.bus.cycles;
+    assert!(*m.bus.sp_byte_mode && *m.bus.sp_deferred && open_at > open_from);
+    let expected_open_steps = rsp_ticks_2_3(open_from, open_at) as u32;
+    assert!(expected_open_steps > 0);
+    assert_eq!(m.bus.sp.processor.gpr[1], 0);
+
+    // Path A: entering run_steps_in::<Byte>(1) after stop::RING must flush open steps instead of dropping them.
+    let mut a = m.clone();
+    a.run_steps_in::<Byte>(1);
+    assert!(!*a.bus.sp_byte_mode && !*a.bus.sp_deferred);
+    assert_eq!(a.bus.sp.processor.gpr[1], rsp_ticks_2_3(open_from, a.bus.cycles) as u32);
+
+    // Path B: entering run_frame_debug_in::<Byte>(false, false) (continuing=false) must flush open steps first.
+    let mut b = m.clone();
+    b.cpu.hooks.trace_log.clear();
+    b.cpu.hooks.shared.capacity = 1;
+    let why_b = b.run_frame_debug_in::<Byte>(false, false);
+    assert_eq!(why_b, stop::RING);
+    assert_eq!(b.bus.sp.processor.gpr[1], expected_open_steps);
+
+    // Path C: entering a Cycle loop directly after Byte stop::RING must flush Byte ticks and disarm byte mode.
+    let mut c = m.clone();
+    c.run_steps_in::<Cycle>(4);
+    assert!(!*c.bus.sp_byte_mode && !*c.bus.sp_deferred);
+    assert_eq!(c.bus.sp.processor.gpr[1], expected_open_steps + 4);
+}
+
+#[test]
+fn direct_sp_and_dp_methods_catch_up_deferred_and_unlatch() {
+    let make = || {
+        let mut m = Machine::boot(Arc::new(RomImage::from_image(&build_rom()).unwrap()), false);
+        for i in 0..64u32 {
+            m.bus.write32(IMEM + i * 4, 0x2421_0001); // addiu r1, r1, 1
+        }
+        m.bus.sp.processor.gpr[1] = 0;
+        m.bus.sp.processor.start(0);
+        *m.bus.sp_synced_cycle = m.bus.cycles;
+        *m.bus.sp_byte_mode = true;
+        *m.bus.sp_deferred = true;
+        m.bus.cycles += 30;
+        m
+    };
+
+    let want = rsp_ticks_2_3(0, 30) as u32;
+    let mut m1 = make();
+    let _ = m1.bus.sp_read32(0x10);
+    assert_eq!(*m1.bus.sp_synced_cycle, m1.bus.cycles);
+    assert_eq!(m1.bus.sp.processor.gpr[1], want);
+
+    let mut m2 = make();
+    *m2.bus.sp.poll_latched = true;
+    m2.bus.sp_write32(0x00, 0);
+    assert_eq!(*m2.bus.sp_synced_cycle, m2.bus.cycles);
+    assert_eq!(m2.bus.sp.processor.gpr[1], want);
+    assert!(!*m2.bus.sp.poll_latched);
+
+    let mut m3 = make();
+    *m3.bus.sp.poll_latched = true;
+    m3.bus.sp_set_pc(0x20);
+    assert_eq!(*m3.bus.sp_synced_cycle, m3.bus.cycles);
+    assert_eq!(m3.bus.sp.processor.gpr[1], want);
+    assert!(!*m3.bus.sp.poll_latched);
+
+    let mut m4 = make();
+    *m4.bus.sp.poll_latched = true;
+    m4.bus.dp_write32(0x0C, 0);
+    assert_eq!(*m4.bus.sp_synced_cycle, m4.bus.cycles);
+    assert_eq!(m4.bus.sp.processor.gpr[1], want);
+    assert!(!*m4.bus.sp.poll_latched);
 }

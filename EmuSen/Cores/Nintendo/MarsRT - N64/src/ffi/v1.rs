@@ -334,22 +334,31 @@ impl Core {
     /// The signal processor's coverage armed as the hooks say, and what it recorded since the last drain moved into the hooks'
     /// bitmap for processor 1, which `debug_coverage` drains (Mars_Native.md §7.3).
     fn sync_rsp_coverage(&mut self) {
-        let hooks = &mut self.machine.cpu.hooks.shared;
-        let trace = &mut self.machine.bus.sp.trace;
-        if let Some(Some(c)) = hooks.coverage.get_mut(1) {
-            match trace.as_mut() {
-                Some(t) => {
-                    for (into, from) in c.bits.iter_mut().zip(t.bits.iter_mut()) {
-                        *into |= *from;
-                        *from = 0;
+        let mut armed = false;
+        {
+            let hooks = &mut self.machine.cpu.hooks.shared;
+            let trace = &mut self.machine.bus.sp.trace;
+            if let Some(Some(c)) = hooks.coverage.get_mut(1) {
+                match trace.as_mut() {
+                    Some(t) => {
+                        for (into, from) in c.bits.iter_mut().zip(t.bits.iter_mut()) {
+                            *into |= *from;
+                            *from = 0;
+                        }
+                        c.covered += t.recorded;
+                        t.recorded = 0;
                     }
-                    c.covered += t.recorded;
-                    t.recorded = 0;
+                    None => {
+                        **trace = Some(Box::default());
+                        armed = true;
+                    }
                 }
-                None => **trace = Some(Box::default()),
+            } else if trace.is_some() {
+                **trace = None;
             }
-        } else if trace.is_some() {
-            **trace = None;
+        }
+        if armed {
+            self.machine.bus.sp_clear_poll();
         }
     }
 

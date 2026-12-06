@@ -501,6 +501,10 @@ impl DpInterface {
 
 impl MemoryBus {
     pub fn dp_write32(&mut self, offset: u32, value: u32) {
+        if *self.sp_deferred && self.cycles > *self.sp_synced_cycle {
+            self.sp_catch_up_deferred();
+        }
+        self.sp_clear_poll();
         match offset & 0x1C {
             0x00 => {
                 if !self.dp.start_valid {

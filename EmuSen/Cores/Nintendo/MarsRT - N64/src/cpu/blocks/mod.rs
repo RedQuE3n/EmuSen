@@ -473,7 +473,7 @@ impl Blocks {
             let stop = (*bus.next_event).min(cpu.run.timer_due).min(cap_at);
             let halted = bus.sp.processor.halted;
             let (variant, beside, defer_sp, effective_stop) = if F::BYTE {
-                let byte_stop = if halted || (*bus.sp.poll_latched && !verify) {
+                let byte_stop = if halted || (bus.sp_poll_active() && !verify) {
                     stop
                 } else {
                     stop.min(round_end(*bus.sp_synced_cycle))

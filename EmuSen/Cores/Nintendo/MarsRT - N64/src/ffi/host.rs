@@ -256,13 +256,22 @@ impl Core {
             },
             1 => match index {
                 0 => {
+                    self.machine.bus.sp_prepare_external_write();
                     let pc = (value as u32) & 0xFFC;
                     self.machine.bus.sp.processor.pc = pc;
                     self.machine.bus.sp.processor.next_pc = (pc + 4) & 0xFFC;
                 }
-                1 => self.machine.bus.sp.processor.halted = (value & 1) != 0,
+                1 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    let was_halted = self.machine.bus.sp.processor.halted;
+                    self.machine.bus.sp.processor.halted = (value & 1) != 0;
+                    self.machine.bus.sp_sync_halted(was_halted);
+                }
                 2 => return Err(status::READ_ONLY),
-                3..=33 => self.machine.bus.sp.processor.gpr[(index - 2) as usize] = v32,
+                3..=33 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    self.machine.bus.sp.processor.gpr[(index - 2) as usize] = v32;
+                }
                 _ => return Err(status::NOT_SUPPORTED),
             },
             VI_UNIT => {
@@ -317,26 +326,45 @@ impl Core {
                 self.machine.bus.registers.insert(addr, v32);
             }
             RDP_UNIT => match index {
-                0 => self.machine.bus.dp.start = v32 & 0x00FF_FFF8,
-                1 => self.machine.bus.dp.end = v32 & 0x00FF_FFF8,
+                0 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    self.machine.bus.dp.start = v32 & 0x00FF_FFF8;
+                }
+                1 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    self.machine.bus.dp.end = v32 & 0x00FF_FFF8;
+                }
                 2 => return Err(status::READ_ONLY),
                 3 => {
+                    self.machine.bus.sp_prepare_external_write();
                     self.machine.bus.dp.xbus = (v32 & 1) != 0;
                     self.machine.bus.dp.freeze = (v32 & 2) != 0;
                 }
                 _ => return Err(status::NOT_SUPPORTED),
             },
             RSP_UNIT => match index {
-                0 => self.machine.bus.sp.mem_address = v32 & 0x1FF8,
-                1 => self.machine.bus.sp.dram_address = v32 & 0x00FF_FFF8,
+                0 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    self.machine.bus.sp.mem_address = v32 & 0x1FF8;
+                }
+                1 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    self.machine.bus.sp.dram_address = v32 & 0x00FF_FFF8;
+                }
                 2 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    let was_halted = self.machine.bus.sp.processor.halted;
                     self.machine.bus.sp.processor.halted = (v32 & crate::memory::sp::STATUS_HALT) != 0;
                     self.machine.bus.sp.processor.broke = (v32 & crate::memory::sp::STATUS_BROKE) != 0;
                     self.machine.bus.sp.single_step = (v32 & crate::memory::sp::STATUS_SINGLE_STEP) != 0;
                     self.machine.bus.sp.interrupt_on_break = (v32 & crate::memory::sp::STATUS_INTERRUPT_ON_BREAK) != 0;
                     self.machine.bus.sp.signals = (v32 >> 7) & 0xFF;
+                    self.machine.bus.sp_sync_halted(was_halted);
                 }
-                3 => self.machine.bus.sp.semaphore = (v32 & 1) != 0,
+                3 => {
+                    self.machine.bus.sp_prepare_external_write();
+                    self.machine.bus.sp.semaphore = (v32 & 1) != 0;
+                }
                 4 => self.machine.bus.sp_set_pc(v32),
                 _ => return Err(status::NOT_SUPPORTED),
             },

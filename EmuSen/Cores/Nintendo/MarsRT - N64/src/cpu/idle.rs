@@ -73,7 +73,7 @@ impl Cpu {
         if F::BYTE {
             let can_burst = bus.sp.decoded.on && !bus.sp.single_step && bus.sp.trace.is_none();
             loop {
-                if bus.sp.processor.halted || *bus.sp.poll_latched {
+                if bus.sp.processor.halted || bus.sp_poll_active() {
                     let n = (stop - bus.cycles).max(1);
                     bus.cycles += n;
                     self.instructions += n;

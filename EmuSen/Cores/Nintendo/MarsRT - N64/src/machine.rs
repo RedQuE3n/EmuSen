@@ -80,12 +80,27 @@ struct ByteModeGuard {
 
 impl ByteModeGuard {
     fn enter(bus: &mut MemoryBus, resume_open: bool) -> Self {
-        *bus.sp_byte_mode = true;
         if !resume_open {
+            if *bus.sp_byte_mode {
+                bus.sp_flush_byte();
+            }
+            *bus.sp_byte_mode = true;
             *bus.sp_synced_cycle = bus.cycles;
             *bus.sp_deferred = !bus.sp.processor.halted;
+        } else {
+            *bus.sp_byte_mode = true;
         }
         ByteModeGuard { bus: bus as *mut MemoryBus, flush_on_drop: true }
+    }
+}
+
+/// Flushes and disarms any open Byte-face round before entering a Cycle-face loop.
+#[inline(always)]
+fn disarm_byte_mode(bus: &mut MemoryBus) {
+    if *bus.sp_byte_mode {
+        bus.sp_flush_byte();
+        *bus.sp_deferred = false;
+        *bus.sp_byte_mode = false;
     }
 }
 
@@ -264,7 +279,7 @@ pub fn hand_off(bus: &mut MemoryBus, cpu: &mut Cpu, rom: Arc<RomImage>) {
         bus.sp_imem[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
     }
     bus.sp.decoded.invalidate_horizon();
-    *bus.sp.poll_latched = false;
+    bus.sp_clear_poll();
     let size_at = if rom.cic == Cic::Nus6105 { boot::MEMORY_SIZE_AT_6105 } else { boot::MEMORY_SIZE_AT } as usize;
     let size = bus.rdram.len() as u32;
     bus.rdram[size_at..size_at + 4].copy_from_slice(&size.to_be_bytes());
@@ -352,6 +367,9 @@ impl Machine {
         let cap_at = start + CYCLE_CAP;
         let Options { idle_skip, rsp_whole, .. } = *self.options;
         let (cpu, bus) = (&mut self.cpu, &mut self.bus);
+        if !F::BYTE {
+            disarm_byte_mode(bus);
+        }
         let _byte_guard = F::BYTE.then(|| ByteModeGuard::enter(bus, false));
         if self.blocks.on {
             self.blocks.run_frame_in::<F>(cpu, bus, cap_at, idle_skip, rsp_whole);
@@ -393,6 +411,9 @@ impl Machine {
             cpu.hooks.frame_fields = bus.vi.fields;
         }
         let resume_open = frame_continuing && *bus.sp_byte_mode;
+        if !F::BYTE {
+            disarm_byte_mode(bus);
+        }
         let mut byte_guard = F::BYTE.then(|| ByteModeGuard::enter(bus, resume_open));
         let (start, fields) = (cpu.hooks.frame_start, cpu.hooks.frame_fields);
         let cap_at = start + CYCLE_CAP;
@@ -481,6 +502,7 @@ impl Machine {
     /// The signal processor through its decoded table or the interpreter; exact either way, and it survives a state load (Mars_Native.md §6.12).
     pub fn set_rsp_blocks(&mut self, on: bool) {
         self.bus.sp.decoded.on = on;
+        self.bus.sp_clear_poll();
     }
 
     /// The interpreter alone, as the corpus runs it: `Cpu.Step`, the given number of times; through the blocks when they are on.
@@ -495,6 +517,9 @@ impl Machine {
     pub fn run_steps_in<F: Face>(&mut self, steps: u64) {
         self.apply_threads();
         let (cpu, bus) = (&mut self.cpu, &mut self.bus);
+        if !F::BYTE {
+            disarm_byte_mode(bus);
+        }
         let _byte_guard = F::BYTE.then(|| ByteModeGuard::enter(bus, false));
         if self.blocks.on {
             return self.blocks.run_steps_in::<F>(cpu, bus, steps);

@@ -233,12 +233,18 @@ impl Core {
         if space == space::CPU {
             for (i, &value) in data.iter().enumerate() {
                 let Some((space, offset)) = self.physical(address.wrapping_add(i as u32)).and_then(|physical| self.window(physical)) else { continue };
+                if matches!(space, space::DMEM | space::IMEM) && *self.machine.bus.sp_deferred && self.machine.bus.cycles > *self.machine.bus.sp_synced_cycle {
+                    self.machine.bus.sp_catch_up_deferred();
+                }
                 if let Some(bytes) = self.memory_mut(space) {
                     bytes[offset] = value;
                     if space == space::RDRAM {
                         self.machine.bus.bump_page_gen(offset as u32);
                     } else if space == space::IMEM {
                         self.machine.bus.sp.decoded.invalidate_horizon();
+                        self.machine.bus.sp_clear_poll();
+                    } else if space == space::DMEM {
+                        self.machine.bus.sp_clear_poll();
                     }
                     landed += 1;
                 }
@@ -246,6 +252,9 @@ impl Core {
         } else {
             if space == space::ROM {
                 return Err(STATUS_READ_ONLY);
+            }
+            if matches!(space, space::DMEM | space::IMEM) && *self.machine.bus.sp_deferred && self.machine.bus.cycles > *self.machine.bus.sp_synced_cycle {
+                self.machine.bus.sp_catch_up_deferred();
             }
             let bytes = self.memory_mut(space).ok_or(STATUS_NO_SUCH_SPACE)?;
             let start = address as usize;
@@ -257,6 +266,9 @@ impl Core {
                         self.machine.bus.bump_page_gen_range(address, landed as u32);
                     } else if space == space::IMEM {
                         self.machine.bus.sp.decoded.invalidate_horizon();
+                        self.machine.bus.sp_clear_poll();
+                    } else if space == space::DMEM {
+                        self.machine.bus.sp_clear_poll();
                     }
                 }
             }

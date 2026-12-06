@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Shapes
 import EmuSen.Theme
 
@@ -210,102 +209,6 @@ Item {
     readonly property color mistLow: mistLowMix.value
     readonly property color pineRim: pineRimMix.value
     readonly property color mistDeep: mistDeepMix.value
-    readonly property real diamondX: root.moonX + Math.round(root.moonR * Math.cos(-44 * Math.PI / 180))
-    readonly property real diamondY: root.moonY + Math.round(root.moonR * Math.sin(-44 * Math.PI / 180))
-
-    component RadialBloom: Item {
-        id: bloom
-        required property real cx
-        required property real cy
-        required property real rx
-        property real ry: rx
-        required property color innerColor
-        required property color midColor
-        property real midStop: 0.50
-        property color outerColor: "transparent"
-        property real outerStop: 1.0
-        x: bloom.cx - bloom.rx
-        y: bloom.cy - bloom.rx
-        width: 2 * bloom.rx
-        height: 2 * bloom.rx
-        Shape {
-            anchors.fill: parent
-            preferredRendererType: Shape.CurveRenderer
-            transform: Scale {
-                origin.x: bloom.rx
-                origin.y: bloom.rx
-                yScale: bloom.rx > 0 ? bloom.ry / bloom.rx : 1
-            }
-            ShapePath {
-                strokeWidth: -1
-                fillGradient: RadialGradient {
-                    centerX: bloom.rx
-                    centerY: bloom.rx
-                    centerRadius: bloom.rx
-                    focalX: centerX
-                    focalY: centerY
-                    focalRadius: 0
-                    GradientStop { position: 0.0; color: bloom.innerColor }
-                    GradientStop { position: bloom.midStop; color: bloom.midColor }
-                    GradientStop { position: bloom.outerStop; color: bloom.outerColor }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-                PathAngleArc {
-                    centerX: bloom.rx
-                    centerY: bloom.rx
-                    radiusX: bloom.rx
-                    radiusY: bloom.rx
-                    startAngle: 0
-                    sweepAngle: 360
-                }
-            }
-        }
-    }
-
-    // Dynamic accent-tinted silhouette layer masked on RHI via a crisp white SVG mask.
-    component MaskedBand: Item {
-        id: band
-        required property url source
-        required property color topColor
-        property color bottomColor: band.topColor
-        x: 0
-        width: board.width
-        readonly property size texSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(band.width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(band.height * root.sceneScale * root.pixelScale))))
-        Rectangle {
-            id: gradFill
-            anchors.fill: parent
-            visible: false
-            layer.enabled: true
-            layer.smooth: true
-            layer.textureSize: band.texSize
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: band.topColor }
-                GradientStop { position: 1.0; color: band.bottomColor }
-            }
-        }
-        Image {
-            id: maskImg
-            anchors.fill: parent
-            visible: false
-            source: band.source
-            sourceSize: band.texSize
-            fillMode: Image.Stretch
-            asynchronous: false
-            smooth: true
-            layer.enabled: true
-            layer.smooth: true
-            layer.textureSize: band.texSize
-        }
-        MultiEffect {
-            anchors.fill: parent
-            source: gradFill
-            autoPaddingEnabled: false
-            maskEnabled: true
-            maskSource: maskImg
-            maskThresholdMin: 0.5
-            maskSpreadAtMin: 1.0
-        }
-    }
 
     // Contract probe exposing the active valley accent color underneath the opaque sky fill.
     Rectangle {
@@ -364,14 +267,44 @@ Item {
             width: board.width
             height: 780
             clip: true
-            RadialBloom {
-                cx: 0.56 * board.width
-                cy: 0.54 * 780
-                rx: 0.54 * board.width
-                ry: 0.54 * 780
-                midStop: 0.56
-                innerColor: Qt.rgba(root.horizonGlow.r, root.horizonGlow.g, root.horizonGlow.b, root.isLight ? 0.46 : 0.32)
-                midColor: Qt.rgba(root.horizonGlow.r, root.horizonGlow.g, root.horizonGlow.b, root.isLight ? 0.16 : 0.09)
+            Item {
+                readonly property real rx: 0.54 * board.width
+                readonly property real ry: 0.54 * 780
+                x: 0.56 * board.width - rx
+                y: 0.54 * 780 - rx
+                width: 2 * rx
+                height: 2 * rx
+                Shape {
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    transform: Scale {
+                        origin.x: parent.width / 2
+                        origin.y: parent.height / 2
+                        yScale: parent.width > 0 ? (0.54 * 780) / (0.54 * board.width) : 1
+                    }
+                    ShapePath {
+                        strokeWidth: -1
+                        fillGradient: RadialGradient {
+                            centerX: 0.54 * board.width
+                            centerY: 0.54 * board.width
+                            centerRadius: 0.54 * board.width
+                            focalX: centerX
+                            focalY: centerY
+                            focalRadius: 0
+                            GradientStop { position: 0.0; color: Qt.rgba(root.horizonGlow.r, root.horizonGlow.g, root.horizonGlow.b, root.isLight ? 0.46 : 0.32) }
+                            GradientStop { position: 0.56; color: Qt.rgba(root.horizonGlow.r, root.horizonGlow.g, root.horizonGlow.b, root.isLight ? 0.16 : 0.09) }
+                            GradientStop { position: 1.0; color: "transparent" }
+                        }
+                        PathAngleArc {
+                            centerX: 0.54 * board.width
+                            centerY: 0.54 * board.width
+                            radiusX: 0.54 * board.width
+                            radiusY: 0.54 * board.width
+                            startAngle: 0
+                            sweepAngle: 360
+                        }
+                    }
+                }
             }
         }
         Rectangle {
@@ -392,47 +325,23 @@ Item {
                 GradientStop { position: 1.00; color: "transparent" }
             }
         }
-        Loader {
-            x: 0
-            y: 0
-            width: board.width
-            height: 500
-            active: root.isNight
-            sourceComponent: Image {
-                objectName: "landscapeSky"
-                source: "../assets/landscape/stars-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
+        component AssetUrl: Item {
+            visible: false
+            property url source
         }
-        Loader {
+        AssetUrl { id: starsNight; source: "../assets/landscape/stars-night.svg" }
+        AssetUrl { id: starsDawn; source: "../assets/landscape/stars-dawn.svg" }
+        AssetUrl { id: starsDusk; source: "../assets/landscape/stars-dusk.svg" }
+        Image {
+            objectName: "landscapeSky"
             x: 0
             y: 0
             width: board.width
             height: 500
-            active: root.isDawn
-            sourceComponent: Image {
-                objectName: "landscapeSky"
-                source: "../assets/landscape/stars-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 0
-            width: board.width
-            height: 500
-            active: root.isDusk
-            sourceComponent: Image {
-                objectName: "landscapeSky"
-                source: "../assets/landscape/stars-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
+            source: root.isNight ? starsNight.source : (root.isDawn ? starsDawn.source : starsDusk.source)
+            sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
+            fillMode: Image.Stretch
+            asynchronous: false
         }
         // Six wispy flat-vector sky clouds matching art.js.
         Shape {
@@ -495,603 +404,49 @@ Item {
     }
 
     // 3. Upper-left eclipsed moon (cx=230, cy=226, r=116) with multi-ring corona bloom and diamond glint.
-    Item {
+    EclipseLandscapeMoon {
         id: moonGroup
-        objectName: "moonGroup"
-        readonly property color rimColor: root.coronaMid
-        readonly property bool backdrop: true
         visible: root.moonVisible
-        x: (root.moonX - 450) * root.unit
-        y: (root.moonY - 450) * root.unit
-        width: 900 * root.unit
-        height: 900 * root.unit
-
-        // Outer 450-radius corona halo.
-        RadialBloom {
-            cx: 450 * root.unit
-            cy: 450 * root.unit
-            rx: 450 * root.unit
-            innerColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, root.isLight ? 0.32 : 0.28)
-            midStop: 0.36
-            midColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, root.isLight ? 0.20 : 0.16)
-            outerStop: 0.68
-            outerColor: Qt.rgba(root.coronaEdge.r, root.coronaEdge.g, root.coronaEdge.b, 0.05)
-        }
-
-        // Angled elliptical corona streamers.
-        RadialBloom {
-            cx: 450 * root.unit
-            cy: 450 * root.unit
-            rx: 295 * root.unit
-            ry: 152 * root.unit
-            rotation: -24
-            opacity: 0.34
-            innerColor: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, root.isLight ? 0.58 : 0.54)
-            midStop: 0.46
-            midColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, root.isLight ? 0.36 : 0.34)
-            outerStop: 0.74
-            outerColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.11)
-        }
-        RadialBloom {
-            cx: 450 * root.unit
-            cy: 450 * root.unit
-            rx: 240 * root.unit
-            ry: 132 * root.unit
-            rotation: 15
-            opacity: 0.26
-            innerColor: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, root.isLight ? 0.58 : 0.54)
-            midStop: 0.46
-            midColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, root.isLight ? 0.36 : 0.34)
-            outerStop: 0.74
-            outerColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.11)
-        }
-
-        // Mid 275-radius corona halo.
-        RadialBloom {
-            cx: 450 * root.unit
-            cy: 450 * root.unit
-            rx: 275 * root.unit
-            innerColor: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, root.isLight ? 0.58 : 0.54)
-            midStop: 0.46
-            midColor: Qt.rgba(root.coronaMid.r, root.coronaMid.g, root.coronaMid.b, root.isLight ? 0.36 : 0.34)
-            outerStop: 0.74
-            outerColor: Qt.rgba(root.coronaOuter.r, root.coronaOuter.g, root.coronaOuter.b, 0.11)
-        }
-
-        // Inner 165-radius incandescent limb bloom.
-        Shape {
-            anchors.fill: parent
-            preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                strokeWidth: -1
-                fillGradient: RadialGradient {
-                    centerX: 450 * root.unit
-                    centerY: 450 * root.unit
-                    centerRadius: 165 * root.unit
-                    focalX: centerX
-                    focalY: centerY
-                    focalRadius: 0
-                    GradientStop { position: 0.00; color: Qt.rgba(1, 253 / 255, 248 / 255, root.isLight ? 0.84 : 0.78) }
-                    GradientStop { position: 0.68; color: Qt.rgba(1, 253 / 255, 248 / 255, root.isLight ? 0.84 : 0.78) }
-                    GradientStop { position: 0.82; color: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, 0.48) }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-                PathAngleArc {
-                    centerX: 450 * root.unit
-                    centerY: 450 * root.unit
-                    radiusX: 165 * root.unit
-                    radiusY: 165 * root.unit
-                    startAngle: 0
-                    sweepAngle: 360
-                }
-            }
-        }
-
-        // Offset solar crescent glow peeking behind lunar limb.
-        Rectangle {
-            x: (450 + 3.8 - (root.moonR + 1.5)) * root.unit
-            y: (450 - 3.2 - (root.moonR + 1.5)) * root.unit
-            width: 2 * (root.moonR + 1.5) * root.unit
-            height: width
-            radius: width / 2
-            color: "#FFF9F0"
-            opacity: 0.94
-        }
-
-        // Crisp corona rim ring.
-        Rectangle {
-            x: (450 - (root.moonR + 1.2)) * root.unit
-            y: (450 - (root.moonR + 1.2)) * root.unit
-            width: 2 * (root.moonR + 1.2) * root.unit
-            height: width
-            radius: width / 2
-            color: "transparent"
-            border.color: root.coronaMid
-            border.width: 2.2 * root.unit
-            opacity: 0.88
-        }
-
-        // Dark occulted lunar disc with radial highlight at (68%, 34%, r=72%) and subtle maria.
-        Item {
-            id: moonDisc
-            readonly property real rad: (root.moonR - 1) * root.unit
-            x: (450 - (root.moonR - 1)) * root.unit
-            y: (450 - (root.moonR - 1)) * root.unit
-            width: 2 * moonDisc.rad
-            height: width
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeWidth: -1
-                    fillGradient: RadialGradient {
-                        centerX: 0.68 * moonDisc.width
-                        centerY: 0.34 * moonDisc.height
-                        centerRadius: 0.72 * moonDisc.width
-                        focalX: centerX
-                        focalY: centerY
-                        focalRadius: 0
-                        GradientStop { position: 0.00; color: root.moonHi }
-                        GradientStop { position: 0.56; color: root.moonMid }
-                        GradientStop { position: 1.00; color: root.moonCore }
-                    }
-                    PathAngleArc {
-                        centerX: moonDisc.rad
-                        centerY: moonDisc.rad
-                        radiusX: moonDisc.rad
-                        radiusY: moonDisc.rad
-                        startAngle: 0
-                        sweepAngle: 360
-                    }
-                }
-            }
-            Item {
-                anchors.fill: parent
-                opacity: 0.18
-                Rectangle {
-                    x: moonDisc.rad - 76 * root.unit
-                    y: moonDisc.rad - 62 * root.unit
-                    width: 88 * root.unit
-                    height: width
-                    radius: width / 2
-                    color: root.moonCore
-                }
-                Rectangle {
-                    x: moonDisc.rad - 24 * root.unit
-                    y: moonDisc.rad - 16 * root.unit
-                    width: 104 * root.unit
-                    height: width
-                    radius: width / 2
-                    color: root.moonCore
-                }
-                Rectangle {
-                    x: moonDisc.rad - 42 * root.unit
-                    y: moonDisc.rad + 18 * root.unit
-                    width: 48 * root.unit
-                    height: width
-                    radius: width / 2
-                    color: root.moonHi
-                }
-            }
-        }
-
-        // Diamond-ring highlight glint along upper-right -44 deg rim.
-        Item {
-            x: (450 + root.diamondX - root.moonX - 72) * root.unit
-            y: (450 + root.diamondY - root.moonY - 52) * root.unit
-            width: 144 * root.unit
-            height: 104 * root.unit
-            opacity: 0.92
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeWidth: -1
-                    fillGradient: RadialGradient {
-                        centerX: 72 * root.unit
-                        centerY: 52 * root.unit
-                        centerRadius: 48 * root.unit
-                        focalX: centerX
-                        focalY: centerY
-                        focalRadius: 0
-                        GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.96) }
-                        GradientStop { position: 0.28; color: Qt.rgba(root.coronaCore.r, root.coronaCore.g, root.coronaCore.b, 0.60) }
-                        GradientStop { position: 1.0; color: "transparent" }
-                    }
-                    PathAngleArc {
-                        centerX: 72 * root.unit
-                        centerY: 52 * root.unit
-                        radiusX: 48 * root.unit
-                        radiusY: 48 * root.unit
-                        startAngle: 0
-                        sweepAngle: 360
-                    }
-                }
-            }
-            Rectangle {
-                y: 50.9 * root.unit
-                width: 144 * root.unit
-                height: 2.2 * root.unit
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: "transparent" }
-                    GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.92) }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-            }
-            Rectangle {
-                x: 70.9 * root.unit
-                width: 2.2 * root.unit
-                height: 104 * root.unit
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: "transparent" }
-                    GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.90) }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-            }
-            Rectangle {
-                x: 67.8 * root.unit
-                y: 47.8 * root.unit
-                width: 8.4 * root.unit
-                height: 8.4 * root.unit
-                radius: 4.2 * root.unit
-                color: "#FFFFFF"
-            }
-        }
+        unit: root.unit
+        isLight: root.isLight
+        moonX: root.moonX
+        moonY: root.moonY
+        moonR: root.moonR
+        coronaCore: root.coronaCore
+        coronaMid: root.coronaMid
+        coronaOuter: root.coronaOuter
+        coronaEdge: root.coronaEdge
+        moonHi: root.moonHi
+        moonMid: root.moonMid
+        moonCore: root.moonCore
     }
 
     // 5. Layered mountains, mist ribbons, valley glow behind mid-ground trees, and conifer silhouettes.
-    Item {
+    EclipseLandscapeTerrain {
         id: sceneTerrain
-        x: root.sceneX
-        y: root.terrainOffsetY * root.unit
-        width: board.width
-        height: board.height
-        transform: Scale {
-            origin.x: 0
-            origin.y: 0
-            xScale: root.sceneScale
-            yScale: root.sceneScale
-        }
-
-        // Dynamic accent-tinted mountain massifs and inter-mountain mist on RHI.
-        Loader {
-            anchors.fill: parent
-            active: root.useShaderEffects
-            sourceComponent: Item {
-                anchors.fill: parent
-                MaskedBand {
-                    y: 322
-                    height: 398
-                    source: "../assets/landscape/m1-mask.svg"
-                    topColor: root.m1Top
-                    bottomColor: root.m1Bot
-                }
-                Rectangle {
-                    x: 0
-                    y: 365
-                    width: board.width
-                    height: 215
-                    gradient: Gradient {
-                        GradientStop { position: 0.00; color: "transparent" }
-                        GradientStop { position: 0.52; color: Qt.rgba(root.mistFar.r, root.mistFar.g, root.mistFar.b, root.isLight ? 0.38 : 0.32) }
-                        GradientStop { position: 1.00; color: "transparent" }
-                    }
-                }
-                MaskedBand {
-                    y: 384
-                    height: 376
-                    source: "../assets/landscape/m2-mask.svg"
-                    topColor: root.m2Top
-                    bottomColor: root.m2Bot
-                }
-                Rectangle {
-                    x: 0
-                    y: 420
-                    width: board.width
-                    height: 215
-                    opacity: 0.88
-                    gradient: Gradient {
-                        GradientStop { position: 0.00; color: "transparent" }
-                        GradientStop { position: 0.52; color: Qt.rgba(root.mistFar.r, root.mistFar.g, root.mistFar.b, root.isLight ? 0.38 : 0.32) }
-                        GradientStop { position: 1.00; color: "transparent" }
-                    }
-                }
-                MaskedBand {
-                    y: 419
-                    height: 401
-                    source: "../assets/landscape/m3-mask.svg"
-                    topColor: root.m3Top
-                    bottomColor: root.m3Bot
-                }
-            }
-        }
-
-        // Static mountain fallback on Software backend.
-        Loader {
-            x: 0
-            y: 315
-            width: board.width
-            height: 510
-            active: !root.useShaderEffects && root.isNight
-            sourceComponent: Image {
-                source: "../assets/landscape/mountains-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 315
-            width: board.width
-            height: 510
-            active: !root.useShaderEffects && root.isDawn
-            sourceComponent: Image {
-                source: "../assets/landscape/mountains-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 315
-            width: board.width
-            height: 510
-            active: !root.useShaderEffects && root.isDusk
-            sourceComponent: Image {
-                source: "../assets/landscape/mountains-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-
-        // Luminous accent-tuned valley mist glow tucked behind the mid-ground trees.
-        Rectangle {
-            x: 0
-            y: 440
-            width: board.width
-            height: 265
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: "transparent" }
-                GradientStop { position: 0.48; color: Qt.rgba(root.valleyGlowColor.r, root.valleyGlowColor.g, root.valleyGlowColor.b, root.isLight ? 0.62 : 0.50) }
-                GradientStop { position: 1.00; color: "transparent" }
-            }
-        }
-        RadialBloom {
-            cx: 950
-            cy: 542
-            rx: 920
-            ry: 168
-            midStop: 0.65
-            innerColor: Qt.rgba(root.valleyGlowColor.r, root.valleyGlowColor.g, root.valleyGlowColor.b, root.isLight ? 0.46 : 0.38)
-            midColor: Qt.rgba(root.valleyGlowColor.r, root.valleyGlowColor.g, root.valleyGlowColor.b, root.isLight ? 0.16 : 0.12)
-        }
-
-        // Mid-ground pine forest valley.
-        Loader {
-            x: 0
-            y: 430
-            width: board.width
-            height: 550
-            active: root.isNight
-            sourceComponent: Image {
-                objectName: "landscapeTerrain"
-                source: "../assets/landscape/pines-mid-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 430
-            width: board.width
-            height: 550
-            active: root.isDawn
-            sourceComponent: Image {
-                objectName: "landscapeTerrain"
-                source: "../assets/landscape/pines-mid-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 430
-            width: board.width
-            height: 550
-            active: root.isDusk
-            sourceComponent: Image {
-                objectName: "landscapeTerrain"
-                source: "../assets/landscape/pines-mid-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-
-        // Soft inter-forest mist ribbon.
-        Rectangle {
-            x: 0
-            y: 545
-            width: board.width
-            height: 205
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: "transparent" }
-                GradientStop { position: 0.50; color: Qt.rgba(root.mistInter.r, root.mistInter.g, root.mistInter.b, root.isLight ? 0.42 : 0.34) }
-                GradientStop { position: 1.00; color: "transparent" }
-            }
-        }
-
-        // Near-midground rolling pine slope.
-        Loader {
-            x: 0
-            y: 480
-            width: board.width
-            height: 570
-            active: root.isNight
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-near-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 480
-            width: board.width
-            height: 570
-            active: root.isDawn
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-near-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 480
-            width: board.width
-            height: 570
-            active: root.isDusk
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-near-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-
-        // Foreground valley mist veil.
-        Rectangle {
-            x: 0
-            y: 640
-            width: board.width
-            height: 195
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: "transparent" }
-                GradientStop { position: 0.52; color: Qt.rgba(root.mistLow.r, root.mistLow.g, root.mistLow.b, root.isLight ? 0.32 : 0.26) }
-                GradientStop { position: 1.00; color: "transparent" }
-            }
-        }
-
-        // Accent-tinted rim highlight behind tall foreground framing pines on RHI.
-        Loader {
-            x: 0
-            y: 325
-            width: board.width
-            height: 510
-            active: root.useShaderEffects
-            sourceComponent: MaskedBand {
-                y: 0
-                height: 510
-                opacity: 0.28
-                source: "../assets/landscape/pines-rim-mask.svg"
-                topColor: root.pineRim
-                bottomColor: root.pineRim
-            }
-        }
-
-        // Tall framing foreground pine forest and conifer floor.
-        Loader {
-            x: 0
-            y: 325
-            width: board.width
-            height: 885
-            active: root.isNight
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-fore-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 325
-            width: board.width
-            height: 885
-            active: root.isDawn
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-fore-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 325
-            width: board.width
-            height: 885
-            active: root.isDusk
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-fore-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-
-        // Lower misty understory ribbon.
-        Rectangle {
-            x: 0
-            y: 830
-            width: board.width
-            height: 225
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: "transparent" }
-                GradientStop { position: 0.50; color: Qt.rgba(root.mistDeep.r, root.mistDeep.g, root.mistDeep.b, root.isLight ? 0.26 : 0.22) }
-                GradientStop { position: 1.00; color: "transparent" }
-            }
-        }
-
-        // Deepest foreground silhouette edge.
-        Loader {
-            x: 0
-            y: 685
-            width: board.width
-            height: 575
-            active: root.isNight
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-edge-night.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 685
-            width: board.width
-            height: 575
-            active: root.isDawn
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-edge-dawn.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
-        Loader {
-            x: 0
-            y: 685
-            width: board.width
-            height: 575
-            active: root.isDusk
-            sourceComponent: Image {
-                source: "../assets/landscape/pines-edge-dusk.svg"
-                sourceSize: Qt.size(Math.max(1, Math.min(4096, Math.ceil(width * root.sceneScale * root.pixelScale))), Math.max(1, Math.min(4096, Math.ceil(height * root.sceneScale * root.pixelScale))))
-                fillMode: Image.Stretch
-                asynchronous: false
-            }
-        }
+        boardWidth: board.width
+        boardHeight: board.height
+        sceneX: root.sceneX
+        sceneScale: root.sceneScale
+        pixelScale: root.pixelScale
+        unit: root.unit
+        terrainOffsetY: root.terrainOffsetY
+        isLight: root.isLight
+        isNight: root.isNight
+        isDawn: root.isDawn
+        useShaderEffects: root.useShaderEffects
+        m1Top: root.m1Top
+        m1Bot: root.m1Bot
+        m2Top: root.m2Top
+        m2Bot: root.m2Bot
+        m3Top: root.m3Top
+        m3Bot: root.m3Bot
+        mistFar: root.mistFar
+        valleyGlowColor: root.valleyGlowColor
+        mistInter: root.mistInter
+        mistLow: root.mistLow
+        pineRim: root.pineRim
+        mistDeep: root.mistDeep
     }
 
     // 6. Home readability vignette matching Pilot styles.css.

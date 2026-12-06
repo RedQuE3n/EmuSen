@@ -69,6 +69,8 @@ pub struct MemoryBus {
     pub rom_patches: Skip<Option<Arc<RomPatches>>>,
     /// True while a compiled CPU block defers RSP stepping up to the proven event horizon.
     pub sp_deferred: Skip<bool>,
+    /// True while executing inside `Byte` face rounds so MMIO flushes use 2:3 batching.
+    pub sp_byte_mode: Skip<bool>,
     /// Bus cycle up to which the deferred RSP has already stepped.
     pub sp_synced_cycle: Skip<i64>,
     /// Per-4 KiB physical RDRAM page write generation stamps for block validation.
@@ -102,6 +104,7 @@ impl MemoryBus {
             cart: Skip(None),
             rom_patches: Skip(None),
             sp_deferred: Skip(false),
+            sp_byte_mode: Skip(false),
             sp_synced_cycle: Skip(0),
             page_gen: Skip(Detached::from_box(boxed(0))),
             rdp_page_gen: Skip(Detached::from_box(boxed(0))),
@@ -329,6 +332,11 @@ impl State for MemoryBus {
         r.bytes(&mut self.sp_dmem[..])?; // SpDmem
         r.bytes(&mut self.sp_imem[..])?; // SpImem
         self.sp.decoded.invalidate_horizon();
+        *self.sp_synced_cycle = self.cycles;
+        *self.sp_deferred = false;
+        *self.sp.poll_latched = false;
+        *self.sp.poll_loop_len = 0;
+        *self.sp.poll_skip_pc = None;
         r.class(&mut self.vi)?; // Vi
         self.count_bias = r.i64()?; // _countBias
         Ok(())

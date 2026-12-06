@@ -1,5 +1,6 @@
 //! The C# `MemoryBus`'s behaviour: every read and write by region and width, the clock, and the events. See Mars_Memory.md §2.
 
+use crate::face::{Cycle, Face, round_end};
 use crate::memory::bus::{MemoryBus, RDRAM_SIZE_EXPANDED};
 use crate::memory::dp_threads::site;
 
@@ -108,6 +109,16 @@ fn whole_word(physical: u32, value: u64, size: u32) -> u32 {
 }
 
 impl MemoryBus {
+    #[inline(always)]
+    fn sp_sync_mmio(&mut self, physical: u32) {
+        if *self.sp_deferred {
+            let limit = if *self.sp_byte_mode { VI_BASE } else { MI_BASE };
+            if (SP_DMEM_BASE..limit).contains(&physical) {
+                self.sp_catch_up_deferred();
+            }
+        }
+    }
+
     pub fn read32(&mut self, physical: u32) -> u32 {
         if (physical as usize) < self.rdram.len() {
             if self.dp.read_marked(physical) {
@@ -121,9 +132,7 @@ impl MemoryBus {
         if in_range(physical, RDRAM_REGISTERS_BASE, RDRAM_REGISTERS_SIZE) {
             return RDRAM_REGISTERS[((physical >> 2) & 0xF) as usize];
         }
-        if *self.sp_deferred && (SP_DMEM_BASE..MI_BASE).contains(&physical) {
-            self.sp_catch_up_deferred();
-        }
+        self.sp_sync_mmio(physical);
         if let Some((imem, offset)) = sp_memory(physical) {
             return be32(if imem { &self.sp_imem[..] } else { &self.sp_dmem[..] }, offset);
         }
@@ -186,10 +195,9 @@ impl MemoryBus {
         if in_range(physical, RDRAM_REGISTERS_BASE, RDRAM_REGISTERS_SIZE) {
             return;
         }
-        if *self.sp_deferred && (SP_DMEM_BASE..MI_BASE).contains(&physical) {
-            self.sp_catch_up_deferred();
-        }
+        self.sp_sync_mmio(physical);
         if let Some((imem, offset)) = sp_memory(physical) {
+            self.sp_clear_poll();
             put_be32(if imem { &mut self.sp_imem[..] } else { &mut self.sp_dmem[..] }, offset, value);
             if imem {
                 self.sp.decoded.invalidate_horizon();
@@ -220,6 +228,7 @@ impl MemoryBus {
             return;
         }
         if in_range(physical, DP_COMMAND_BASE, 0x20) {
+            self.sp_clear_poll();
             self.dp_write32(physical - DP_COMMAND_BASE, value);
             return;
         }
@@ -374,9 +383,19 @@ impl MemoryBus {
     /// `Tick`: the RSP runs in step with the processor; the VI, AI and SI act only when one is due.
     #[inline(always)]
     pub fn tick(&mut self, cycles: i64) {
+        self.tick_in::<Cycle>(cycles);
+    }
+
+    /// Face-parameterized bus tick: 1:1 lockstep on `Cycle`, 64-cycle round-batched 2:3 on `Byte`.
+    #[inline(always)]
+    pub fn tick_in<F: Face>(&mut self, cycles: i64) {
         self.cycles += cycles;
-        if !self.sp.processor.halted {
-            self.sp_step(cycles);
+        if !F::BYTE {
+            if !self.sp.processor.halted {
+                self.sp_step(cycles);
+            }
+        } else if !self.sp.processor.halted && (self.cycles >= round_end(*self.sp_synced_cycle) || self.cycles >= *self.next_event) {
+            self.sp_flush_byte();
         }
         if self.cycles >= *self.next_event {
             self.run_events();
@@ -386,13 +405,23 @@ impl MemoryBus {
     /// `Tick` for the observed frame: the signal processor's step records while `cov rsp` is armed (Mars_Native.md §6.5).
     #[inline(always)]
     pub fn tick_traced(&mut self, cycles: i64) {
+        self.tick_traced_in::<Cycle>(cycles);
+    }
+
+    /// Face-parameterized traced bus tick for the observed debugger loop.
+    #[inline(always)]
+    pub fn tick_traced_in<F: Face>(&mut self, cycles: i64) {
         self.cycles += cycles;
-        if !self.sp.processor.halted {
-            if self.sp.trace.is_some() {
-                self.sp_step_traced(cycles);
-            } else {
-                self.sp_step(cycles);
+        if !F::BYTE {
+            if !self.sp.processor.halted {
+                if self.sp.trace.is_some() {
+                    self.sp_step_traced(cycles);
+                } else {
+                    self.sp_step(cycles);
+                }
             }
+        } else if !self.sp.processor.halted && (self.cycles >= round_end(*self.sp_synced_cycle) || self.cycles >= *self.next_event) {
+            self.sp_flush_byte();
         }
         if self.cycles >= *self.next_event {
             self.run_events();

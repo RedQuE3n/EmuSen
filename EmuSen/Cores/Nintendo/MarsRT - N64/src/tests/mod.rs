@@ -5,6 +5,7 @@ mod bus;
 mod cpu;
 mod debug;
 mod devices;
+mod face;
 mod fpu;
 mod games;
 mod gpu;

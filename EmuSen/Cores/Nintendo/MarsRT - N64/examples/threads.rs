@@ -1,10 +1,11 @@
 //! A timed run with the picture on, in one of MarsRT's thread modes, printing ms a frame and the joined state's hash. See Mars_Native.md §5.6.8.
-//! `cargo run --release --example threads -- <rom> <state or -> <frames> <plain|threaded|deferred|split> [workers] [blocks] [scale=N] [aa=N] [gpu] [trace=<file>] [pictures]`;
+//! `cargo run --release --example threads -- <rom> <state or -> <frames> <plain|threaded|deferred|split> [workers] [blocks] [face=cycle|byte] [scale=N] [aa=N] [gpu] [trace=<file>] [pictures]`;
 //! `scale`, `aa` and `gpu` as the shim's `RenderScale`, `Antialiasing` and `Gpu` (Mars_Native.md §6.4); `pictures` hashes every frame shown (Mars_Performance.md §41).
 
 use std::sync::Arc;
 use std::time::Instant;
 
+use marsrt::face::ExecutionFace;
 use marsrt::ffi::Core;
 use marsrt::machine::Machine;
 use marsrt::rom::RomImage;
@@ -20,6 +21,11 @@ fn main() {
     let mode = args[4].as_str();
     let workers: usize = args.get(5).and_then(|w| w.parse().ok()).unwrap_or(4);
     let blocks = args.iter().skip(5).any(|a| a == "blocks");
+    let face = args
+        .iter()
+        .skip(5)
+        .find_map(|a| a.strip_prefix("face=").and_then(ExecutionFace::parse))
+        .unwrap_or(ExecutionFace::Cycle);
     let number = |key: &str| args.iter().skip(5).find_map(|a| a.strip_prefix(key).and_then(|v| v.parse::<i32>().ok())).unwrap_or(1);
     let (scale, aa, gpu) = (number("scale="), number("aa="), args.iter().skip(5).any(|a| a == "gpu"));
 
@@ -28,6 +34,7 @@ fn main() {
     if args[2] != "-" {
         core.machine.restore_state(&std::fs::read(&args[2]).expect("the state")).expect("a Mars state");
     }
+    core.machine.set_face(face);
     core.machine.set_rdp_workers(if mode == "split" { workers } else { 1 });
     core.machine.set_threaded_rdp(mode != "plain");
     core.machine.set_deferred(mode == "deferred" || mode == "split");

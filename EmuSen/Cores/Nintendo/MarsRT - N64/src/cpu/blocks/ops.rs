@@ -9,6 +9,8 @@ pub type Handler = unsafe extern "C" fn(*mut Cpu, *mut MemoryBus, u32) -> u64;
 
 /// A handler's answer: the physical address a store landed at, `THROUGH_BUS`, `NOT_STORED`, or `RAISED`.
 pub const RAISED: u64 = 1 << 32;
+/// Set on a handler return when a Byte-face MMIO access flushed deferred RSP ticks.
+pub const FINISH_BIT: u64 = 1 << 33;
 pub const PLAIN: u64 = NOT_STORED as u64;
 
 #[inline(always)]
@@ -24,18 +26,25 @@ macro_rules! handler {
         unsafe extern "C" fn $name(c: *mut Cpu, b: *mut MemoryBus, $i: u32) -> u64 {
             // SAFETY: the caller lends the machine's two halves for the call and touches neither meanwhile.
             let ($c, $b) = unsafe { (&mut *c, &mut *b) };
-            let _ = &$b;
-            done($body)
+            let sync = *$b.sp_synced_cycle;
+            let answer = done($body);
+            if *$b.sp_byte_mode && answer != RAISED && *$b.sp_synced_cycle != sync {
+                answer | FINISH_BIT
+            } else {
+                answer
+            }
         }
     };
 }
 
 macro_rules! plain {
     ($name:ident, |$c:ident, $i:ident| $body:expr) => {
-        handler!($name, |$c, _b, $i| {
+        unsafe extern "C" fn $name(c: *mut Cpu, _b: *mut MemoryBus, $i: u32) -> u64 {
+            // SAFETY: the caller lends the processor for the call and touches nothing else meanwhile.
+            let $c = unsafe { &mut *c };
             $body;
-            Ok(NOT_STORED)
-        });
+            PLAIN
+        }
     };
 }
 

@@ -256,6 +256,18 @@ impl Decoded {
 
     /// `Rsp::run` through cached `RspBlock` superblocks, validating `imem_gen` once per entry.
     pub fn run(&mut self, r: &mut Rsp<Lent<'_>>, budget: u64) -> u64 {
+        let mut unused = None;
+        self.run_in::<false>(r, budget, u32::MAX, &mut unused)
+    }
+
+    /// `Rsp::run` with Byte-face poll-loop detection, returning early on a poll-safe backward branch.
+    pub fn run_poll(&mut self, r: &mut Rsp<Lent<'_>>, budget: u64, skip_pc: u32) -> (u64, Option<(u32, u8)>) {
+        let mut hit = None;
+        let ran = self.run_in::<true>(r, budget, skip_pc, &mut hit);
+        (ran, hit)
+    }
+
+    fn run_in<const POLL: bool>(&mut self, r: &mut Rsp<Lent<'_>>, budget: u64, skip_pc: u32, poll_hit: &mut Option<(u32, u8)>) -> u64 {
         if r.m.halted() != 0 || budget == 0 {
             return 0;
         }
@@ -349,6 +361,12 @@ impl Decoded {
                 }
             }
             left -= total;
+            if POLL && block.poll_loop_len != 0 && dest == block.taken_pc as u32 && dest != skip_pc && left >= block.poll_loop_len as u64 {
+                *poll_hit = Some((dest, block.poll_loop_len));
+                r.m.set_pc(dest);
+                r.m.set_next_pc((dest + 4) & PC_MASK);
+                return budget - left;
+            }
             pc = dest;
         }
 

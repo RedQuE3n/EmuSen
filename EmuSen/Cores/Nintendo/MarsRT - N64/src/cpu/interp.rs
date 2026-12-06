@@ -1,5 +1,6 @@
 //! The VR4300 interpreter: the step, the fetch, translation, and the integer instructions. C#'s Cpu.cs and Cpu/Opcodes. See Mars_Cpu.md.
 
+use crate::face::{Cycle, Face, round_end, rsp_ticks_2_3};
 use crate::memory::bus::MemoryBus;
 use crate::memory::dp_threads::site;
 use crate::cpu::cop0::*;
@@ -79,17 +80,18 @@ impl Cpu {
     /// `Step`: one instruction, or the exception it raised; the plain step, with no debugger seam in it.
     #[inline(always)]
     pub fn step(&mut self, bus: &mut MemoryBus) {
-        self.step_in::<false>(bus);
+        self.step_in::<Cycle, false>(bus);
     }
 
     /// The step the observed frame takes: the same instruction, with the debugger's seams compiled in (Mars_Native.md §6.5).
     #[inline(always)]
     pub fn step_hooked(&mut self, bus: &mut MemoryBus) {
-        self.step_in::<true>(bus);
+        self.step_in::<Cycle, true>(bus);
     }
 
+    /// Face-parameterized CPU step with optional debugger hooks.
     #[inline(always)]
-    fn step_in<const HOOKED: bool>(&mut self, bus: &mut MemoryBus) {
+    pub fn step_in<F: Face, const HOOKED: bool>(&mut self, bus: &mut MemoryBus) {
         self.current_pc = self.pc;
         self.in_delay_slot = self.branch_pending;
         if HOOKED {
@@ -103,7 +105,7 @@ impl Cpu {
             } else {
                 None
             };
-            let fetched = match self.step_body::<true>(bus) {
+            let fetched = match self.step_body::<F, true>(bus) {
                 Ok(insn) => Some(insn),
                 Err(_) => {
                     let is_irq = self.run.fault.code == code::INTERRUPT;
@@ -119,7 +121,7 @@ impl Cpu {
                     if self.hooks.cdl_any {
                         self.mark_cdl_target(bus, self.pc, crate::cpu::hooks::cdl::SUB_ENTRY as u8);
                     }
-                    bus.tick(1);
+                    bus.tick_in::<F>(1);
                     None
                 }
             };
@@ -153,14 +155,14 @@ impl Cpu {
             }
             return;
         }
-        if self.step_body::<false>(bus).is_err() {
+        if self.step_body::<F, false>(bus).is_err() {
             self.enter_exception();
-            bus.tick(1);
+            bus.tick_in::<F>(1);
         }
     }
 
     #[inline(always)]
-    fn step_body<const HOOKED: bool>(&mut self, bus: &mut MemoryBus) -> Exec<u32> {
+    fn step_body<F: Face, const HOOKED: bool>(&mut self, bus: &mut MemoryBus) -> Exec<u32> {
         let asserted = bus.mi.asserted();
         if self.run.recheck || asserted != self.run.asserted_seen {
             self.check_interrupts(asserted)?;
@@ -177,9 +179,9 @@ impl Cpu {
         }
         let ticks = 1 + self.extra_cycles as i64;
         if HOOKED {
-            self.tick_bus_hooked(bus, ticks);
+            self.tick_bus_hooked::<F>(bus, ticks);
         } else {
-            bus.tick(ticks);
+            bus.tick_in::<F>(ticks);
         }
         self.extra_cycles = 0;
         self.instructions += 1;
@@ -1055,7 +1057,7 @@ impl Cpu {
 
     /// Hooked bus tick handling RSP trace/CDL and AI PCM CDL alongside existing RSP coverage.
     #[inline(never)]
-    fn tick_bus_hooked(&mut self, bus: &mut MemoryBus, ticks: i64) {
+    fn tick_bus_hooked<F: Face>(&mut self, bus: &mut MemoryBus, ticks: i64) {
         let trace_rsp = self.hooks.trace_mask & 2 != 0;
         let cdl_imem = self.hooks.cdl_armed[crate::ffi::space::IMEM as usize];
         let cdl_rdram = self.hooks.cdl_armed[crate::ffi::space::RDRAM as usize];
@@ -1063,51 +1065,71 @@ impl Cpu {
         let ai_addr_before = if cdl_rdram { bus.ai.address } else { 0 };
         if !bus.sp.processor.halted && (trace_rsp || cdl_imem) {
             bus.cycles += ticks;
-            let count = if bus.sp.single_step { 1 } else { ticks.max(1) };
-            for _ in 0..count {
-                if bus.sp.processor.halted {
-                    break;
+            let count = if !F::BYTE {
+                if bus.sp.single_step { 1 } else { ticks.max(1) }
+            } else if bus.cycles >= round_end(*bus.sp_synced_cycle) || bus.cycles >= *bus.next_event {
+                let from = *bus.sp_synced_cycle;
+                let to = bus.cycles;
+                *bus.sp_synced_cycle = to;
+                let steps = rsp_ticks_2_3(from, to);
+                if steps <= 0 { 0 } else if bus.sp.single_step { 1 } else { steps }
+            } else {
+                0
+            };
+            if count > 0 {
+                let was_deferred = *bus.sp_deferred;
+                if F::BYTE {
+                    *bus.sp_deferred = false;
+                    *bus.sp.poll_latched = false;
                 }
-                let rpc = bus.sp.processor.pc & 0xFFC;
-                if cdl_imem {
-                    self.hooks.mark_cdl_exec(crate::ffi::space::IMEM as usize, rpc as usize);
+                for _ in 0..count {
+                    if bus.sp.processor.halted {
+                        break;
+                    }
+                    let rpc = bus.sp.processor.pc & 0xFFC;
+                    if cdl_imem {
+                        self.hooks.mark_cdl_exec(crate::ffi::space::IMEM as usize, rpc as usize);
+                    }
+                    if trace_rsp {
+                        let word = crate::memory::bus_access::be32(&bus.sp_imem[..], rpc);
+                        let b = word.to_be_bytes();
+                        let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
+                        let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
+                        let (reg_count, reg_indices, regs) = snapshot_trace_regs(self.hooks.trace_flags, 2, |r| bus.sp.processor.gpr[r] as u64);
+                        self.hooks.trace_log.push_back(emusen_native::core::TraceRecord {
+                            size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
+                            flags: 0,
+                            cycle: bus.cycles as u64,
+                            pc: rpc as u64,
+                            mem_addr: 0,
+                            mem_value: 0,
+                            scanline: rp.scanline,
+                            dot: rp.dot,
+                            disasm_flags: 0,
+                            processor: 1,
+                            insn_len: 4,
+                            reg_count,
+                            mem_space: 0xFF,
+                            insn_bytes: [b[0], b[1], b[2], b[3], 0, 0, 0, 0],
+                            reg_indices,
+                            regs,
+                        });
+                    }
+                    bus.rsp_step_one();
+                    if bus.sp.single_step {
+                        bus.sp.processor.halted = true;
+                        break;
+                    }
                 }
-                if trace_rsp {
-                    let word = crate::memory::bus_access::be32(&bus.sp_imem[..], rpc);
-                    let b = word.to_be_bytes();
-                    let cart_pal = bus.cart.as_ref().is_some_and(|c| c.is_pal);
-                    let rp = bus.vi.raster_pos(bus.cycles, bus.vi.fields.max(0) as u64, cart_pal);
-                    let (reg_count, reg_indices, regs) = snapshot_trace_regs(self.hooks.trace_flags, 2, |r| bus.sp.processor.gpr[r] as u64);
-                    self.hooks.trace_log.push_back(emusen_native::core::TraceRecord {
-                        size: std::mem::size_of::<emusen_native::core::TraceRecord>() as u32,
-                        flags: 0,
-                        cycle: bus.cycles as u64,
-                        pc: rpc as u64,
-                        mem_addr: 0,
-                        mem_value: 0,
-                        scanline: rp.scanline,
-                        dot: rp.dot,
-                        disasm_flags: 0,
-                        processor: 1,
-                        insn_len: 4,
-                        reg_count,
-                        mem_space: 0xFF,
-                        insn_bytes: [b[0], b[1], b[2], b[3], 0, 0, 0, 0],
-                        reg_indices,
-                        regs,
-                    });
-                }
-                bus.rsp_step_one();
-                if bus.sp.single_step {
-                    bus.sp.processor.halted = true;
-                    break;
+                if F::BYTE {
+                    *bus.sp_deferred = was_deferred && !bus.sp.processor.halted;
                 }
             }
             if bus.cycles >= *bus.next_event {
                 bus.run_events();
             }
         } else {
-            bus.tick_traced(ticks);
+            bus.tick_traced_in::<F>(ticks);
         }
         if cdl_rdram && bus.ai.samples_played > samples_before {
             let count = ((bus.ai.samples_played - samples_before) as usize).min(1024);

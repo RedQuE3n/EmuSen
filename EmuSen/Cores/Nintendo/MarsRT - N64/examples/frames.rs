@@ -1,9 +1,10 @@
 //! Runs a cartridge, from power-on or a state, for a number of frames, and prints the time and the final state's hash.
-//! `cargo run --release --example frames -- <rom> <state or -> <frames> [plain] [scan] [blocks]`, for profiling. See Mars_Native.md §5.2.
+//! `cargo run --release --example frames -- <rom> <state or -> <frames> [plain] [scan] [blocks] [face=cycle|byte]`, for profiling. See Mars_Native.md §5.2.
 
 use std::sync::Arc;
 use std::time::Instant;
 
+use marsrt::face::ExecutionFace;
 use marsrt::ffi::Core;
 use marsrt::machine::Machine;
 use marsrt::rom::RomImage;
@@ -11,7 +12,7 @@ use marsrt::rom::RomImage;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
-        eprintln!("usage: frames <rom> <state or -> <frames> [plain] [scan]");
+        eprintln!("usage: frames <rom> <state or -> <frames> [plain] [scan] [blocks] [face=cycle|byte]");
         std::process::exit(2);
     }
     let image = RomImage::from_image(&std::fs::read(&args[1]).expect("the ROM")).expect("a Nintendo 64 image");
@@ -19,12 +20,18 @@ fn main() {
     let plain = args.iter().any(|a| a == "plain");
     let scan = args.iter().any(|a| a == "scan");
     let blocks = args.iter().any(|a| a == "blocks");
+    let face = args
+        .iter()
+        .skip(4)
+        .find_map(|a| a.strip_prefix("face=").and_then(ExecutionFace::parse))
+        .unwrap_or(ExecutionFace::Cycle);
 
     let mut core = Core::new(Machine::load_rom(Arc::new(image), true, None, None));
     core.skip_rendering = !scan;
     core.scanout.repeat_rows = true;
     core.machine.options.idle_skip = !plain;
     core.machine.set_recompiler(blocks);
+    core.machine.set_face(face);
     if args[2] != "-" {
         core.machine.restore_state(&std::fs::read(&args[2]).expect("the state")).expect("a Mars state");
     }

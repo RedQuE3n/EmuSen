@@ -4,29 +4,30 @@ use super::cartridge::{CHR_BANK_SIZE, Cartridge, PRG_BANK_SIZE, RomError, mirror
 use crate::state::{StateReader, StateResult, StateWriter};
 use crate::{at_i32, rem};
 
-/// `A12Watcher`: a low-to-high A12 edge, filtered by how many dots it stayed low. See Moon_Memory.md §4.6a.
+/// Low-pass rising-edge filter on PPU address line A12 requiring a minimum low holdoff in PPU dots.
 #[derive(Clone, Debug, PartialEq)]
-pub struct A12Watcher {
-    pub minimum_dots_low: crate::Skip<i64>,
+pub struct A12Filter {
+    pub min_low_dots: crate::Skip<i64>,
     pub low_since: i64,
 }
 
-impl A12Watcher {
-    fn new(minimum_dots_low: i64) -> Self {
-        A12Watcher { minimum_dots_low: crate::Skip(minimum_dots_low), low_since: -1 }
+impl A12Filter {
+    fn new(min_low_dots: i64) -> Self {
+        A12Filter { min_low_dots: crate::Skip(min_low_dots), low_since: -1 }
     }
 
     #[inline(always)]
-    fn rose(&mut self, address: u16, ppu_clock: i64) -> bool {
+    fn sample_rising_edge(&mut self, address: u16, ppu_dot: i64) -> bool {
         if (address & 0x1000) == 0 {
             if self.low_since < 0 {
-                self.low_since = ppu_clock;
+                self.low_since = ppu_dot;
             }
             return false;
         }
-        let rising = self.low_since >= 0 && ppu_clock - self.low_since >= *self.minimum_dots_low;
+        let elapsed = ppu_dot - self.low_since;
+        let fired = self.low_since >= 0 && elapsed >= *self.min_low_dots;
         self.low_since = -1;
-        rising
+        fired
     }
 
     fn write_state(&self, w: &mut StateWriter) {
@@ -61,7 +62,7 @@ pub struct CnRom {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mmc3 {
-    pub a12: A12Watcher,
+    pub a12: A12Filter,
     pub bank_select: i32,
     pub chr_mode: i32,
     pub irq_counter: i32,
@@ -102,7 +103,7 @@ pub struct TwoBanks {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rambo1 {
-    pub a12: A12Watcher,
+    pub a12: A12Filter,
     pub bank_select: i32,
     pub cpu_clock_divider: i32,
     pub force_clock: bool,
@@ -213,7 +214,7 @@ impl Mapper {
             2 => Mapper::UxRom(UxRom { bank: 0 }),
             3 => Mapper::CnRom(CnRom { chr_bank: 0 }),
             4 => Mapper::Mmc3(Mmc3 {
-                a12: A12Watcher::new(MMC3_A12_MINIMUM_LOW_DOTS),
+                a12: A12Filter::new(MMC3_A12_MINIMUM_LOW_DOTS),
                 bank_select: 0,
                 chr_mode: 0,
                 irq_counter: 0,
@@ -232,7 +233,7 @@ impl Mapper {
             9 => Mapper::Mmc2(Mmc2 { horizontal: false, left_bank: [0; 2], left_latch: 1, prg_bank: 0, right_bank: [0; 2], right_latch: 1 }),
             11 => Mapper::ColorDreams(two()),
             64 => Mapper::Rambo1(Rambo1 {
-                a12: A12Watcher::new(RAMBO1_A12_MINIMUM_LOW_DOTS),
+                a12: A12Filter::new(RAMBO1_A12_MINIMUM_LOW_DOTS),
                 bank_select: 0,
                 cpu_clock_divider: 0,
                 force_clock: false,
@@ -1006,21 +1007,13 @@ impl Mapper {
                     0xA000 => b.horizontal = (d & 0x01) != 0,
                     0xC000 => b.irq_reload_value = d,
                     0xC001 => {
-                        let cycle_mode = (d & 0x01) != 0;
-                        if b.irq_cycle_mode && !cycle_mode {
-                            b.force_clock = true;
-                        }
-                        b.irq_cycle_mode = cycle_mode;
-                        if cycle_mode {
-                            b.cpu_clock_divider = 0;
-                        }
+                        let use_cpu_cycles = (d & 0x01) != 0;
+                        b.force_clock |= b.irq_cycle_mode && !use_cpu_cycles;
+                        b.irq_cycle_mode = use_cpu_cycles;
+                        if use_cpu_cycles { b.cpu_clock_divider = 0; }
                         b.irq_reload = true;
                     }
-                    0xE000 => {
-                        b.irq_enabled = false;
-                        b.irq_pending = false;
-                        b.irq_delay = 0;
-                    }
+                    0xE000 => (b.irq_enabled, b.irq_pending, b.irq_delay) = (false, false, 0),
                     0xE001 => b.irq_enabled = true,
                     _ => {}
                 }
@@ -1284,32 +1277,22 @@ impl Mapper {
         cart.chr_mod(b.nametable_banks[register as usize] * 0x0400 + (index % 0x0400))
     }
 
-    /// `OnPpuAddress`: every address the PPU drives, for the two boards that count A12.
+    /// Observes each PPU address-bus cycle for A12-clocked scanline IRQ counters (MMC3 and RAMBO-1).
     #[inline]
     pub fn on_ppu_address(&mut self, address: u16, ppu_clock: i64) {
         match self {
             Mapper::Mmc3(b) => {
-                if !b.a12.rose(address, ppu_clock) {
-                    return;
-                }
-                if b.irq_counter == 0 || b.irq_reload {
-                    b.irq_counter = b.irq_reload_value;
-                } else {
-                    b.irq_counter = b.irq_counter.wrapping_sub(1);
-                }
+                if !b.a12.sample_rising_edge(address, ppu_clock) { return; }
+                let reloaded = b.irq_reload || b.irq_counter == 0;
+                b.irq_counter = if reloaded { b.irq_reload_value } else { b.irq_counter.wrapping_sub(1) };
+                b.irq_reload = false;
                 if b.irq_counter == 0 && b.irq_enabled {
-                    if !b.irq_pending {
-                        b.irqs_fired = b.irqs_fired.wrapping_add(1);
-                    }
+                    if !b.irq_pending { b.irqs_fired = b.irqs_fired.wrapping_add(1); }
                     b.irq_pending = true;
                 }
-                b.irq_reload = false;
             }
             Mapper::Rambo1(b) => {
-                if b.irq_cycle_mode {
-                    return;
-                }
-                if b.a12.rose(address, ppu_clock) {
+                if !b.irq_cycle_mode && b.a12.sample_rising_edge(address, ppu_clock) {
                     rambo_clock(b, 2);
                 }
             }
@@ -1317,26 +1300,21 @@ impl Mapper {
         }
     }
 
-    /// `OnCpuCycle`, for the boards whose `ClocksOnCpuCycle` is true.
+    /// Advances CPU-cycle-clocked mapper IRQ counters and RAMBO-1 prescaler/delay stages.
     #[inline]
     pub fn on_cpu_cycle(&mut self) {
         match self {
             Mapper::Rambo1(b) => {
                 if b.irq_delay > 0 {
                     b.irq_delay -= 1;
-                    if b.irq_delay == 0 {
-                        b.irq_pending = true;
-                    }
+                    if b.irq_delay == 0 { b.irq_pending = true; }
                 }
-                if !b.irq_cycle_mode && !b.force_clock {
-                    return;
-                }
+                if !b.irq_cycle_mode && !b.force_clock { return; }
                 b.cpu_clock_divider = (b.cpu_clock_divider + 1) & 0x03;
-                if b.cpu_clock_divider != 0 {
-                    return;
+                if b.cpu_clock_divider == 0 {
+                    rambo_clock(b, 1);
+                    b.force_clock = false;
                 }
-                rambo_clock(b, 1);
-                b.force_clock = false;
             }
             Mapper::IremH3001(b) => {
                 if !b.irq_enabled {

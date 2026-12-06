@@ -172,9 +172,13 @@ impl Core {
         if width >= raster && width % raster == 0 { (height / (width / raster)) as i32 } else { 0 }
     }
 
-    /// Whether the frame just run ended where Project64 holds its cheats, interrupts disabled (Mars_Cheats.md §5.1).
+    /// Holds cheats until post-IPL3 boot has left SP DMEM and configured an active VI framebuffer in RDRAM.
     pub fn cheats_held(&self) -> bool {
-        self.machine.cpu.cop0[crate::cpu::cop0::STATUS] & 1 == 0
+        let vi = &self.machine.bus.vi.registers;
+        let origin = (vi[1] & 0x00FF_FFFF) as usize;
+        let vi_ready = (vi[0] & 3) >= 2 && origin != 0 && origin < self.machine.bus.rdram.len() && (vi[2] & 0xFFF) != 0;
+        let in_ipl3 = matches!(self.machine.cpu.pc as u32, 0x8400_0000..=0x8400_1FFF | 0xA400_0000..=0xA400_1FFF);
+        in_ipl3 || !vi_ready
     }
 
     /// Returns register values for processor 0/1 or any declared RCP/COP0 hardware unit.
@@ -561,14 +565,20 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_ended_with_interrupts_disabled_holds_cheats_and_the_lines_follow_the_multiple() {
+    fn cheats_stay_held_during_ipl3_or_unprogrammed_vi_and_lines_follow_the_multiple() {
         let (m, _image) = make();
         unsafe { emusen_core_advance(m, null_mut()) };
         let core = unsafe { core_of_mut::<Core>(m) }.unwrap();
-        core.machine.cpu.cop0[crate::cpu::cop0::STATUS] &= !1;
         assert_ne!(<Core as emusen_native::core::Core>::frame_info(core).flags & emusen_native::core::flags::FRAME_CHEATS_HELD, 0);
-        core.machine.cpu.cop0[crate::cpu::cop0::STATUS] |= 1;
+        core.machine.bus.vi.registers[0] = 2;
+        core.machine.bus.vi.registers[1] = 0x0010_0000;
+        core.machine.bus.vi.registers[2] = 320;
+        core.machine.cpu.pc = 0xFFFF_FFFF_A400_0040;
+        assert_ne!(<Core as emusen_native::core::Core>::frame_info(core).flags & emusen_native::core::flags::FRAME_CHEATS_HELD, 0);
+        core.machine.cpu.pc = 0xFFFF_FFFF_8000_0400;
         assert_eq!(<Core as emusen_native::core::Core>::frame_info(core).flags & emusen_native::core::flags::FRAME_CHEATS_HELD, 0);
+        core.machine.bus.vi.registers[0] = 0;
+        assert_ne!(<Core as emusen_native::core::Core>::frame_info(core).flags & emusen_native::core::flags::FRAME_CHEATS_HELD, 0);
         assert_eq!((Core::lines(640, 480), Core::lines(1280, 1152), Core::lines(2560, 960), Core::lines(320, 240)), (480, 576, 240, 0));
         unsafe { emusen_core_free(m) };
     }

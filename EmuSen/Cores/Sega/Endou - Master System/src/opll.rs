@@ -1,7 +1,4 @@
-//! The YM2413 (OPLL), the FM unit of the Japanese Master System and of the Mark III's FM Sound Unit (Endou_Opll.md).
-//! A chip that is not a processor: the caller owns the clock and runs it a sample at a time, 72 of its clocks each;
-//! writes are its two ports; its output is the melody and rhythm sums a sample, in the DAC's units. Each rule
-//! cites the page's section, documented by Yamaha's application manual or measured on the referee (Endou_Opll.md §3).
+//! YM2413 (OPLL) FM synthesizer for the Japanese Master System and Mark III FM Sound Unit.
 
 use emusen_native::{StateReader, StateWriter, Truncated};
 
@@ -137,9 +134,9 @@ pub struct Opll {
     /// The tremolo's triangle, 0-105, and its direction [M §3.6].
     pub am: u8,
     pub am_down: bool,
-    /// The rhythm's noise register, 23 bits [A §3.8].
+    /// 23-bit maximal-length LFSR (`x^23 + x^9 + 1`) driving rhythm noise synthesis.
     pub noise: u32,
-    /// The rhythm instruments' patches, `RHYTHM_INSTRUMENTS` but where the referee's fitter tries others.
+    /// Rhythm instrument patches for channels 7, 8, and 9 (`RHYTHM_INSTRUMENTS` by default).
     pub rhythm_patches: [[u8; 8]; 3],
 }
 
@@ -363,9 +360,7 @@ impl Opll {
         a.min(SILENT as u32)
     }
 
-    /// The rhythm's three channels (Endou_Opll.md §3.8): the bass drum as a melody channel; the high hat, snare drum
-    /// and top cymbal on phases made of the noise and of the high hat's and top cymbal's phase bits; the tom-tom a
-    /// plain sine.
+    /// Synthesizes one YM2413 rhythm channel (BD FM pair, HH/SD noise-gated phases, or Tom/Top Cymbal).
     fn rhythm_channel(&mut self, ch: usize, patch: &[u8; 8], att_m: u32, att_c: u32, mo: &Operator, co: &Operator) -> i32 {
         let (m, c) = (2 * ch, 2 * ch + 1);
         match ch {
@@ -380,32 +375,40 @@ impl Opll {
                 dac(car)
             }
             HH_SD => {
-                let noise = self.noise & 1 != 0;
-                let hh = self.cymbal_bit();
-                let hh_phase = if hh { 0x200 | if noise { 0xD0 } else { 0x34 } } else if noise { 0x34 } else { 0xD0 };
-                let hh_out = dac(operator(hh_phase, att_m, mo.half));
-                let sd_bit = (self.slots[m].phase >> 17) & 1 != 0;
-                let sd_phase = if sd_bit { 0x200 } else { 0x100 } ^ if noise { 0x100 } else { 0 };
-                let sd_out = dac(operator(sd_phase as i32, att_c, co.half));
+                let noise_bit = (self.noise & 1) != 0;
+                let metallic = self.rhythm_metallic_bit();
+                let hh_polarity = if metallic { 0x200 } else { 0x000 };
+                let hh_offset = if metallic == noise_bit { 0x0D0 } else { 0x034 };
+                let hh_out = dac(operator(hh_polarity | hh_offset, att_m, mo.half));
+                let sd_half_cycle = ((self.slots[m].phase >> 17) & 1) != 0;
+                let sd_phase = match (sd_half_cycle, noise_bit) {
+                    (false, false) => 0x100,
+                    (false, true) => 0x000,
+                    (true, false) => 0x200,
+                    (true, true) => 0x300,
+                };
+                let sd_out = dac(operator(sd_phase, att_c, co.half));
                 hh_out + sd_out
             }
             _ => {
                 let tom = dac(operator((self.slots[m].phase >> 9) as i32, att_m, mo.half));
-                let tc_phase = if self.cymbal_bit() { 0x300 } else { 0x100 };
+                let tc_phase = if self.rhythm_metallic_bit() { 0x300 } else { 0x100 };
                 let tc = dac(operator(tc_phase, att_c, co.half));
                 tom + tc
             }
         }
     }
 
-    /// The bit the high hat and top cymbal share: bits of the high hat's slot phase and of the top cymbal's mixed [A
-    /// §3.8].
-    fn cymbal_bit(&self) -> bool {
-        let hh = self.slots[2 * HH_SD].phase >> 9;
-        let tc = self.slots[2 * TOM_TC + 1].phase >> 9;
-        let a = ((hh >> 2) ^ (hh >> 7)) & 1 != 0 || (hh >> 3) & 1 != 0;
-        let b = ((tc >> 3) ^ (tc >> 5)) & 1 != 0;
-        a | b
+    /// Derives the shared OPL metallic rhythm gate bit from High-Hat bits (2, 3, 7) and Top Cymbal bits (3, 5).
+    fn rhythm_metallic_bit(&self) -> bool {
+        let hh_pg = self.slots[2 * HH_SD].phase >> 9;
+        let tc_pg = self.slots[2 * TOM_TC + 1].phase >> 9;
+        let hh_bit2 = (hh_pg >> 2) & 1;
+        let hh_bit3 = (hh_pg >> 3) & 1;
+        let hh_bit7 = (hh_pg >> 7) & 1;
+        let tc_bit3 = (tc_pg >> 3) & 1;
+        let tc_bit5 = (tc_pg >> 5) & 1;
+        ((hh_bit2 ^ hh_bit7) | hh_bit3 | (tc_bit3 ^ tc_bit5)) != 0
     }
 
     /// Every slot's envelope, each carrier before its modulator, whose phase restarts with it (Endou_Opll.md §3.5).
@@ -502,9 +505,15 @@ impl Opll {
             let s = &mut self.slots[slot];
             s.phase = (s.phase + inc) & 0x7FFFF;
         }
-        // The noise: a 23-bit register shifted each sample [A §3.8].
-        let bit = (self.noise ^ (self.noise >> 14)) & 1;
-        self.noise = (self.noise >> 1) | bit << 22;
+        self.step_noise_lfsr();
+    }
+
+    /// Steps the maximal-length 23-bit rhythm LFSR (`x^23 + x^9 + 1`, period 2^23 - 1).
+    fn step_noise_lfsr(&mut self) {
+        const FEEDBACK_TAP_SHIFT: u32 = 23 - 9;
+        const MSB_SHIFT: u32 = 22;
+        let feedback = (self.noise ^ (self.noise >> FEEDBACK_TAP_SHIFT)) & 1;
+        self.noise = (self.noise >> 1) | (feedback << MSB_SHIFT);
     }
 
     /// The tremolo: its triangle steps every 64 samples between 0 and 105, with no hold at either end [M §3.6].

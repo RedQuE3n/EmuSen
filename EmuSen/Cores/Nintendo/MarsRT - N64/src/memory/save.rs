@@ -408,13 +408,17 @@ impl Sram {
         self
     }
 
-    /// `Locate`: one bank repeats across the domain; banked SRAM has nothing past its last bank.
+    /// Maps a PI Domain 2 Address 2 offset to its backing byte; multi-bank SRAM decodes A19:A18 (256 KiB strides) per n64brew.
     fn locate(&self, offset: u32) -> Option<usize> {
-        if self.banks == 1 {
-            return Some((offset & (SRAM_BANK as u32 - 1)) as usize);
+        const BANK_MASK: u32 = SRAM_BANK as u32 - 1;
+        const BANK_SELECT_SHIFT: u32 = 18;
+        const BANK_SELECT_MASK: u32 = 0x03;
+        let in_bank = (offset & BANK_MASK) as usize;
+        if self.banks <= 1 {
+            return Some(in_bank);
         }
-        let bank = ((offset >> 18) & 3) as i32;
-        if bank < self.banks { Some(bank as usize * SRAM_BANK + (offset & (SRAM_BANK as u32 - 1)) as usize) } else { None }
+        let bank = ((offset >> BANK_SELECT_SHIFT) & BANK_SELECT_MASK) as usize;
+        (bank < self.banks as usize).then_some(bank * SRAM_BANK + in_bank)
     }
 
     pub fn read8(&self, offset: u32) -> u8 {

@@ -491,8 +491,12 @@ mod tests {
         assert!(*m.bus.dmg_compat && *m.bus.cgb_hardware && !*m.bus.cgb);
         assert_eq!((m.cpu.af(), m.cpu.bc(), m.cpu.de(), m.cpu.hl()), (0x1180, 0x7000, 0x0008, 0x007C));
         let words = |ram: &[u8]| ram.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>();
-        assert_eq!(words(&m.bus.ppu.bg_palette_ram[..8]), [0x7FFF, 0x421F, 0x1CF2, 0x0000]);
-        assert_eq!(words(&m.bus.ppu.obj_palette_ram[..16]), [0x7FFF, 0x03E0, 0x0206, 0x0120, 0x7FFF, 0x7E8C, 0x7C00, 0x0000]);
+        let expected_num = crate::ppu::compat::palette_number(&image);
+        assert_eq!(expected_num, 5);
+        let [bg, obj0, obj1] = crate::ppu::compat::for_number(expected_num);
+        assert_eq!(words(&m.bus.ppu.bg_palette_ram[..8]), bg);
+        assert_eq!(words(&m.bus.ppu.obj_palette_ram[..16]), [obj0[0], obj0[1], obj0[2], obj0[3], obj1[0], obj1[1], obj1[2], obj1[3]]);
+        assert_ne!(bg, crate::ppu::compat::for_number(0)[0]);
         assert_eq!((m.bus.ppu.read_bg_palette_index(), m.bus.ppu.read_obj_palette_index()), (0xC8, 0xD0));
         let dmg = Machine::load_rom(image, Model::Auto).unwrap();
         assert!(!*dmg.bus.cgb_hardware && dmg.bus.vram.len() == 0x2000);

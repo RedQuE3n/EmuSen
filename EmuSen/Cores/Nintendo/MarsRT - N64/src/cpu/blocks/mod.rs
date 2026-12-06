@@ -61,7 +61,7 @@ impl Tier {
 
     /// How a block is compiled at this tier, for a signal processor halted or running beside it.
     fn options(self, verify: bool, beside: bool, cu1_fr: Option<bool>) -> jit::Options {
-        jit::Options { cached: self >= Tier::Cached, verify, inline_stores: self >= Tier::Cached, beside, cu1_fr }
+        jit::Options { cached: self >= Tier::Cached, verify, inline_stores: self >= Tier::Compiled, beside, cu1_fr }
     }
 }
 
@@ -102,16 +102,18 @@ pub struct Compiled {
 }
 
 impl Compiled {
-    /// The code, compiling it once the entries reach the threshold; the dispatcher waits for it when asked to.
-    fn want(&mut self, words: &[Op], start: u32, threshold: u32, options: jit::Options, synchronous: bool, compiler: &mut jit::Jit) -> Option<jit::Code> {
+    /// The code, compiling it once the entries reach the threshold; returns whether a prior FR slot was reset.
+    fn want(&mut self, words: &[Op], start: u32, threshold: u32, options: jit::Options, synchronous: bool, compiler: &mut jit::Jit) -> (Option<jit::Code>, bool) {
+        let mut reset_slot = false;
         if self.slot.is_some() && self.cu1_fr != options.cu1_fr {
             if options.cu1_fr.is_none() {
-                return None;
+                return (None, false);
             }
             *self = Compiled::default();
+            reset_slot = true;
         }
         if self.code.is_some() {
-            return self.code;
+            return (self.code, reset_slot);
         }
         self.runs = self.runs.saturating_add(1);
         match &self.slot {
@@ -128,7 +130,7 @@ impl Compiled {
             }
             None => {}
         }
-        self.code
+        (self.code, reset_slot)
     }
 }
 
@@ -220,6 +222,10 @@ const FETCH_CACHE_MASK: usize = FETCH_CACHE_SIZE - 1;
 /// How many values `Blocks::counters` gives.
 pub const COUNTERS: usize = 13;
 
+fn empty_jump_cache() -> Box<[jit::ChainEntry; jit::JUMP_CACHE_SIZE]> {
+    vec![jit::ChainEntry::EMPTY; jit::JUMP_CACHE_SIZE].into_boxed_slice().try_into().unwrap_or_else(|_| unreachable!())
+}
+
 /// The recompiler's state beside a machine: none of it in the save state, all of it rebuilt from memory on demand.
 pub struct Blocks {
     pub on: bool,
@@ -231,6 +237,7 @@ pub struct Blocks {
     cache: Cache,
     fetch: Fetch,
     fetch_pages: Box<[Fetch; FETCH_CACHE_SIZE]>,
+    jump_cache: Box<[jit::ChainEntry; jit::JUMP_CACHE_SIZE]>,
     shadow: Option<Box<Shadow>>,
     pub stats: Stats,
     /// Entries before a block is compiled, and whether the dispatcher waits for its code, as the tests need.
@@ -252,6 +259,7 @@ impl Default for Blocks {
             cache: Cache::default(),
             fetch: Fetch::default(),
             fetch_pages: Box::new([Fetch::default(); FETCH_CACHE_SIZE]),
+            jump_cache: empty_jump_cache(),
             shadow: None,
             stats: Stats::default(),
             threshold: std::env::var("EMUSEN_MARSRT_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(THRESHOLD),
@@ -316,10 +324,11 @@ impl Blocks {
         ]
     }
 
-    /// Drops cached mapped fetch translations without discarding compiled blocks.
+    /// Drops cached mapped fetch translations and jump-cache targets without discarding compiled blocks.
     pub fn invalidate_fetch(&mut self) {
         self.fetch.valid = false;
         self.fetch_pages.fill(Fetch::default());
+        self.jump_cache.fill(jit::ChainEntry::EMPTY);
     }
 
     /// Every block forgotten, as a machine of another RDRAM size needs.
@@ -328,14 +337,24 @@ impl Blocks {
         self.invalidate_fetch();
     }
 
+    /// Drops every block, jump-cache target, and JIT code page.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.jit.reset();
+    }
+
     /// The tier and the verifier set; code compiled under others is dropped with its blocks, which are shaped again.
     pub fn configure(&mut self, tier: Tier, verify: bool) {
         if tier != self.tier || verify != self.verify {
-            self.clear();
-            self.jit.reset();
+            self.reset();
         }
         self.tier = tier;
         self.verify = verify;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn jump_cache_populated(&self) -> usize {
+        self.jump_cache.iter().filter(|e| !e.code.is_null()).count()
     }
 
     pub fn live(&self) -> usize {
@@ -369,7 +388,7 @@ impl Blocks {
     }
 
     /// One block where one can run, or one interpreter step where none can (Mars_Recompiler.md §3.1).
-    pub fn step(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, cap_at: i64, fields: i64) {
+    pub fn step(&mut self, cpu: &mut Cpu, bus: &mut MemoryBus, cap_at: i64, fields: i64, idle_skip: bool) {
         let pc = cpu.pc;
         if cpu.branch_pending || cpu.run.mode != Mode::Kernel || pc & 3 != 0 || cpu.extra_cycles != 0 {
             return self.interpret(cpu, bus);
@@ -403,7 +422,7 @@ impl Blocks {
         let tier = self.tier;
         let verify = self.verify;
         let (threshold, synchronous, beside_variant) = (self.threshold, self.synchronous, self.beside_variant);
-        let Blocks { cache, stats, shadow, jit: compiler, .. } = self;
+        let Blocks { cache, stats, shadow, jit: compiler, jump_cache, .. } = self;
         let block = match cache.get_mut(physical) {
             Some(b) if b.gen_matches(bus) => {
                 debug_assert!(b.matches(&bus.rdram), "page_gen missed RDRAM mutation at {:08X}..{:08X}", b.start, b.end());
@@ -414,7 +433,10 @@ impl Blocks {
                 b
             }
             found => {
-                stats.discarded += found.is_some() as u64;
+                if found.is_some() {
+                    stats.discarded += 1;
+                    jump_cache[jit::jump_cache_index(pc)] = jit::ChainEntry::EMPTY;
+                }
                 stats.shaped += 1;
                 cache.place(Block::shaped(bus, physical, limit))
             }
@@ -462,15 +484,29 @@ impl Blocks {
                 (&mut block.quiet, false, true, stop.min(bus.cycles.saturating_add(safe + 1)))
             };
             let cu1_fr = if block.uses_cop1 { cpu.cu1_fr() } else { None };
-            let code = variant.want(&block.ops, block.start, threshold, tier.options(verify, beside, cu1_fr), synchronous, compiler);
+            let (code, reset_slot) = variant.want(&block.ops, block.start, threshold, tier.options(verify, beside, cu1_fr), synchronous, compiler);
+            if reset_slot {
+                jump_cache.fill(jit::ChainEntry::EMPTY);
+            }
             if let Some(code) = code {
+                if !verify && !beside && block.first_page == block.last_page {
+                    jump_cache[jit::jump_cache_index(pc)] = jit::ChainEntry {
+                        code: code.as_ptr(),
+                        target_pc: pc,
+                        tlb_gen: cpu.run.tlb_generation as u64,
+                        page: block.first_page as u32,
+                        page_gen: block.gen0,
+                        max_cycles: block.max_cycles,
+                    };
+                }
                 if bus.cycles + block.max_cycles < effective_stop {
                     if defer_sp {
                         *bus.sp_synced_cycle = bus.cycles;
                         *bus.sp_deferred = true;
                     }
                     let block_shadow = if defer_sp { None } else { shadow.as_deref_mut() };
-                    let stepped = compiled(cpu, bus, code, pc, effective_stop, block_shadow);
+                    let idle_at = if idle_skip { cpu.run.idle_at } else { u64::MAX };
+                    let stepped = compiled(cpu, bus, code, pc, effective_stop, jump_cache.as_ptr(), idle_at, block_shadow);
                     if defer_sp
                         && let Some(s) = shadow.as_deref_mut()
                     {
@@ -520,7 +556,7 @@ impl Blocks {
                 }
                 continue;
             }
-            self.step(cpu, bus, cap_at, fields);
+            self.step(cpu, bus, cap_at, fields, idle_skip);
         }
         self.end(cpu, bus);
     }
@@ -532,7 +568,7 @@ impl Blocks {
         let end = taken(cpu) + steps;
         while taken(cpu) < end {
             let cap_at = bus.cycles + (end - taken(cpu)) as i64;
-            self.step(cpu, bus, cap_at, bus.vi.fields);
+            self.step(cpu, bus, cap_at, bus.vi.fields, false);
         }
         self.end(cpu, bus);
     }
@@ -562,19 +598,35 @@ impl Drop for DeferredSpGuard {
 }
 
 /// A compiled block's run, and what its exit leaves the dispatcher: the step's tail, as the interpreter would have run it.
-fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, stop: i64, shadow: Option<&mut Shadow>) -> u64 {
+#[allow(clippy::too_many_arguments)]
+fn compiled(
+    cpu: &mut Cpu,
+    bus: &mut MemoryBus,
+    code: jit::Code,
+    entry: u64,
+    stop: i64,
+    jump_cache: *const jit::ChainEntry,
+    idle_at: u64,
+    shadow: Option<&mut Shadow>,
+) -> u64 {
     let before = cpu.instructions;
+    let entry_cycles = bus.cycles;
     let marks = &bus.dp.marks;
     let mut x = jit::Context_ {
         entry,
+        next_cycles: entry_cycles,
+        next_insns: before,
         stop,
         rdram: bus.rdram.as_ptr(),
         rdram_len: bus.rdram.len() as u64,
-        read_marks: marks.write_marks.as_ptr().cast(),
+        read_marks: marks.write_submarks.as_ptr().cast(),
         write_marks: marks.marks.as_ptr().cast(),
+        code_write_marks: marks.write_marks.as_ptr().cast(),
         read_tlb: cpu.soft_tlb.read_ptr(),
         write_tlb: cpu.soft_tlb.write_ptr(),
         page_gen: bus.page_gen_ptr(),
+        jump_cache,
+        idle_at,
         at: 0,
         shadow: shadow.map_or(std::ptr::null_mut(), |s| s as *mut Shadow),
         written: *bus.written,
@@ -582,8 +634,8 @@ fn compiled(cpu: &mut Cpu, bus: &mut MemoryBus, code: jit::Code, entry: u64, sto
     let exit = {
         let bus_ptr = bus as *mut MemoryBus;
         let _guard = DeferredSpGuard(bus_ptr);
-        // SAFETY: the code was compiled for this signature; it borrows the two halves and the context for the call alone.
-        unsafe { code(cpu, bus_ptr, &mut x) }
+        // SAFETY: the code was compiled for this `CallConv::Tail` signature; it borrows the two halves and context for the call alone.
+        unsafe { jit::enter(code, cpu, bus_ptr, &mut x, entry, entry_cycles, before) }
     };
     // SAFETY: the shadow outlives the call, and nothing else holds it.
     let shadow = unsafe { x.shadow.as_mut() };

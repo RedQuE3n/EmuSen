@@ -12,7 +12,7 @@ use crate::cpu::cop0::STATUS;
 use crate::cpu::hooks::stop;
 use crate::face::{Byte, Cycle, ExecutionFace, round_end, rsp_ticks_2_3};
 use crate::ffi::host::{RDP_UNIT, RSP_UNIT};
-use crate::ffi::v1::{EXECUTION_FACE, schema};
+use crate::ffi::v1::{EXECUTION_FACE, Values, schema};
 use crate::ffi::{Core, space};
 use crate::machine::{Machine, STATE_VERSION};
 use crate::memory::bus::RDRAM_SIZE;
@@ -314,35 +314,40 @@ fn rsp_poll_skip_is_bit_exact_and_unlatches_on_every_mmio_write() {
 
 #[test]
 fn cross_face_save_load_and_v1_setting_switch_work_cleanly() {
+    let list = schema();
+    let face = list.iter().find(|s| s.key == EXECUTION_FACE).expect("execution_face setting");
+    assert_eq!(face.default, "byte");
+    assert_eq!(Values::defaults().face, ExecutionFace::Byte);
+
     let rom = build_rom();
-    let settings = v1::exports::resolve(&schema(), b"ThreadedRdp=false\nDeferredPresentation=false\nexecution_face=cycle\n", true, true).unwrap();
+    let settings = v1::exports::resolve(&list, b"ThreadedRdp=false\nDeferredPresentation=false\n", true, true).unwrap();
     let request = Create { image: &rom, settings, files: Vec::new(), pixel_formats: 1, host_abi_version: 0x1_0009, shared_removable: false, shared_console: false, device: None };
     let mut core = <Core as V1Core>::create(&request).unwrap();
-    assert_eq!(core.machine.options.face, ExecutionFace::Cycle);
-
-    core.advance();
-    core.machine.settle();
-    let cycle_state = core.machine.save_state_vec(false).unwrap();
-    assert_eq!(i32::from_le_bytes(cycle_state[4..8].try_into().unwrap()), STATE_VERSION);
-
-    // Switch live to Byte via Core ABI v1 set_settings and load the Cycle state.
-    let byte_settings = Settings::parse(format!("{EXECUTION_FACE}=byte\n").as_bytes()).unwrap();
-    <Core as V1Core>::set_settings(&mut core, &byte_settings).unwrap();
     assert_eq!(core.machine.options.face, ExecutionFace::Byte);
-    core.load_state(&cycle_state).unwrap();
-    assert_eq!(core.machine.options.face, ExecutionFace::Byte);
+
     core.advance();
     core.machine.settle();
     let byte_state = core.machine.save_state_vec(false).unwrap();
     assert_eq!(i32::from_le_bytes(byte_state[4..8].try_into().unwrap()), STATE_VERSION);
 
-    // Switch back to Cycle and load the Byte state.
+    // Switch live to Cycle via Core ABI v1 set_settings and load the Byte state.
     let cycle_settings = Settings::parse(format!("{EXECUTION_FACE}=cycle\n").as_bytes()).unwrap();
     <Core as V1Core>::set_settings(&mut core, &cycle_settings).unwrap();
     assert_eq!(core.machine.options.face, ExecutionFace::Cycle);
     core.load_state(&byte_state).unwrap();
     assert_eq!(*core.machine.bus.sp_synced_cycle, core.machine.bus.cycles);
     assert!(!*core.machine.bus.sp_deferred && !*core.machine.bus.sp_byte_mode);
+    core.advance();
+    core.machine.settle();
+    let cycle_state = core.machine.save_state_vec(false).unwrap();
+    assert_eq!(i32::from_le_bytes(cycle_state[4..8].try_into().unwrap()), STATE_VERSION);
+
+    // Switch back to Byte and load the Cycle state.
+    let byte_settings = Settings::parse(format!("{EXECUTION_FACE}=byte\n").as_bytes()).unwrap();
+    <Core as V1Core>::set_settings(&mut core, &byte_settings).unwrap();
+    assert_eq!(core.machine.options.face, ExecutionFace::Byte);
+    core.load_state(&cycle_state).unwrap();
+    assert_eq!(core.machine.options.face, ExecutionFace::Byte);
     core.advance();
 }
 

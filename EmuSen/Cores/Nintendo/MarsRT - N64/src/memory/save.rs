@@ -71,6 +71,16 @@ impl SaveChip {
         }
     }
 
+    /// Resets volatile FlashRAM command registers on cold reset while keeping persistent save data and dirty state.
+    pub fn reset(&mut self) {
+        if let SaveDevice::Flash(ref mut flash) = self.device {
+            flash.mode = 0;
+            flash.page.fill(0);
+            flash.page_number = 0;
+            flash.status = 0;
+        }
+    }
+
     /// `SaveChip.WriteState`.
     pub fn write_state(&self, w: &mut StateWriter) {
         w.group("Save", |w| {

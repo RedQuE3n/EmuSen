@@ -170,7 +170,7 @@ pub fn schema() -> Vec<Setting> {
                     help: Some("1-cycle CPU/RSP lockstep reference oracle.".into()),
                 },
             ]),
-            default: "cycle".into(),
+            default: "byte".into(),
             scope: Scope::Run,
             category: None,
             effect: Effect::Accuracy {
@@ -259,7 +259,7 @@ impl Values {
 /// The run-scope values the schema's defaults give.
 fn defaults() -> Values {
     Values {
-        face: ExecutionFace::Cycle,
+        face: ExecutionFace::Byte,
         idle_skip: true,
         rsp_whole: true,
         threaded: true,
@@ -456,7 +456,8 @@ impl StateMachine for Core {
 }
 
 impl v1::Core for Core {
-    const CAPABILITIES: u64 = caps::PRESENT
+    const CAPABILITIES: u64 = caps::RESET
+        | caps::PRESENT
         | caps::PHASES
         | caps::AUDIO_PEEK
         | caps::MUTES
@@ -501,7 +502,11 @@ impl v1::Core for Core {
                 development: false,
             }],
             deterministic: true,
-            accuracy: Some(Accuracy { measured_with: "defaults".into(), suite: "its recorded digests, the N64 test ROM corpus and the conformance kit".into(), notes: String::new() }),
+            accuracy: Some(Accuracy {
+                measured_with: "defaults (execution_face = \"byte\")".into(),
+                suite: "the N64 test ROM corpus, the conformance kit, and recorded reference digests".into(),
+                notes: "Default Byte face is verified against the N64 test ROM corpus and conformance kit; Cycle (execution_face = \"cycle\") runs 1-cycle CPU/RSP lockstep matching recorded reference digests.".into(),
+            }),
             ..Info::default()
         }
     }
@@ -599,6 +604,30 @@ impl v1::Core for Core {
             skip_rendering_state_neutral: false,
             firmware: Vec::new(),
         }
+    }
+
+    fn reset(&mut self) -> Result<(), i32> {
+        let shape = self.machine.bus.state_shape();
+        if self.machine.join_presentation(&mut self.scanout) {
+            self.frame_serial += 1;
+        }
+        self.machine.reset();
+        self.scanout.reset();
+        self.shown = false;
+        self.profile = [0; PHASES];
+        self.is_viewer_logged = 0;
+        if !self.skip_rendering {
+            let presented = self.machine.present_now(&mut self.scanout);
+            self.shown = presented.walked;
+            self.frame_serial += 1;
+        }
+        self.tell_state_size(shape);
+        let rate = self.frame_rate();
+        if rate != self.rate_told {
+            self.rate_told = rate;
+            v1::emit(event::MACHINE_INFO, 0, 0);
+        }
+        Ok(())
     }
 
     fn advance(&mut self, _detail: &mut u64) -> Result<(), i32> {
@@ -1065,7 +1094,7 @@ fn apply_stereo_mutes(samples: &mut [i16], mask: u32) {
     }
 }
 
-emusen_native::core_exports!(Core; present, phases, audio_peek, mutes, axes, settings, setting_notes, rom_patches, debug, debug_registers, debug_disassemble, debug_reads, telemetry, presence, debug_translate, debug_set_register, debug_disassemble_ex, debug_trace, debug_events, debug_cdl, device_picture);
+emusen_native::core_exports!(Core; reset, present, phases, audio_peek, mutes, axes, settings, setting_notes, rom_patches, debug, debug_registers, debug_disassemble, debug_reads, telemetry, presence, debug_translate, debug_set_register, debug_disassemble_ex, debug_trace, debug_events, debug_cdl, device_picture);
 
 #[cfg(test)]
 mod tests {
@@ -1078,10 +1107,11 @@ mod tests {
         let face = list.iter().find(|s| s.key == EXECUTION_FACE).expect("execution_face setting");
         assert!(!face.advanced && !face.hidden && !face.restart);
         assert_eq!(face.scope, Scope::Run);
-        assert_eq!(face.default, "cycle");
+        assert_eq!(face.default, "byte");
         assert!(matches!(face.effect, Effect::Accuracy { ref accurate, .. } if accurate == "cycle"));
         let defaults = defaults();
-        let from_schema = Values { face: ExecutionFace::Byte, workers: 0, ..defaults }
+        assert_eq!(defaults.face, ExecutionFace::Byte);
+        let from_schema = Values { face: ExecutionFace::Cycle, workers: 0, ..defaults }
             .with(&Settings::parse(list.iter().map(|s| format!("{}={}\n", s.key, s.default)).collect::<String>().as_bytes()).unwrap());
         assert_eq!(from_schema, defaults);
     }
@@ -1158,5 +1188,139 @@ mod tests {
         assert_ne!(<Core as v1::Core>::CAPABILITIES & caps::DEVICE_PICTURE, 0);
         let mut c = machine(&[], false);
         assert!(<Core as v1::Core>::frame_device(&mut c).unwrap().is_none());
+    }
+
+    #[test]
+    fn reset_capability_resets_machine_preserving_saves_paks_face_and_patches() {
+        assert_ne!(<Core as v1::Core>::CAPABILITIES & caps::RESET, 0);
+        let mut c = machine(&[(2, pak(0x42))], false);
+        assert_eq!(c.machine.options.face, ExecutionFace::Byte);
+        // FlashRAM volatile command state must clear on reset while persistent data and dirty survive.
+        c.machine.bus.save = crate::memory::save::SaveChip::new(crate::memory::save::save_type::FLASH_RAM);
+        if let crate::memory::save::SaveDevice::Flash(ref mut flash) = c.machine.bus.save.device {
+            flash.data[0x10] = 0xAB;
+            flash.dirty = true;
+            flash.mode = 4;
+            flash.page.fill(0x5A);
+            flash.page_number = 7;
+            flash.status = crate::memory::save::STATUS_PROGRAM;
+        }
+        c.set_rom_patches(&[0x100, 0x77, crate::ffi::NO_COMPARE]);
+        c.machine.press(0, 1 << 12, true);
+        c.machine.set_stick(0, 0, 64);
+        c.machine.set_stick(0, 1, -48);
+        c.machine.bus.rdram[0x2000] = 0x99;
+        c.machine.cpu.gpr[4] = 0x1234_5678;
+        c.machine.cpu.pc = 0xFFFF_FFFF_8000_1234;
+        c.machine.total_frames = 5;
+        let serial_before = c.frame_serial;
+
+        <Core as v1::Core>::reset(&mut c).unwrap();
+
+        assert_eq!(c.machine.total_frames, 0);
+        assert_eq!(c.machine.cpu.pc, crate::machine::boot::ENTRY_POINT);
+        assert_eq!(c.machine.cpu.gpr[4], 0);
+        assert_eq!(c.machine.bus.rdram[0x2000], 0);
+        assert_eq!(c.machine.options.face, ExecutionFace::Byte);
+        assert!(!*c.machine.bus.sp_byte_mode && !*c.machine.bus.sp_deferred && *c.machine.bus.sp_synced_cycle == 0);
+        assert!(!*c.machine.bus.sp.poll_latched && c.machine.bus.sp.poll_skip_pc.is_none());
+        assert_eq!(c.machine.bus.si.controllers[1].pak.as_ref().unwrap().data[0x500], 0x42);
+        assert!(c.machine.bus.si.controllers.iter().all(|p| p.present));
+        assert_eq!(c.machine.bus.si.controllers[0].buttons, 1 << 12);
+        assert_eq!((c.machine.bus.si.controllers[0].stick_x, c.machine.bus.si.controllers[0].stick_y), (64, -48));
+        assert!(c.machine.bus.rom_patches.is_some());
+        assert!(matches!(
+            &c.machine.bus.save.device,
+            crate::memory::save::SaveDevice::Flash(f)
+                if f.data[0x10] == 0xAB && f.dirty && f.mode == 0 && f.page == [0; 128] && f.page_number == 0 && f.status == 0
+        ));
+        assert!(c.frame_serial > serial_before);
+
+        // Two machines run, reset identically, and run again must produce identical states.
+        let mut a = machine(&[], false);
+        let mut b = machine(&[], false);
+        let mut detail = 0u64;
+        for m in [&mut a, &mut b] {
+            for _ in 0..2 {
+                <Core as v1::Core>::advance(m, &mut detail).unwrap();
+                <Core as v1::Core>::present(m).unwrap();
+            }
+            <Core as v1::Core>::reset(m).unwrap();
+            for _ in 0..2 {
+                <Core as v1::Core>::advance(m, &mut detail).unwrap();
+                <Core as v1::Core>::present(m).unwrap();
+            }
+            m.machine.settle();
+        }
+        assert_eq!(a.machine.save_state_vec(false).unwrap(), b.machine.save_state_vec(false).unwrap());
+    }
+
+    #[test]
+    fn reset_clears_scaled_vi_rasters_to_blank_black_frame() {
+        let mut c = machine(&[], false);
+        let scale2 = Settings::parse(b"RenderScale=2\n").unwrap();
+        <Core as v1::Core>::set_settings(&mut c, &scale2).unwrap();
+
+        let render_bright = |core: &mut Core| {
+            let (fb, list_at) = (0x0018_0000u32, 0x0008_0000u32);
+            // Issue a 32-bit RGBA fill-rectangle display list so RenderScale=2 populates the 2x shadow.
+            let words: [u64; 5] = [
+                0x2F30_0000_0000_0000, // SET_OTHER_MODES: cycle_type = fill
+                0x3F18_0000_0000_0000 | (319u64 << 32) | fb as u64, // SET_COLOR_IMAGE: RGBA32, 320 wide
+                0x2D00_0000_0000_0000 | (1280u64 << 12) | 960, // SET_SCISSOR: 320x240
+                0x3700_0000_FF80_40FF, // SET_FILL_COLOR: bright orange RGBA32
+                0x3600_0000_0000_0000 | (1276u64 << 44) | (956u64 << 32), // FILL_RECTANGLE
+            ];
+            for (idx, word) in words.into_iter().enumerate() {
+                core.machine.bus.write64(list_at + (idx as u32) * 8, word);
+            }
+            core.machine.bus.write32(0x0410_0000, list_at);
+            core.machine.bus.write32(0x0410_0004, list_at + 40);
+            core.machine.join_rdp();
+            for (reg, val) in [
+                (0x00u32, 0x0000_0003u32), // VI_CONTROL (32-bit RGBA)
+                (0x04, fb),
+                (0x08, 320),
+                (0x18, 525),
+                (0x24, (108 << 16) | 748),
+                (0x28, (34 << 16) | 514),
+                (0x30, 0x200),
+                (0x34, 0x400),
+            ] {
+                core.machine.bus.write32(0x0440_0000 + reg, val);
+            }
+            <Core as v1::Core>::present(core).unwrap();
+        };
+
+        let assert_blank = |core: &mut Core, label: &str| {
+            let fi = <Core as v1::Core>::frame_info(core);
+            assert_eq!((fi.width, fi.height * fi.row_repeat), (640, 480), "{label}: expected 640x480 logical blank");
+            let px = <Core as v1::Core>::frame(core);
+            assert_eq!(px.len(), (fi.width * fi.height * 4) as usize, "{label}: frame byte length");
+            assert!(px.chunks_exact(4).all(|p| p == [0, 0, 0, 0xFF]), "{label}: expected solid black RGBA");
+        };
+
+        render_bright(&mut c);
+        assert_eq!(<Core as v1::Core>::frame_info(&c).width, 1280);
+        assert!(<Core as v1::Core>::frame(&mut c).chunks_exact(4).any(|p| p[1] != 0));
+
+        // Immediately after reset() with rendering enabled, frame must be blank black at 1x (640x480 logical).
+        <Core as v1::Core>::reset(&mut c).unwrap();
+        assert_blank(&mut c, "right after reset");
+
+        // After a boot frame where VI_ORIGIN is still 0, frame must remain blank black at 1x.
+        let mut detail = 0u64;
+        <Core as v1::Core>::advance(&mut c, &mut detail).unwrap();
+        <Core as v1::Core>::present(&mut c).unwrap();
+        assert_blank(&mut c, "boot frame with VI_ORIGIN == 0");
+
+        // With skip_rendering enabled, reset() must clear scanout so frame() returns blank 640x480.
+        render_bright(&mut c);
+        assert!(<Core as v1::Core>::frame(&mut c).chunks_exact(4).any(|p| p[1] != 0));
+        <Core as v1::Core>::set_options(&mut c, flags::OPTION_SKIP_RENDERING);
+        <Core as v1::Core>::reset(&mut c).unwrap();
+        let fi = <Core as v1::Core>::frame_info(&c);
+        assert_eq!((fi.width, fi.height, fi.row_repeat), (640, 480, 1));
+        assert_blank(&mut c, "skip_rendering after reset");
     }
 }

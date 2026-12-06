@@ -227,6 +227,15 @@ impl Machine {
         machine.cpu.read_state(&mut r)?; // Cpu
         machine.bus.read_state_all(&mut r, version == SNAPSHOT_VERSION)?; // Bus
         machine.loaded_version = version;
+        self.carry_host_state_into(&mut machine);
+        machine.bus.vi_rebase();
+        machine.bus.ai_rebase();
+        *self = machine;
+        Ok(())
+    }
+
+    /// Moves host-owned state (options, JIT blocks, hooks, RSP caches, AI limit, and lent GPU device) into a rebuilt machine.
+    fn carry_host_state_into(&mut self, machine: &mut Machine) {
         machine.options = self.options;
         machine.blocks = std::mem::take(&mut self.blocks);
         machine.blocks.invalidate_fetch();
@@ -237,26 +246,20 @@ impl Machine {
         machine.cpu.hooks = std::mem::take(&mut self.cpu.hooks);
         machine.cpu.hooks.last_raster_hit = None;
         let new_rdram = machine.rdram_bytes();
-        if new_rdram != self.rdram_bytes() && !machine.cpu.hooks.cdl_maps[0].is_empty() {
-            machine.cpu.hooks.cdl_maps[0].resize(new_rdram, 0);
+        if new_rdram != self.rdram_bytes() {
+            if !machine.cpu.hooks.cdl_maps[0].is_empty() {
+                machine.cpu.hooks.cdl_maps[0].resize(new_rdram, 0);
+            }
+            machine.blocks.clear();
         }
         machine.bus.sp.trace = std::mem::take(&mut self.bus.sp.trace);
         machine.bus.sp.decoded = std::mem::take(&mut self.bus.sp.decoded);
         machine.bus.sp.decoded.invalidate_horizon();
         machine.bus.sp.processor.simd = self.bus.sp.processor.simd;
         machine.bus.ai.limit = self.bus.ai.limit;
-        if machine.rdram_bytes() != self.rdram_bytes() {
-            machine.blocks.clear();
-        }
-        machine.bus.vi_rebase();
-        machine.bus.ai_rebase();
-
-        // The device outlives a state read, emptied as the shadow is (`ResetScaled`), rather than being opened again.
+        // The device outlives a state read or reset, emptied as the shadow is (`ResetScaled`), rather than being opened again.
         self.bus.dp.join();
         machine.bus.dp.multiple.0.take_device_from(&mut self.bus.dp.multiple.0);
-
-        *self = machine;
-        Ok(())
     }
 }
 
@@ -349,6 +352,34 @@ impl Machine {
             self.settle();
             self.options.face = face;
         }
+    }
+
+    /// Cold-resets CPU and RCP state while preserving cartridge, saves, paks, options, hooks, and lent GPU device.
+    pub fn reset(&mut self) {
+        let mut machine = match self.bus.cart.as_ref().cloned() {
+            Some(rom) => Machine::boot(rom, self.rdram_bytes() == RDRAM_SIZE_EXPANDED),
+            None => Machine::new(self.rdram_bytes()).expect("valid RDRAM size"),
+        };
+        let rdram_bytes = machine.rdram_bytes();
+        self.carry_host_state_into(&mut machine);
+        machine.cpu.hooks.clear_transient_on_load(rdram_bytes);
+        machine.bus.rom_patches = std::mem::take(&mut self.bus.rom_patches);
+        machine.bus.save = std::mem::take(&mut self.bus.save);
+        machine.bus.save.reset();
+        for (dst, src) in machine.bus.si.controllers.iter_mut().zip(self.bus.si.controllers.iter_mut()) {
+            dst.present = src.present;
+            dst.buttons = src.buttons;
+            dst.stick_x = src.stick_x;
+            dst.stick_y = src.stick_y;
+            dst.pak = src.pak.take();
+        }
+        *machine.bus.sp_byte_mode = false;
+        *machine.bus.sp_deferred = false;
+        *machine.bus.sp_synced_cycle = 0;
+        *machine.bus.sp.poll_latched = false;
+        *machine.bus.sp.poll_skip_pc = None;
+        *self = machine;
+        self.apply_threads();
     }
 
     /// `RunFrame` without rendering or the debugger: to the VI's next field, or the cap; `RunQuietly` with the idle loop.

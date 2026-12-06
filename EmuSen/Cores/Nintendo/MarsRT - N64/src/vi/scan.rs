@@ -122,6 +122,29 @@ impl Scanout {
         self.device_readback_value = 0;
     }
 
+    /// Clears pre-reset picture and raster buffers while keeping host presentation settings and worker pools.
+    pub fn reset(&mut self) {
+        self.frame.clear();
+        (self.width, self.height, self.row_repeat) = (0, 0, 0);
+        self.rasters.raster.fill(0);
+        self.rasters.scaled.fill(0);
+        self.rasters.averaged.fill(0);
+        self.rasters.output_scale = 1;
+        self.capture.shape = None;
+        self.capture.device_scanned = false;
+        self.capture.device_scan_at = 0;
+        self.raster_edited = false;
+        self.device_spans.clear();
+        self.device_clear |= self.device_raster;
+        self.device_raster = false;
+        self.device_lit.clear_all();
+        self.device_lit.scale = 0;
+        self.shown_from_device = false;
+        self.device_picture = false;
+        self.device_readback_value = 0;
+        self.seed_stale = false;
+    }
+
     /// `JoinPresentation`: the walk out, if one is, finished and its picture made the shown one; true when it was.
     pub fn join(&mut self) -> bool {
         let Some(work) = self.presenter.as_mut().and_then(Presenter::take) else { return false };

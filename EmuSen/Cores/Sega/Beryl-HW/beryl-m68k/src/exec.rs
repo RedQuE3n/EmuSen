@@ -1617,38 +1617,34 @@ impl<B: Bus, O: Observer> Run<'_, B, O> {
         self.ok()
     }
 
-    /// ABCD's sum with its decimal correction and flags, as the BCD verifier's reference model states them
-    /// (Beryl_M68k.md §4.3): the binary carries of each nibble and the decimal carries select the correction.
-    fn bcd_add(&mut self, s: u32, d: u32, x: bool) -> u32 {
-        let ss = (s + d + x as u32) & 0xFF;
-        let bc = ((s & d) | (!ss & s) | (!ss & d)) & 0x88;
-        let dc = (((ss + 0x66) ^ ss) & 0x110) >> 1;
-        let corf = (bc | dc) - ((bc | dc) >> 2);
-        let rr = (ss + corf) & 0xFF;
-        let carry = (bc | (ss & !rr)) & 0x80 != 0;
-        self.put(C | X, carry);
-        self.put(V, !ss & rr & 0x80 != 0);
-        self.put(N, rr & 0x80 != 0);
-        if rr != 0 {
-            self.put(Z, false);
-        }
-        rr
+    /// Packed BCD addition `dst + src + extend` with nibble decimal adjustment and 68000 flags.
+    fn bcd_add(&mut self, src: u32, dst: u32, extend: bool) -> u32 {
+        let sum = (dst & 0xFF) + (src & 0xFF) + extend as u32;
+        let raw = sum & 0xFF;
+        let low_adj = if (dst & 0x0F) + (src & 0x0F) + extend as u32 > 9 { 0x06 } else { 0 };
+        let high_adj = if sum > 0xFF || raw + low_adj > 0x9F { 0x60 } else { 0 };
+        let corrected = raw + low_adj + high_adj;
+        let result = corrected & 0xFF;
+        self.put(C | X, sum > 0xFF || corrected > 0xFF);
+        self.put(V, (raw & 0x80) == 0 && (result & 0x80) != 0);
+        self.put(N, result & 0x80 != 0);
+        if result != 0 { self.put(Z, false); }
+        result
     }
 
-    /// SBCD's difference `d - s - x` and NBCD's (`d` zero), by the same model.
-    fn bcd_sub(&mut self, s: u32, d: u32, x: bool) -> u32 {
-        let dd = d.wrapping_sub(s).wrapping_sub(x as u32) & 0xFF;
-        let bc = ((!d & s) | (dd & !d) | (dd & s)) & 0x88;
-        let corf = bc - (bc >> 2);
-        let rr = dd.wrapping_sub(corf) & 0xFF;
-        let carry = (bc | (!dd & rr)) & 0x80 != 0;
-        self.put(C | X, carry);
-        self.put(V, dd & !rr & 0x80 != 0);
-        self.put(N, rr & 0x80 != 0);
-        if rr != 0 {
-            self.put(Z, false);
-        }
-        rr
+    /// Packed BCD subtraction `dst - src - extend` (and NBCD with `dst = 0`) with nibble borrow adjustment.
+    fn bcd_sub(&mut self, src: u32, dst: u32, extend: bool) -> u32 {
+        let diff = (dst & 0xFF) as i32 - (src & 0xFF) as i32 - extend as i32;
+        let raw = (diff & 0xFF) as u32;
+        let low_diff = (dst & 0x0F) as i32 - (src & 0x0F) as i32 - extend as i32;
+        let adjust = if low_diff < 0 { 0x06 } else { 0 } + if diff < 0 { 0x60 } else { 0 };
+        let corrected = raw as i32 - adjust;
+        let result = (corrected & 0xFF) as u32;
+        self.put(C | X, diff < 0 || corrected < 0);
+        self.put(V, (raw & 0x80) != 0 && (result & 0x80) == 0);
+        self.put(N, result & 0x80 != 0);
+        if result != 0 { self.put(Z, false); }
+        result
     }
 
     fn bcd(&mut self, op: u16, add: bool) -> R<Step> {

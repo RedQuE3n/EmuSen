@@ -1,111 +1,187 @@
-//! C#'s `Ppu/CompatibilityPalettes.cs`: the palettes a Game Boy Color's boot ROM gives a Game Boy cartridge. See Mercury_Model.md §3.
+//! Original EmuSen DMG-on-CGB compatibility palettes and deterministic cartridge header mapping.
 
-/// The title checksums the boot ROM knows; the last fourteen are told apart by the title's fourth letter.
-const TITLE_CHECKSUMS: [u8; 79] = [
-    0x00, 0x88, 0x16, 0x36, 0xD1, 0xDB, 0xF2, 0x3C, 0x8C, 0x92, 0x3D, 0x5C, 0x58, 0xC9, 0x3E, 0x70, //
-    0x1D, 0x59, 0x69, 0x19, 0x35, 0xA8, 0x14, 0xAA, 0x75, 0x95, 0x99, 0x34, 0x6F, 0x15, 0xFF, 0x97, //
-    0x4B, 0x90, 0x17, 0x10, 0x39, 0xF7, 0xF6, 0xA2, 0x49, 0x4E, 0x43, 0x68, 0xE0, 0x8B, 0xF0, 0xCE, //
-    0x0C, 0x29, 0xE8, 0xB7, 0x86, 0x9A, 0x52, 0x01, 0x9D, 0x71, 0x9C, 0xBD, 0x5D, 0x6D, 0x67, 0x3F, //
-    0x6B, 0xB3, 0x46, 0x28, 0xA5, 0xC6, 0xD3, 0x27, 0x61, 0x18, 0x66, 0x6A, 0xBF, 0x0D, 0xF4,
+const fn rgb555(r: u16, g: u16, b: u16) -> u16 {
+    ((b & 0x1F) << 10) | ((g & 0x1F) << 5) | (r & 0x1F)
+}
+
+pub const PALETTE_COUNT: usize = 16;
+
+/// Sixteen original EmuSen 3-ramp DMG-on-CGB palettes: `[background, obj0, obj1]`, lightest to darkest.
+const EMUSEN_PALETTES: [[[u16; 4]; 3]; PALETTE_COUNT] = [
+    // 0: Warm parchment with coral and cerulean sprites (default).
+    [
+        [rgb555(31, 30, 27), rgb555(23, 21, 17), rgb555(12, 11, 9), rgb555(2, 2, 2)],
+        [rgb555(31, 30, 27), rgb555(30, 15, 11), rgb555(20, 6, 4), rgb555(3, 1, 1)],
+        [rgb555(31, 30, 27), rgb555(11, 20, 30), rgb555(4, 10, 20), rgb555(1, 2, 4)],
+    ],
+    // 1: Meadow sage with amber and indigo sprites.
+    [
+        [rgb555(29, 31, 26), rgb555(17, 25, 14), rgb555(7, 14, 7), rgb555(1, 4, 2)],
+        [rgb555(31, 30, 24), rgb555(30, 20, 6), rgb555(19, 10, 2), rgb555(4, 2, 0)],
+        [rgb555(29, 30, 31), rgb555(15, 15, 29), rgb555(7, 6, 18), rgb555(2, 1, 5)],
+    ],
+    // 2: Sandstone with crimson and pine sprites.
+    [
+        [rgb555(31, 29, 23), rgb555(25, 19, 12), rgb555(15, 10, 5), rgb555(4, 2, 1)],
+        [rgb555(31, 29, 28), rgb555(29, 10, 10), rgb555(18, 3, 4), rgb555(4, 0, 1)],
+        [rgb555(28, 31, 28), rgb555(10, 22, 13), rgb555(4, 12, 6), rgb555(1, 3, 2)],
+    ],
+    // 3: Glacier blue with vermilion and violet sprites.
+    [
+        [rgb555(28, 31, 31), rgb555(16, 23, 28), rgb555(7, 12, 19), rgb555(1, 3, 6)],
+        [rgb555(31, 29, 27), rgb555(30, 13, 8), rgb555(19, 5, 2), rgb555(4, 1, 0)],
+        [rgb555(30, 28, 31), rgb555(21, 13, 28), rgb555(11, 5, 17), rgb555(3, 1, 5)],
+    ],
+    // 4: Warm sepia with ochre and teal sprites.
+    [
+        [rgb555(30, 28, 24), rgb555(22, 18, 13), rgb555(13, 9, 6), rgb555(3, 2, 1)],
+        [rgb555(31, 30, 22), rgb555(28, 21, 7), rgb555(17, 11, 2), rgb555(4, 2, 0)],
+        [rgb555(27, 31, 30), rgb555(9, 22, 21), rgb555(3, 12, 12), rgb555(0, 3, 4)],
+    ],
+    // 5: Mint leaf with rose and cobalt sprites.
+    [
+        [rgb555(27, 31, 28), rgb555(14, 25, 19), rgb555(5, 14, 10), rgb555(1, 4, 3)],
+        [rgb555(31, 28, 29), rgb555(29, 13, 18), rgb555(18, 5, 9), rgb555(4, 1, 2)],
+        [rgb555(28, 29, 31), rgb555(11, 16, 30), rgb555(4, 7, 19), rgb555(1, 2, 5)],
+    ],
+    // 6: Dusk slate with gold and cyan sprites.
+    [
+        [rgb555(29, 29, 31), rgb555(19, 19, 24), rgb555(10, 10, 15), rgb555(2, 2, 4)],
+        [rgb555(31, 31, 24), rgb555(30, 24, 7), rgb555(19, 13, 2), rgb555(4, 3, 0)],
+        [rgb555(26, 31, 31), rgb555(9, 24, 27), rgb555(3, 13, 16), rgb555(0, 3, 5)],
+    ],
+    // 7: Ivory moss with rust and plum sprites.
+    [
+        [rgb555(30, 31, 25), rgb555(21, 23, 13), rgb555(11, 13, 6), rgb555(3, 3, 1)],
+        [rgb555(31, 29, 26), rgb555(28, 14, 7), rgb555(17, 6, 2), rgb555(4, 1, 0)],
+        [rgb555(30, 28, 30), rgb555(22, 12, 22), rgb555(12, 4, 13), rgb555(3, 1, 4)],
+    ],
+    // 8: Sky mist with coral and emerald sprites.
+    [
+        [rgb555(29, 30, 31), rgb555(18, 22, 28), rgb555(8, 12, 18), rgb555(2, 3, 5)],
+        [rgb555(31, 29, 27), rgb555(30, 16, 12), rgb555(19, 7, 5), rgb555(4, 1, 1)],
+        [rgb555(27, 31, 27), rgb555(10, 24, 14), rgb555(3, 13, 7), rgb555(1, 3, 2)],
+    ],
+    // 9: Cream apricot with ruby and navy sprites.
+    [
+        [rgb555(31, 30, 25), rgb555(27, 21, 13), rgb555(17, 11, 5), rgb555(4, 2, 1)],
+        [rgb555(31, 28, 28), rgb555(28, 9, 12), rgb555(17, 3, 5), rgb555(4, 0, 1)],
+        [rgb555(28, 29, 31), rgb555(12, 16, 27), rgb555(4, 7, 16), rgb555(1, 2, 5)],
+    ],
+    // 10: Linen olive with tangerine and slate-blue sprites.
+    [
+        [rgb555(30, 30, 26), rgb555(21, 22, 15), rgb555(11, 12, 7), rgb555(3, 3, 2)],
+        [rgb555(31, 30, 26), rgb555(31, 18, 7), rgb555(20, 9, 2), rgb555(4, 2, 0)],
+        [rgb555(28, 30, 31), rgb555(13, 19, 26), rgb555(5, 9, 15), rgb555(1, 2, 4)],
+    ],
+    // 11: Pearl lilac with amber and forest sprites.
+    [
+        [rgb555(30, 29, 31), rgb555(22, 19, 26), rgb555(12, 9, 16), rgb555(3, 2, 5)],
+        [rgb555(31, 30, 25), rgb555(29, 21, 8), rgb555(18, 11, 2), rgb555(4, 2, 0)],
+        [rgb555(28, 31, 27), rgb555(12, 23, 12), rgb555(4, 12, 5), rgb555(1, 3, 1)],
+    ],
+    // 12: Chalk teal with scarlet and bronze sprites.
+    [
+        [rgb555(28, 31, 30), rgb555(15, 24, 23), rgb555(6, 13, 13), rgb555(1, 4, 4)],
+        [rgb555(31, 28, 27), rgb555(30, 11, 9), rgb555(19, 4, 3), rgb555(4, 1, 0)],
+        [rgb555(31, 29, 25), rgb555(24, 17, 10), rgb555(14, 8, 4), rgb555(3, 2, 1)],
+    ],
+    // 13: Vanilla rose with cobalt and olive sprites.
+    [
+        [rgb555(31, 29, 29), rgb555(26, 19, 20), rgb555(16, 9, 11), rgb555(4, 2, 3)],
+        [rgb555(28, 29, 31), rgb555(10, 16, 29), rgb555(4, 7, 18), rgb555(1, 2, 5)],
+        [rgb555(30, 31, 26), rgb555(19, 22, 10), rgb555(10, 12, 4), rgb555(2, 3, 1)],
+    ],
+    // 14: Frost gold with crimson and deep-sea sprites.
+    [
+        [rgb555(31, 31, 27), rgb555(24, 23, 15), rgb555(13, 12, 7), rgb555(3, 3, 2)],
+        [rgb555(31, 28, 28), rgb555(29, 10, 11), rgb555(18, 3, 4), rgb555(4, 0, 1)],
+        [rgb555(27, 30, 31), rgb555(9, 19, 25), rgb555(3, 9, 15), rgb555(0, 2, 4)],
+    ],
+    // 15: Neutral silver grayscale with subtle warm/cool sprite contrast.
+    [
+        [rgb555(31, 31, 31), rgb555(21, 21, 21), rgb555(11, 11, 11), rgb555(0, 0, 0)],
+        [rgb555(31, 30, 29), rgb555(23, 20, 18), rgb555(13, 10, 9), rgb555(2, 1, 1)],
+        [rgb555(29, 30, 31), rgb555(18, 20, 23), rgb555(9, 10, 13), rgb555(1, 1, 2)],
+    ],
 ];
 
-const FIRST_AMBIGUOUS: usize = 65;
-const AMBIGUOUS: usize = TITLE_CHECKSUMS.len() - FIRST_AMBIGUOUS;
-
-/// Three rows of fourteen letters, one column per ambiguous checksum; the third row has one.
-const FOURTH_LETTERS: &[u8; 29] = b"BEFAARBEKEK R-URAR INAILICE R";
-
-/// Per palette number: the low five bits pick a row of `TRIPLETS`, the top three say which of it each object palette takes.
-const INDEXES_AND_FLAGS: [u8; 94] = [
-    0x7C, 0x08, 0x12, 0xA3, 0xA2, 0x07, 0x87, 0x4B, 0x20, 0x12, 0x65, 0xA8, 0x16, 0xA9, 0x86, 0xB1, //
-    0x68, 0xA0, 0x87, 0x66, 0x12, 0xA1, 0x30, 0x3C, 0x12, 0x85, 0x12, 0x64, 0x1B, 0x07, 0x06, 0x6F, //
-    0x6E, 0x6E, 0xAE, 0xAF, 0x6F, 0xB2, 0xAF, 0xB2, 0xA8, 0xAB, 0x6F, 0xAF, 0x86, 0xAE, 0xA2, 0xA2, //
-    0x12, 0xAF, 0x13, 0x12, 0xA1, 0x6E, 0xAF, 0xAF, 0xAD, 0x06, 0x4C, 0x6E, 0xAF, 0xAF, 0x12, 0x7C, //
-    0xAC, 0xA8, 0x6A, 0x6E, 0x13, 0xA0, 0x2D, 0xA8, 0x2B, 0xAC, 0x64, 0xAC, 0x6D, 0x87, 0xBC, 0x60, //
-    0xB4, 0x13, 0x72, 0x7C, 0xB5, 0xAE, 0xAE, 0x7C, 0x7C, 0x65, 0xA2, 0x6C, 0x64, 0x85,
-];
-
-/// Byte offsets into `COLOURS`, three a row.
-const TRIPLETS: [u8; 87] = [
-    0x80, 0xB0, 0x40, 0x88, 0x20, 0x68, 0xDE, 0x00, 0x70, 0xDE, 0x20, 0x78, 0x20, 0x20, 0x38, 0x20, 0xB0, 0x90, //
-    0x20, 0xB0, 0xA0, 0xE0, 0xB0, 0xC0, 0x98, 0xB6, 0x48, 0x80, 0xE0, 0x50, 0x1E, 0x1E, 0x58, 0x20, 0xB8, 0xE0, //
-    0x88, 0xB0, 0x10, 0x20, 0x00, 0x10, 0x20, 0xE0, 0x18, 0xE0, 0x18, 0x00, 0x18, 0xE0, 0x20, 0xA8, 0xE0, 0x20, //
-    0x18, 0xE0, 0x00, 0x20, 0x18, 0xD8, 0xC8, 0x18, 0xE0, 0x00, 0xE0, 0x40, 0x28, 0x28, 0x28, 0x18, 0xE0, 0x60, //
-    0x20, 0x18, 0xE0, 0x00, 0x00, 0x08, 0xE0, 0x18, 0x30, 0xD0, 0xD0, 0xD0, 0x20, 0xE0, 0xE8,
-];
-
-/// Thirty palettes of four RGB555 colours, lightest first.
-const COLOURS: [u16; 120] = [
-    0x7FFF, 0x32BF, 0x00D0, 0x0000, 0x639F, 0x4279, 0x15B0, 0x04CB, 0x7FFF, 0x6E31, 0x454A, 0x0000, //
-    0x7FFF, 0x1BEF, 0x0200, 0x0000, 0x7FFF, 0x421F, 0x1CF2, 0x0000, 0x7FFF, 0x5294, 0x294A, 0x0000, //
-    0x7FFF, 0x03FF, 0x012F, 0x0000, 0x7FFF, 0x03EF, 0x01D6, 0x0000, 0x7FFF, 0x42B5, 0x3DC8, 0x0000, //
-    0x7E74, 0x03FF, 0x0180, 0x0000, 0x67FF, 0x77AC, 0x1A13, 0x2D6B, 0x7ED6, 0x4BFF, 0x2175, 0x0000, //
-    0x53FF, 0x4A5F, 0x7E52, 0x0000, 0x4FFF, 0x7ED2, 0x3A4C, 0x1CE0, 0x03ED, 0x7FFF, 0x255F, 0x0000, //
-    0x036A, 0x021F, 0x03FF, 0x7FFF, 0x7FFF, 0x01DF, 0x0112, 0x0000, 0x231F, 0x035F, 0x00F2, 0x0009, //
-    0x7FFF, 0x03EA, 0x011F, 0x0000, 0x299F, 0x001A, 0x000C, 0x0000, 0x7FFF, 0x027F, 0x001F, 0x0000, //
-    0x7FFF, 0x03E0, 0x0206, 0x0120, 0x7FFF, 0x7EEB, 0x001F, 0x7C00, 0x7FFF, 0x3FFF, 0x7E00, 0x001F, //
-    0x7FFF, 0x03FF, 0x001F, 0x0000, 0x03FF, 0x001F, 0x000C, 0x0000, 0x7FFF, 0x033F, 0x0193, 0x0000, //
-    0x0000, 0x4200, 0x037F, 0x7FFF, 0x7FFF, 0x7E8C, 0x7C00, 0x0000, 0x7FFF, 0x1BEF, 0x6180, 0x0000,
-];
-
-pub const PALETTE_COUNT: usize = 94;
-
-/// Old licensee $01, or $33 with the new licensee "01": the boot ROM colours only Nintendo's games.
+/// Old licensee $01, or $33 with ASCII new licensee "01": identifies Nintendo-published DMG headers.
 pub fn is_nintendo(rom: &[u8]) -> bool {
     if rom[0x14B] == 0x33 { rom[0x144] == b'0' && rom[0x145] == b'1' } else { rom[0x14B] == 0x01 }
 }
 
-/// The 8-bit sum of the sixteen bytes `$0134-$0143`, the CGB flag included.
+/// Computes the 8-bit wrapping sum of the 16-byte cartridge title header (`$0134..=$0143`).
 pub fn title_checksum(rom: &[u8]) -> u8 {
     rom[0x134..=0x143].iter().fold(0u8, |sum, &b| sum.wrapping_add(b))
 }
 
-/// What the boot ROM leaves in B: the checksum it computed, which it computes only for Nintendo's games.
+/// Post-boot B register value: title checksum for Nintendo cartridges, or 0 otherwise.
 pub fn hand_off_checksum(rom: &[u8]) -> u8 {
     if is_nintendo(rom) { title_checksum(rom) } else { 0 }
 }
 
-/// The palette number: 0, the default, for a game not Nintendo's, not listed, or with no matching fourth letter.
+/// Deterministically selects an EmuSen DMG-on-CGB compatibility palette index (`0..PALETTE_COUNT`).
 pub fn palette_number(rom: &[u8]) -> usize {
     if !is_nintendo(rom) {
         return 0;
     }
     let checksum = title_checksum(rom);
-    let Some(index) = TITLE_CHECKSUMS.iter().position(|&c| c == checksum) else { return 0 };
-    if index < FIRST_AMBIGUOUS {
-        return index;
+    if checksum == 0 {
+        return 0;
     }
-    let column = index - FIRST_AMBIGUOUS;
-    for row in 0.. {
-        let number = FIRST_AMBIGUOUS + column + row * AMBIGUOUS;
-        if number >= PALETTE_COUNT {
-            return 0;
-        }
-        if FOURTH_LETTERS[column + row * AMBIGUOUS] == rom[0x137] {
-            return number;
-        }
-    }
-    unreachable!()
+    let mix = (checksum as usize).wrapping_mul(7) ^ (rom[0x137] as usize);
+    1 + (mix % (PALETTE_COUNT - 1))
 }
 
-/// Background palette 0, then object palettes 0 and 1, four colours each.
+/// Returns `[background, obj0, obj1]` RGB555 four-shade ramps for `number`.
 pub fn for_number(number: usize) -> [[u16; 4]; 3] {
-    let flags = INDEXES_AND_FLAGS[number];
-    let row = (flags & 0x1F) as usize * 3;
-    let (e0, e1, e2) = (TRIPLETS[row], TRIPLETS[row + 1], TRIPLETS[row + 2]);
-    let obj0 = if flags & 0x20 != 0 { e0 } else { e2 };
-    let obj1 = if flags & 0x80 != 0 {
-        e1
-    } else if flags & 0x40 != 0 {
-        e0
-    } else {
-        e2
-    };
-    [read(e2), read(obj0), read(obj1)]
+    EMUSEN_PALETTES[number % PALETTE_COUNT]
 }
 
-/// Every offset is even, so four colours start at a word; an offset that is not a multiple of eight starts mid-palette.
-fn read(offset: u8) -> [u16; 4] {
-    let at = offset as usize >> 1;
-    [COLOURS[at], COLOURS[at + 1], COLOURS[at + 2], COLOURS[at + 3]]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header_rom(old_licensee: u8, new_licensee: [u8; 2], title: &[u8]) -> Vec<u8> {
+        let mut rom = vec![0u8; 0x150];
+        rom[0x14B] = old_licensee;
+        rom[0x144] = new_licensee[0];
+        rom[0x145] = new_licensee[1];
+        for (i, &b) in title.iter().take(16).enumerate() {
+            rom[0x134 + i] = b;
+        }
+        rom
+    }
+
+    #[test]
+    fn licensee_and_checksum_handoff_follow_cartridge_header_rules() {
+        let old_nin = header_rom(0x01, [0, 0], b"TETRIS");
+        let new_nin = header_rom(0x33, *b"01", b"KIRBY");
+        let third_party = header_rom(0x33, *b"99", b"TETRIS");
+        assert!(is_nintendo(&old_nin));
+        assert!(is_nintendo(&new_nin));
+        assert!(!is_nintendo(&third_party));
+        assert_eq!(hand_off_checksum(&old_nin), title_checksum(&old_nin));
+        assert_eq!(hand_off_checksum(&third_party), 0);
+        assert_eq!(palette_number(&third_party), 0);
+    }
+
+    #[test]
+    fn palettes_are_valid_rgb555_and_selection_is_deterministic() {
+        for n in 0..PALETTE_COUNT {
+            let [bg, obj0, obj1] = for_number(n);
+            for color in bg.into_iter().chain(obj0).chain(obj1) {
+                assert!(color <= 0x7FFF, "palette {n} color {color:#06X} exceeds RGB555");
+            }
+            assert_ne!(bg, obj0, "palette {n} bg and obj0 should differ");
+            assert_ne!(obj0, obj1, "palette {n} obj0 and obj1 should differ");
+        }
+        assert_eq!(for_number(PALETTE_COUNT), for_number(0));
+        let a = header_rom(0x01, [0, 0], b"ABC1");
+        let b = header_rom(0x01, [0, 0], b"ABC2");
+        assert_eq!(palette_number(&a), palette_number(&a));
+        assert!(palette_number(&a) >= 1 && palette_number(&a) < PALETTE_COUNT);
+        assert_ne!(palette_number(&a), palette_number(&b));
+    }
 }

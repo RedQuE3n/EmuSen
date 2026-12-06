@@ -11,16 +11,27 @@ use channels::{DMC_RATE, DMC_RATE_PAL, DmcChannel, LENGTH_COUNTER, NOISE_PERIOD,
 pub const CHANNEL_COUNT: usize = 5;
 const OUTPUT_GAIN: f64 = 80000.0;
 
-const FRAME_NONE: i32 = 0;
-const FRAME_QUARTER: i32 = 1;
-const FRAME_HALF: i32 = 2;
-const STEP_COUNT: i32 = 6;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameClock {
+    None,
+    Quarter,
+    Half,
+}
+
+const FRAME_STEP_COUNT: i32 = 6;
 static FOUR_STEP_CYCLES: [i32; 6] = [7457, 14913, 22371, 29828, 29829, 29830];
 static FIVE_STEP_CYCLES: [i32; 6] = [7457, 14913, 22371, 29829, 37281, 37282];
 /// The 2A07's sequence, nesdev's APU cycles doubled as the 2A03's are (Moon_PAL.md §5.1).
 static FOUR_STEP_CYCLES_PAL: [i32; 6] = [8313, 16627, 24939, 33252, 33253, 33254];
 static FIVE_STEP_CYCLES_PAL: [i32; 6] = [8313, 16627, 24939, 33253, 41565, 41566];
-static FRAME_TYPES: [i32; 6] = [FRAME_QUARTER, FRAME_HALF, FRAME_QUARTER, FRAME_NONE, FRAME_HALF, FRAME_NONE];
+const FRAME_EVENTS: [FrameClock; 6] = [
+    FrameClock::Quarter,
+    FrameClock::Half,
+    FrameClock::Quarter,
+    FrameClock::None,
+    FrameClock::Half,
+    FrameClock::None,
+];
 
 /// The mixer's state, none of it in a save state; a C# load keeps the instance's own (Moon_Native.md §3.1).
 #[derive(Clone, Debug, PartialEq)]
@@ -373,60 +384,69 @@ impl Apu {
         pulse_out + tnd_out
     }
 
-    /// Modelled on Mesen's `ApuFrameCounter` - see Moon_APU.md §2.1.
+    /// Advances the 2A03/2A07 4-step or 5-step APU frame sequencer and delayed `$4017` reload.
     #[inline(always)]
     fn step_frame_counter(&mut self) {
         self.frame_cycle = self.frame_cycle.wrapping_add(1);
-        let steps = if self.step_mode { self.tables.five_step } else { self.tables.four_step };
-        let due = match steps.get(self.frame_step as usize) {
-            Some(&d) => d,
+        let schedule = if self.step_mode { self.tables.five_step } else { self.tables.four_step };
+        let step_idx = self.frame_step as usize;
+        let target_cycle = match schedule.get(step_idx) {
+            Some(&cycle) => cycle,
             None => {
                 crate::fault(crate::Fault::IndexOutOfRange);
                 i32::MAX
             }
         };
-        if self.frame_cycle >= due {
+        if self.frame_cycle >= target_cycle {
             if !self.step_mode && self.frame_step >= 3 {
-                let inhibited = self.irq_inhibited();
-                if !inhibited {
+                let irq_inhibited = self.irq_inhibited();
+                if !irq_inhibited {
                     self.frame_irq_pending = true;
                 }
-                if !inhibited || self.frame_step < 5 {
+                if !irq_inhibited || self.frame_step < 5 {
                     *self.frame_irq_readable = true;
                 }
             }
-            let kind = FRAME_TYPES[self.frame_step as usize];
-            if kind != FRAME_NONE && self.block_frame_counter_tick == 0 {
-                self.clock_quarter_frame();
-                if kind == FRAME_HALF {
-                    self.clock_half_frame();
-                }
-                self.block_frame_counter_tick = 2;
-            }
+            self.dispatch_frame_clock(FRAME_EVENTS[step_idx]);
             self.frame_step += 1;
-            if self.frame_step == STEP_COUNT {
+            if self.frame_step == FRAME_STEP_COUNT {
                 self.frame_step = 0;
                 self.frame_cycle = 0;
             }
         }
-
-        if self.pending_frame_value >= 0 {
-            self.write_delay_counter = self.write_delay_counter.wrapping_sub(1);
-            if self.write_delay_counter == 0 {
-                self.step_mode = (self.pending_frame_value & 0x80) != 0;
-                self.pending_frame_value = -1;
-                self.frame_step = 0;
-                self.frame_cycle = 0;
-                if self.step_mode && self.block_frame_counter_tick == 0 {
-                    self.clock_quarter_frame();
-                    self.clock_half_frame();
-                    self.block_frame_counter_tick = 2;
-                }
-            }
-        }
-
+        self.apply_pending_frame_write();
         if self.block_frame_counter_tick > 0 {
             self.block_frame_counter_tick -= 1;
+        }
+    }
+
+    #[inline(always)]
+    fn dispatch_frame_clock(&mut self, event: FrameClock) {
+        if event == FrameClock::None || self.block_frame_counter_tick != 0 {
+            return;
+        }
+        self.clock_quarter_frame();
+        if event == FrameClock::Half {
+            self.clock_half_frame();
+        }
+        self.block_frame_counter_tick = 2;
+    }
+
+    #[inline(always)]
+    fn apply_pending_frame_write(&mut self) {
+        if self.pending_frame_value < 0 {
+            return;
+        }
+        self.write_delay_counter = self.write_delay_counter.wrapping_sub(1);
+        if self.write_delay_counter != 0 {
+            return;
+        }
+        self.step_mode = (self.pending_frame_value & 0x80) != 0;
+        self.pending_frame_value = -1;
+        self.frame_step = 0;
+        self.frame_cycle = 0;
+        if self.step_mode {
+            self.dispatch_frame_clock(FrameClock::Half);
         }
     }
 

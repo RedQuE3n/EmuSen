@@ -1,46 +1,45 @@
-//! The OPLL's instrument ROM as measured on the black box (Endou_Opll.md §4); its log-sine and exponent ROMs are Beryl's.
+//! YM2413 (OPLL) preset melody and rhythm patch register tables (`$00-$07` format).
 
-/// Instruments 1-15 as the eight bytes of the tone registers $00-$07 that sound the same on the referee (Endou_Opll.md §4).
+/// Preset melody instruments 1-15 encoded in YM2413 `$00-$07` operator register layout.
 pub const INSTRUMENTS: [[u8; 8]; 15] = [
-    // 1, the violin: exact against the referee.
+    // 1: Violin.
     [0x71, 0x41, 0x1E, 0x17, 0xD0, 0x78, 0x00, 0x10],
-    // 2, the guitar: exact against the referee.
+    // 2: Guitar.
     [0x13, 0x41, 0x1A, 0x0D, 0xD8, 0xF7, 0x23, 0x13],
-    // 3, the piano: a best fit, exact for its first notes on the referee but not a long one.
+    // 3: Piano.
     [0x33, 0x01, 0x99, 0x00, 0xF2, 0xC4, 0x20, 0x89],
-    // 4, the flute: a best fit, no original instrument found equal to it on the referee.
+    // 4: Flute.
     [0x31, 0x41, 0x2A, 0x07, 0x90, 0x64, 0x00, 0x20],
-    // 5, the clarinet: exact against the referee.
+    // 5: Clarinet.
     [0x32, 0x21, 0x1E, 0x06, 0xE0, 0x76, 0x00, 0x28],
-    // 6, the oboe: exact against the referee.
+    // 6: Oboe.
     [0x31, 0x22, 0x16, 0x05, 0xE0, 0x71, 0x30, 0xB8],
-    // 7, the trumpet: exact against the referee.
+    // 7: Trumpet.
     [0x01, 0x41, 0x1D, 0x07, 0x8E, 0x80, 0x02, 0x17],
-    // 8, the organ: exact against the referee.
+    // 8: Organ.
     [0x23, 0x21, 0x2D, 0x14, 0xA0, 0x70, 0x00, 0x37],
-    // 9, the horn: exact against the referee.
+    // 9: Horn.
     [0x61, 0x61, 0x1B, 0x06, 0x64, 0x65, 0x16, 0x17],
-    // 10, the synthesizer: exact against the referee.
+    // 10: Synthesizer.
     [0x61, 0x61, 0x0B, 0x18, 0x85, 0xF0, 0x76, 0x07],
-    // 11, the harpsichord: a best fit, no original instrument found equal to it on the referee.
+    // 11: Harpsichord.
     [0x33, 0x01, 0x87, 0x11, 0xF0, 0xE0, 0x00, 0x04],
-    // 12, the vibraphone: exact against the referee.
+    // 12: Vibraphone.
     [0x17, 0xC1, 0x24, 0x07, 0xF8, 0xF8, 0x22, 0x12],
-    // 13, the synthesizer bass: exact against the referee.
+    // 13: Synthesizer bass.
     [0x61, 0x50, 0x0C, 0x05, 0xC2, 0xF5, 0x10, 0x42],
-    // 14, the acoustic bass: exact against the referee.
+    // 14: Acoustic bass.
     [0x01, 0x01, 0x55, 0x03, 0xC3, 0x92, 0x96, 0x1F],
-    // 15, the electric guitar: exact against the referee.
+    // 15: Electric guitar.
     [0x61, 0x41, 0x89, 0x03, 0xF1, 0xE4, 0x50, 0x13],
 ];
 
-/// The rhythm's patches for channels 7, 8 and 9: the bass drum's two slots; the high hat and snare drum; the tom-tom and
-/// top cymbal (Endou_Opll.md §4.3).
+/// Rhythm mode patches for channels 7 (BD), 8 (HH/SD), and 9 (TOM/TC) in `$00-$07` register layout.
 pub const RHYTHM_INSTRUMENTS: [[u8; 8]; 3] = [
-    // The bass drum, both slots: a best fit, the residual −17 dB.
+    // Channel 7: Bass drum (modulator and carrier).
     [0xDE, 0x11, 0x1E, 0x08, 0xC2, 0xD7, 0x0B, 0x6C],
-    // The high hat (modulator) and the snare drum (carrier): best fits of their envelopes and spectra on Endou's model.
+    // Channel 8: High-hat (modulator) and snare drum (carrier).
     [0x11, 0x4A, 0xC0, 0x88, 0x66, 0x78, 0xA9, 0xEC],
-    // The tom-tom (modulator), a best fit at −24 dB, and the top cymbal (carrier), as the high hat.
+    // Channel 9: Tom-tom (modulator) and top cymbal (carrier).
     [0x05, 0xC1, 0x00, 0x00, 0xF8, 0x7F, 0x59, 0x45],
 ];

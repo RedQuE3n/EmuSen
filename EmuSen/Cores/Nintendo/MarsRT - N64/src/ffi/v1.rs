@@ -366,6 +366,9 @@ impl StateMachine for Core {
         if self.machine.join_presentation(&mut self.scanout) {
             self.frame_serial += 1;
         }
+        if self.skip_rendering {
+            self.sync_device_frame();
+        }
         let kept = self.paks_apart.then(|| self.machine.bus.si.controllers.each_ref().map(|c| c.pak.clone()));
         self.machine.restore_state(data)?;
         let was = self.unsaved;
@@ -430,7 +433,8 @@ impl v1::Core for Core {
         | caps::DEBUG_DISASSEMBLE_EX
         | caps::DEBUG_TRACE
         | caps::DEBUG_EVENTS
-        | caps::DEBUG_CDL;
+        | caps::DEBUG_CDL
+        | caps::DEVICE_PICTURE;
 
     fn info() -> Info {
         Info {
@@ -499,6 +503,11 @@ impl v1::Core for Core {
             m
         };
         let mut core = Core::new(machine);
+        if let Some(l) = r.device.filter(|l| l.get_instance_proc_addr.is_some() && l.device != 0) {
+            // SAFETY: the host's lent handles and loader outlive this machine (EmuSen_CoreAPI.md §6.29).
+            let lent = unsafe { crate::rdp::gpu::Lent::from_raw(l.get_instance_proc_addr.unwrap(), l.instance, l.physical_device, l.device, l.api_version, l.queue_family, l.queue_index, l.host_queue_family) };
+            core.machine.set_gpu_lend(Some((lent, l.done)));
+        }
         // Every port holds a controller at create (EmuSen_CoreAPI.md §6.36); a frontend empties the ones no player holds.
         core.machine.bus.si.controllers.iter_mut().for_each(|c| c.present = true);
         core.paks_apart = r.shared_removable;
@@ -586,7 +595,39 @@ impl v1::Core for Core {
     }
 
     fn frame(&mut self) -> &[u8] {
-        if self.scanout.width == 0 { blank() } else { &self.scanout.frame }
+        if self.scanout.width == 0 {
+            return blank();
+        }
+        self.sync_device_frame();
+        &self.scanout.frame
+    }
+
+    fn frame_device(&mut self) -> Result<Option<v1::DeviceFrame>, i32> {
+        if !self.scanout.device_picture {
+            return Ok(None);
+        }
+        let Some(pictures) = self.machine.bus.dp.multiple.pictures() else {
+            return Ok(None);
+        };
+        let Some(p) = pictures.handed_picture() else {
+            return Ok(None);
+        };
+        if p.value == 0 || p.width == 0 || p.height == 0 {
+            return Ok(None);
+        }
+        pictures.tell(p.value);
+        Ok(Some(v1::DeviceFrame {
+            size: 0,
+            format: v1::pixel::RGBA8888,
+            buffer: p.buffer,
+            offset: 0,
+            width: p.width as i32,
+            height: p.height as i32,
+            stride: p.width as i32 * 4,
+            reserved: 0,
+            ready: p.ready,
+            value: p.value,
+        }))
     }
 
     fn audio_rate(&self) -> i32 {
@@ -978,7 +1019,7 @@ fn apply_stereo_mutes(samples: &mut [i16], mask: u32) {
     }
 }
 
-emusen_native::core_exports!(Core; present, phases, audio_peek, mutes, axes, settings, setting_notes, rom_patches, debug, debug_registers, debug_disassemble, debug_reads, telemetry, presence, debug_translate, debug_set_register, debug_disassemble_ex, debug_trace, debug_events, debug_cdl);
+emusen_native::core_exports!(Core; present, phases, audio_peek, mutes, axes, settings, setting_notes, rom_patches, debug, debug_registers, debug_disassemble, debug_reads, telemetry, presence, debug_translate, debug_set_register, debug_disassemble_ex, debug_trace, debug_events, debug_cdl, device_picture);
 
 #[cfg(test)]
 mod tests {
@@ -1057,5 +1098,12 @@ mod tests {
         let mut bits: Vec<u32> = PAD.iter().map(|p| p.0).collect();
         bits.sort();
         assert_eq!(bits, (0..16).filter(|b| *b != 6 && *b != 7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn device_picture_capability_is_advertised_and_unlent_core_returns_none() {
+        assert_ne!(<Core as v1::Core>::CAPABILITIES & caps::DEVICE_PICTURE, 0);
+        let mut c = machine(&[], false);
+        assert!(<Core as v1::Core>::frame_device(&mut c).unwrap().is_none());
     }
 }

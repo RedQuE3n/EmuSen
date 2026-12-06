@@ -461,6 +461,11 @@ impl Machine {
         self.apply_threads();
     }
 
+    /// Stores the host-lent Vulkan device and `done` timeline semaphore for zero-copy `DEVICE_PICTURE` output.
+    pub fn set_gpu_lend(&mut self, lend: Option<(crate::rdp::gpu::Lent, u64)>) {
+        self.bus.dp.multiple.0.lend = lend;
+    }
+
     /// `Gpu`'s setter: the device asked for; what it got is `bus.dp.gpu_report()`.
     pub fn set_gpu(&mut self, on: bool) {
         self.options.gpu = on;
@@ -480,9 +485,13 @@ impl Machine {
         self.bus.dp.join();
     }
 
-    /// `RunFrame`'s presentation: at once, or captured here and walked on another thread, shown at the next present.
+    /// `RunFrame`'s presentation: deferred on host pictures, or direct without a frame of CPU deferral on a lent device.
     pub fn present(&mut self, out: &mut Scanout) -> Presented {
-        if self.options.deferred { vi_scan::present_deferred(&mut self.bus, out) } else { vi_scan::present_now(&mut self.bus, out) }
+        if self.options.deferred && !self.bus.dp.multiple.on_device() {
+            vi_scan::present_deferred(&mut self.bus, out)
+        } else {
+            vi_scan::present_now(&mut self.bus, out)
+        }
     }
 
     /// `Present`: at once whatever the mode, as a load presents; a walk still out is joined first.

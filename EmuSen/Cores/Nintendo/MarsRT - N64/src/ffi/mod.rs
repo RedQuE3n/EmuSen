@@ -117,6 +117,21 @@ impl Core {
         self.frame_serial += presented.replaced as i64;
     }
 
+    /// Reads the current device-resident picture into `scanout.frame` on demand when `Core::frame` is requested.
+    pub fn sync_device_frame(&mut self) {
+        if !self.scanout.device_picture {
+            return;
+        }
+        let Some(pictures) = self.machine.bus.dp.multiple.pictures() else { return };
+        let Some(p) = pictures.handed_picture() else { return };
+        if p.value == 0 || self.scanout.device_readback_value == p.value {
+            return;
+        }
+        let bytes = p.width as usize * p.height as usize * 4;
+        self.machine.bus.dp.read_back_picture(p.slot, bytes, &mut self.scanout.frame);
+        self.scanout.device_readback_value = p.value;
+    }
+
     pub fn run_frame(&mut self) {
         self.machine.run_frame();
         if !self.skip_rendering {

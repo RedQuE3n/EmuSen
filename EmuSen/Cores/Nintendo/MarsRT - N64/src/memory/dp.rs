@@ -5,7 +5,7 @@ use crate::memory::bus::{MemoryBus, SP_MEM_SIZE};
 use crate::memory::dp_threads::{PAGES, PageMarks, ScaledStart, Threads, site};
 use crate::memory::mi::interrupt;
 use crate::memory::ram::{Detached, Ram};
-use crate::rdp::gpu::{DeviceWork, GpuDevice, GpuRasteriser, Pictures, ScanParameters};
+use crate::rdp::gpu::{DeviceWork, GpuDevice, GpuRasteriser, Lent, ParkedLent, Pictures, ScanParameters};
 use crate::rdp::{Rdp, RdpMemory};
 use crate::state::{State, StateError, StateReader, StateResult, StateWriter};
 use std::sync::Arc;
@@ -26,6 +26,10 @@ pub struct ScaledDrawing {
     pub wants_gpu: bool,
     pub gpu: Option<Box<GpuRasteriser>>,
     pub gpu_report: String,
+    /// Host-lent Vulkan device handles and `done` timeline semaphore, when `Create.device` was provided.
+    pub lend: Option<(Lent, u64)>,
+    /// Lent Vulkan device and `PictureOut` parked across `1x` or `Gpu=false` round-trips so timelines never reset.
+    pub parked_lent: Option<ParkedLent>,
     /// Counts the device's scans and its rebuilds, so a job can tell whether the picture the device holds is still its own (Mars_Gpu.md §14).
     pub scan_outs: u64,
     /// The device's pictures, kept here so the machine's thread reaches them without the device, which the drain's leader may hold (Mars_Native.md §6.15).
@@ -34,7 +38,7 @@ pub struct ScaledDrawing {
 
 impl Default for ScaledDrawing {
     fn default() -> Self {
-        ScaledDrawing { scale: 1, rdram: Ram::zeroed(0), hidden: Ram::zeroed(0), processor: None, wants_gpu: false, gpu: None, gpu_report: "off".into(), scan_outs: 0, pictures: None }
+        ScaledDrawing { scale: 1, rdram: Ram::zeroed(0), hidden: Ram::zeroed(0), processor: None, wants_gpu: false, gpu: None, gpu_report: "off".into(), lend: None, parked_lent: None, scan_outs: 0, pictures: None }
     }
 }
 
@@ -46,7 +50,7 @@ impl ScaledDrawing {
 
     /// The device moved in from another machine's drawing, as a state read moves it; nothing may be recording for it.
     pub fn take_device_from(&mut self, old: &mut ScaledDrawing) {
-        (self.gpu, self.wants_gpu, self.scan_outs) = (old.gpu.take(), old.wants_gpu, old.scan_outs);
+        (self.gpu, self.parked_lent, self.wants_gpu, self.lend, self.scan_outs) = (old.gpu.take(), old.parked_lent.take(), old.wants_gpu, old.lend, old.scan_outs);
         self.gpu_report = std::mem::take(&mut old.gpu_report);
         self.pictures = old.pictures.take();
     }
@@ -57,39 +61,79 @@ impl ScaledDrawing {
         self.pictures = self.gpu.as_ref().map(|g| g.pictures());
     }
 
-    /// `RebuildGpu`: the device path made or dropped to match the scale and the wish; a rasteriser whose memory still fits is kept and emptied, as `ResetScaled` empties it.
+    /// `RebuildGpu`: builds, resizes, or parks the GPU rasteriser to match `wants_gpu` and `scale`.
     fn remake_gpu(&mut self) {
         self.scan_outs += 1;
         if !self.wants_gpu || self.scale <= 1 {
-            self.gpu = None;
+            if let Some(parked) = self.gpu.take().and_then(|g| g.into_parked()) {
+                self.parked_lent = Some(parked);
+            }
             self.gpu_report = if self.wants_gpu { "off at one".into() } else { "off".into() };
             return;
         }
-        if let Some(mut gpu) = self.gpu.take()
-            && gpu.memory_words() as usize == self.rdram.len() / 2
-        {
-            gpu.clear();
-            self.gpu = Some(gpu);
-            return;
-        }
-        match GpuDevice::try_create(None) {
-            Err(report) => self.gpu_report = report,
-            Ok(device) => {
-                // The device's name alone, as C#'s `GpuRasteriser.TryCreate` reports it; `GpuDevice::report` adds the version.
-                match GpuRasteriser::try_create(device, self.rdram.len()) {
-                    Ok(gpu) => {
-                        self.gpu_report = gpu.device_name().to_string();
-                        self.gpu = Some(Box::new(gpu));
+        if let Some(mut gpu) = self.gpu.take() {
+            if gpu.memory_words() as usize == self.rdram.len() / 2 {
+                gpu.clear();
+                self.gpu = Some(gpu);
+                return;
+            }
+            match gpu.resize_memory(self.rdram.len()) {
+                Ok(()) => {
+                    self.gpu = Some(gpu);
+                    return;
+                }
+                Err(report) => {
+                    if let Some(parked) = gpu.into_parked() {
+                        self.parked_lent = Some(parked);
                     }
-                    Err((_, report)) => self.gpu_report = report,
+                    self.gpu_report = report;
+                    return;
                 }
             }
+        }
+        if let Some(parked) = self.parked_lent.take() {
+            match GpuRasteriser::try_create_from_parked(parked, self.rdram.len()) {
+                Ok(gpu) => {
+                    self.gpu_report = gpu.device_name().to_string();
+                    self.gpu = Some(Box::new(gpu));
+                }
+                Err((parked, report)) => {
+                    self.parked_lent = Some(parked);
+                    self.gpu_report = report;
+                }
+            }
+            return;
+        }
+        let opened = match self.lend {
+            Some((lent, done)) => {
+                // SAFETY: the host's lent handles and loader outlive this machine (EmuSen_CoreAPI.md §6.29).
+                match unsafe { GpuDevice::lent(&lent) } {
+                    Ok(device) => Ok((device, Some(done))),
+                    Err(_) => GpuDevice::try_create(None).map(|d| (d, None)),
+                }
+            }
+            None => GpuDevice::try_create(None).map(|d| (d, None)),
+        };
+        match opened {
+            Err(report) => self.gpu_report = report,
+            Ok((device, done)) => match GpuRasteriser::try_create_with_done(device, self.rdram.len(), done) {
+                Ok(gpu) => {
+                    self.gpu_report = gpu.device_name().to_string();
+                    self.gpu = Some(Box::new(gpu));
+                }
+                Err((_, report)) => self.gpu_report = report,
+            },
         }
     }
 
     /// `CanScanOut`: the device holds the memory at the multiple and can walk the picture out of it itself (Mars_Gpu.md §13).
     pub fn can_scan_out(&self) -> bool {
         self.gpu.is_some()
+    }
+
+    /// True when the active GPU rasteriser publishes zero-copy pictures on a host-lent Vulkan device.
+    pub fn on_device(&self) -> bool {
+        self.gpu.as_deref().is_some_and(GpuRasteriser::on_device)
     }
 
     /// `NewScaled`'s tail: the direct paths' processor made to shade on the device when there is one.
@@ -359,9 +403,9 @@ impl DpInterface {
         }
     }
 
-    /// `ScanIntoRaster`: the VI's clears and walk into the device's averaged raster, scoped to `range` when `walk` is true (Mars_Gpu.md §15).
+    /// `ScanIntoRaster`: clears spans, walks into the device raster, and composes to host or `PictureOut`.
     #[allow(clippy::too_many_arguments)]
-    pub fn scan_into_raster(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters, range: Option<(u32, u32)>) {
+    pub fn scan_into_raster(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters, range: Option<(u32, u32)>, compose: Option<(usize, usize)>) {
         let m = &mut self.multiple.0;
         if m.gpu.is_none() {
             return;
@@ -369,10 +413,40 @@ impl DpInterface {
         m.scan_outs += 1;
         if let Some(t) = self.threads.as_mut() {
             let goal_range = if walk { range } else { Some((0, 0)) };
-            t.hand_device(DeviceWork::Raster { width, height, side, seed: seed.to_vec(), clear, spans: spans.to_vec(), walk, scan: *scan }, goal_range);
+            t.hand_device(DeviceWork::Raster { width, height, side, seed: seed.to_vec(), clear, spans: spans.to_vec(), walk, scan: *scan, compose }, goal_range);
         } else if let Some(gpu) = m.gpu.as_mut() {
-            gpu.scan_into_raster(width, height, side, seed, clear, spans, walk, scan);
+            gpu.scan_into_raster_composed(width, height, side, seed, clear, spans, walk, scan, compose);
         }
+    }
+
+    /// Copies the already-composed VRAM picture into the next `PictureOut` slot on unchanged repeat frames.
+    pub fn hand_device_picture(&mut self, width: u32, height: u32) {
+        let m = &mut self.multiple.0;
+        if m.gpu.is_none() {
+            return;
+        }
+        if let Some(t) = self.threads.as_mut() {
+            t.hand_device(DeviceWork::HandPicture { width, height }, Some((0, 0)));
+        } else if let Some(gpu) = m.gpu.as_mut() {
+            gpu.hand_device_picture(width, height);
+        }
+    }
+
+    /// Reads a device-resident `PictureOut` slot back into `into` on the device-owning thread.
+    pub fn read_back_picture(&mut self, slot: usize, bytes: usize, into: &mut Vec<u8>) {
+        let Some(pictures) = self.multiple.pictures() else { return };
+        if let Some(t) = self.threads.as_mut() {
+            t.hand_device(DeviceWork::ReadbackPicture { slot, bytes }, Some((0, 0)));
+        } else if let Some(gpu) = self.multiple.gpu.as_mut() {
+            gpu.read_back_picture(slot, bytes);
+        } else {
+            return;
+        }
+        pictures.readback(|src| {
+            let n = bytes.min(src.len());
+            into.resize(bytes, 0);
+            into[..n].copy_from_slice(&src[..n]);
+        });
     }
 
     /// `ReadBackScaled`: what the device holds becomes the shadow's bytes, which is the one place a walk on the processor reads them (Mars_Gpu.md §11.2).

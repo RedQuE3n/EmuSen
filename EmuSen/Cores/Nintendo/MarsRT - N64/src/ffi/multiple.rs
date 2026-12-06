@@ -18,12 +18,15 @@ impl Core {
         if self.machine.join_presentation(&mut self.scanout) {
             self.frame_serial += 1;
         }
+        self.sync_device_frame();
         self.render_scale = render_scale;
         self.antialiasing = antialiasing;
         self.gpu = gpu;
         self.machine.set_scale(render_scale * effective);
         self.machine.set_gpu(gpu);
         self.scanout.average = effective;
+        self.scanout.device_picture = false;
+        self.scanout.device_readback_value = 0;
     }
 
     /// `MarsCore.GpuReport`: what the device setting got, which is a sentence when it got nothing.

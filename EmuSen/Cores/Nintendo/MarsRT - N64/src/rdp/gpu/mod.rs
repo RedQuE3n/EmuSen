@@ -4,14 +4,15 @@
 
 mod record;
 
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::{Arc, Condvar, Mutex};
 
 #[cfg(test)]
 use emusen_gpu::Submission;
-use emusen_gpu::{Commands, GpuBuffer, GpuProgram, Where};
-pub use emusen_gpu::{AHEAD, GpuDevice, Pending};
+use emusen_gpu::{Commands, GpuBuffer, GpuProgram, Handed, PictureOut, Where};
+pub use emusen_gpu::{AHEAD, GpuDevice, Lent, Pending};
 
 /// The compiled shaders beside the crate, compiled from the `.comp` beside each, which WiseMan holds equal - see Mars_Gpu.md §2.
 pub mod shaders {
@@ -45,6 +46,8 @@ pub const TEXTURE_MEMORY_WORDS: usize = 1024;
 pub const TILE_WORDS: usize = 32;
 pub const MAX_SPANS: usize = 65535;
 const ARENA_FLUSH_BYTES: usize = 4 << 20;
+/// Largest possible N64 RGBA output frame (640*4 by 576*4 pixels).
+const MAX_DEVICE_PICTURE_BYTES: u64 = (640 * 4 * 576 * 4 * 4) as u64;
 
 pub const SCAN_WIDE: u32 = 1;
 pub const SCAN_RESAMPLE: u32 = 2;
@@ -114,6 +117,19 @@ struct AveragePush {
     side: u32,
     columns: u32,
     rows: u32,
+    repeat: u32,
+    alpha_or: u32,
+}
+
+/// One device-resident picture slot and its timeline sync metadata.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HandedPicture {
+    pub buffer: u64,
+    pub ready: u64,
+    pub slot: usize,
+    pub value: u64,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Batch, serial-carry, and scan counters for the GPU rasteriser.
@@ -151,15 +167,15 @@ pub struct HostPicture {
     pixels: usize,
 }
 
-/// What the presenter's thread reaches: the pending submission to wait for, the two host pictures, and the device work handed to the
-/// drain's device thread, asked for and submitted, which a reader waits to meet before the fence (Mars_Native.md §6.15).
+/// What the presenter's thread reaches: the pending submission to wait for, host pictures, and lent device picture handoff.
 pub struct Pictures {
     pub pending: Arc<Pending>,
     pub scanned: [Mutex<HostPicture>; 2],
     scanned_slot: AtomicUsize,
     pub averaged: Mutex<HostPicture>,
-    /// Device work handed to the device's thread, counted on the machine's thread, and submitted, counted on the device's: the order is these
-    /// atomics', which ThreadSanitizer sees; the lock and the condition only put a reader to sleep (Mars_Native.md §5.6.7, §6.15).
+    pub readback: Mutex<HostPicture>,
+    device_picture: Mutex<Option<HandedPicture>>,
+    told: AtomicU64,
     asked: AtomicU64,
     submitted: AtomicU64,
     sleep: Mutex<()>,
@@ -173,11 +189,32 @@ impl Pictures {
             scanned: [Mutex::new(HostPicture::default()), Mutex::new(HostPicture::default())],
             scanned_slot: AtomicUsize::new(0),
             averaged: Mutex::new(HostPicture::default()),
+            readback: Mutex::new(HostPicture::default()),
+            device_picture: Mutex::new(None),
+            told: AtomicU64::new(0),
             asked: AtomicU64::new(0),
             submitted: AtomicU64::new(0),
             sleep: Mutex::new(()),
             woken: Condvar::new(),
         }
+    }
+
+    /// Records the newest timeline value told to the host so `PictureOut` waits on `done` before reusing its slot.
+    pub fn tell(&self, value: u64) {
+        self.told.fetch_max(value, Release);
+    }
+
+    /// Returns the newest device-resident picture once the recorder has submitted it, without waiting for the GPU fence.
+    pub fn handed_picture(&self) -> Option<HandedPicture> {
+        self.wait_submitted();
+        *self.device_picture.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reads the on-demand host readback of a device-resident picture once the recorder has completed it.
+    pub fn readback(&self, read: impl FnOnce(&[u8])) {
+        self.wait_submitted();
+        let picture = self.readback.lock().unwrap_or_else(|e| e.into_inner());
+        read(picture.buffer.as_ref().map_or(&[][..], |b| &b.slice::<u8>()[..picture.pixels]));
     }
 
     /// One more piece of device work handed to the device's thread, which the pictures now wait for; the machine's thread's alone.
@@ -232,23 +269,45 @@ impl Pictures {
     }
 }
 
-/// A scan's device work, carried to the drain's device thread and run there at the word the machine had handed over when it asked (Mars_Native.md §6.15).
+/// A scan's device work, carried to the drain's device thread and run there at the target word.
 pub enum DeviceWork {
     Scan(ScanParameters),
-    Raster { width: usize, height: usize, side: usize, seed: Vec<u8>, clear: bool, spans: Vec<u32>, walk: bool, scan: ScanParameters },
+    Raster { width: usize, height: usize, side: usize, seed: Vec<u8>, clear: bool, spans: Vec<u32>, walk: bool, scan: ScanParameters, compose: Option<(usize, usize)> },
+    HandPicture { width: u32, height: u32 },
+    ReadbackPicture { slot: usize, bytes: usize },
 }
 
 impl DeviceWork {
     pub fn run(&self, gpu: &mut GpuRasteriser) {
         match self {
             DeviceWork::Scan(scan) => gpu.scan_out(scan),
-            DeviceWork::Raster { width, height, side, seed, clear, spans, walk, scan } => gpu.scan_into_raster(*width, *height, *side, seed, *clear, spans, *walk, scan),
+            DeviceWork::Raster { width, height, side, seed, clear, spans, walk, scan, compose } => gpu.scan_into_raster_composed(*width, *height, *side, seed, *clear, spans, *walk, scan, *compose),
+            DeviceWork::HandPicture { width, height } => gpu.hand_device_picture(*width, *height),
+            DeviceWork::ReadbackPicture { slot, bytes } => gpu.read_back_picture(*slot, *bytes),
+        }
+    }
+}
+
+/// A host-lent Vulkan device and its `PictureOut` parked across `1x` or `Gpu=false` round-trips so timelines never reset.
+pub struct ParkedLent {
+    device: Option<GpuDevice>,
+    picture_out: Option<PictureOut>,
+    picture_slot: usize,
+    told: u64,
+}
+
+impl Drop for ParkedLent {
+    fn drop(&mut self) {
+        if let (Some(device), Some(out)) = (self.device.as_ref(), self.picture_out.take()) {
+            out.destroy(device);
         }
     }
 }
 
 pub struct GpuRasteriser {
-    device: GpuDevice,
+    device: ManuallyDrop<GpuDevice>,
+    released: bool,
+    device_taken: bool,
     shade: GpuProgram,
     shade_serial: GpuProgram,
     scan: GpuProgram,
@@ -307,6 +366,8 @@ pub struct GpuRasteriser {
     raster_width: usize,
     raster_height: usize,
     averaged_pixels: usize,
+    picture_out: Option<PictureOut>,
+    picture_slot: usize,
     pictures: Arc<Pictures>,
 
     pub counters: Counters,
@@ -337,45 +398,96 @@ fn round_up(bytes: u64) -> u64 {
 }
 
 impl GpuRasteriser {
-    /// The multiple's memory bound whole: None, with the reason, when it is more than the device will bind, which is the CPU path's case.
+    /// Creates a rasteriser over `scaled_rdram_bytes` on a standalone or unhanded device.
     #[allow(clippy::result_large_err)]
     pub fn try_create(device: GpuDevice, scaled_rdram_bytes: usize) -> Result<GpuRasteriser, (GpuDevice, String)> {
+        GpuRasteriser::try_create_with_done(device, scaled_rdram_bytes, None)
+    }
+
+    /// Creates a rasteriser, allocating shared `PictureOut` slots when `device` is lent and `done` is provided.
+    #[allow(clippy::result_large_err)]
+    pub fn try_create_with_done(device: GpuDevice, scaled_rdram_bytes: usize, done: Option<u64>) -> Result<GpuRasteriser, (GpuDevice, String)> {
         let bytes = (scaled_rdram_bytes as u64 / 2 + 1) * 4;
         if bytes > device.max_buffer_bytes() {
             let report = format!("{} binds {} MB at most and the memory at this multiple is {} MB", device.name(), device.max_buffer_bytes() >> 20, bytes >> 20);
             return Err((device, report));
         }
-        match GpuRasteriser::new(&device, (scaled_rdram_bytes / 2) as u32) {
+        let picture_out = if device.is_lent() && done.is_some() {
+            match PictureOut::new(&device, MAX_DEVICE_PICTURE_BYTES, done) {
+                Ok(out) => Some(out),
+                Err(e) => {
+                    let report = format!("{}: {e}", device.name());
+                    return Err((device, report));
+                }
+            }
+        } else {
+            None
+        };
+        match GpuRasteriser::new(&device, (scaled_rdram_bytes / 2) as u32, picture_out, 0, 0) {
             Ok(make) => Ok(make(device)),
-            Err(e) => {
+            Err((picture_out, e)) => {
+                if let Some(out) = picture_out {
+                    out.destroy(&device);
+                }
                 let report = format!("{}: {e}", device.name());
                 Err((device, report))
             }
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn new(device: &GpuDevice, memory_words: u32) -> Result<Box<dyn FnOnce(GpuDevice) -> GpuRasteriser>, String> {
-        let memory = device.create_buffer((memory_words as u64 + 1) * 4, Where::Device)?;
-        let shade = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 0), (1, TILE_WIDTH as u32)])?;
-        let shade_serial = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 1), (1, 1)])?;
-        let scan = device.create_program(shaders::SCAN, 2, 68)?;
-        let clear = device.create_program(shaders::CLEAR, 2, 8)?;
-        let average = device.create_program(shaders::AVERAGE, 2, 16)?;
+    /// Re-opens a rasteriser on a previously parked lent device, preserving `PictureOut` and its timeline state.
+    #[allow(clippy::result_large_err)]
+    pub fn try_create_from_parked(mut parked: ParkedLent, scaled_rdram_bytes: usize) -> Result<GpuRasteriser, (ParkedLent, String)> {
+        let bytes = (scaled_rdram_bytes as u64 / 2 + 1) * 4;
+        let max_bytes = parked.device.as_ref().expect("parked device").max_buffer_bytes();
+        if bytes > max_bytes {
+            let report = format!("{} binds {} MB at most and the memory at this multiple is {} MB", parked.device.as_ref().expect("parked device").name(), max_bytes >> 20, bytes >> 20);
+            return Err((parked, report));
+        }
+        let device = parked.device.take().expect("parked device");
+        let picture_out = parked.picture_out.take();
+        let (picture_slot, told) = (parked.picture_slot, parked.told);
+        match GpuRasteriser::new(&device, (scaled_rdram_bytes / 2) as u32, picture_out, picture_slot, told) {
+            Ok(make) => Ok(make(device)),
+            Err((picture_out, e)) => {
+                let report = format!("{}: {e}", device.name());
+                Err((ParkedLent { device: Some(device), picture_out, picture_slot, told }, report))
+            }
+        }
+    }
 
-        // The reciprocals perspective division reads are a table of the host's, uploaded once: their construction rounds in floating point.
-        let table = build_divide_table();
-        let staged = device.create_buffer(table.len() as u64 * 4, Where::Host)?;
-        staged.slice_mut::<i32>()[..table.len()].copy_from_slice(&table);
-        let divide = device.create_buffer(table.len() as u64 * 4, Where::Device)?;
-        device.submit(|c| c.copy(&staged, &divide, 0, 0, 0));
-        device.destroy_buffer(staged);
-        let pictures = Arc::new(Pictures::new(device.pending()));
-        let arena_align_words = (device.min_storage_buffer_offset_alignment().max(4) / 4) as usize;
+    #[allow(clippy::type_complexity, clippy::result_large_err)]
+    fn new(device: &GpuDevice, memory_words: u32, picture_out: Option<PictureOut>, picture_slot: usize, told: u64) -> Result<Box<dyn FnOnce(GpuDevice) -> GpuRasteriser>, (Option<PictureOut>, String)> {
+        let build = || -> Result<_, String> {
+            let memory = device.create_buffer((memory_words as u64 + 1) * 4, Where::Device)?;
+            let shade = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 0), (1, TILE_WIDTH as u32)])?;
+            let shade_serial = device.create_program_specialised(shaders::SHADE, 8, size_of::<Push>(), AHEAD, &[(0, 1), (1, 1)])?;
+            let scan = device.create_program(shaders::SCAN, 2, 68)?;
+            let clear = device.create_program(shaders::CLEAR, 2, 8)?;
+            let average = device.create_program(shaders::AVERAGE, 2, size_of::<AveragePush>())?;
+
+            // The reciprocals perspective division reads are a table of the host's, uploaded once: their construction rounds in floating point.
+            let table = build_divide_table();
+            let staged = device.create_buffer(table.len() as u64 * 4, Where::Host)?;
+            staged.slice_mut::<i32>()[..table.len()].copy_from_slice(&table);
+            let divide = device.create_buffer(table.len() as u64 * 4, Where::Device)?;
+            device.submit(|c| c.copy(&staged, &divide, 0, 0, 0));
+            device.destroy_buffer(staged);
+            let pictures = Arc::new(Pictures::new(device.pending()));
+            pictures.tell(told);
+            let arena_align_words = (device.min_storage_buffer_offset_alignment().max(4) / 4) as usize;
+            Ok((memory, shade, shade_serial, scan, clear, average, divide, pictures, arena_align_words))
+        };
+        let (memory, shade, shade_serial, scan, clear, average, divide, pictures, arena_align_words) = match build() {
+            Ok(parts) => parts,
+            Err(e) => return Err((picture_out, e)),
+        };
 
         Ok(Box::new(move |device: GpuDevice| {
             let mut made = GpuRasteriser {
-                device,
+                device: ManuallyDrop::new(device),
+                released: false,
+                device_taken: false,
                 shade,
                 shade_serial,
                 scan,
@@ -429,6 +541,8 @@ impl GpuRasteriser {
                 raster_width: 0,
                 raster_height: 0,
                 averaged_pixels: 0,
+                picture_out,
+                picture_slot,
                 pictures,
                 counters: Counters::default(),
             };
@@ -443,6 +557,38 @@ impl GpuRasteriser {
 
     pub fn memory_words(&self) -> u32 {
         self.memory_words
+    }
+
+    /// True when this rasteriser publishes device-resident pictures on a lent Vulkan device.
+    pub fn on_device(&self) -> bool {
+        self.picture_out.as_ref().is_some_and(PictureOut::on_device)
+    }
+
+    /// Live Vulkan buffer and program count on the underlying device, for leak checks in tests.
+    #[cfg(test)]
+    pub fn tally(&self) -> emusen_gpu::Tally {
+        self.device.tally()
+    }
+
+    /// Reallocates only the scaled RDRAM buffer when the scale changes, preserving `PictureOut` and its timeline.
+    pub fn resize_memory(&mut self, scaled_rdram_bytes: usize) -> Result<(), String> {
+        let bytes = (scaled_rdram_bytes as u64 / 2 + 1) * 4;
+        if bytes > self.device.max_buffer_bytes() {
+            return Err(format!("{} binds {} MB at most and the memory at this multiple is {} MB", self.device.name(), self.device.max_buffer_bytes() >> 20, bytes >> 20));
+        }
+        self.device.wait_for_pending();
+        self.pending_finished();
+        for slot in 0..AHEAD {
+            self.device.wait_ahead(slot);
+            self.held[slot] = Held::Free;
+        }
+        let memory = self.device.create_buffer(bytes, Where::Device).map_err(|e| format!("{}: {e}", self.device.name()))?;
+        let old = std::mem::replace(&mut self.memory, memory);
+        self.device.destroy_buffer(old);
+        self.memory_words = (scaled_rdram_bytes / 2) as u32;
+        *self.pictures.device_picture.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.clear();
+        Ok(())
     }
 
     /// What the presenter's thread holds to read the device's pictures.
@@ -982,9 +1128,15 @@ impl GpuRasteriser {
         self.raster.is_some() && self.raster_width == width && self.raster_height == height
     }
 
-    /// `ScanIntoRaster`: the spans cleared, the walk written into the raster if there is one, and the raster averaged and sent back, without waiting (Mars_Gpu.md §15).
+    /// `ScanIntoRaster`: clears spans, walks into the device raster, and reads back the averaged host raster.
     #[allow(clippy::too_many_arguments)]
     pub fn scan_into_raster(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters) {
+        self.scan_into_raster_composed(width, height, side, seed, clear, spans, walk, scan, None);
+    }
+
+    /// Runs `clear`/`scan`/`average` over the device raster, handing directly to `PictureOut` when `compose` is `Some` on a lent device.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scan_into_raster_composed(&mut self, width: usize, height: usize, side: usize, seed: &[u8], clear: bool, spans: &[u32], walk: bool, scan: &ScanParameters, compose: Option<(usize, usize)>) {
         assert!(spans.len() <= MAX_SPANS * 2, "at most {MAX_SPANS} spans a submission");
         let staged = if walk {
             self.finish_pass();
@@ -996,7 +1148,7 @@ impl GpuRasteriser {
         self.pending_finished();
 
         let pixels = width * height;
-        let (columns, rows) = (width / side, height / side);
+        let columns = width / side;
         let fresh = !self.holds_raster(width, height);
         if fresh {
             if let Some(r) = self.raster.take() {
@@ -1006,20 +1158,6 @@ impl GpuRasteriser {
             self.raster_width = width;
             self.raster_height = height;
         }
-        let mut averaged_host = self.pictures.averaged.lock().unwrap_or_else(|e| e.into_inner());
-        if self.averaged.is_none() || self.averaged_pixels != columns * rows {
-            if let Some(a) = self.averaged.take() {
-                self.device.destroy_buffer(a);
-            }
-            if let Some(h) = averaged_host.buffer.take() {
-                self.device.destroy_buffer(h);
-            }
-            self.averaged_pixels = columns * rows;
-            self.averaged = Some(self.device.create_buffer(self.averaged_pixels.max(1) as u64 * 4, Where::Device).expect("an averaged raster"));
-            averaged_host.buffer = Some(self.device.create_buffer(self.averaged_pixels.max(1) as u64 * 4, Where::Host).expect("an averaged raster"));
-        }
-        averaged_host.pixels = self.averaged_pixels;
-
         let seeded = (fresh && seed.len() == pixels * 4).then(|| {
             let buffer = self.device.create_buffer(pixels as u64 * 4, Where::Host).expect("a seed");
             buffer.slice_mut::<u8>()[..seed.len()].copy_from_slice(seed);
@@ -1038,30 +1176,88 @@ impl GpuRasteriser {
         push.flags |= SCAN_RASTER;
         push.raster_pixels = pixels as u32;
         let cleared = ClearPush { count: (spans.len() / 2) as u32, pixels: pixels as u32 };
-        let averaging = AveragePush { width: width as u32, side: side as u32, columns: columns as u32, rows: rows as u32 };
+
+        if let Some((compose_rows, repeat)) = compose.filter(|_| self.on_device()) {
+            let raster = self.raster.as_ref().expect("raster");
+            let mut seeded_done = false;
+            if let Some(seeded) = seeded {
+                self.device.submit(|c| c.copy(&seeded, raster, pixels as u64 * 4, 0, 0));
+                self.device.destroy_buffer(seeded);
+                seeded_done = true;
+            }
+            let out_rows = compose_rows * repeat;
+            let out_pixels = columns * out_rows;
+            let out_bytes = (out_pixels.max(1) as u64) * 4;
+            if compose_rows > 0 && self.averaged.as_ref().is_none_or(|a| a.bytes() < out_bytes) {
+                if let Some(a) = self.averaged.take() {
+                    self.device.destroy_buffer(a);
+                }
+                self.averaged = Some(self.device.create_buffer(round_up(out_bytes), Where::Device).expect("a composed picture"));
+            }
+            if compose_rows > 0 {
+                self.averaged_pixels = out_pixels;
+            }
+            let out = self.picture_out.as_ref().expect("on device");
+            out.tell(self.pictures.told.load(Acquire));
+            let slot = self.picture_slot ^ 1;
+            let averaging = AveragePush { width: width as u32, side: side as u32, columns: columns as u32, rows: compose_rows as u32, repeat: repeat as u32, alpha_or: 0xFF00_0000 };
+            let raster = self.raster.as_ref().expect("raster");
+            let listed = self.spans.as_ref().expect("spans");
+            let averaged = self.averaged.as_ref();
+            let mut handed = Handed::default();
+            let this = &*self;
+            self.device.submit_pending(|c| {
+                this.record_raster_update(c, raster, listed, None, fresh && !seeded_done, clear, &cleared, walk, staged.as_ref(), &push);
+                if compose_rows > 0 {
+                    let averaged = averaged.expect("averaged");
+                    c.dispatch(&this.average, &[raster, averaged], &averaging, (columns as u32).div_ceil(8), (compose_rows as u32).div_ceil(8), 1);
+                    handed = out.hand(c, averaged, out_bytes, slot);
+                }
+            });
+            if compose_rows > 0 {
+                self.picture_slot = slot;
+                let info = HandedPicture {
+                    buffer: out.slot(slot).raw(),
+                    ready: out.ready().expect("on device").raw(),
+                    slot,
+                    value: handed.value,
+                    width: columns as u32,
+                    height: out_rows as u32,
+                };
+                *self.pictures.device_picture.lock().unwrap_or_else(|e| e.into_inner()) = Some(info);
+            }
+            if let Some(staged) = &staged {
+                self.held[staged.slot] = Held::Pending;
+            }
+            if walk {
+                self.counters.scans += 1;
+            }
+            return;
+        }
+
+        let rows = height / side;
+        let mut averaged_host = self.pictures.averaged.lock().unwrap_or_else(|e| e.into_inner());
+        if self.averaged.is_none() || averaged_host.buffer.is_none() || self.averaged_pixels != columns * rows {
+            if let Some(a) = self.averaged.take() {
+                self.device.destroy_buffer(a);
+            }
+            if let Some(h) = averaged_host.buffer.take() {
+                self.device.destroy_buffer(h);
+            }
+            self.averaged_pixels = columns * rows;
+            self.averaged = Some(self.device.create_buffer(self.averaged_pixels.max(1) as u64 * 4, Where::Device).expect("an averaged raster"));
+            averaged_host.buffer = Some(self.device.create_buffer(self.averaged_pixels.max(1) as u64 * 4, Where::Host).expect("an averaged raster"));
+        }
+        averaged_host.pixels = self.averaged_pixels;
+
+        let averaging = AveragePush { width: width as u32, side: side as u32, columns: columns as u32, rows: rows as u32, repeat: 1, alpha_or: 0 };
         let raster = self.raster.as_ref().expect("raster");
         let averaged = self.averaged.as_ref().expect("averaged");
         let host = averaged_host.buffer.as_ref().expect("averaged");
         let listed = self.spans.as_ref().expect("spans");
         let this = &*self;
         self.device.submit_pending(|c| {
-            if let Some(seeded) = &seeded {
-                c.copy(seeded, raster, pixels as u64 * 4, 0, 0);
-            } else if fresh {
-                c.fill(raster, 0);
-            }
-            if clear {
-                c.fill(raster, 0);
-            }
-            if cleared.count > 0 {
-                c.dispatch(&this.clear, &[raster, listed], &cleared, cleared.count, 1, 1);
-            }
-            if walk {
-                if let Some(staged) = &staged {
-                    this.record_passes(c, staged);
-                }
-                c.dispatch(&this.scan, &[&this.memory, raster], &push, push.columns.div_ceil(8), push.rows.div_ceil(8), 1);
-            }
+            this.record_raster_update(c, raster, listed, seeded.as_ref(), fresh, clear, &cleared, walk, staged.as_ref(), &push);
             c.dispatch(&this.average, &[raster, averaged], &averaging, (columns as u32).div_ceil(8), (rows as u32).div_ceil(8), 1);
             c.copy(averaged, host, (columns * rows) as u64 * 4, 0, 0);
         });
@@ -1077,6 +1273,128 @@ impl GpuRasteriser {
         }
         if walk {
             self.counters.scans += 1;
+        }
+    }
+
+    /// Records seed/clear/span-clear and optional shading+scan passes into the persistent device raster.
+    #[allow(clippy::too_many_arguments)]
+    fn record_raster_update(&self, c: &mut Commands, raster: &GpuBuffer, listed: &GpuBuffer, seeded: Option<&GpuBuffer>, fresh: bool, clear: bool, cleared: &ClearPush, walk: bool, staged: Option<&StagedSubmission>, push: &ScanParameters) {
+        if let Some(seeded) = seeded {
+            c.copy(seeded, raster, push.raster_pixels as u64 * 4, 0, 0);
+        } else if fresh {
+            c.fill(raster, 0);
+        }
+        if clear {
+            c.fill(raster, 0);
+        }
+        if cleared.count > 0 {
+            c.dispatch(&self.clear, &[raster, listed], cleared, cleared.count, 1, 1);
+        }
+        if walk {
+            if let Some(staged) = staged {
+                self.record_passes(c, staged);
+            }
+            c.dispatch(&self.scan, &[&self.memory, raster], push, push.columns.div_ceil(8), push.rows.div_ceil(8), 1);
+        }
+    }
+
+    /// Hands the already-composed VRAM picture into the next `PictureOut` slot on unchanged repeat frames.
+    pub fn hand_device_picture(&mut self, width: u32, height: u32) {
+        let bytes = (width as u64) * (height as u64) * 4;
+        if !self.on_device() || bytes == 0 || self.averaged.as_ref().is_none_or(|a| a.bytes() < bytes) {
+            return;
+        }
+        self.device.wait_for_pending();
+        self.pending_finished();
+        let out = self.picture_out.as_ref().expect("on device");
+        let averaged = self.averaged.as_ref().expect("averaged");
+        out.tell(self.pictures.told.load(Acquire));
+        let slot = self.picture_slot ^ 1;
+        let mut handed = Handed::default();
+        self.device.submit_pending(|c| {
+            handed = out.hand(c, averaged, bytes, slot);
+        });
+        let info = HandedPicture {
+            buffer: out.slot(slot).raw(),
+            ready: out.ready().expect("on device").raw(),
+            slot,
+            value: handed.value,
+            width,
+            height,
+        };
+        self.picture_slot = slot;
+        *self.pictures.device_picture.lock().unwrap_or_else(|e| e.into_inner()) = Some(info);
+    }
+
+    /// Copies a device-resident `PictureOut` slot back to host memory on demand for `Core::frame`.
+    pub fn read_back_picture(&mut self, slot: usize, bytes: usize) {
+        if !self.on_device() {
+            return;
+        }
+        self.device.wait_for_pending();
+        self.pending_finished();
+        let copy_bytes = (bytes as u64).max(4);
+        let mut readback = self.pictures.readback.lock().unwrap_or_else(|e| e.into_inner());
+        if readback.buffer.as_ref().is_none_or(|b| b.bytes() < copy_bytes) {
+            if let Some(old) = readback.buffer.take() {
+                self.device.destroy_buffer(old);
+            }
+            readback.buffer = Some(self.device.create_buffer(round_up(copy_bytes), Where::Host).expect("a picture readback"));
+        }
+        readback.pixels = bytes;
+        let out = self.picture_out.as_ref().expect("on device");
+        let host = readback.buffer.as_ref().expect("readback");
+        self.device.submit(|c| c.copy(out.slot(slot), host, copy_bytes, 0, 0));
+    }
+    /// Tears down rasteriser buffers and programs while keeping a lent `GpuDevice` and `PictureOut` alive for reuse.
+    pub fn into_parked(mut self) -> Option<ParkedLent> {
+        if !self.on_device() {
+            return None;
+        }
+        self.release_resources();
+        let picture_out = self.picture_out.take();
+        let picture_slot = self.picture_slot;
+        let told = self.pictures.told.load(Acquire);
+        self.device_taken = true;
+        // SAFETY: `device` is taken once here and `Drop` skips dropping it when `device_taken` is true.
+        let device = unsafe { ManuallyDrop::take(&mut self.device) };
+        Some(ParkedLent { device: Some(device), picture_out, picture_slot, told })
+    }
+
+    fn release_resources(&mut self) {
+        if self.released {
+            return;
+        }
+        self.released = true;
+        self.device.wait_for_pending();
+        for slot in 0..AHEAD {
+            self.device.wait_ahead(slot);
+        }
+        for buffer in [self.raster.take(), self.averaged.take(), self.spans.take(), self.readback.take()].into_iter().flatten() {
+            self.device.destroy_buffer(buffer);
+        }
+        for staged in &mut self.arenas {
+            for buffer in [staged.host.take(), staged.device.take()].into_iter().flatten() {
+                self.device.destroy_buffer(buffer);
+            }
+        }
+        for picture in [&self.pictures.scanned[0], &self.pictures.scanned[1], &self.pictures.averaged, &self.pictures.readback] {
+            if let Some(buffer) = picture.lock().unwrap_or_else(|e| e.into_inner()).buffer.take() {
+                self.device.destroy_buffer(buffer);
+            }
+        }
+        // SAFETY: each program and core buffer is destroyed once here, before `self.device` drops.
+        unsafe {
+            let (shade, shade_serial) = (std::ptr::read(&self.shade), std::ptr::read(&self.shade_serial));
+            let (scan, clear, average) = (std::ptr::read(&self.scan), std::ptr::read(&self.clear), std::ptr::read(&self.average));
+            let (memory, divide) = (std::ptr::read(&self.memory), std::ptr::read(&self.divide));
+            self.device.destroy_program(shade);
+            self.device.destroy_program(shade_serial);
+            self.device.destroy_program(scan);
+            self.device.destroy_program(clear);
+            self.device.destroy_program(average);
+            self.device.destroy_buffer(memory);
+            self.device.destroy_buffer(divide);
         }
     }
 }
@@ -1098,35 +1416,13 @@ struct StagedSubmission {
 
 impl Drop for GpuRasteriser {
     fn drop(&mut self) {
-        self.device.wait_for_pending();
-        for slot in 0..AHEAD {
-            self.device.wait_ahead(slot);
+        self.release_resources();
+        if let Some(out) = self.picture_out.take() {
+            out.destroy(&self.device);
         }
-        for buffer in [self.raster.take(), self.averaged.take(), self.spans.take(), self.readback.take()].into_iter().flatten() {
-            self.device.destroy_buffer(buffer);
-        }
-        for staged in &mut self.arenas {
-            for buffer in [staged.host.take(), staged.device.take()].into_iter().flatten() {
-                self.device.destroy_buffer(buffer);
-            }
-        }
-        for picture in [&self.pictures.scanned[0], &self.pictures.scanned[1], &self.pictures.averaged] {
-            if let Some(buffer) = picture.lock().unwrap_or_else(|e| e.into_inner()).buffer.take() {
-                self.device.destroy_buffer(buffer);
-            }
-        }
-        // SAFETY: the programs and the two buffers are destroyed once, here, before the device that made them.
-        unsafe {
-            let (shade, shade_serial) = (std::ptr::read(&self.shade), std::ptr::read(&self.shade_serial));
-            let (scan, clear, average) = (std::ptr::read(&self.scan), std::ptr::read(&self.clear), std::ptr::read(&self.average));
-            let (memory, divide) = (std::ptr::read(&self.memory), std::ptr::read(&self.divide));
-            self.device.destroy_program(shade);
-            self.device.destroy_program(shade_serial);
-            self.device.destroy_program(scan);
-            self.device.destroy_program(clear);
-            self.device.destroy_program(average);
-            self.device.destroy_buffer(memory);
-            self.device.destroy_buffer(divide);
+        if !self.device_taken {
+            // SAFETY: `device` was not moved into `ParkedLent` and all resources above are destroyed.
+            unsafe { ManuallyDrop::drop(&mut self.device) };
         }
     }
 }

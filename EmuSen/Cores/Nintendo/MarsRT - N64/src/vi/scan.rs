@@ -87,6 +87,10 @@ pub struct Scanout {
     device_raster: bool,
     device_lit: DeviceLit,
     shown_from_device: bool,
+    /// True when the currently shown frame lives in the lent device's `PictureOut` rather than `frame`.
+    pub device_picture: bool,
+    /// Timeline value of the device-resident picture last read back into `frame` on demand.
+    pub device_readback_value: u64,
     /// `_seedValid` inverted, so that the default is valid: the host raster at the multiple may seed the device's when the averaging moves there.
     seed_stale: bool,
 }
@@ -114,6 +118,8 @@ impl Scanout {
     /// `ScanJob.Forget`: a loaded state's first deferred scan walks, since the raster it presents is not the last walk's.
     pub fn forget(&mut self) {
         self.capture.shape = None;
+        self.device_picture = false;
+        self.device_readback_value = 0;
     }
 
     /// `JoinPresentation`: the walk out, if one is, finished and its picture made the shown one; true when it was.
@@ -130,6 +136,8 @@ impl Scanout {
         self.walker = work.walker;
         self.capture = work.capture;
         self.shown_from_device = work.shown_from_device;
+        self.device_picture = false;
+        self.device_readback_value = 0;
         self.pending = std::mem::replace(&mut self.frame, work.frame);
         (self.width, self.height, self.row_repeat) = work.shown;
         true
@@ -514,10 +522,21 @@ pub fn scan(vi: &mut Vi, rdram: &[u8], hidden: &[u8], out: &mut Scanout) -> bool
     walked
 }
 
-/// `MarsCore.Present`: the scan at once; with a drain running, the walk waits for the lines it can reach (site 8) and reads those alone.
-/// At a multiple it reads the live shadow whole, whose bytes for those lines the same words drew (Mars_Video.md §2.9), or the device
-/// walks its own memory and the picture is written into the raster here (Mars_Gpu.md §13).
+/// Walks a live `bus.rdram` slice into `out.rasters` on the host thread, returning `shown_from_device`.
+fn walk_live_host(bus: &MemoryBus, out: &mut Scanout, job: &Job, from: u32, count: u32, use_scaled: bool) -> bool {
+    let (at, n) = (from as usize, count as usize);
+    let view = View { rdram: &bus.rdram[at..at + n], hidden: &bus.rdram_hidden[at / 2..(at + n) / 2], base: from, length: bus.rdram.len() as u32 };
+    let shadow = &bus.dp.multiple.0;
+    let scaled = (use_scaled && job.scale > 1).then(|| View::whole(&shadow.rdram, &shadow.hidden));
+    let pictures = use_scaled.then(|| shadow.pictures()).flatten();
+    walk(&mut out.walker, None, &mut out.rasters, job, view, scaled, use_scaled && out.capture.device_scanned, out.device_raster, pictures.as_deref())
+}
+
+/// `MarsCore.Present`: immediate scan-out, keeping scaled frames on-device when a lent Vulkan device is active.
 pub fn present_now(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
+    if bus.dp.multiple.on_device() {
+        return present_now_device(bus, out);
+    }
     out.join();
     out.ensure_raster();
     let rdram_len = bus.rdram.len();
@@ -534,29 +553,114 @@ pub fn present_now(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
                 let (scaled_from, scaled_count) = reach_scaled(&job, bus.dp.multiple.rdram.len() as u32);
                 bus.dp.read_back_scaled(scaled_from, scaled_count);
             }
-            let (at, n) = (from as usize, count as usize);
-            let view = View { rdram: &bus.rdram[at..at + n], hidden: &bus.rdram_hidden[at / 2..(at + n) / 2], base: from, length: bus.rdram.len() as u32 };
-            let shadow = &bus.dp.multiple.0;
-            let scaled = (job.scale > 1).then(|| View::whole(&shadow.rdram, &shadow.hidden));
-            let pictures = shadow.pictures();
-            out.shown_from_device = walk(&mut out.walker, None, &mut out.rasters, &job, view, scaled, out.capture.device_scanned, out.device_raster, pictures.as_deref());
+            out.shown_from_device = walk_live_host(bus, out, &job, from, count, true);
             true
         }
         None => false,
     };
+    out.device_picture = false;
+    out.device_readback_value = 0;
     let pictures = bus.dp.multiple.pictures();
     compose(&bus.vi, out, pictures.as_deref());
     Presented { walked, replaced: true }
 }
 
-/// `MarsCore.PresentDeferred`: the last walk joined, then this scan prepared and captured here and walked and composed on the presenter.
-pub fn present_deferred(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
+/// Joins any prior deferred walk, ensures the raster, runs `prepare`, and reads VI frame shape.
+fn prepare_present(bus: &mut MemoryBus, out: &mut Scanout) -> (bool, Option<Job>, usize, bool, bool) {
     let replaced = out.join();
     out.ensure_raster();
     let rdram_len = bus.rdram.len();
     let (job, edited) = prepare(&mut bus.vi, Some(Source { dp: &mut bus.dp, page_gen: &bus.page_gen, rdp_page_gen: &bus.rdp_page_gen, rdram_len }), out);
     out.raster_edited |= edited;
-    let (rows, serrate, repeat_rows) = (frame_height(&bus.vi.registers), serrate(&bus.vi.registers), out.repeat_rows);
+    (replaced, job, frame_height(&bus.vi.registers), serrate(&bus.vi.registers), out.repeat_rows)
+}
+
+/// Zero-copy immediate scan-out onto a host-lent Vulkan device, falling back to host 1x whenever `shown_scale == 1`.
+fn present_now_device(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
+    let (_, job, rows, serrate, repeat_rows) = prepare_present(bus, out);
+    let repeat = if serrate || !repeat_rows { 1 } else { 2 };
+    let row_repeat = if serrate || repeat_rows { 1 } else { 2 };
+
+    match job {
+        Some(job) if job.scale > 1 && bus.dp.multiple.can_scan_out() => {
+            let (from, count) = capture_range(bus, &job);
+            let averaging = effective_averaging(job.scale, out.average);
+            let shown_scale = (job.scale / averaging) as usize;
+            let width = (RASTER_WIDTH * shown_scale) as u32;
+            let compose_rows = rows * shown_scale;
+            let height = (compose_rows * repeat) as u32;
+            let shape = Shape { job, from, count, can_scan_out: true };
+            let repeats = out.capture.repeats(shape, bus);
+            out.repeated_captures += repeats as i64;
+            let same_device_picture = repeats
+                && !out.walk_repeats
+                && !out.raster_edited
+                && out.shown_from_device
+                && out.device_picture
+                && out.capture.device_scan_at == bus.dp.multiple.scan_outs
+                && !out.raster_edits_pending()
+                && (out.width, out.height, out.row_repeat) == (width, height, row_repeat);
+            if same_device_picture {
+                out.repeated_scans += 1;
+                bus.dp.hand_device_picture(width, height);
+                out.device_readback_value = 0;
+                return Presented { walked: false, replaced: true };
+            }
+            out.capture.take(bus, from, count);
+            out.capture.shape = Some(shape);
+            out.raster_edited = false;
+            out.rasters.output_scale = job.scale;
+            publish_raster(bus, out, Some((&job, from, count)), Some((compose_rows, repeat)));
+            out.shown_from_device = true;
+            out.device_picture = true;
+            out.device_readback_value = 0;
+            (out.width, out.height, out.row_repeat) = (width, height, row_repeat);
+            Presented { walked: true, replaced: true }
+        }
+        Some(job) => {
+            out.capture.shape = None;
+            out.raster_edited = false;
+            let (from, count) = capture_range(bus, &job);
+            out.shown_from_device = walk_live_host(bus, out, &job, from, count, false);
+            out.device_picture = false;
+            out.device_readback_value = 0;
+            compose(&bus.vi, out, None);
+            Presented { walked: true, replaced: true }
+        }
+        None => {
+            out.raster_edited = false;
+            if out.shown_from_device && bus.dp.scaled_drawn() && out.device_raster {
+                let output_scale = out.rasters.output_scale.max(1);
+                let averaging = effective_averaging(output_scale, out.average);
+                let shown_scale = (output_scale / averaging) as usize;
+                let width = (RASTER_WIDTH * shown_scale) as u32;
+                let compose_rows = rows * shown_scale;
+                let height = (compose_rows * repeat) as u32;
+                if out.raster_edits_pending() || !out.device_picture || (out.width, out.height) != (width, height) {
+                    publish_raster(bus, out, None, Some((compose_rows, repeat)));
+                } else {
+                    bus.dp.hand_device_picture(width, height);
+                }
+                out.device_picture = true;
+                out.device_readback_value = 0;
+                (out.width, out.height, out.row_repeat) = (width, height, row_repeat);
+            } else {
+                if out.device_raster && out.raster_edits_pending() {
+                    publish_raster_on(&mut bus.dp, out, None, Some((0, 1)));
+                }
+                out.shown_from_device = false;
+                out.device_picture = false;
+                out.device_readback_value = 0;
+                compose(&bus.vi, out, None);
+            }
+            Presented { walked: false, replaced: true }
+        }
+    }
+}
+
+/// `MarsCore.PresentDeferred`: the last walk joined, then this scan prepared and captured here and walked and composed on the presenter.
+pub fn present_deferred(bus: &mut MemoryBus, out: &mut Scanout) -> Presented {
+    let (replaced, job, rows, serrate, repeat_rows) = prepare_present(bus, out);
 
     if let Some(job) = job {
         let (from, count) = capture_range(bus, &job);
@@ -783,10 +887,10 @@ fn write_device_and_compose_band(picture: &Picture, raster_chunk: &mut [u8], fra
     }
 }
 
-/// `Vi.DeviceScan`: the walk's parameters for the device, which walks exactly what `Walk` would over the same memory (Mars_Gpu.md §13); into the raster when it averages there.
+/// `Vi.DeviceScan`: submits the VI walk over scaled VRAM, into the device raster when averaged or on a lent device.
 fn device_scan(bus: &mut MemoryBus, out: &mut Scanout, job: &Job, from: u32, count: u32) {
     if out.device_raster {
-        publish_raster(bus, out, Some((job, from, count)));
+        publish_raster(bus, out, Some((job, from, count)), None);
         return;
     }
     bus.dp.scan_out_range(&scan_parameters_of(job), Some((from, count)));
@@ -811,12 +915,10 @@ fn scan_parameters_of(job: &Job) -> ScanParameters {
     }
 }
 
-/// `Vi.PublishRaster`: the clears, the walk if there is one, and the average, as one submission the deferred thread waits for (Mars_Gpu.md §15).
-fn publish_raster(bus: &mut MemoryBus, out: &mut Scanout, walked: Option<(&Job, u32, u32)>) {
+/// `Vi.PublishRaster`: clears spans, runs the walk if any, and averages or hands to `PictureOut` in one submission.
+fn publish_raster(bus: &mut MemoryBus, out: &mut Scanout, walked: Option<(&Job, u32, u32)>, compose: Option<(usize, usize)>) {
     let n = bus.dp.scale() as usize;
     let (width, height) = (RASTER_WIDTH * n, RASTER_HEIGHT * n);
-    // Entering, the host's raster seeds the device's, which takes it only when it holds no raster of this size; leaving, the host's is
-    // stale and is cleared, as a blank would (Mars_Gpu.md §15). The device is not asked here, since the drain's leader may hold it (§6.15).
     let seeding = !out.seed_stale && out.rasters.scale as usize == n && out.rasters.scaled.len() == width * height * 4;
     out.seed_stale = true;
     let mut scan = ScanParameters::default();
@@ -830,7 +932,8 @@ fn publish_raster(bus: &mut MemoryBus, out: &mut Scanout, walked: Option<(&Job, 
         (from, count)
     });
     let seed: &[u8] = if seeding { &out.rasters.scaled } else { &[] };
-    bus.dp.scan_into_raster(width, height, out.average as usize, seed, out.device_clear, &out.device_spans, walked.is_some(), &scan, range);
+    let side = effective_averaging(bus.dp.scale(), out.average) as usize;
+    bus.dp.scan_into_raster(width, height, side, seed, out.device_clear, &out.device_spans, walked.is_some(), &scan, range, compose);
     out.device_spans.clear();
     out.device_clear = false;
     if let Some((job, _, _)) = walked {
@@ -918,18 +1021,20 @@ fn frame_height(r: &[u32; 14]) -> usize {
 /// `Vi.Prepare`: the device followed, then the geometry, the blank rule and the borders; the job when a walk is due, and whether a raster changed.
 /// Without an interface (the scan-out's own tests) the scale is one and there is no device.
 fn prepare(vi: &mut Vi, mut source: Option<Source<'_>>, out: &mut Scanout) -> (Option<Job>, bool) {
-    let (scale, drawn_scale, can_scan_out) = match source.as_mut() {
-        Some(source) => (shown_scale(vi, source), source.dp.scale(), source.dp.multiple.can_scan_out()),
-        None => (1, 1, false),
+    let (scale, drawn_scale, can_scan_out, on_device) = match source.as_mut() {
+        Some(source) => (shown_scale(vi, source), source.dp.scale(), source.dp.multiple.can_scan_out(), source.dp.multiple.on_device()),
+        None => (1, 1, false, false),
     };
 
-    // `FollowTheDevice`: entering, the host's raster seeds the device's; leaving, the host's is stale and is cleared, as a blank would (Mars_Gpu.md §15).
-    let device = out.average > 1 && can_scan_out && drawn_scale % out.average == 0;
+    let avg = out.average.max(1);
+    let device = (avg > 1 || on_device) && can_scan_out && drawn_scale % avg == 0;
     if out.device_raster && !device {
         out.rasters.scaled.fill(0);
         out.device_spans.clear();
         out.device_clear = false;
         out.shown_from_device = false;
+        out.device_picture = false;
+        out.device_readback_value = 0;
         out.seed_stale = false;
         out.device_lit.scale = 0;
     } else if device && (!out.device_raster || out.device_lit.scale != drawn_scale) {
@@ -948,23 +1053,28 @@ fn prepare(vi: &mut Vi, mut source: Option<Source<'_>>, out: &mut Scanout) -> (O
     if let Some(source) = source
         && out.device_raster
     {
-        // Nothing is walked, but what was darkened must still reach the raster the device averages; and a list too long for one submission goes early.
-        if (job.is_none() && !signal && out.raster_edits_pending()) || out.device_spans.len() / 2 >= MAX_SPANS - drawn_scale as usize {
-            publish_raster_on(source.dp, out, None);
+        let overflow = out.device_spans.len() / 2 >= MAX_SPANS - drawn_scale as usize;
+        if on_device {
+            if overflow {
+                publish_raster_on(source.dp, out, None, Some((0, 1)));
+            }
+        } else if (job.is_none() && !signal && out.raster_edits_pending()) || overflow {
+            publish_raster_on(source.dp, out, None, None);
         }
     }
     (job, edited)
 }
 
-/// `publish_raster` with the interface alone, for the clears of a scan with no signal.
-fn publish_raster_on(dp: &mut DpInterface, out: &mut Scanout, job: Option<&Job>) {
+/// `publish_raster` with the interface alone, for the clears of a scan with no signal or span overflow.
+fn publish_raster_on(dp: &mut DpInterface, out: &mut Scanout, job: Option<&Job>, compose: Option<(usize, usize)>) {
     let n = dp.scale() as usize;
     let (width, height) = (RASTER_WIDTH * n, RASTER_HEIGHT * n);
     let seeding = !out.seed_stale && out.rasters.scale as usize == n && out.rasters.scaled.len() == width * height * 4;
     out.seed_stale = true;
     let seed: &[u8] = if seeding { &out.rasters.scaled } else { &[] };
     let scan = ScanParameters::default();
-    dp.scan_into_raster(width, height, out.average as usize, seed, out.device_clear, &out.device_spans, job.is_some(), &scan, None);
+    let side = effective_averaging(dp.scale(), out.average) as usize;
+    dp.scan_into_raster(width, height, side, seed, out.device_clear, &out.device_spans, job.is_some(), &scan, None, compose);
     out.device_spans.clear();
     out.device_clear = false;
 }

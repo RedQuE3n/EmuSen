@@ -1842,4 +1842,471 @@ fn pause_while_kept_loads_full_drains_without_deadlocking() {
     m.join_rdp();
     assert_identical(&at_once, &shadow(&mut m), "after snapshot pause with full load queue");
 }
+
+/// Minimal raw Vulkan 1.2 lender for verifying MarsRT's `DEVICE_PICTURE` without extra crate deps.
+mod raw_vk {
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    use std::ptr::{null, null_mut};
+
+    pub type Gipa = unsafe extern "C" fn(usize, *const c_char) -> Option<unsafe extern "C" fn()>;
+    type Gdpa = unsafe extern "C" fn(usize, *const c_char) -> Option<unsafe extern "C" fn()>;
+
+    #[cfg(target_os = "linux")]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+    }
+
+    #[repr(C)]
+    struct AppInfo { s: u32, next: *const c_void, app: *const c_char, app_v: u32, eng: *const c_char, eng_v: u32, api: u32 }
+    #[repr(C)]
+    struct InstInfo { s: u32, next: *const c_void, flags: u32, app: *const AppInfo, lc: u32, l: *const *const c_char, ec: u32, e: *const *const c_char }
+    #[repr(C)]
+    struct PhysProps { api: u32, driver: u32, vendor: u32, dev: u32, kind: u32, _rest: [u64; 128] }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct QfProps { flags: u32, count: u32, ts: u32, gran: [u32; 3] }
+    #[repr(C)]
+    struct QueueInfo { s: u32, next: *const c_void, flags: u32, family: u32, count: u32, prio: *const f32 }
+    #[repr(C)]
+    struct TlFeat { s: u32, next: *mut c_void, timeline: u32 }
+    #[repr(C)]
+    struct DevInfo { s: u32, next: *const c_void, flags: u32, qc: u32, q: *const QueueInfo, lc: u32, l: *const *const c_char, ec: u32, e: *const *const c_char, feat: *const c_void }
+    #[repr(C)]
+    struct PoolInfo { s: u32, next: *const c_void, flags: u32, family: u32 }
+    #[repr(C)]
+    struct CmdAlloc { s: u32, next: *const c_void, pool: u64, level: u32, count: u32 }
+    #[repr(C)]
+    struct CmdBegin { s: u32, next: *const c_void, flags: u32, inh: *const c_void }
+    #[repr(C)]
+    struct FenceInfo { s: u32, next: *const c_void, flags: u32 }
+    #[repr(C)]
+    struct SemType { s: u32, next: *const c_void, kind: u32, init: u64 }
+    #[repr(C)]
+    struct SemInfo { s: u32, next: *const c_void, flags: u32 }
+    #[repr(C)]
+    struct SemSig { s: u32, next: *const c_void, sem: u64, val: u64 }
+    #[repr(C)]
+    struct BufInfo { s: u32, next: *const c_void, flags: u32, size: u64, usage: u32, mode: u32, qfc: u32, qf: *const u32 }
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemReq { size: u64, align: u64, bits: u32 }
+    #[repr(C)]
+    struct MemAlloc { s: u32, next: *const c_void, size: u64, idx: u32 }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MemType { flags: u32, heap: u32 }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MemHeap { size: u64, flags: u32 }
+    #[repr(C)]
+    struct MemProps { tc: u32, types: [MemType; 32], hc: u32, heaps: [MemHeap; 16] }
+    #[repr(C)]
+    struct BufCopy { src: u64, dst: u64, size: u64 }
+    #[repr(C)]
+    struct Barrier { s: u32, next: *const c_void, src: u32, dst: u32 }
+    #[repr(C)]
+    struct TlSubmit { s: u32, next: *const c_void, wc: u32, wv: *const u64, sc: u32, sv: *const u64 }
+    #[repr(C)]
+    struct Submit { s: u32, next: *const c_void, wc: u32, ws: *const u64, wm: *const u32, cc: u32, cb: *const usize, sc: u32, ss: *const u64 }
+
+    unsafe fn inst_fn<T>(gipa: Gipa, inst: usize, name: &CStr) -> T {
+        let f = unsafe { gipa(inst, name.as_ptr()) }.unwrap_or_else(|| panic!("missing {name:?}"));
+        unsafe { std::mem::transmute_copy(&f) }
+    }
+
+    unsafe fn dev_fn<T>(gdpa: Gdpa, dev: usize, name: &CStr) -> T {
+        let f = unsafe { gdpa(dev, name.as_ptr()) }.unwrap_or_else(|| panic!("missing {name:?}"));
+        unsafe { std::mem::transmute_copy(&f) }
+    }
+
+    pub struct TestLender {
+        lib: *mut c_void,
+        gipa: Gipa,
+        gdpa: Gdpa,
+        instance: usize,
+        physical: usize,
+        device: usize,
+        api: u32,
+        host_family: u32,
+        host_queue: usize,
+        lent_family: u32,
+        lent_index: u32,
+        pool: u64,
+        cmd: usize,
+        fence: u64,
+        done: u64,
+        released: u64,
+        memory: MemProps,
+    }
+
+    impl TestLender {
+        pub fn new() -> Self {
+            unsafe {
+                let lib = dlopen(c"libvulkan.so.1".as_ptr(), 1);
+                assert!(!lib.is_null(), "libvulkan.so.1 required");
+                let raw = dlsym(lib, c"vkGetInstanceProcAddr".as_ptr());
+                assert!(!raw.is_null(), "vkGetInstanceProcAddr");
+                let gipa: Gipa = std::mem::transmute(raw);
+                let create_inst: unsafe extern "C" fn(*const InstInfo, *const c_void, *mut usize) -> i32 = inst_fn(gipa, 0, c"vkCreateInstance");
+                let app = AppInfo { s: 0, next: null(), app: null(), app_v: 0, eng: null(), eng_v: 0, api: (1 << 22) | (2 << 12) };
+                let ii = InstInfo { s: 1, next: null(), flags: 0, app: &app, lc: 0, l: null(), ec: 0, e: null() };
+                let mut instance = 0usize;
+                assert_eq!(create_inst(&ii, null(), &mut instance), 0);
+
+                let enum_pd: unsafe extern "C" fn(usize, *mut u32, *mut usize) -> i32 = inst_fn(gipa, instance, c"vkEnumeratePhysicalDevices");
+                let get_props: unsafe extern "C" fn(usize, *mut PhysProps) = inst_fn(gipa, instance, c"vkGetPhysicalDeviceProperties");
+                let get_qf: unsafe extern "C" fn(usize, *mut u32, *mut QfProps) = inst_fn(gipa, instance, c"vkGetPhysicalDeviceQueueFamilyProperties");
+                let get_mem: unsafe extern "C" fn(usize, *mut MemProps) = inst_fn(gipa, instance, c"vkGetPhysicalDeviceMemoryProperties");
+                let create_dev: unsafe extern "C" fn(usize, *const DevInfo, *const c_void, *mut usize) -> i32 = inst_fn(gipa, instance, c"vkCreateDevice");
+                let gdpa: Gdpa = inst_fn(gipa, instance, c"vkGetDeviceProcAddr");
+
+                let mut n = 0u32;
+                assert_eq!(enum_pd(instance, &mut n, null_mut()), 0);
+                let mut gpus = vec![0usize; n as usize];
+                assert_eq!(enum_pd(instance, &mut n, gpus.as_mut_ptr()), 0);
+                gpus.sort_by_key(|&p| {
+                    let mut pr: PhysProps = std::mem::zeroed();
+                    get_props(p, &mut pr);
+                    pr.kind != 2
+                });
+                let (physical, api, host_family, lent_family, lent_index) = gpus
+                    .into_iter()
+                    .find_map(|p| {
+                        let mut pr: PhysProps = std::mem::zeroed();
+                        get_props(p, &mut pr);
+                        if (pr.api >> 22) == 1 && ((pr.api >> 12) & 0x3FF) < 2 {
+                            return None;
+                        }
+                        let mut qn = 0u32;
+                        get_qf(p, &mut qn, null_mut());
+                        let mut qf = vec![QfProps::default(); qn as usize];
+                        get_qf(p, &mut qn, qf.as_mut_ptr());
+                        let host = qf.iter().position(|q| (q.flags & 3) == 3)?;
+                        let (lf, li) = qf
+                            .iter()
+                            .enumerate()
+                            .find(|&(i, q)| i != host && (q.flags & 2) != 0)
+                            .map(|(i, _)| (i as u32, 0))
+                            .or_else(|| (qf[host].count > 1).then_some((host as u32, 1)))?;
+                        Some((p, pr.api, host as u32, lf, li))
+                    })
+                    .expect("Vulkan 1.2 device with a second compute queue");
+
+                let prio = [1.0f32, 1.0];
+                let mut qinfos = vec![QueueInfo { s: 2, next: null(), flags: 0, family: host_family, count: if lent_family == host_family { 2 } else { 1 }, prio: prio.as_ptr() }];
+                if lent_family != host_family {
+                    qinfos.push(QueueInfo { s: 2, next: null(), flags: 0, family: lent_family, count: 1, prio: prio.as_ptr() });
+                }
+                let mut tl = TlFeat { s: 1_000_207_000, next: null_mut(), timeline: 1 };
+                let di = DevInfo { s: 3, next: (&mut tl as *mut TlFeat).cast(), flags: 0, qc: qinfos.len() as u32, q: qinfos.as_ptr(), lc: 0, l: null(), ec: 0, e: null(), feat: null() };
+                let mut device = 0usize;
+                assert_eq!(create_dev(physical, &di, null(), &mut device), 0);
+
+                let get_q: unsafe extern "C" fn(usize, u32, u32, *mut usize) = dev_fn(gdpa, device, c"vkGetDeviceQueue");
+                let mut host_queue = 0usize;
+                get_q(device, host_family, 0, &mut host_queue);
+                let create_pool: unsafe extern "C" fn(usize, *const PoolInfo, *const c_void, *mut u64) -> i32 = dev_fn(gdpa, device, c"vkCreateCommandPool");
+                let mut pool = 0u64;
+                assert_eq!(create_pool(device, &PoolInfo { s: 39, next: null(), flags: 2, family: host_family }, null(), &mut pool), 0);
+                let alloc_cb: unsafe extern "C" fn(usize, *const CmdAlloc, *mut usize) -> i32 = dev_fn(gdpa, device, c"vkAllocateCommandBuffers");
+                let mut cmd = 0usize;
+                assert_eq!(alloc_cb(device, &CmdAlloc { s: 40, next: null(), pool, level: 0, count: 1 }, &mut cmd), 0);
+                let create_fence: unsafe extern "C" fn(usize, *const FenceInfo, *const c_void, *mut u64) -> i32 = dev_fn(gdpa, device, c"vkCreateFence");
+                let mut fence = 0u64;
+                assert_eq!(create_fence(device, &FenceInfo { s: 8, next: null(), flags: 0 }, null(), &mut fence), 0);
+                let create_sem: unsafe extern "C" fn(usize, *const SemInfo, *const c_void, *mut u64) -> i32 = dev_fn(gdpa, device, c"vkCreateSemaphore");
+                let st = SemType { s: 1_000_207_002, next: null(), kind: 1, init: 0 };
+                let mut done = 0u64;
+                assert_eq!(create_sem(device, &SemInfo { s: 9, next: (&st as *const SemType).cast(), flags: 0 }, null(), &mut done), 0);
+                let mut memory: MemProps = std::mem::zeroed();
+                get_mem(physical, &mut memory);
+                TestLender { lib, gipa, gdpa, instance, physical, device, api, host_family, host_queue, lent_family, lent_index, pool, cmd, fence, done, released: 0, memory }
+            }
+        }
+
+        pub fn lend(&self) -> emusen_native::core::DeviceLend {
+            emusen_native::core::DeviceLend {
+                size: std::mem::size_of::<emusen_native::core::DeviceLend>() as u32,
+                api_version: self.api,
+                // SAFETY: ABI carries vkGetInstanceProcAddr as an opaque C function pointer.
+                get_instance_proc_addr: Some(unsafe { std::mem::transmute::<Gipa, unsafe extern "C" fn()>(self.gipa) }),
+                instance: self.instance as u64,
+                physical_device: self.physical as u64,
+                device: self.device as u64,
+                queue_family: self.lent_family,
+                queue_index: self.lent_index,
+                host_queue_family: self.host_family,
+                reserved: 0,
+                done: self.done,
+            }
+        }
+
+        pub fn read(&mut self, df: &emusen_native::core::DeviceFrame, release: bool) -> Vec<u8> {
+            unsafe {
+                let bytes = (df.height as u64) * (df.stride as u64);
+                let create_buf: unsafe extern "C" fn(usize, *const BufInfo, *const c_void, *mut u64) -> i32 = dev_fn(self.gdpa, self.device, c"vkCreateBuffer");
+                let get_req: unsafe extern "C" fn(usize, u64, *mut MemReq) = dev_fn(self.gdpa, self.device, c"vkGetBufferMemoryRequirements");
+                let alloc_mem: unsafe extern "C" fn(usize, *const MemAlloc, *const c_void, *mut u64) -> i32 = dev_fn(self.gdpa, self.device, c"vkAllocateMemory");
+                let bind_mem: unsafe extern "C" fn(usize, u64, u64, u64) -> i32 = dev_fn(self.gdpa, self.device, c"vkBindBufferMemory");
+                let map_mem: unsafe extern "C" fn(usize, u64, u64, u64, u32, *mut *mut c_void) -> i32 = dev_fn(self.gdpa, self.device, c"vkMapMemory");
+                let unmap_mem: unsafe extern "C" fn(usize, u64) = dev_fn(self.gdpa, self.device, c"vkUnmapMemory");
+                let destroy_buf: unsafe extern "C" fn(usize, u64, *const c_void) = dev_fn(self.gdpa, self.device, c"vkDestroyBuffer");
+                let free_mem: unsafe extern "C" fn(usize, u64, *const c_void) = dev_fn(self.gdpa, self.device, c"vkFreeMemory");
+                let reset_cb: unsafe extern "C" fn(usize, u32) -> i32 = dev_fn(self.gdpa, self.device, c"vkResetCommandBuffer");
+                let begin_cb: unsafe extern "C" fn(usize, *const CmdBegin) -> i32 = dev_fn(self.gdpa, self.device, c"vkBeginCommandBuffer");
+                let copy_buf: unsafe extern "C" fn(usize, u64, u64, u32, *const BufCopy) = dev_fn(self.gdpa, self.device, c"vkCmdCopyBuffer");
+                let barrier: unsafe extern "C" fn(usize, u32, u32, u32, u32, *const Barrier, u32, *const c_void, u32, *const c_void) = dev_fn(self.gdpa, self.device, c"vkCmdPipelineBarrier");
+                let end_cb: unsafe extern "C" fn(usize) -> i32 = dev_fn(self.gdpa, self.device, c"vkEndCommandBuffer");
+                let submit_q: unsafe extern "C" fn(usize, u32, *const Submit, u64) -> i32 = dev_fn(self.gdpa, self.device, c"vkQueueSubmit");
+                let wait_f: unsafe extern "C" fn(usize, u32, *const u64, u32, u64) -> i32 = dev_fn(self.gdpa, self.device, c"vkWaitForFences");
+                let reset_f: unsafe extern "C" fn(usize, u32, *const u64) -> i32 = dev_fn(self.gdpa, self.device, c"vkResetFences");
+
+                let mut buf = 0u64;
+                assert_eq!(create_buf(self.device, &BufInfo { s: 12, next: null(), flags: 0, size: bytes.max(4), usage: 2, mode: 0, qfc: 0, qf: null() }, null(), &mut buf), 0);
+                let mut req = MemReq::default();
+                get_req(self.device, buf, &mut req);
+                let idx = (0..self.memory.tc).find(|&i| (req.bits & (1 << i)) != 0 && (self.memory.types[i as usize].flags & 6) == 6).expect("host mem");
+                let mut mem = 0u64;
+                assert_eq!(alloc_mem(self.device, &MemAlloc { s: 5, next: null(), size: req.size, idx }, null(), &mut mem), 0);
+                assert_eq!(bind_mem(self.device, buf, mem, 0), 0);
+                let mut mapped = null_mut();
+                assert_eq!(map_mem(self.device, mem, 0, u64::MAX, 0, &mut mapped), 0);
+
+                assert_eq!(reset_cb(self.cmd, 0), 0);
+                assert_eq!(begin_cb(self.cmd, &CmdBegin { s: 42, next: null(), flags: 1, inh: null() }), 0);
+                copy_buf(self.cmd, df.buffer, buf, 1, &BufCopy { src: df.offset, dst: 0, size: bytes.max(4) });
+                barrier(self.cmd, 0x1000, 0x4000, 0, 1, &Barrier { s: 46, next: null(), src: 0x1000, dst: 0x2000 }, 0, null(), 0, null());
+                assert_eq!(end_cb(self.cmd), 0);
+                let next_done = df.value.max(self.released);
+                let (wv, sv) = ([df.value], [next_done]);
+                let tl = TlSubmit { s: 1_000_207_003, next: null(), wc: 1, wv: wv.as_ptr(), sc: u32::from(release), sv: if release { sv.as_ptr() } else { null() } };
+                let (ws, wm, cb, ss) = ([df.ready], [0x1000u32], [self.cmd], [self.done]);
+                let sub = Submit { s: 4, next: (&tl as *const TlSubmit).cast(), wc: 1, ws: ws.as_ptr(), wm: wm.as_ptr(), cc: 1, cb: cb.as_ptr(), sc: u32::from(release), ss: if release { ss.as_ptr() } else { null() } };
+                assert_eq!(submit_q(self.host_queue, 1, &sub, self.fence), 0);
+                assert_eq!(wait_f(self.device, 1, &self.fence, 1, 5_000_000_000), 0);
+                assert_eq!(reset_f(self.device, 1, &self.fence), 0);
+                if release {
+                    self.released = next_done;
+                }
+                let out = std::slice::from_raw_parts(mapped.cast::<u8>(), bytes as usize).to_vec();
+                unmap_mem(self.device, mem);
+                destroy_buf(self.device, buf, null());
+                free_mem(self.device, mem, null());
+                out
+            }
+        }
+
+        pub fn signal_done(&mut self, value: u64) {
+            if value <= self.released {
+                return;
+            }
+            unsafe {
+                let sig: unsafe extern "C" fn(usize, *const SemSig) -> i32 = dev_fn(self.gdpa, self.device, c"vkSignalSemaphore");
+                assert_eq!(sig(self.device, &SemSig { s: 1_000_207_005, next: null(), sem: self.done, val: value }), 0);
+            }
+            self.released = value;
+        }
+    }
+
+    impl Drop for TestLender {
+        fn drop(&mut self) {
+            unsafe {
+                let wait_idle: unsafe extern "C" fn(usize) -> i32 = dev_fn(self.gdpa, self.device, c"vkDeviceWaitIdle");
+                let destroy_sem: unsafe extern "C" fn(usize, u64, *const c_void) = dev_fn(self.gdpa, self.device, c"vkDestroySemaphore");
+                let destroy_fence: unsafe extern "C" fn(usize, u64, *const c_void) = dev_fn(self.gdpa, self.device, c"vkDestroyFence");
+                let destroy_pool: unsafe extern "C" fn(usize, u64, *const c_void) = dev_fn(self.gdpa, self.device, c"vkDestroyCommandPool");
+                let destroy_dev: unsafe extern "C" fn(usize, *const c_void) = dev_fn(self.gdpa, self.device, c"vkDestroyDevice");
+                let destroy_inst: unsafe extern "C" fn(usize, *const c_void) = inst_fn(self.gipa, self.instance, c"vkDestroyInstance");
+                let _ = wait_idle(self.device);
+                destroy_sem(self.device, self.done, null());
+                destroy_fence(self.device, self.fence, null());
+                destroy_pool(self.device, self.pool, null());
+                destroy_dev(self.device, null());
+                destroy_inst(self.instance, null());
+                dlclose(self.lib);
+            }
+        }
+    }
+}
+
+use raw_vk::TestLender;
+
+fn core_with_settings(settings: &str, device: Option<emusen_native::core::DeviceLend>) -> crate::ffi::Core {
+    use emusen_native::core as v1;
+    let mut image = vec![0u8; 0x2000];
+    image[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    let resolved = v1::exports::resolve(&crate::ffi::v1::schema(), settings.as_bytes(), true, true).unwrap();
+    let req = v1::Create { image: &image, settings: resolved, files: Vec::new(), pixel_formats: 1, host_abi_version: 0x1_0009, shared_removable: false, shared_console: false, device };
+    let mut core = <crate::ffi::Core as v1::Core>::create(&req).expect("create core");
+    let mut s = 0x00C0_FFEEu32;
+    for at in (0..0x4000u32).step_by(4) {
+        core.machine.bus.write32(TEXTURE_SOURCE + at, (next(&mut s) << 8) | (next(&mut s) & 0xFF));
+    }
+    core
+}
+
+/// Lent-device create, live scale switches, and teardown leave zero leaked Vulkan objects and keep the lender alive.
+#[test]
+fn lent_device_create_resize_and_drop_has_zero_leaks() {
+    use emusen_native::core::Core as V1Core;
+    let _ = devices();
+    let mut lender = TestLender::new();
+    let regs = with(vi_registers(2, 0, WIDTH, 0x200, 0x400, 108, 640, 34, ROWS, 0, 0), DITHER_FILTER | DIVOT_ON, 525);
+    let list = shaded(0x1E27_0001, 2, false, false);
+    let tally = {
+        let mut core = core_with_settings("RenderScale=2\nGpu=true\nThreadedRdp=true\nRdpWorkers=2\nDeferredPresentation=true", Some(lender.lend()));
+        assert!(core.machine.bus.dp.multiple.on_device());
+        let tally = core.machine.bus.dp.multiple.gpu.as_ref().unwrap().tally();
+        hand(&mut core.machine, &list, 0x0010_0000);
+        program(&mut core.machine, &regs);
+        core.present();
+        let df2 = core.frame_device().unwrap().expect("2x device frame");
+        assert_eq!((df2.width, df2.height), (1280, 480));
+        let px2 = lender.read(&df2, true);
+        assert_eq!(px2, core.frame());
+
+        let s3 = emusen_native::core::Settings::parse(b"RenderScale=3\n").unwrap();
+        core.set_settings(&s3).unwrap();
+        assert!(core.machine.bus.dp.multiple.on_device());
+        hand(&mut core.machine, &list, 0x0010_0000);
+        core.present();
+        let df3 = core.frame_device().unwrap().expect("3x device frame");
+        assert!(df3.value > df2.value, "timeline value must stay monotonic across live resize");
+        assert_eq!((df3.width, df3.height), (1920, 720));
+        let px3 = lender.read(&df3, true);
+        assert_eq!(px3, core.frame());
+        tally
+    };
+    assert_eq!(tally.count(), 0, "lent GpuRasteriser leaked Vulkan objects on drop");
+    lender.signal_done(1000);
+    let core2 = core_with_settings("RenderScale=2\nGpu=true\nThreadedRdp=false\nDeferredPresentation=false", Some(lender.lend()));
+    assert!(core2.machine.bus.dp.multiple.on_device());
+    drop(core2);
+}
+
+/// Lent `frame_device` buffer pixels match CPU readback and CPU scaled reference bit-for-bit at 2x, 3x, and 2x+2xAA.
+#[test]
+fn lent_device_frame_device_matches_frame_and_cpu_across_modes() {
+    use emusen_native::core::Core as V1Core;
+    let _ = devices();
+    let list = shaded(0xD371_C300, 2, false, false);
+    let regs = with(vi_registers(2, 0, WIDTH, 0x200, 0x400, 108, 640, 34, ROWS, 0, 0), DITHER_FILTER | DIVOT_ON, 525);
+    for &(scale, aa, expected_w) in &[(2, "Off", 1280), (3, "Off", 1920), (2, "2x", 1280)] {
+        for threaded in [false, true] {
+            let mut lender = TestLender::new();
+            let cfg_cpu = format!("RenderScale={scale}\nAntialiasing={aa}\nGpu=false\nThreadedRdp=false\nDeferredPresentation=false");
+            let cfg_gpu = format!("RenderScale={scale}\nAntialiasing={aa}\nGpu=true\nThreadedRdp={threaded}\nRdpWorkers=2\nDeferredPresentation=true");
+            let mut reference = core_with_settings(&cfg_cpu, None);
+            let mut lent = core_with_settings(&cfg_gpu, Some(lender.lend()));
+            assert!(lent.machine.bus.dp.multiple.on_device());
+
+            hand(&mut reference.machine, &list, 0x0010_0000);
+            program(&mut reference.machine, &regs);
+            reference.present();
+            let expected = reference.frame().to_vec();
+
+            hand(&mut lent.machine, &list, 0x0010_0000);
+            program(&mut lent.machine, &regs);
+            lent.present();
+            let df = lent.frame_device().unwrap().expect("device frame");
+            assert_eq!((df.width, df.height, df.stride), (expected_w, 240 * (expected_w / 640), expected_w * 4));
+            let on_dev = lender.read(&df, true);
+            assert_same_frame(&expected, &on_dev, &format!("scale={scale} aa={aa} threaded={threaded} device vs cpu"));
+            assert_same_frame(&expected, lent.frame(), &format!("scale={scale} aa={aa} threaded={threaded} frame() vs cpu"));
+
+            // Repeat frame skips shader work while advancing timeline value monotonically with identical pixels.
+            lent.present();
+            let df_rep = lent.frame_device().unwrap().expect("repeat device frame");
+            assert!(df_rep.value > df.value);
+            assert!(lent.scanout.repeated_scans >= 1, "scale={scale} aa={aa} threaded={threaded}: expected repeat skip");
+            let on_dev_rep = lender.read(&df_rep, true);
+            assert_same_frame(&expected, &on_dev_rep, &format!("scale={scale} aa={aa} threaded={threaded} repeat"));
+        }
+    }
+}
+
+/// Holding one lent `DeviceFrame` across two subsequent presents neither overwrites its slot nor deadlocks.
+#[test]
+fn lent_device_two_advance_hold_preserves_picture_without_deadlock() {
+    use emusen_native::core::Core as V1Core;
+    let _ = devices();
+    let mut lender = TestLender::new();
+    let mut core = core_with_settings("RenderScale=2\nGpu=true\nThreadedRdp=true\nRdpWorkers=2\nDeferredPresentation=true", Some(lender.lend()));
+    let regs = vi_registers(2, 3, WIDTH, 0x200, 0x400, 108, 640, 34, ROWS, 0, 0);
+    program(&mut core.machine, &regs);
+    let solid = |color: u32| vec![FILL_CYCLE, color_image(FRAMEBUFFER, 2, WIDTH), scissor(0, 0, WIDTH * 4, ROWS * 4), fill_color(color), fill_rectangle(0, 0, WIDTH * 4 - 4, ROWS * 4 - 4)];
+
+    hand(&mut core.machine, &solid(0xF801_F801), 0x0010_0000);
+    core.present();
+    let df0 = core.frame_device().unwrap().expect("frame 0");
+    let expected0 = core.frame().to_vec();
+
+    hand(&mut core.machine, &solid(0x07C1_07C1), 0x0010_0000);
+    core.present();
+    let df1 = core.frame_device().unwrap().expect("frame 1");
+    let pic1 = lender.read(&df1, false);
+    assert_eq!(pic1, core.frame());
+    assert_ne!(pic1, expected0);
+
+    // Frame 2 reuses slot 0 and must return without waiting for `done >= df0.value`.
+    hand(&mut core.machine, &solid(0x003F_003F), 0x0010_0000);
+    core.present();
+    let df2 = core.frame_device().unwrap().expect("frame 2");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let held0 = lender.read(&df0, true);
+    assert_eq!(held0, expected0, "held slot 0 was overwritten before done signaled");
+    let pic2 = lender.read(&df2, true);
+    assert_eq!(pic2, core.frame());
+    assert_ne!(pic2, expected0);
+    assert_ne!(pic2, pic1);
+}
+
+/// Lent `frame_device` returns `None` seamlessly on 1x boot and G5 CPU-written fallback, then resumes on RDP draw.
+#[test]
+fn lent_device_falls_back_to_host_frame_on_cpu_framebuffer_and_resumes() {
+    use emusen_native::core::Core as V1Core;
+    let _ = devices();
+    let list = shaded(0xFA11_BAC0, 2, false, false);
+    let regs = vi_registers(2, 3, WIDTH, 0x200, 0x400, 108, 640, 34, ROWS, 0, 0);
+    for aa in ["Off", "2x"] {
+        let mut lender = TestLender::new();
+        let cfg = format!("RenderScale=2\nAntialiasing={aa}\nGpu=true\nThreadedRdp=true\nRdpWorkers=2\nDeferredPresentation=true");
+        let mut core = core_with_settings(&cfg, Some(lender.lend()));
+        program(&mut core.machine, &regs);
+
+        // Before the first RDP draw, shown_scale is 1 so frame_device returns None.
+        core.present();
+        assert!(core.frame_device().unwrap().is_none(), "aa={aa}: before first RDP draw must use host frame");
+        assert_eq!(core.frame_info().width, 640);
+
+        hand(&mut core.machine, &list, 0x0010_0000);
+        core.present();
+        let df1 = core.frame_device().unwrap().expect("scaled RDP device frame");
+        assert_eq!(df1.width, 1280);
+        let first = lender.read(&df1, true);
+        assert_eq!(first, core.frame());
+
+        // CPU overwrites every page of FRAMEBUFFER: G5 triggers 1x host fallback.
+        for off in (0..WIDTH * ROWS * 2).step_by(4) {
+            core.machine.bus.write32(FRAMEBUFFER + off, 0x003F_003F);
+        }
+        core.present();
+        assert!(core.frame_device().unwrap().is_none(), "aa={aa}: CPU framebuffer must fall back to host frame");
+        assert_eq!(core.frame_info().width, 640);
+        let fallback = core.frame();
+        let center = (120 * 640 + 320) * 4;
+        assert!(fallback[center + 2] > 200 && fallback[center] < 20, "aa={aa}: fallback must show live CPU blue pixels");
+
+        // Next RDP draw seamlessly resumes zero-copy device output.
+        hand(&mut core.machine, &list, 0x0011_0000);
+        core.present();
+        let df2 = core.frame_device().unwrap().expect("resumed device frame");
+        assert!(df2.value > df1.value);
+        assert_eq!(df2.width, 1280);
+        let resumed = lender.read(&df2, true);
+        assert_same_frame(&first, &resumed, &format!("aa={aa}: resumed device frame vs initial"));
+    }
+}
 }

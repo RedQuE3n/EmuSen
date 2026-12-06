@@ -11,9 +11,7 @@ fn create_empty(settings: &[(&str, &str)], files: Vec<emusen_native::abi::File<'
     Machine::create_empty("psx", &Create::plain(&[], settings, files))
 }
 
-/// Diamond_Shell.md §1.2: started empty, the drive is listed empty with its lid closed, the open kernel finds no
-/// disc and draws its screen; with no disc the player's BIOS that was given names the market, the Americas' first,
-/// and the Region setting overrules it.
+/// Diamond_Shell.md §1.2: started empty, the drive is listed empty with its lid closed, the open kernel finds no disc and draws its screen; with no disc the player's BIOS that was given names the market, the Americas' first, and the Region setting overrules it.
 #[test]
 fn the_console_starts_empty_and_its_market_comes_from_the_bios_given() {
     assert!(Machine::starts_empty("psx") && !Machine::starts_empty("x"));
@@ -70,10 +68,7 @@ fn the_settings_choose_the_region_the_gpu_and_the_ports() {
     }
 }
 
-/// Diamond_Enhancements.md §5: an enhancement declared in either form is a setting the kit's C3 accepts, its
-/// default the hardware's, its cost given, in the console's "Enhancements" group, applied between frames; one whose
-/// cost is missing is refused by the same rules; and the machine's own schema offers none, the enhancements being
-/// `diamond-v1`'s (§24.2).
+/// Diamond_Enhancements.md §5: an enhancement declared in either form is a setting the kit's C3 accepts, its default the hardware's, its cost given, in the console's "Enhancements" group, applied between frames; one whose cost is missing is refused by the same rules; and the machine's own schema offers none, the enhancements being `diamond-v1`'s (§24.2).
 #[test]
 fn an_enhancement_is_declared_with_the_hardwares_value_its_default_and_the_machine_offers_none() {
     assert!(!schema().iter().any(|s| matches!(s.effect, Effect::Enhancement { .. })), "the machine's schema offers no enhancement");
@@ -144,8 +139,7 @@ fn the_descriptors_are_the_consoles() {
     assert_eq!(bits, (0..17).collect::<Vec<_>>(), "the report's sixteen bits and the Analog button, each once");
 }
 
-/// Diamond_Plan.md §4.4: each card a battery file in the raw 128 KiB form, slot 1's file 0 and slot 2's file 4;
-/// slot 1 holds a card by default and slot 2 none.
+/// Diamond_Plan.md §4.4: each card a battery file in the raw 128 KiB form, slot 1's file 0 and slot 2's file 4; slot 1 holds a card by default and slot 2 none.
 #[test]
 fn the_cards_are_battery_files_tracked_until_saved() {
     let m = create(&exe(None, 1), &[], vec![]).unwrap();
@@ -167,8 +161,7 @@ fn the_cards_are_battery_files_tracked_until_saved() {
     assert!(none.machine_info().battery.is_empty());
 }
 
-/// Since 1.3 (EmuSen_CoreAPI.md §6.3): core info lists both cards' files, so a host passes them at the first create,
-/// and a card's file given for a slot the settings leave empty is taken and ignored rather than refused.
+/// Since 1.3 (EmuSen_CoreAPI.md §6.3): core info lists both cards' files, so a host passes them at the first create, and a card's file given for a slot the settings leave empty is taken and ignored rather than refused.
 #[test]
 fn core_info_lists_both_cards_and_an_empty_slots_file_is_ignored() {
     let listed: Vec<(u32, String)> = Machine::battery_files("psx").unwrap().into_iter().map(|b| (b.which, b.suffix)).collect();
@@ -221,8 +214,7 @@ fn sector(file: &[u8], n: usize) -> &[u8] {
     &file[n * 128..n * 128 + 128]
 }
 
-/// One card file used by two games: A saves, a state of A is made, B saves, then A's state is loaded and a frame
-/// run, the host writing the card whenever the machine says it changed; the card file at the end, and the machine.
+/// One card file used by two games: A saves, a state of A is made, B saves, then A's state is loaded and a frame run, the host writing the card whenever the machine says it changed; the card file at the end, and the machine.
 fn a_then_b_then_as_state(apart: bool) -> (Vec<u8>, Machine) {
     let (a, b) = (card_game(0x100, 0xA5), card_game(0x140, 0xB6));
     let mut file = vec![0u8; CARD_BYTES];
@@ -245,8 +237,7 @@ fn a_then_b_then_as_state(apart: bool) -> (Vec<u8>, Machine) {
     (file, ma)
 }
 
-/// Diamond_Cards.md §1 and §10.1, the hazard: on the code before the card mode, and per game still, A's state puts
-/// back the card it holds and the host writes it, so B's save is gone though B was never loaded again.
+/// Diamond_Cards.md §1 and §10.1, the hazard: on the code before the card mode, and per game still, A's state puts back the card it holds and the host writes it, so B's save is gone though B was never loaded again.
 #[test]
 fn per_game_a_state_puts_its_card_back() {
     let (file, _) = a_then_b_then_as_state(false);
@@ -254,8 +245,7 @@ fn per_game_a_state_puts_its_card_back() {
     assert!(sector(&file, 0x100).iter().all(|&x| x == 0xA5));
 }
 
-/// Diamond_Cards.md §6, the fix: with the cards kept apart, B's save survives A's state, A's with it, and the game
-/// sees the card as newly inserted, its flag 08h in the next ID's reply.
+/// Diamond_Cards.md §6, the fix: with the cards kept apart, B's save survives A's state, A's with it, and the game sees the card as newly inserted, its flag 08h in the next ID's reply.
 #[test]
 fn a_shared_cards_save_survives_a_state_of_another_game() {
     let (file, m) = a_then_b_then_as_state(true);
@@ -265,8 +255,7 @@ fn a_shared_cards_save_survives_a_state_of_another_game() {
     assert_eq!(m.board.ram[0x10_0201], crate::card::FLAG_NEW, "the ID after the load answers the flag of a card just inserted");
 }
 
-/// Diamond_Cards.md §10.3: per game, a save's states are those of the code before the card mode, byte for byte:
-/// the state after a game's save, after that state is loaded over a blank card, and five frames on.
+/// Diamond_Cards.md §10.3: per game, a save's states are those of the code before the card mode, byte for byte: the state after a game's save, after that state is loaded over a blank card, and five frames on.
 #[test]
 fn per_game_states_are_the_ones_before_the_card_mode() {
     fn fnv(b: &[u8]) -> u64 {
@@ -292,8 +281,7 @@ fn per_game_states_are_the_ones_before_the_card_mode() {
         Core::advance(&mut n, &mut 0).unwrap();
     }
     let got = [fnv(&s), loaded, digest(&n)];
-    // A state holds the kernel's RAM: the open kernel of Diamond_Shell.md S3 moved it, and the values of 2026-10-15
-    // (8861_35FF_EF13_5A26 twice, 55CD_ED3F_58B6_961E) are still the earlier image's.
+    // A state holds the kernel's RAM: the open kernel of Diamond_Shell.md S3 moved it, and the values of 2026-10-15 (8861_35FF_EF13_5A26 twice, 55CD_ED3F_58B6_961E) are still the earlier image's.
     assert_eq!(got, [0x9AD6_40C9_3A24_5911, 0x9AD6_40C9_3A24_5911, 0x4AC8_04C6_8D09_3A71], "re-recorded on the shell's kernel, 2026-10-17");
 }
 
@@ -304,8 +292,7 @@ pub(crate) fn audio_disc() -> (Vec<u8>, Vec<u8>) {
     (cue, bin)
 }
 
-/// Diamond_Shell.md §5.1 (S5): a disc of music alone is no game, refused at create with words, and goes in the drive
-/// through the lid as any disc does; a disc of data without the licence is still refused.
+/// Diamond_Shell.md §5.1 (S5): a disc of music alone is no game, refused at create with words, and goes in the drive through the lid as any disc does; a disc of data without the licence is still refused.
 #[test]
 fn an_audio_disc_goes_in_the_drive_and_is_no_game() {
     let (cue, bin) = audio_disc();
@@ -322,8 +309,7 @@ fn an_audio_disc_goes_in_the_drive_and_is_no_game() {
     assert_eq!(m.media_insert(DRIVE, &Insert { image: Some(&unlicensed), files: Vec::new(), restore: false }), Err(STATUS_NOT_PLAYSTATION));
 }
 
-/// MEDIA (EmuSen_CoreAPI.md §6.23): a disc changes only through the open lid, or for a state about to load; the
-/// drive is machine info's; a state loads only over the disc it was made on.
+/// MEDIA (EmuSen_CoreAPI.md §6.23): a disc changes only through the open lid, or for a state about to load; the drive is machine info's; a state loads only over the disc it was made on.
 #[test]
 fn a_disc_changes_through_the_lid_and_a_state_keeps_to_its_disc() {
     let (us, jp) = (disc(Market::Americas, Some(2)), disc(Market::Japan, Some(2)));
@@ -391,10 +377,7 @@ fn differing(layout: &str, x: &[u8], y: &[u8]) -> Vec<String> {
     out
 }
 
-/// Diamond_Native.md §27: reset 30 frames in, the machine runs on as a fresh one of the same image does, frame for
-/// frame: the same picture and sound, and the same state but for the frame count, which runs on, and for the
-/// devices in the ports, which /RESET does not reach, until the kernel has spoken to them again; a program on the
-/// open kernel, a disc, and the console started empty, whose shell polls the pads.
+/// Diamond_Native.md §27: reset 30 frames in, the machine runs on as a fresh one of the same image does, frame for frame: the same picture and sound, and the same state but for the frame count, which runs on, and for the devices in the ports, which /RESET does not reach, until the kernel has spoken to them again; a program on the open kernel, a disc, and the console started empty, whose shell polls the pads.
 #[test]
 fn reset_runs_on_as_a_fresh_machine_does() {
     let program = crate::machine::tests::program("loop: j loop\nnop");
@@ -422,8 +405,7 @@ fn reset_runs_on_as_a_fresh_machine_does() {
     }
 }
 
-/// §27: what /RESET does not reach is kept: the card with its contents and the change the host has not saved, the
-/// button held, the disc with the lid left open; and the host's bound on the sound.
+/// §27: what /RESET does not reach is kept: the card with its contents and the change the host has not saved, the button held, the disc with the lid left open; and the host's bound on the sound.
 #[test]
 fn reset_keeps_the_cards_the_buttons_the_disc_and_the_lid() {
     let mut m = played(over_card(&card_game(0x100, 0xA5), &vec![0u8; CARD_BYTES], false));

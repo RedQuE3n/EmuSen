@@ -106,8 +106,7 @@ fn the_lines_hold_nemesis_slot_counts_and_counter_ranges() {
     assert!(t.hblank(0) == false && t.hblank(t.vint));
 }
 
-/// The blanking flag rises two pixels after the V counter's step into line 224 and falls two after the step into
-/// the last line, in both widths (the board's status samples, Nephrite_Disputes.md D-12).
+/// The blanking flag rises two pixels after the V counter's step into line 224 and falls two after the step into the last line, in both widths (the board's status samples, Nephrite_Disputes.md D-12).
 #[test]
 fn the_blanking_flag_changes_two_pixels_after_the_v_counter() {
     for (h40, r12, edge) in [(true, 0x81, 0x14C), (false, 0x00, 0x10C)] {

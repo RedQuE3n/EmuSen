@@ -59,8 +59,7 @@ fn the_firmware_is_named_from_the_header_and_title() {
     assert!(<Machine as Core>::info().systems[0].firmware.iter().all(|f| f.which >= 1));
 }
 
-// Core info lists the boot program and each NEC chip a cartridge can name, as the firmware page shows them
-// (EmuSen_Settings_Reference.md §4.89): a row a game's own answer repeats, and a cost that opens on one sentence.
+// Core info lists the boot program and each NEC chip a cartridge can name, as the firmware page shows them (EmuSen_Settings_Reference.md §4.89): a row a game's own answer repeats, and a cost that opens on one sentence.
 #[test]
 fn core_info_lists_every_image_a_game_can_name_with_a_summary_first() {
     let listed = <Machine as Core>::info().systems[0].firmware.clone();
@@ -88,8 +87,7 @@ fn core_info_lists_every_image_a_game_can_name_with_a_summary_first() {
     }
 }
 
-// The SA-1 catch-up setting: exact by default, refused outside its choices, and under a bound the SA-1 left behind
-// while the S-CPU runs from WRAM, caught up at the frame's end and on every instruction of a debugger's frame.
+// The SA-1 catch-up setting: exact by default, refused outside its choices, and under a bound the SA-1 left behind while the S-CPU runs from WRAM, caught up at the frame's end and on every instruction of a debugger's frame.
 #[test]
 fn the_sa1_catch_up_bound_defers_only_outside_the_board_and_the_debugger() {
     for s in <Machine as Core>::settings_schema() {
@@ -146,8 +144,7 @@ fn create(image: &[u8], files: Vec<File<'_>>) -> Result<Machine, i32> {
     <Machine as Core>::create(&Create { image, settings: Settings::default(), files, pixel_formats: 1, host_abi_version: sys::ABI_VERSION, shared_removable: false, shared_console: false, device: None })
 }
 
-// VenusRT_DspHle.md §7: no file is required, each entry names its replacement's effect, and create picks the
-// engine from whether file 2 came; machine info says which path runs.
+// VenusRT_DspHle.md §7: no file is required, each entry names its replacement's effect, and create picks the engine from whether file 2 came; machine info says which path runs.
 #[test]
 fn a_dsp_game_runs_without_its_image_on_the_replacement_or_without_its_chip() {
     for title in [&b"SUPER MARIO KART"[..], b"PILOTWINGS", b"DUNGEON MASTER", b"TOP GEAR 3000"] {
@@ -174,8 +171,7 @@ fn a_dsp_game_runs_without_its_image_on_the_replacement_or_without_its_chip() {
     assert_eq!(Core::machine_info(&machine()).firmware, vec![(1, FirmwareSource::Replacement)]);
 }
 
-// EmuSen_Firmware.md §0: a 64-byte file 1 is the player's boot image, mapped at $FFC0-$FFFF in place of VenusRT's
-// own program and kept across reset; a synthetic image here, which parks the SPC700 at its own vector.
+// EmuSen_Firmware.md §0: a 64-byte file 1 is the player's boot image, mapped at $FFC0-$FFFF in place of VenusRT's own program and kept across reset; a synthetic image here, which parks the SPC700 at its own vector.
 #[test]
 fn the_players_boot_image_replaces_the_open_program() {
     let mut image = [0u8; 64];
@@ -195,8 +191,7 @@ fn the_players_boot_image_replaces_the_open_program() {
     assert!(!create(&rom, Vec::new()).unwrap().sys.apu.boot_file);
 }
 
-// VenusRT_Native.md §43: the ST010's battery file is its RAM on either engine, so a file one engine wrote is the
-// RAM the other runs from; the image's engine runs only with an image (EMUSEN_VENUSRT_FIRMWARE).
+// VenusRT_Native.md §43: the ST010's battery file is its RAM on either engine, so a file one engine wrote is the RAM the other runs from; the image's engine runs only with an image (EMUSEN_VENUSRT_FIRMWARE).
 #[test]
 fn the_st010_battery_file_reads_alike_on_either_engine() {
     let cart = dsp_cartridge(b"F1 ROC II", 0xF6);
@@ -212,8 +207,7 @@ fn the_st010_battery_file_reads_alike_on_either_engine() {
     assert_eq!(again.battery_bytes(), &file[..]);
 }
 
-// VenusRT_Native.md §48.1: version 20 is stage 8's; a replacement's state from before 21 is refused with VERSION,
-// since its layout cannot be told from that version alone.
+// VenusRT_Native.md §48.1: version 20 is stage 8's; a replacement's state from before 21 is refused with VERSION, since its layout cannot be told from that version alone.
 #[test]
 fn a_replacement_state_before_version_21_is_refused() {
     let cart = dsp_cartridge(b"DUNGEON MASTER", 0x03);
@@ -354,8 +348,7 @@ fn the_snapshot_is_the_state() {
     assert_eq!(snap, state(&m));
 }
 
-// A cheat's CpuBus poke lands in WRAM through its mirror and in the cartridge's SRAM; one at an I/O register, the
-// APU's ports or ROM changes nothing in the state.
+// A cheat's CpuBus poke lands in WRAM through its mirror and in the cartridge's SRAM; one at an I/O register, the APU's ports or ROM changes nothing in the state.
 #[test]
 fn cpu_bus_pokes_land_in_memory_and_nowhere_else() {
     let mut m = machine();

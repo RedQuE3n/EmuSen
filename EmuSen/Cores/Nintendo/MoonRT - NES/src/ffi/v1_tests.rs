@@ -53,9 +53,7 @@ fn drawn_through_the_palette(m: &mut Machine) {
     }
 }
 
-// §6.30's nes.ppu: an emphasis write in the middle of the frame, timed from the NMI, is in the raw picture from its
-// line on, every line one value throughout; the RGB frame, which MoonRT's palette draws without emphasis, cannot
-// show it, and is still the raw picture through the palette.
+// §6.30 nes.ppu: mid-frame emphasis write appears from its line on while the RGB frame stays raw-through-palette.
 #[test]
 fn an_emphasis_write_in_the_middle_of_the_frame_is_in_the_raw_picture_from_its_line() {
     let nmi = [
@@ -90,8 +88,7 @@ fn an_emphasis_write_in_the_middle_of_the_frame_is_in_the_raw_picture_from_its_l
     println!("emphasis from line {} in frames 4 to 7", switch.expect("frames 4 to 7 checked"));
 }
 
-// A picture drawn from tiles, colours and sprites: every pixel of the raw picture through the palette is the frame's,
-// and a machine keeping it runs as one keeping none, state and picture.
+// Tiles, colours and sprites draw through the palette and keeping raw pictures changes neither state nor picture.
 #[test]
 fn a_rendered_picture_is_the_raw_picture_through_the_palette_and_keeping_it_changes_nothing() {
     let mut reset = boot(0x0F, 0x1E, 0x00);
@@ -124,8 +121,7 @@ fn a_rendered_picture_is_the_raw_picture_through_the_palette_and_keeping_it_chan
     assert_eq!(save(&mut kept), save(&mut plain));
 }
 
-// The region setting chooses the console at create, `auto` the header's; machine info reports its standard, its rate
-// and its state version, and a state of another console is refused with words of its own.
+// Region setting selects the console at create, machine info reports it, and foreign-console states are refused.
 #[test]
 fn the_region_setting_chooses_the_console_and_machine_info_reports_it() {
     assert!(Machine::settings_schema().iter().all(|s| s.check().is_ok() && matches!(s.scope, Scope::Create)));
@@ -161,8 +157,7 @@ fn with_battery_file(img: &[u8], data: &[u8]) -> Machine {
     <Machine as Core>::create(&r).unwrap()
 }
 
-// C1 (EmuSen_Backend.md §19.6): file 0 reaches PRG RAM only where the header claims a battery, and machine info lists
-// the file only then.
+// C1 (EmuSen_Backend.md §19.6): file 0 reaches PRG RAM and appears in machine info only when header claims a battery.
 #[test]
 fn a_battery_file_is_taken_only_by_a_cartridge_with_a_battery() {
     let plain = image(&boot(0x0F, 0, 0), &[0x40]);
@@ -207,8 +202,7 @@ fn the_disassembly_is_the_shared_tables_over_the_bus() {
     assert_eq!(m.debug_disassemble(0, 10, 0, 1).err(), Some(status::NO_SUCH_SPACE));
 }
 
-// D1 and D15 (EmuSen_Backend.md §19.3.3): PRG ROM read-only, and the two register windows the core logs stores under,
-// read and written through the bus, nothing past their ends.
+// D1 and D15 (EmuSen_Backend.md §19.3.3): PRG ROM is read-only and register windows route through the bus within bounds.
 #[test]
 fn prg_rom_is_read_only_and_the_register_windows_go_through_the_bus() {
     let mut m = machine(&image(&boot(0x0F, 0, 0), &[0x40]));
@@ -233,8 +227,7 @@ fn prg_rom_is_read_only_and_the_register_windows_go_through_the_bus() {
     assert_eq!(<Machine as Core>::space_size(&m, 10), Err(status::NO_SUCH_SPACE));
 }
 
-// §6.33's units: nine, ids from 256, each answered with as many values as machine info names, the board's after
-// its mapper number and an MMC3's eighteen after that; another id refused.
+// §6.33 units: nine units from id 256 match machine info lengths, including mapper/MMC3 entries, and refuse others.
 #[test]
 fn the_units_are_answered_as_machine_info_names_them() {
     let nrom = machine(&image(&boot(0x0F, 0, 0), &[0x40]));

@@ -88,8 +88,7 @@ pub(crate) fn c5(s: &mut Session<'_>) -> Case {
     c.done("C5", "capability honesty")
 }
 
-/// C5's reset button: a machine reset two frames in runs on, and two machines fed and reset alike stay alike
-/// (EmuSen_CoreAPI.md §6.2).
+/// C5's reset button: a machine reset two frames in runs on, and two machines fed and reset alike stay alike (EmuSen_CoreAPI.md §6.2).
 fn reset_runs_on(s: &mut Session<'_>) -> Result<(), String> {
     let settings = s.opts.settings.clone();
     let run = |s: &mut Session<'_>| -> Result<(Digests, u64), String> {
@@ -140,8 +139,7 @@ const SAVE_PARTS: u64 = 8;
 /// The frames past the settling bound between C7's last save point and the run's end.
 const SAVE_TAIL: u64 = 8;
 
-/// C7's save points over `n` frames (EmuSen_CoreAPI.md §28.14): every eighth, and one `settles + SAVE_TAIL` frames
-/// before the end, each more than `settles` frames before the next; the middle where the run is too short for either.
+/// C7's save points over `n` frames (EmuSen_CoreAPI.md §28.14): every eighth, and one `settles + SAVE_TAIL` frames before the end, each more than `settles` frames before the next; the middle where the run is too short for either.
 pub(crate) fn save_points(n: u64, settles: u64) -> Vec<u64> {
     let near_end = n.saturating_sub(settles + SAVE_TAIL);
     let step = (n / SAVE_PARTS).max(settles + 1);

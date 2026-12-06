@@ -254,9 +254,7 @@ pub(crate) fn c14(s: &mut Session<'_>) -> Case {
     c.done("C14", "descriptors against exports")
 }
 
-/// C14's checks of core ABI 1.13's descriptors and calls (EmuSen_CoreAPI.md §6.33-§6.37), each made only where the
-/// machine lists the item or the library claims it, so a core with none of them is reported as before; the words its
-/// summary gains.
+/// C14's checks of core ABI 1.13's descriptors and calls (EmuSen_CoreAPI.md §6.33-§6.37), each made only where the machine lists the item or the library claims it, so a core with none of them is reported as before; the words its summary gains.
 fn since_1_13(s: &mut Session<'_>, m: &Machine<'_>, info: &Value, c: &mut Check) -> String {
     let list = |k: &str| info.get(k).and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
     let mut more = String::new();
@@ -325,9 +323,7 @@ fn since_1_13(s: &mut Session<'_>, m: &Machine<'_>, info: &Value, c: &mut Check)
     more
 }
 
-/// C14's check of core ABI 1.14's byte orders (EmuSen_CoreAPI.md §6.39): a space that states one states `big` or
-/// `little`, on a library of 1.14 or later; made only where a space states one, so a core stating none is reported as
-/// before. The words its summary gains.
+/// C14's check of core ABI 1.14's byte orders (EmuSen_CoreAPI.md §6.39): a space that states one states `big` or `little`, on a library of 1.14 or later; made only where a space states one, so a core stating none is reported as before. The words its summary gains.
 fn byte_orders(s: &Session<'_>, info: &Value, c: &mut Check) -> String {
     let minor = unsafe { (s.lib.f.abi_version)() } & 0xFFFF;
     let spaces = info.get("spaces").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
@@ -347,9 +343,7 @@ fn byte_orders(s: &Session<'_>, info: &Value, c: &mut Check) -> String {
 /// The frames the held-cheats check runs.
 const HELD_FRAMES: u64 = 32;
 
-/// Since 1.13 (EmuSen_CoreAPI.md §6.37): over `HELD_FRAMES` frames, the frames flagged `FRAME_CHEATS_HELD`, each of which
-/// must apply none of the core's pokes: a machine with a poke on a cheats space's byte and one without, the byte set
-/// alike in both before each frame, agree on it after a held frame.
+/// Since 1.13 (EmuSen_CoreAPI.md §6.37): over `HELD_FRAMES` frames, the frames flagged `FRAME_CHEATS_HELD`, each of which must apply none of the core's pokes: a machine with a poke on a cheats space's byte and one without, the byte set alike in both before each frame, agree on it after a held frame.
 fn held_cheats(s: &mut Session<'_>, space: u32) -> Result<u64, String> {
     let settings = s.opts.settings.clone();
     let poke = |m: &Machine<'_>| {
@@ -452,9 +446,7 @@ pub(crate) fn observed_frame(m: &Machine<'_>) -> Result<(), String> {
     Err("the armed frame did not end".to_owned())
 }
 
-/// Every table armed with nothing to hit: calls, stores, the profile and processor 0's coverage tracked, a breakpoint
-/// at an address no 32-bit counter reaches, and watch and data-breakpoint ranges over a space no core has; with
-/// `DEBUG_READS`, loads too, and the read ranges of both kinds over that space.
+/// Every table armed with nothing to hit: calls, stores, the profile and processor 0's coverage tracked, a breakpoint at an address no 32-bit counter reaches, and watch and data-breakpoint ranges over a space no core has; with `DEBUG_READS`, loads too, and the read ranges of both kinds over that space.
 fn arm(m: &Machine<'_>) {
     let f = &m.lib.f;
     let reads = m.lib.claims(caps::DEBUG_READS);
@@ -483,8 +475,7 @@ fn extension_of(suffix: &str) -> &str {
     suffix.rfind('.').map_or(suffix, |i| &suffix[i..])
 }
 
-/// Since 1.8 (EmuSen_CoreAPI.md §6.28), C14 on core info's slots: a medium is `[a-z0-9.]+`, a label is not empty, a port
-/// is one machine info lists, and the entries of one medium agree in kind and extension.
+/// Since 1.8 (EmuSen_CoreAPI.md §6.28), C14 on core info's slots: a medium is `[a-z0-9.]+`, a label is not empty, a port is one machine info lists, and the entries of one medium agree in kind and extension.
 fn slots_agree(c: &mut Check, system: &str, entries: &[Value], ports: &[Value]) {
     let ports: Vec<i64> = ports.iter().filter_map(|p| p.get("port").and_then(Value::as_i64)).collect();
     let mut media: Vec<(String, String, String, u32)> = Vec::new();
@@ -552,8 +543,7 @@ pub(crate) fn c15(s: &mut Session<'_>) -> Case {
             let before = at(&m);
             let r = run(m.h, runflag::CONTINUE, &mut p, &mut pc, &mut d);
             c.that(r > 0 && r as u32 & stop::EACH != 0 && at(&m) == before, || format!("with EACH armed, the call stopped with {r:#x} and moved the machine from {before:?} to {:?}", at(&m)));
-            // A step moves the frame, the program counter or the state: an instruction that jumps to itself changes the third
-            // alone. A core that saves no state in an open frame is held to the first two, as before (EmuSen_CoreAPI.md §24.1).
+            // A step moves the frame, the program counter or the state: an instruction that jumps to itself changes the third alone. A core that saves no state in an open frame is held to the first two, as before (EmuSen_CoreAPI.md §24.1).
             let state = |m: &Machine<'_>| m.save(0).ok().map(|v| digest::frame_hash(&v));
             for i in 0..8 {
                 let (before, saved) = (at(&m), state(&m));
@@ -584,8 +574,7 @@ pub(crate) fn c15(s: &mut Session<'_>) -> Case {
     c.done("C15", "debug")
 }
 
-/// Since 1.13 (EmuSen_CoreAPI.md §6.38): each processor's translation of a few addresses answered alike twice and
-/// changing nothing, and a processor machine info does not name refused.
+/// Since 1.13 (EmuSen_CoreAPI.md §6.38): each processor's translation of a few addresses answered alike twice and changing nothing, and a processor machine info does not name refused.
 fn translation(s: &mut Session<'_>, m: &Machine<'_>, ids: &[i64], c: &mut Check) -> Result<String, String> {
     let before = s.state_digest(m)?;
     for &id in ids {

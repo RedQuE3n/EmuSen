@@ -114,8 +114,7 @@ fn the_descriptors_are_valid_and_every_system_has_both_pads() {
     }
 }
 
-/// ROM_PATCHES: a patch answers every read of the cartridge at its address, a compare only where the board's byte is
-/// it; clearing them gives the board's bytes back. The range is the cartridge port's, on the Genesis alone.
+/// ROM_PATCHES: a patch answers every read of the cartridge at its address, a compare only where the board's byte is it; clearing them gives the board's bytes back. The range is the cartridge port's, on the Genesis alone.
 #[test]
 fn rom_patches_answer_for_the_cartridge_port() {
     let mut m = create(&cartridge("SEGA GENESIS", "U", None), vec![]).unwrap();
@@ -151,9 +150,7 @@ fn the_region_setting_chooses_the_market_and_the_rate() {
     assert!(Machine::settings_schema().iter().filter(|s| [MODEL_KEY, REGION_KEY].contains(&s.key.as_str())).all(|s| matches!(s.scope, Scope::Create)));
 }
 
-/// A save RAM's battery file is Genesis Plus GX's: 64 KiB, each byte at its address less the RAM's even start, `$FF`
-/// between; it round-trips, and the one-lane form BlastEm writes, and PicoDrive's range in both lanes, are read too
-/// (Nephrite_Native.md §33).
+/// A save RAM's battery file is Genesis Plus GX's: 64 KiB, each byte at its address less the RAM's even start, `$FF` between; it round-trips, and the one-lane form BlastEm writes, and PicoDrive's range in both lanes, are read too (Nephrite_Native.md §33).
 #[test]
 fn a_battery_file_is_genesis_plus_gxs_and_the_other_forms_are_read() {
     let mut ra = [0u8; 12];
@@ -197,8 +194,7 @@ fn a_two_lane_save_ram_is_filed_by_address() {
     assert_eq!(again.battery(0).unwrap().0, &file[..]);
 }
 
-/// Madden NFL 98's serial on a header that declares no save RAM: the machine has the battery and its file, the odd
-/// bytes from `$200001` hold what is written with no register set, and the even bytes are the ROM's (§46.2).
+/// Madden NFL 98's serial on a header that declares no save RAM: the machine has the battery and its file, the odd bytes from `$200001` hold what is written with no register set, and the even bytes are the ROM's (§46.2).
 #[test]
 fn a_cartridge_whose_header_omits_its_save_ram_has_it_by_its_serial() {
     let mut image = cartridge("SEGA GENESIS", "U", None);
@@ -460,9 +456,7 @@ fn the_ram_cartridge_is_a_setting_and_a_battery_file() {
     assert_eq!(Machine::battery_files("mcd").unwrap().len(), 2);
 }
 
-/// Since core ABI 1.8 (EmuSen_SaveMedia.md §7.3): the backup RAM is the console's and the cartridge removable, each
-/// a slot of its medium; made with the host's flags, a state load leaves both as they stand, made without them it
-/// puts the state's back, as before.
+/// Since core ABI 1.8 (EmuSen_SaveMedia.md §7.3): the backup RAM is the console's and the cartridge removable, each a slot of its medium; made with the host's flags, a state load leaves both as they stand, made without them it puts the state's back, as before.
 #[cfg(feature = "mcd")]
 #[test]
 fn the_backup_ram_and_the_cartridge_are_kept_apart_under_the_flags() {
@@ -486,9 +480,7 @@ fn the_backup_ram_and_the_cartridge_are_kept_apart_under_the_flags() {
     }
 }
 
-/// Mode 1 (Nephrite_OpenBios.md §11): a cartridge with the Sega CD beneath it, by the Create setting; a machine of
-/// the Genesis's system with the drive, the Sega CD's BIOS named (the open one without the player's), the backup
-/// RAM file 11 beside the cartridge's file 0, and a state of its own system byte that a plain Genesis refuses.
+/// Mode 1 (Nephrite_OpenBios.md §11): a cartridge with the Sega CD beneath it, by the Create setting; a machine of the Genesis's system with the drive, the Sega CD's BIOS named (the open one without the player's), the backup RAM file 11 beside the cartridge's file 0, and a state of its own system byte that a plain Genesis refuses.
 #[cfg(feature = "mcd")]
 #[test]
 fn a_cartridge_takes_the_sega_cd_beneath_it_by_its_setting() {

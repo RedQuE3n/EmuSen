@@ -12,10 +12,7 @@ use crate::bytes::Bytes;
 use crate::digest::Digests;
 use crate::{Case, Check, Options, Session, parse};
 
-/// C16, MEDIA (since 1.1, EmuSen_CoreAPI_Extensions.md §3.7): an insert while the lid is closed refused; the lid
-/// opened, the same disc inserted, the lid closed and frames run; a state made then loading only over its disc, the
-/// state unchanged by a refusal; RESTORE putting the disc back for it; an empty drive; machine info's drives. Since 1.6
-/// a machine may list no drive (EmuSen_CoreAPI.md §6.26), and then every media call is refused (`c16_no_drive`).
+/// C16, MEDIA (since 1.1, EmuSen_CoreAPI_Extensions.md §3.7): an insert while the lid is closed refused; the lid opened, the same disc inserted, the lid closed and frames run; a state made then loading only over its disc, the state unchanged by a refusal; RESTORE putting the disc back for it; an empty drive; machine info's drives. Since 1.6 a machine may list no drive (EmuSen_CoreAPI.md §6.26), and then every media call is refused (`c16_no_drive`).
 pub(crate) fn c16(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let settings = s.opts.settings.clone();
@@ -77,8 +74,7 @@ pub(crate) fn c16(s: &mut Session<'_>) -> Case {
     c.done("C16", "media")
 }
 
-/// C16 on a machine that lists no drive (since 1.6, EmuSen_CoreAPI.md §6.26): each media call, on drive 0 and on the
-/// last drive number, answers `EMUSEN_NO_SUCH_DRIVE`; none changes the state or machine info; the machine runs on.
+/// C16 on a machine that lists no drive (since 1.6, EmuSen_CoreAPI.md §6.26): each media call, on drive 0 and on the last drive number, answers `EMUSEN_NO_SUCH_DRIVE`; none changes the state or machine info; the machine runs on.
 fn c16_no_drive(s: &mut Session<'_>, c: &mut Check, m: &Machine<'_>, image: &[u8], media: &[(u32, Bytes)], lent: u32) -> Result<(), String> {
     s.play(m, 0, 30, false)?;
     let (state, info) = (s.state_digest(m)?, m.machine_info().ok());
@@ -106,8 +102,7 @@ fn c16_no_drive(s: &mut Session<'_>, c: &mut Check, m: &Machine<'_>, image: &[u8
 enum Held<'a> {
     /// The session's own bytes, left as they are.
     Own(&'a [u8], Vec<(u32, &'a [u8])>),
-    /// Copies of the kit's, to overwrite once the core may no longer read them: the copies C17 must make, the one case
-    /// that holds its own (§28.20).
+    /// Copies of the kit's, to overwrite once the core may no longer read them: the copies C17 must make, the one case that holds its own (§28.20).
     Copied(Vec<u8>, Vec<(u32, Vec<u8>)>),
     /// The files mapped through Galaxia, as a host lends them.
     Mapped(Mapped, Vec<(u32, Mapped)>),
@@ -167,8 +162,7 @@ impl<'a> Held<'a> {
         self.overwrite();
     }
 
-    /// The system advised to read file `file` around byte `at`, as the reference host's reader does: the bytes it
-    /// took the advice for, none for bytes that are in no mapped file.
+    /// The system advised to read file `file` around byte `at`, as the reference host's reader does: the bytes it took the advice for, none for bytes that are in no mapped file.
     fn advise(&self, file: u32, at: u64) -> u64 {
         let Held::Mapped(image, files) = self else { return 0 };
         let Some(mapped) = (if file == flags::FILE_IMAGE { Some(image) } else { files.iter().find(|f| f.0 == file).map(|f| &f.1) }) else { return 0 };
@@ -201,9 +195,7 @@ type Steps = Vec<(Digests, u64)>;
 /// The frames C17 runs after its disc swap.
 const SWAP_FRAMES: u64 = 120;
 
-/// One leg: a machine made as `how` says, the session's frames run one at a time with the state taken after each;
-/// then, where the machine has a disc in a drive, the lid opened, the same disc inserted as `how` says, the first
-/// disc's bytes released, the lid closed and `SWAP_FRAMES` more.
+/// One leg: a machine made as `how` says, the session's frames run one at a time with the state taken after each; then, where the machine has a disc in a drive, the lid opened, the same disc inserted as `how` says, the first disc's bytes released, the lid closed and `SWAP_FRAMES` more.
 fn leg(s: &mut Session<'_>, how: Leg) -> Result<(Steps, bool, String), String> {
     let opts = s.opts;
     let mut first = Held::held(opts, how)?;
@@ -272,10 +264,7 @@ fn leg(s: &mut Session<'_>, how: Leg) -> Result<(Steps, bool, String), String> {
     Ok((steps, true, described))
 }
 
-/// C17, the image's life (since 1.3, EmuSen_CoreAPI.md §6.24): a core keeps no pointer into an image it was not lent,
-/// shown by the kit overwriting its bytes after create and after an insert; and, where `BORROW` is claimed, a machine
-/// reading an image its host lends, mapped from its files, runs frame for frame, sample for sample and state for
-/// state as one reading its copy, across a disc swap where there is a disc.
+/// C17, the image's life (since 1.3, EmuSen_CoreAPI.md §6.24): a core keeps no pointer into an image it was not lent, shown by the kit overwriting its bytes after create and after an insert; and, where `BORROW` is claimed, a machine reading an image its host lends, mapped from its files, runs frame for frame, sample for sample and state for state as one reading its copy, across a disc swap where there is a disc.
 pub(crate) fn c17(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let compare = |c: &mut Check, copied: &Steps, other: &Steps, what: &str| {
@@ -306,16 +295,12 @@ pub(crate) fn c17(s: &mut Session<'_>) -> Case {
     c.done("C17", "the image's life")
 }
 
-/// How far before and past a named place C18's acting host advises, and in what pieces: the reference host's figures
-/// (EmuSen_Galaxia.md §3.9). What a host reads ahead is its own to choose; the case needs only that it acts.
+/// How far before and past a named place C18's acting host advises, and in what pieces: the reference host's figures (EmuSen_Galaxia.md §3.9). What a host reads ahead is its own to choose; the case needs only that it acts.
 const ADVISED_BEFORE: u64 = 256 << 10;
 const ADVISED_PAST: u64 = 2 << 20;
 const ADVISED_PIECE: u64 = 128 << 10;
 
-/// One leg of C18: a machine on the image as a host holds it, lent where `BORROW` is claimed, the session's frames run
-/// one at a time with the events drained after each as a host drains them. Every `MEDIA_SEEK` is checked against what
-/// the call passed, and where `act` is set the mapped file is advised around the place, as a host that reads ahead
-/// does. The frames' digests, how many places were named and how many bytes were advised.
+/// One leg of C18: a machine on the image as a host holds it, lent where `BORROW` is claimed, the session's frames run one at a time with the events drained after each as a host drains them. Every `MEDIA_SEEK` is checked against what the call passed, and where `act` is set the mapped file is advised around the place, as a host that reads ahead does. The frames' digests, how many places were named and how many bytes were advised.
 fn place_leg(s: &mut Session<'_>, act: bool, c: &mut Check) -> Result<(Steps, usize, u64), String> {
     let opts = s.opts;
     let lends = s.lib.claims(caps::BORROW);
@@ -357,10 +342,7 @@ fn place_leg(s: &mut Session<'_>, act: bool, c: &mut Check) -> Result<(Steps, us
     Ok((steps, named, advised))
 }
 
-/// C18, the drive's place (since 1.4, EmuSen_CoreAPI.md §6.25): every `MEDIA_SEEK` a core raises names a drive machine
-/// info lists and a file and byte the call passed; and a machine whose host acts on each, advising the system to read
-/// the mapped file there, runs frame for frame, sample for sample and state for state as one whose host skips them.
-/// A core that raises none passes, with that said.
+/// C18, the drive's place (since 1.4, EmuSen_CoreAPI.md §6.25): every `MEDIA_SEEK` a core raises names a drive machine info lists and a file and byte the call passed; and a machine whose host acts on each, advising the system to read the mapped file there, runs frame for frame, sample for sample and state for state as one whose host skips them. A core that raises none passes, with that said.
 pub(crate) fn c18(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let body = |s: &mut Session<'_>, c: &mut Check| -> Result<(), String> {
@@ -401,8 +383,7 @@ fn battery_of(m: &Machine<'_>, which: u32) -> (Vec<u8>, u32) {
     (out, flags)
 }
 
-/// A machine of the session's image over `files`, made with `SHARED_REMOVABLE` and `SHARED_CONSOLE` by a host of 1.8,
-/// for C19.
+/// A machine of the session's image over `files`, made with `SHARED_REMOVABLE` and `SHARED_CONSOLE` by a host of 1.8, for C19.
 fn created_apart<'a>(s: &mut Session<'a>, settings: &str, files: &[(u32, Bytes)]) -> Result<Machine<'a>, String> {
     let lib: &'a Lib = s.lib;
     let was = lib.host();
@@ -418,11 +399,7 @@ fn created_apart<'a>(s: &mut Session<'a>, settings: &str, files: &[(u32, Bytes)]
 /// The frames C19's first machine runs before its state is taken, or the session's where they are fewer.
 const KEPT_APART_FRAMES: u64 = 120;
 
-/// C19, battery files kept apart from the game: removable ones since 1.7 (EmuSen_CoreAPI.md §6.27) and the console's
-/// own since 1.8 (§6.28). Where machine info lists such a file, a machine made with both flags and each such file
-/// holding one pattern makes a state; a second machine, the files holding another pattern as if a second game had
-/// written them since, loads it; each file must read as it did before the load, its changed flag not raised by it. A
-/// machine that lists none passes, with that said.
+/// C19, battery files kept apart from the game: removable ones since 1.7 (EmuSen_CoreAPI.md §6.27) and the console's own since 1.8 (§6.28). Where machine info lists such a file, a machine made with both flags and each such file holding one pattern makes a state; a second machine, the files holding another pattern as if a second game had written them since, loads it; each file must read as it did before the load, its changed flag not raised by it. A machine that lists none passes, with that said.
 pub(crate) fn c19(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let body = |s: &mut Session<'_>, c: &mut Check| -> Result<(), String> {
@@ -471,10 +448,7 @@ pub(crate) fn c19(s: &mut Session<'_>) -> Case {
 /// The frames C22 runs a console started empty, or the session's where they are fewer.
 const EMPTY_FRAMES: u64 = 240;
 
-/// C22 (since 1.11, EmuSen_CoreAPI.md §6.31): each system whose core info says `starts_empty` is created with an image of
-/// no bytes and its id; two such machines run alike frame for frame, sample for sample and state for state; a state
-/// round trip holds, its states equal 60 frames on (pictures after a load are C7's); a drive listed is empty and `MEDIA` claimed. Every other system, an unknown one, and an empty
-/// image naming none are refused with `EMUSEN_BAD_IMAGE`. A library older than 1.11 is judged by none of it.
+/// C22 (since 1.11, EmuSen_CoreAPI.md §6.31): each system whose core info says `starts_empty` is created with an image of no bytes and its id; two such machines run alike frame for frame, sample for sample and state for state; a state round trip holds, its states equal 60 frames on (pictures after a load are C7's); a drive listed is empty and `MEDIA` claimed. Every other system, an unknown one, and an empty image naming none are refused with `EMUSEN_BAD_IMAGE`. A library older than 1.11 is judged by none of it.
 pub(crate) fn c22(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let minor = unsafe { (s.lib.f.abi_version)() } & 0xFFFF;
@@ -552,10 +526,7 @@ pub(crate) fn c22(s: &mut Session<'_>) -> Case {
     c.done("C22", "a console started empty")
 }
 
-/// C23 (since 1.12, EmuSen_CoreAPI.md §6.32): every `md5` of core info's firmware lists and of `firmware_for`'s answer
-/// on the session's image is 32 lower-case hexadecimal digits, none repeated within an entry, and an entry in both, by
-/// `which` and `name`, lists the same checksums. The kit carries no firmware and checks no content. A library older than
-/// 1.12 lists none.
+/// C23 (since 1.12, EmuSen_CoreAPI.md §6.32): every `md5` of core info's firmware lists and of `firmware_for`'s answer on the session's image is 32 lower-case hexadecimal digits, none repeated within an entry, and an entry in both, by `which` and `name`, lists the same checksums. The kit carries no firmware and checks no content. A library older than 1.12 lists none.
 pub(crate) fn c23(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let minor = unsafe { (s.lib.f.abi_version)() } & 0xFFFF;
@@ -590,12 +561,7 @@ pub(crate) fn c23(s: &mut Session<'_>) -> Case {
 /// The frames C24 runs a named machine beside an unnamed one, or the session's where they are fewer.
 const ROUTED_FRAMES: u64 = 60;
 
-/// C24 (since 1.15, EmuSen_CoreAPI.md §6.40), on a library that lists two or more systems. The session's image created
-/// naming no system is made as some listed system, its own; created naming that system it is accepted, reports it and
-/// runs as the unnamed machine does, frame for frame and to the same state. Created naming each other listed system it
-/// is refused, or made as that system (honoured), or made exactly as the unnamed machine (kept, the core's rule telling
-/// its systems apart); never anything between. Created naming a system the library does not list it is refused with
-/// `EMUSEN_BAD_IMAGE`. A library of one system, or older than 1.15, passes unrun.
+/// C24 (since 1.15, EmuSen_CoreAPI.md §6.40), on a library that lists two or more systems. The session's image created naming no system is made as some listed system, its own; created naming that system it is accepted, reports it and runs as the unnamed machine does, frame for frame and to the same state. Created naming each other listed system it is refused, or made as that system (honoured), or made exactly as the unnamed machine (kept, the core's rule telling its systems apart); never anything between. Created naming a system the library does not list it is refused with `EMUSEN_BAD_IMAGE`. A library of one system, or older than 1.15, passes unrun.
 pub(crate) fn c24(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let minor = unsafe { (s.lib.f.abi_version)() } & 0xFFFF;

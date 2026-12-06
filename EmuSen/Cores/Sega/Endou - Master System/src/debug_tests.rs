@@ -7,8 +7,7 @@ use emusen_native::ffi::StateMachine;
 
 const RESUME: u32 = run::UNCHECKED | run::CONTINUE;
 
-/// The frame interrupt on, its handler at $38 reading the status and returning; a loop that calls a routine counting
-/// in $C000 through HL. The labels are the assembler's.
+/// The frame interrupt on, its handler at $38 reading the status and returning; a loop that calls a routine counting in $C000 through HL. The labels are the assembler's.
 const CALLS: &str = "
         di
         jp main
@@ -47,8 +46,7 @@ impl Program {
     }
 }
 
-/// The source at $0000 in a 32 KiB export cartridge with Sega's header, or of `banks` banks on Sega's mapper, run
-/// from reset on a Master System II with no BIOS.
+/// The source at $0000 in a 32 KiB export cartridge with Sega's header, or of `banks` banks on Sega's mapper, run from reset on a Master System II with no BIOS.
 fn program(source: &str, banks: usize) -> Program {
     let code = beryl_z80::asm::assemble(source, 0).unwrap();
     let mut rom = crate::media::sample::cartridge(banks * 0x4000, 4);

@@ -43,8 +43,7 @@ fn the_driver_follows_a_synthetic_programs_handshake() {
     assert_eq!(again.without_timing(), t.without_timing());
 }
 
-// The replacement's frame against the low-level path: the ROM version's values and transfers are fullsnes's and
-// agree; the timing is not yet modelled (step 3).
+// The replacement's frame against the low-level path: the ROM version's values and transfers are fullsnes's and agree; the timing is not yet modelled (step 3).
 #[test]
 fn the_replacements_rom_version_agrees_with_the_image() {
     for (stem, program) in [("dsp1", super::super::dsphle::Program::Dsp1), ("dsp1b", super::super::dsphle::Program::Dsp1b)] {
@@ -59,8 +58,7 @@ fn the_replacements_rom_version_agrees_with_the_image() {
     }
 }
 
-// VenusRT_Native.md §39: the replacement's arithmetic commands against both images, values, transfers, SR and
-// latency, under a steady S-CPU and a jittered one, over the edge values and seeded inputs.
+// VenusRT_Native.md §39: the replacement's arithmetic commands against both images, values, transfers, SR and latency, under a steady S-CPU and a jittered one, over the edge values and seeded inputs.
 #[test]
 fn the_replacements_arithmetic_agrees_with_the_image() {
     use super::super::dsphle::Program;
@@ -86,8 +84,7 @@ fn the_replacements_arithmetic_agrees_with_the_image() {
     }
 }
 
-// VenusRT_Native.md §40.4: the approximate Triangle, Rotate and Polar stay within the bounds recorded, against both
-// images, on angles across the turn and coordinates under 2^11.
+// VenusRT_Native.md §40.4: the approximate Triangle, Rotate and Polar stay within the bounds recorded, against both images, on angles across the turn and coordinates under 2^11.
 #[test]
 fn the_replacements_rotations_stay_within_their_bounds() {
     use super::super::dsphle::Program;
@@ -113,8 +110,7 @@ fn the_replacements_rotations_stay_within_their_bounds() {
     }
 }
 
-// VenusRT_Native.md §42: the DSP-2's replacement against the image, values, transfers, SR and latency, under a
-// steady S-CPU and a jittered one, each command after a colour; 0Dh's timing is an estimate, so only its values.
+// VenusRT_Native.md §42: the DSP-2's replacement against the image, values, transfers, SR and latency, under a steady S-CPU and a jittered one, each command after a colour; 0Dh's timing is an estimate, so only its values.
 #[test]
 fn the_dsp2_replacement_agrees_with_the_image() {
     use super::super::dsphle::Program;
@@ -150,9 +146,7 @@ fn the_dsp2_replacement_agrees_with_the_image() {
     }
 }
 
-// VenusRT_Native.md §43: the ST010's replacement against the image through the mailbox, the whole RAM and the
-// cycles to the busy bit's clearing, from a seeded phase; 07h and 08h, whose sine is a named loss, within one, and
-// 07h's arrays, whose perspective is not modelled (§48.2), within 640.
+// VenusRT_Native.md §43: the ST010's replacement against the image through the mailbox, the whole RAM and the cycles to the busy bit's clearing, from a seeded phase; 07h and 08h, whose sine is a named loss, within one, and 07h's arrays, whose perspective is not modelled (§48.2), within 640.
 #[test]
 fn the_st010_replacement_agrees_with_the_image() {
     use super::super::dsphle::Program;
@@ -184,8 +178,7 @@ fn the_st010_replacement_agrees_with_the_image() {
     }
 }
 
-// VenusRT_Native.md §54: 01h and 05h agree in value and time, but where the bearing falls on one of the two angle
-// entries the formula does not reproduce; -32768 never completes on either engine.
+// VenusRT_Native.md §54: 01h and 05h agree in value and time, but where the bearing falls on one of the two angle entries the formula does not reproduce; -32768 never completes on either engine.
 #[test]
 fn the_st010_driver_and_angle_agree_with_the_image() {
     use super::super::dsphle::Program;
@@ -241,8 +234,7 @@ fn the_st010_driver_and_angle_agree_with_the_image() {
     assert!(angle * 100 <= cases, "{angle} of {cases} cases on the angle's two entries");
 }
 
-// VenusRT_Native.md §44: Inverse within 2 with its timing exact; the DSP-1B's Distance within 4 below 2^30; the
-// attitude family within 24 after an Attitude, against both images.
+// VenusRT_Native.md §44: Inverse within 2 with its timing exact; the DSP-1B's Distance within 4 below 2^30; the attitude family within 24 after an Attitude, against both images.
 #[test]
 fn the_replacements_approximate_commands_stay_within_their_bounds() {
     use super::super::dsphle::Program;
@@ -279,115 +271,131 @@ fn the_replacements_approximate_commands_stay_within_their_bounds() {
     }
 }
 
-// VenusRT_Native.md §49.5: Parameter, Raster and Project against the image after a Parameter, in §49.2's ranges
-// below the limit; every transfer alike, and the results close (within 2, or 1/128 of the image's value) in the
-// shares §49.5 measured, less a margin.
-#[test]
-fn the_replacements_projection_stays_close_to_the_image() {
+fn close_value(a: u16, b: u16) -> bool {
+    (a as i16 as i32 - b as i16 as i32).abs() <= 2.max((a as i16 as i32).abs() / 128)
+}
+
+fn sample_word(p: &mut Pcg, lo: i32, hi: i32) -> u16 {
+    (lo + p.within(0, (hi - lo).max(0) as u32) as i32) as u16
+}
+
+fn projection_params(p: &mut Pcg, yaw_lo: i32, yaw_hi: i32) -> [u16; 7] {
+    [
+        sample_word(p, -4096, 4096),
+        sample_word(p, -4096, 4096),
+        sample_word(p, 0, 1000),
+        sample_word(p, 0, 1024),
+        sample_word(p, 64, 1024),
+        sample_word(p, 0, 0xFFFF),
+        sample_word(p, yaw_lo, yaw_hi),
+    ]
+}
+
+fn for_dsp1_pair(mut f: impl FnMut(&str, Lle, Hle)) {
     use super::super::dsphle::Program;
-    let close = |a: u16, b: u16| (a as i16 as i32 - b as i16 as i32).abs() <= 2.max((a as i16 as i32).abs() / 128);
     for (stem, program) in [("dsp1", Program::Dsp1), ("dsp1b", Program::Dsp1b)] {
-        let Some(mut lle) = chip(stem) else { return };
+        let Some(lle) = chip(stem) else { return };
         let mut hle = Hle::new(program);
         power_on(&mut hle, &Host::steady()).unwrap();
+        f(stem, lle, hle);
+    }
+}
+
+fn run_checked(
+    lle: &mut Lle,
+    hle: &mut Hle,
+    stem: &str,
+    k: usize,
+    command: u8,
+    inputs: &[u16],
+    host: Host,
+    pred: impl Fn(u16, u16) -> bool,
+) -> (Vec<u16>, bool) {
+    let (x, y) = (transact(lle, &mut host.clone(), command, inputs), transact(hle, &mut host.clone(), command, inputs));
+    assert!(!compare(&x, &y).shape, "{stem} {command:02X} case {k}");
+    let ok = x.outputs().iter().zip(y.outputs()).all(|(&a, b)| pred(a, b));
+    (x.outputs(), ok)
+}
+
+fn assert_shares(stem: &str, cases: usize, good: &[u32], shares: &[(usize, f64)]) {
+    for &(c, share) in shares {
+        assert!(good[c] as f64 >= share * cases as f64, "{stem}: command {c} close in {} of {cases}", good[c]);
+    }
+}
+
+fn run_projection_step(
+    lle: &mut Lle,
+    hle: &mut Hle,
+    stem: &str,
+    k: usize,
+    p: &mut Pcg,
+    yaw_lo: i32,
+    yaw_hi: i32,
+    good: &mut [u32],
+) -> i32 {
+    let params = projection_params(p, yaw_lo, yaw_hi);
+    let (got, ok) = run_checked(lle, hle, stem, k, 0x02, &params, Host::steady(), close_value);
+    good[0] += ok as u32;
+    let lo = (got[1] as i16 as i32 + 2).clamp(-112, 112);
+    let point = [got[2].wrapping_add(sample_word(p, -500, 500)), got[3].wrapping_add(sample_word(p, -500, 500)), sample_word(p, 0, 200)];
+    good[2] += run_checked(lle, hle, stem, k, 0x06, &point, Host::steady(), close_value).1 as u32;
+    let line = sample_word(p, lo, 112);
+    good[1] += run_checked(lle, hle, stem, k, 0x0A, &[line], Host { write_from: 9, filler: 0x8000, ..Host::steady() }, close_value).1 as u32;
+    lo
+}
+
+// VenusRT_Native.md §49.5: Parameter, Raster, and Project stay close to the image below the limit angle.
+#[test]
+fn the_replacements_projection_stays_close_to_the_image() {
+    for_dsp1_pair(|stem, mut lle, mut hle| {
         let mut p = Pcg::new(0x49);
         let mut good = [0u32; 3];
         let cases = 1024;
         for k in 0..cases {
-            let mut w = |lo: i32, hi: i32| (lo + p.within(0, (hi - lo) as u32) as i32) as u16;
-            let params = [w(-4096, 4096), w(-4096, 4096), w(0, 1000), w(0, 1024), w(64, 1024), w(0, 0xFFFF), w(0x0800, 0x3800)];
-            let mut run = |c: usize, command: u8, inputs: &[u16], host: Host| -> Vec<u16> {
-                let (x, y) = (transact(&mut lle, &mut host.clone(), command, inputs), transact(&mut hle, &mut host.clone(), command, inputs));
-                assert!(!compare(&x, &y).shape, "{stem} {command:02X} case {k}");
-                good[c] += x.outputs().iter().zip(y.outputs()).all(|(&a, b)| close(a, b)) as u32;
-                x.outputs()
-            };
-            let got = run(0, 0x02, &params, Host::steady());
-            let point = [got[2].wrapping_add(w(-500, 500)), got[3].wrapping_add(w(-500, 500)), w(0, 200)];
-            run(2, 0x06, &point, Host::steady());
-            let line = w((got[1] as i16 as i32 + 2).clamp(-112, 112), 112);
-            run(1, 0x0A, &[line], Host { write_from: 9, filler: 0x8000, ..Host::steady() });
+            run_projection_step(&mut lle, &mut hle, stem, k, &mut p, 0x0800, 0x3800, &mut good);
         }
-        for (c, share) in [(0, 0.99), (1, 0.99), (2, 0.97)] {
-            assert!(good[c] as f64 >= share * cases as f64, "{stem}: command {c} close in {} of {cases}", good[c]);
-        }
-    }
+        assert_shares(stem, cases, &good, &[(0, 0.99), (1, 0.99), (2, 0.97)]);
+    });
 }
 
-// VenusRT_Native.md §50.3: Target after a Parameter, and Gyrate, against the image in §50.2's ranges; every transfer
-// alike, and the results close (Gyrate's angles within 2, the long way round counted short) in §50.3's shares, less
-// a margin.
+// VenusRT_Native.md §50.3: Target after Parameter and Gyrate stay close to the image in §50.2 ranges.
 #[test]
 fn the_replacements_target_and_gyrate_stay_close_to_the_image() {
-    use super::super::dsphle::Program;
-    let close = |a: u16, b: u16| (a as i16 as i32 - b as i16 as i32).abs() <= 2.max((a as i16 as i32).abs() / 128);
     let close_angle = |a: u16, b: u16| (a.wrapping_sub(b) as i16 as i32).abs() <= 2;
-    for (stem, program) in [("dsp1", Program::Dsp1), ("dsp1b", Program::Dsp1b)] {
-        let Some(mut lle) = chip(stem) else { return };
-        let mut hle = Hle::new(program);
-        power_on(&mut hle, &Host::steady()).unwrap();
+    for_dsp1_pair(|stem, mut lle, mut hle| {
         let mut p = Pcg::new(0x50);
         let mut good = [0u32; 2];
         let cases = 1024;
         for k in 0..cases {
-            let mut w = |lo: i32, hi: i32| (lo + p.within(0, (hi - lo) as u32) as i32) as u16;
-            let params = [w(-4096, 4096), w(-4096, 4096), w(0, 1000), w(0, 1024), w(64, 1024), w(0, 0xFFFF), w(0x0800, 0x3800)];
+            let params = projection_params(&mut p, 0x0800, 0x3800);
             let got = transact(&mut lle, &mut Host::steady(), 0x02, &params).outputs();
             transact(&mut hle, &mut Host::steady(), 0x02, &params);
-            let hv = [w(-128, 128), w((got[1] as i16 as i32 + 2).clamp(-112, 112), 112)];
-            let g = [w(0, 0xFFFF), w(-0x3555, 0x3555), w(0, 0xFFFF), w(-1024, 1024), w(-1024, 1024), w(-1024, 1024)];
-            for (c, command, inputs) in [(0usize, 0x0Eu8, &hv[..]), (1, 0x14, &g[..])] {
-                let (x, y) = (transact(&mut lle, &mut Host::steady(), command, inputs), transact(&mut hle, &mut Host::steady(), command, inputs));
-                assert!(!compare(&x, &y).shape, "{stem} {command:02X} case {k}");
-                good[c] += x.outputs().iter().zip(y.outputs()).all(|(&a, b)| if c == 0 { close(a, b) } else { close_angle(a, b) }) as u32;
-            }
+            let hv = [sample_word(&mut p, -128, 128), sample_word(&mut p, (got[1] as i16 as i32 + 2).clamp(-112, 112), 112)];
+            let g = [sample_word(&mut p, 0, 0xFFFF), sample_word(&mut p, -0x3555, 0x3555), sample_word(&mut p, 0, 0xFFFF), sample_word(&mut p, -1024, 1024), sample_word(&mut p, -1024, 1024), sample_word(&mut p, -1024, 1024)];
+            good[0] += run_checked(&mut lle, &mut hle, stem, k, 0x0E, &hv, Host::steady(), close_value).1 as u32;
+            good[1] += run_checked(&mut lle, &mut hle, stem, k, 0x14, &g, Host::steady(), close_angle).1 as u32;
         }
-        for (c, share) in [(0, 0.96), (1, 0.94)] {
-            assert!(good[c] as f64 >= share * cases as f64, "{stem}: command {c} close in {} of {cases}", good[c]);
-        }
-    }
+        assert_shares(stem, cases, &good, &[(0, 0.96), (1, 0.94)]);
+    });
 }
 
-// VenusRT_Native.md §52.6: past the limit angle, Parameter, Raster, Project and Target against the image in §52.4's
-// ranges; every transfer alike, and the cases whose results are all close in §52.6's shares, less a margin.
+// VenusRT_Native.md §52.6: past the limit angle, Parameter, Raster, Project, and Target stay close in §52.4 ranges.
 #[test]
 fn the_replacements_branch_past_the_limit_stays_close_to_the_image() {
-    use super::super::dsphle::Program;
-    let close = |a: u16, b: u16| (a as i16 as i32 - b as i16 as i32).abs() <= 2.max((a as i16 as i32).abs() / 128);
-    for (stem, program) in [("dsp1", Program::Dsp1), ("dsp1b", Program::Dsp1b)] {
-        let Some(mut lle) = chip(stem) else { return };
-        let mut hle = Hle::new(program);
-        power_on(&mut hle, &Host::steady()).unwrap();
+    for_dsp1_pair(|stem, mut lle, mut hle| {
         let mut p = Pcg::new(0x52);
         let mut good = [0u32; 4];
         let cases = 1024;
         for k in 0..cases {
-            let mut w = |lo: i32, hi: i32| (lo + p.within(0, (hi - lo).max(0) as u32) as i32) as u16;
-            let params = [w(-4096, 4096), w(-4096, 4096), w(0, 1000), w(0, 1024), w(64, 1024), w(0, 0xFFFF), w(0x38CE, 0x4800)];
-            let mut run = |c: usize, command: u8, inputs: &[u16], host: Host| -> Vec<u16> {
-                let (x, y) = (transact(&mut lle, &mut host.clone(), command, inputs), transact(&mut hle, &mut host.clone(), command, inputs));
-                assert!(!compare(&x, &y).shape, "{stem} {command:02X} case {k}");
-                good[c] += x.outputs().iter().zip(y.outputs()).all(|(&a, b)| close(a, b)) as u32;
-                x.outputs()
-            };
-            let got = run(0, 0x02, &params, Host::steady());
-            let lo = (got[1] as i16 as i32 + 2).clamp(-112, 112);
-            let point = [got[2].wrapping_add(w(-500, 500)), got[3].wrapping_add(w(-500, 500)), w(0, 200)];
-            run(2, 0x06, &point, Host::steady());
-            let line = w(lo, 112);
-            run(1, 0x0A, &[line], Host { write_from: 9, filler: 0x8000, ..Host::steady() });
-            let hv = [w(-128, 128), w(lo, 112)];
-            run(3, 0x0E, &hv, Host::steady());
+            let lo = run_projection_step(&mut lle, &mut hle, stem, k, &mut p, 0x38CE, 0x4800, &mut good);
+            let hv = [sample_word(&mut p, -128, 128), sample_word(&mut p, lo, 112)];
+            good[3] += run_checked(&mut lle, &mut hle, stem, k, 0x0E, &hv, Host::steady(), close_value).1 as u32;
         }
-        for (c, share) in [(0, 0.55), (1, 0.42), (2, 0.95), (3, 0.55)] {
-            assert!(good[c] as f64 >= share * cases as f64, "{stem}: command {c} close in {} of {cases}", good[c]);
-        }
-    }
+        assert_shares(stem, cases, &good, &[(0, 0.55), (1, 0.42), (2, 0.95), (3, 0.55)]);
+    });
 }
 
-// VenusRT_Native.md §48.3: the DSP-4's replacement against the image, its first input written over the chip's
-// offer as Top Gear 3000 writes it; 00h whole, the commands without inputs whole on a fresh chip, the short ones
-// in transfers alone.
+// VenusRT_Native.md §48.3: the DSP-4's replacement against the image, its first input written over the chip's offer as Top Gear 3000 writes it; 00h whole, the commands without inputs whole on a fresh chip, the short ones in transfers alone.
 #[test]
 fn the_dsp4_replacement_agrees_with_the_image() {
     use super::super::dsphle::Program;
@@ -408,8 +416,7 @@ fn the_dsp4_replacement_agrees_with_the_image() {
     }
 }
 
-// The latency model on its own: a phase's rise is the later of its work after the last rise and its notice after
-// the S-CPU's answer.
+// The latency model on its own: a phase's rise is the later of its work after the last rise and its notice after the S-CPU's answer.
 #[test]
 fn the_timing_model_takes_the_later_of_work_and_notice() {
     let phases = [Phase { work: 0, notice: 2 }, Phase { work: 14, notice: 2 }, Phase { work: 28, notice: 4 }];
@@ -431,8 +438,7 @@ fn the_documented_answers_come_back_through_the_ports() {
     assert_eq!((t.inputs(), t.outputs()), (2, vec![0x2000]));
 }
 
-// fullsnes: ST010 command 00h sets RAM[0010h] to 0, read here as the chip's word 0010h, the mailbox, which it
-// clears with nothing else changed; 10h-FFh mirror 00h-0Fh and 09h-0Fh mirror 01h-07h.
+// fullsnes: ST010 command 00h sets RAM[0010h] to 0, read here as the chip's word 0010h, the mailbox, which it clears with nothing else changed; 10h-FFh mirror 00h-0Fh and 09h-0Fh mirror 01h-07h.
 #[test]
 fn the_st010_mailbox_answers_and_mirrors_as_documented() {
     let Some(idle) = chip("st010") else { return };
@@ -453,8 +459,7 @@ fn the_st010_mailbox_answers_and_mirrors_as_documented() {
     }
 }
 
-// fullsnes: the DSP-2's 10h-FFh mirror 00h-0Fh, for each command it names, and the DSP-4's 20h-FFh mirror
-// 10h-1Fh; the inputs alike.
+// fullsnes: the DSP-2's 10h-FFh mirror 00h-0Fh, for each command it names, and the DSP-4's 20h-FFh mirror 10h-1Fh; the inputs alike.
 #[test]
 fn the_documented_mirrors_answer_alike() {
     let named = [0x01, 0x03, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0D, 0x0F];
@@ -474,8 +479,7 @@ fn the_documented_mirrors_answer_alike() {
     }
 }
 
-// VenusRT_DspHle.md §4.1: every command byte answers alike from two power-on phases, the second 10,007 cycles
-// later; the ST010's mailbox only by its poll's phase, a constant shift under three cycles.
+// VenusRT_DspHle.md §4.1: every command byte answers alike from two power-on phases, the second 10,007 cycles later; the ST010's mailbox only by its poll's phase, a constant shift under three cycles.
 #[test]
 fn every_command_answers_alike_from_two_phases() {
     for stem in CHIPS {
@@ -498,8 +502,7 @@ fn every_command_answers_alike_from_two_phases() {
     }
 }
 
-// §6.2's model with two numbers a phase predicts every DSP-1B command's latencies under an S-CPU that answers
-// late by a different amount at every transfer.
+// §6.2's model with two numbers a phase predicts every DSP-1B command's latencies under an S-CPU that answers late by a different amount at every transfer.
 #[test]
 fn work_and_notice_predict_a_jittered_s_cpu() {
     let Some(idle) = chip("dsp1b") else { return };
@@ -517,8 +520,7 @@ fn work_and_notice_predict_a_jittered_s_cpu() {
     assert!(modelled > 200, "{modelled}");
 }
 
-// fullsnes: the DSP-1B fixes the DSP-1's 28h and answers 0101h to 2Fh. Every other command byte from 00h to 3Fh
-// but the data ROM dumps agrees over seeded inputs, timing included; 40h-FFh are passed over on both.
+// fullsnes: the DSP-1B fixes the DSP-1's 28h and answers 0101h to 2Fh. Every other command byte from 00h to 3Fh but the data ROM dumps agrees over seeded inputs, timing included; 40h-FFh are passed over on both.
 #[test]
 fn the_dsp1_and_dsp1b_differ_where_fullsnes_says() {
     let (Some(a), Some(b)) = (chip("dsp1"), chip("dsp1b")) else { return };

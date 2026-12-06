@@ -70,8 +70,7 @@ fn the_st010_mailbox_completes_after_the_start_word() {
     assert_eq!(d.ram[0x10], 0);
 }
 
-// A raster run gives line after line until the S-CPU writes another word over a line's last result, then the chip
-// is idle (VenusRT_Native.md §49.5).
+// A raster run gives line after line until the S-CPU writes another word over a line's last result, then the chip is idle (VenusRT_Native.md §49.5).
 #[test]
 fn a_raster_run_ends_on_a_write() {
     let mut d = DspHle::new(Program::Dsp1b);

@@ -47,8 +47,7 @@ pub(crate) fn c1(lib: &Lib) -> Case {
     c.done("C1", "loading")
 }
 
-/// The systems an info marks in development, and why one could still be offered: an extension it shares with a system
-/// the core offers, which a host routing by extension would offer it by (EmuSen_CoreAPI.md §27.4).
+/// The systems an info marks in development, and why one could still be offered: an extension it shares with a system the core offers, which a host routing by extension would offer it by (EmuSen_CoreAPI.md §27.4).
 pub fn systems_in_development(info: &str) -> (Vec<String>, Vec<String>) {
     let systems = parse(info).as_ref().and_then(|d| d.get("systems")).and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
     let developing = |s: &Value| matches!(s.get("development"), Some(Value::Bool(true)));
@@ -183,8 +182,7 @@ fn run_accepted(path: &Path, image: Bytes, files: Vec<(u32, Bytes)>, frames: u64
     Ok(rx.recv_timeout(std::time::Duration::from_secs(MALFORMED_DEADLINE_SECONDS)).unwrap_or(Outcome::Hung { seconds: MALFORMED_DEADLINE_SECONDS }))
 }
 
-/// C4's firmware rule (EmuSen_CoreAPI.md §6.2): a replacement's effect is one of the schema's words with a cost unless
-/// exact, and an image whose entries are all optional is created with no files at all.
+/// C4's firmware rule (EmuSen_CoreAPI.md §6.2): a replacement's effect is one of the schema's words with a cost unless exact, and an image whose entries are all optional is created with no files at all.
 fn firmware_optional(s: &mut Session<'_>, c: &mut Check) {
     let image = s.opts.image.clone();
     let Ok(text) = api::text(|o, l| unsafe { (s.lib.f.firmware_for)(image.as_ptr(), image.len(), o, l) }) else { return };
@@ -211,8 +209,7 @@ fn firmware_optional(s: &mut Session<'_>, c: &mut Check) {
     }
 }
 
-/// Which of C4's parts run: the empty and garbage images and the defaults do not depend on the author's image, the
-/// half image and the firmware rule do.
+/// Which of C4's parts run: the empty and garbage images and the defaults do not depend on the author's image, the half image and the firmware rule do.
 #[derive(Clone, Copy)]
 pub(crate) struct C4 {
     empty_and_garbage: bool,
@@ -227,8 +224,7 @@ impl C4 {
     pub(crate) const IMAGE: C4 = C4 { empty_and_garbage: false, half: true, firmware: true, defaults: false };
 }
 
-/// C4 as decided 2026-10-03: a malformed image never harms the core; it is refused with words, or, unless the system's
-/// format is self-delimiting, it loads and runs the kit's frames without hanging.
+/// C4 as decided 2026-10-03: a malformed image never harms the core; it is refused with words, or, unless the system's format is self-delimiting, it loads and runs the kit's frames without hanging.
 pub(crate) fn c4(s: &mut Session<'_>, path: &Path, parts: C4) -> Case {
     let mut c = Check::new();
     let mut images = Vec::new();

@@ -10,13 +10,7 @@ use crate::{Case, Check, Session, parse};
 /// The frames C20 runs on each machine, or the session's where they are fewer.
 const DEVICE_FRAMES: u64 = 120;
 
-/// C20, the picture on the device (since 1.9, EmuSen_CoreAPI.md §6.29). Where `DEVICE_PICTURE` is claimed: a machine
-/// nobody lent a device never answers a picture on one; a lend in a struct shorter than 1.9's is refused or not read;
-/// and, where the kit can lend a device of its own, a machine made with it runs as one made without it: its `frame_copy`
-/// the other's at the same frame or a frame sooner, the frame of latency a core without the device pays, and every
-/// picture it hands on the device its own `frame_copy`, read by the kit on its own queue once `ready` reaches the
-/// picture's value; one picture is held through the next two advances before `done` lets go of it, and must still be
-/// the picture it was.
+/// C20, the picture on the device (since 1.9, EmuSen_CoreAPI.md §6.29). Where `DEVICE_PICTURE` is claimed: a machine nobody lent a device never answers a picture on one; a lend in a struct shorter than 1.9's is refused or not read; and, where the kit can lend a device of its own, a machine made with it runs as one made without it: its `frame_copy` the other's at the same frame or a frame sooner, the frame of latency a core without the device pays, and every picture it hands on the device its own `frame_copy`, read by the kit on its own queue once `ready` reaches the picture's value; one picture is held through the next two advances before `done` lets go of it, and must still be the picture it was.
 pub(crate) fn c20(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     if !s.lib.claims(caps::DEVICE_PICTURE) {
@@ -71,8 +65,7 @@ pub(crate) fn c20(s: &mut Session<'_>) -> Case {
             bytes.hash(&mut h);
             h.finish()
         };
-        // One picture is held through the next frame and the advance after it: done does not reach its value until the
-        // core has had the time to write over it, which it must not.
+        // One picture is held through the next frame and the advance after it: done does not reach its value until the core has had the time to write over it, which it must not.
         let hold = frames / 2;
         let (mut handed, mut held, mut held_expected): (u64, Option<emusen_native::core::sys::DeviceFrame>, Vec<u8>) = (0, None, Vec::new());
         let (mut lent_copies, mut plain_copies) = (Vec::new(), Vec::new());
@@ -160,8 +153,7 @@ fn raw_values(bytes: &[u8], f: &emusen_native::core::sys::RawFrame) -> Vec<u64> 
     out
 }
 
-/// Where a raw picture disagrees with the frame through its palette: each raw value against the frame's pixel at the
-/// centre of the rectangle it covers (§6.30's rule), the first difference named.
+/// Where a raw picture disagrees with the frame through its palette: each raw value against the frame's pixel at the centre of the rectangle it covers (§6.30's rule), the first difference named.
 fn raw_against_frame(values: &[u64], f: &emusen_native::core::sys::RawFrame, palette: &[i64], fi: &FrameInfo, frame: &[u8]) -> Option<String> {
     let (w, h) = (f.width as i64, f.height as i64);
     let repeat = fi.row_repeat.max(1) as i64;
@@ -182,12 +174,7 @@ fn raw_against_frame(values: &[u64], f: &emusen_native::core::sys::RawFrame, pal
     None
 }
 
-/// C21, the raw picture (since 1.10, EmuSen_CoreAPI.md §6.30). Where `RAW_PICTURE` is claimed: machine info's encodings
-/// are well formed, and a registered one has its registered width; a bit or an encoding past the list and a short
-/// struct are refused; a machine that selects nothing is handed no raw picture; one that selects every encoding is
-/// handed one for every frame, within its bounds, its values within the register's and, where a palette is declared,
-/// each value drawn as the frame's pixel; the two machines' runs are the same, the selection being no part of the
-/// machine; and through a state load the raw picture stays the frame's. Where it is not claimed, no encoding is listed.
+/// C21, the raw picture (since 1.10, EmuSen_CoreAPI.md §6.30). Where `RAW_PICTURE` is claimed: machine info's encodings are well formed, and a registered one has its registered width; a bit or an encoding past the list and a short struct are refused; a machine that selects nothing is handed no raw picture; one that selects every encoding is handed one for every frame, within its bounds, its values within the register's and, where a palette is declared, each value drawn as the frame's pixel; the two machines' runs are the same, the selection being no part of the machine; and through a state load the raw picture stays the frame's. Where it is not claimed, no encoding is listed.
 pub(crate) fn c21(s: &mut Session<'_>) -> Case {
     let mut c = Check::new();
     let frames = s.opts.frames.min(RAW_FRAMES);
@@ -307,10 +294,7 @@ pub(crate) fn c21(s: &mut Session<'_>) -> Case {
 /// The frames C25 runs a machine nobody lent a ring, or the session's where they are fewer.
 const RING_FRAMES: u64 = 60;
 
-/// C25, the picture on a ring (since 1.18, EmuSen_CoreAPI.md §6.43). Where `DEVICE_RING` is claimed: a machine nobody
-/// lent a ring never answers a picture in one; a withdrawal with no ring is taken; a lend shorter than 1.18's struct and
-/// a record shorter than its own are refused as `BAD_STRUCT`; a ring on a card nobody has (UUIDs of zeros, no images)
-/// is refused as `NOT_SUPPORTED`; and the machine goes on handing its pictures by `frame_copy` after the refusals.
+/// C25, the picture on a ring (since 1.18, EmuSen_CoreAPI.md §6.43). Where `DEVICE_RING` is claimed: a machine nobody lent a ring never answers a picture in one; a withdrawal with no ring is taken; a lend shorter than 1.18's struct and a record shorter than its own are refused as `BAD_STRUCT`; a ring on a card nobody has (UUIDs of zeros, no images) is refused as `NOT_SUPPORTED`; and the machine goes on handing its pictures by `frame_copy` after the refusals.
 pub(crate) fn c25(s: &mut Session<'_>) -> Case {
     use emusen_native::core::sys::{RingFrame, RingLend};
     let mut c = Check::new();
